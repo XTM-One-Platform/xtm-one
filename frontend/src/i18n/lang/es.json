@@ -24286,7 +24286,7 @@
   "Sync queued: it starts within a minute.": "Sincronización en cola: empieza en menos de un minuto.",
   "Sync queued: waiting for the {module} run to finish.": "Sincronización en cola: espera a que termine la ejecución de {module}.",
   "Interrupted at {time} by a restart.": "Interrumpida a las {time} por un reinicio.",
-  "Interrupted at {time} by a restart, retried at {retry}.": "Interrumpida a las {time} por un reinicio, se reintenta a las {retry}.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrumpida a las {time} por un reinicio, se reintenta a las {retry}.",
   "The sync did not start": "La sincronización no se inició",
   "Findings skipped, by reason": "Omitidos, por motivo",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Nada enviado: se omitieron todos los hallazgos del alcance, vea los motivos arriba.",
