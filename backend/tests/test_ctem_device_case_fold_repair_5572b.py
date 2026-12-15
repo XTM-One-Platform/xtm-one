@@ -303,8 +303,9 @@ async def test_a_split_row_already_written_is_not_written_twice() -> None:
 
 
 def test_the_marker_is_a_new_version_so_deployments_that_ran_5572_run_again() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "5572b"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5572b")
+    # 5572c: past 5572 and 5606, so both deployments run the repair again.
+    assert repair.UPGRADE_REPAIR_VERSION == "5572c"
+    assert repair.UPGRADE_MARKER_KEY.endswith(":5572c")
     for name in ("signals_repaired", "signals_split", "refolded", "same_fix_folded", "stale_cards"):
         assert name in repair.COUNTS
 
