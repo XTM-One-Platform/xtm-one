@@ -2488,6 +2488,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by_person=by_person,
                     preconditions=preconditions,
                     steps=plan,
+                    # #5645: the priority the case shows; a case with no loop severity is ticketed at it.
+                    shown_priority=str((shown[2] or {}).get("priority") or ""),
                     **_move_args(moving, adopting),
                     **_relink_args(relink_key, recreate),
                 )

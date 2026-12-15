@@ -48,6 +48,8 @@ export interface DecisionLinkView {
     /** The whole context when the card's cap cut `context` (#2800). */
     context_full?: string | null;
     options?: WorkItemAskOption[] | null;
+    /** How the card words the text field of a `needs_text` option (#4794). */
+    text_label?: string | null;
     recommendation?: string | null;
     deadline?: string | null;
     links?: { label: string; url: string }[] | null;
@@ -55,7 +57,10 @@ export interface DecisionLinkView {
   deadline: string | null;
   source_link: string | null;
   decided: DecisionLinkDecided | null;
-  /** On an answer: true when this click recorded it, false when it was already closed. */
+  /**
+   * On an answer: true when this click recorded it (a keep-waiting option leaves the decision open, #5653), false when
+   * it was already closed.
+   */
   answered_now?: boolean;
 }
 

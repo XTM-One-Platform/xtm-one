@@ -1838,7 +1838,7 @@ async def relink_ctem_case_ticket(
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
     if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
-    (case, rows, _), _ = shown
+    (case, rows, _), rendered = shown
     await require_acts_on(db, user, rows, vertical)
     pending = case_loop.PendingEvents()
     key = (body.key or "").strip()
@@ -1852,6 +1852,8 @@ async def relink_ctem_case_ticket(
         # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
+        # #5645: a case with no loop severity is ticketed at the priority the page shows.
+        shown_priority=str((rendered or {}).get("priority") or ""),
     )
     if not answer.get("connected"):
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
@@ -1886,7 +1888,7 @@ async def open_ctem_case_ticket(
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
     if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
-    (case, rows, _), _ = shown
+    (case, rows, _), rendered = shown
     await require_acts_on(db, user, rows, vertical)
     pending = case_loop.PendingEvents()
     answer = await ticketing.sync_one(
@@ -1898,6 +1900,8 @@ async def open_ctem_case_ticket(
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id),
         steps=await ticketing.approved_steps(db, case.id),
+        # #5645: a case with no loop severity is ticketed at the priority the page shows.
+        shown_priority=str((rendered or {}).get("priority") or ""),
     )
     if not answer.get("connected"):
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)

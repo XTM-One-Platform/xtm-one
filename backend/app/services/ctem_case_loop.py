@@ -6524,13 +6524,24 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
                 readings.append(data["evidence"])
         from types import SimpleNamespace
 
-        recorded = 0
+        listed: list[tuple[list[str], dict[str, Any]]] = []
         for evidence in readings:
             devices = control_devices(evidence)
             named = control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
-            if not devices or named is None or named.key != fix.key:
-                continue
-            member_evidence = control_member_evidence(evidence)
+            if devices and named is not None and named.key == fix.key:
+                listed.append((devices, control_member_evidence(evidence)))
+                break
+        if not listed:
+            # #5584 reopen 3: no reading lists its devices (a count alone): they are read from the source.
+            from app.services import ctem_control_source_members as source_members
+
+            source_evidence = source_members.member_evidence(fix.key)
+            if source_evidence is not None:
+                devices = await source_members.failing_devices(db, fix.key)
+                if devices:
+                    listed.append((devices, source_evidence))
+        recorded = 0
+        for devices, member_evidence in listed:
             for device in devices:
                 if recorded >= CONTROL_MEMBERS_PER_FOLD:
                     break
@@ -6547,7 +6558,6 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
                 _event_row, why = await side.record(db, case, finding, actor=rules.SYSTEM_ACTOR, now=now)
                 if why is None:
                     recorded += 1
-            break
         return recorded
     except Exception:
         logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)

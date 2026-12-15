@@ -173,6 +173,64 @@ describe("DecisionLink", () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  it("opens a needs_text option link on its field and sends nothing before Confirm (#5653)", async () => {
+    const ask = {
+      ...ASK,
+      options: [{ key: "A", label: "Ship now", needs_text: true }, { key: "B", label: "Wait for Monday" }],
+      text_label: "Type the build number",
+    };
+    api.get.mockResolvedValue(view({ ask }));
+    api.post.mockResolvedValue(view({ ask, status: "answered", decided: { ...DECIDED, text: "42" }, answered_now: true }));
+    draw();
+    const field = await screen.findByTestId("decision-link-card-needs-text");
+    expect(api.post).not.toHaveBeenCalled();
+    // The link answers its signed option only: the other option is not offered.
+    expect(screen.getAllByTestId("decision-link-card-option")).toHaveLength(1);
+    expect(screen.getByText("Type the build number")).toBeInTheDocument();
+    const send = screen.getByTestId("decision-link-card-confirm-send");
+    expect(send).toBeDisabled();
+    fireEvent.change(field, { target: { value: "42" } });
+    expect(send).not.toBeDisabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/decisions/links/tok/answer", { option: "A", text: "42" }));
+    expect(await screen.findByText("Your answer is recorded.")).toBeInTheDocument();
+  });
+
+  it("asks for the second click on a confirm option link (#5653)", async () => {
+    const ask = { ...ASK, options: [{ key: "A", label: "Ship now", confirm: true }, { key: "B", label: "Wait for Monday" }] };
+    api.get.mockResolvedValue(view({ ask }));
+    api.post.mockResolvedValue(view({ ask, status: "answered", decided: DECIDED, answered_now: true }));
+    draw();
+    const send = await screen.findByTestId("decision-link-card-confirm-send");
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(send);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/decisions/links/tok/answer", { option: "A", text: undefined }));
+  });
+
+  it("keeps the card answerable and says why when the answer is refused (#5653)", async () => {
+    const ask = { ...ASK, options: [{ key: "A", label: "Ship now", needs_text: true }] };
+    api.get.mockResolvedValue(view({ ask }));
+    api.post.mockRejectedValue(Object.assign(new Error("this option needs the value typed in the text field"), { status: 400 }));
+    draw();
+    fireEvent.change(await screen.findByTestId("decision-link-card-needs-text"), { target: { value: " x " } });
+    fireEvent.click(screen.getByTestId("decision-link-card-confirm-send"));
+    expect(await screen.findByTestId("decision-link-card-refusal")).toHaveTextContent(
+      "This answer needs the value typed in the text field: type it, then send again.",
+    );
+    expect(screen.queryByText("The decision could not be loaded.")).toBeNull();
+    expect(screen.getByTestId("decision-link-card-confirm-send")).not.toBeDisabled();
+  });
+
+  it("says the item keeps waiting after a keep-waiting option (#5653)", async () => {
+    const ask = { ...ASK, options: [{ key: "A", label: "Ship now", keeps_waiting: true }] };
+    api.get.mockResolvedValue(view({ ask }));
+    api.post.mockResolvedValue(view({ ask, status: "open", decided: null, answered_now: true }));
+    draw();
+    expect(await screen.findByText("Your answer is recorded; the work item keeps waiting.")).toBeInTheDocument();
+    expect(screen.getByText("Ship now")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [403, "elsewhere", "This answer link was sent to someone else."],
     [410, "expired", "This answer link has expired."],
