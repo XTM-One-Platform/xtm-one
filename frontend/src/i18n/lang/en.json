@@ -20791,7 +20791,6 @@
   "No owner": "No owner",
   "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}": "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}",
   "Open the case": "Open the case",
-  "Open the case: {title}": "Open the case: {title}",
   "Onboarding": "Onboarding",
   "Clear the guided setup's progress, as after a fresh install.": "Clear the guided setup's progress, as after a fresh install.",
   "Reset onboarding": "Reset onboarding",
@@ -21886,6 +21885,7 @@
   "Evidence coverage": "Evidence coverage",
   "Surface change": "Surface change",
   "Inventory freshness": "Inventory freshness",
+  "EDR sensor": "EDR sensor",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, one {direct link} other {direct links}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, one {through an asset group} other {through asset groups}}",
   "≥ {threshold}": "≥ {threshold}",
@@ -24930,8 +24930,8 @@
   "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
   "Device with no name": "Device with no name",
-  "No CTEM case": "No CTEM case",
-  "Open the PIR": "Open the PIR",
-  "Open the draft": "Open the draft",
-  "Case details are loading. Reload to see them.": "Case details are loading. Reload to see them."
+  "Sensor coverage": "Sensor coverage",
+  "Last check-in": "Last check-in",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "The EDR still sees this device check in, but its sensor has sent no activity since {date}.",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "The EDR still sees this device check in, but its sensor sends no activity."
 }
