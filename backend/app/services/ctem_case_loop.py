@@ -5877,6 +5877,7 @@ async def merge_open_duplicates(
     events: PendingEvents | None,
     now: datetime | None = None,
     deadline: float | None = None,
+    fold_counts: dict[str, int] | None = None,
 ) -> int:
     """Fold every open case of a fix another open case already holds into the oldest one; how many folded (#2558).
 
@@ -5893,6 +5894,10 @@ async def merge_open_duplicates(
     #5558: last, an open per-device patch case whose signals name two CVEs or more and one common
     named fix (:func:`device_fix_of`) is folded into the open case of that fix (or, with none, the
     per-device cases of one fix into the oldest, re-keyed and retitled on the fix), the same way.
+
+    #5572: after each per-device patch fold the survivor's open remediation decisions are superseded
+    and the loop asked again (:func:`supersede_after_fold`), so one card names every member device;
+    *fold_counts* (the boot repair's) receives the cards superseded and the loop requests written.
     """
     now = now or datetime.now(UTC)
     rows = list(
@@ -5942,6 +5947,7 @@ async def merge_open_duplicates(
                 key = _bounded_key(f"patch:vulnerability/{cve.lower()}")
                 survivor.keys = [key, *(k for k in survivor.keys or [] if k != key)]
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
+            await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
             if events is not None:
@@ -5959,6 +5965,8 @@ async def merge_open_duplicates(
                 # No open case of the fix: the oldest per-device case becomes it, its device keys kept as aliases.
                 survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
                 survivor.title = fix.title
+            gone.update(c.id for c in others)
+            await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its fix", survivor.id, len(others))
             if events is not None:
@@ -6065,6 +6073,74 @@ def device_control_folds(cases: list[Any], controls: dict[Any, CaseFix]) -> list
 DEVICE_MERGE_REASON = "per-device patch case of the same CVE (#5409)"
 #: Why the sweep folded a per-device patch case into the case of the one fix its CVEs share (#5558).
 FIX_MERGE_REASON = "per-device patch case of the same fix (#5558)"
+#: The prefix of the remediation decision a fold supersedes on its survivor (#5572).
+REMEDIATION_DECISION_PREFIX = "ctem:remediation:"
+#: The result of a survivor's open remediation decision a device fold superseded (#5572).
+SUPERSEDED_DECISION_RESULT = (
+    "Cancelled by the platform: per-device case(s) were folded into this case (#5572); one decision naming "
+    "every member device is filed again by the case loop."
+)
+#: The ``loop_requested`` reason written on a survivor after a device fold (#5572).
+FOLD_REFILE_REASON = "per-device case(s) folded in: one remediation decision naming every member device (#5572)"
+
+
+async def supersede_after_fold(
+    db: AsyncSession,
+    survivor: CtemCase,
+    folded: int,
+    events: PendingEvents | None,
+    now: datetime,
+    counts: dict[str, int] | None = None,
+) -> int:
+    """After a device fold, supersede the survivor's open remediation decisions and ask the loop again (#5572).
+
+    The survivor's open ``ctem:remediation:<id>`` cards were asked before the members joined: each is
+    cancelled by the platform (never a person's cancel, ``work_item_case_decision_fold.platform_cancel``)
+    and one ``loop_requested`` row asks the loop to file one decision naming every member device. A card
+    a person answered is no longer open and is never touched; a card a run holds is left to it. A note on
+    the survivor names what was folded. Answers how many cards were superseded; never raises.
+    """
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_decision_retarget import open_decisions
+    from app.services.work_item_case_decision_fold import platform_cancel
+
+    superseded = 0
+    try:
+        async with db.begin_nested():
+            for item in await open_decisions(db, str(survivor.id)):
+                key = str(getattr(item, "correlation_key", None) or "")
+                if key != f"{REMEDIATION_DECISION_PREFIX}{survivor.id}":
+                    continue
+                if getattr(item, "status", None) in ("claimed", "in_progress") and getattr(
+                    item, "claimed_by_run_id", None
+                ):
+                    continue
+                platform_cancel(item, SUPERSEDED_DECISION_RESULT, now)
+                superseded += 1
+            db.add(
+                _event(
+                    survivor.id,
+                    rules.SYSTEM_ACTOR,
+                    "note",
+                    now,
+                    reason=(
+                        f"{folded} per-device case(s) folded into this case (#5572); "
+                        f"{superseded} open remediation decision(s) superseded, one decision naming every member "
+                        "device is filed again. Answers already given are kept."
+                    ),
+                )
+            )
+            history = (await store.events_of(db, [survivor.id])).get(survivor.id, [])
+            asked = request_loop(
+                db, events, survivor, actor=rules.SYSTEM_ACTOR, reason=FOLD_REFILE_REASON, history=history, now=now
+            )
+    except Exception:
+        logger.warning("CTEM case %s: decisions not superseded after a fold", survivor.id, exc_info=True)
+        return 0
+    if counts is not None:
+        counts["superseded"] = counts.get("superseded", 0) + superseded
+        counts["requested"] = counts.get("requested", 0) + int(asked)
+    return superseded
 
 
 async def _fold_keeping_urgency(
