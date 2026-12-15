@@ -3747,8 +3747,9 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
     "'no case' without that read. Record every side finding in update_ctem_case side_findings "
-    "(subject, subject_kind, trigger_path, source, evidence), never only in a note: each becomes a "
-    "signal, and no close happens before it is recorded."
+    "(subject, subject_kind, trigger_path, source, evidence, cves), never only in a note: each becomes a "
+    "signal, and no close happens before it is recorded. A finding about a CVE carries its CVE ids in "
+    "cves, never only in the evidence text, so the device joins that CVE's case."
 )
 
 

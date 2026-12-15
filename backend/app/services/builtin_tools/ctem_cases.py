@@ -3882,7 +3882,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "side_findings": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence",
+                        "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence,cves",
                     },
                 },
                 "required": ["case_id"],
