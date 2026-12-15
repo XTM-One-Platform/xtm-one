@@ -132,7 +132,7 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
     },
     {
       key: "owner",
-      header: "Owner",
+      header: "CTEM owner",
       cell: (g) => {
         if (owners.isError) return <span className="text-default-secondary">{t_i18n("Owner unknown")}</span>;
         if (owners.isLoading) return null;

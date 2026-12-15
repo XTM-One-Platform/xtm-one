@@ -50,10 +50,7 @@ depends_on: str | Sequence[str] | None = None
 
 logger = logging.getLogger("alembic.runtime.migration")
 
-DEVICE_USER_SOURCES = ("intune", "tanium", "defender", "crowdstrike", "sentinelone")
-ECHO_SOURCES = ("opencrq", "openaev")
-_IN_DEVICE = "('" + "', '".join(DEVICE_USER_SOURCES) + "')"
-_IN_ECHO = "('" + "', '".join(ECHO_SOURCES) + "')"
+# The SQL lists below are profile.DEVICE_USER_SOURCES and asset_owners.ECHO_SOURCES as of #5583, frozen here.
 
 
 def upgrade() -> None:
@@ -61,45 +58,45 @@ def upgrade() -> None:
     # Records: owner -> device_user for an endpoint source, asset_owner for any other (a value already set kept).
     moved_device = bind.execute(
         sa.text(
-            f"""
+            """
             UPDATE organization_asset_records
                SET fields = (fields - 'owner')
                    || CASE WHEN coalesce(fields->>'device_user', '') = ''
-                           THEN jsonb_build_object('device_user', fields->'owner') ELSE '{{}}'::jsonb END,
+                           THEN jsonb_build_object('device_user', fields->'owner') ELSE '{}'::jsonb END,
                    owner = ''
-             WHERE fields ? 'owner' AND lower(source) IN {_IN_DEVICE}
+             WHERE fields ? 'owner' AND lower(source) IN ('intune', 'tanium', 'defender', 'crowdstrike', 'sentinelone')
             """
         )
     ).rowcount
     moved_owner = bind.execute(
         sa.text(
-            f"""
+            """
             UPDATE organization_asset_records
                SET fields = (fields - 'owner')
                    || CASE WHEN coalesce(fields->>'asset_owner', '') = ''
-                           THEN jsonb_build_object('asset_owner', fields->'owner') ELSE '{{}}'::jsonb END,
+                           THEN jsonb_build_object('asset_owner', fields->'owner') ELSE '{}'::jsonb END,
                    owner = coalesce(nullif(fields->>'asset_owner', ''), fields->>'owner', '')
-             WHERE fields ? 'owner' AND lower(source) NOT IN {_IN_DEVICE}
+             WHERE fields ? 'owner' AND lower(source) NOT IN ('intune', 'tanium', 'defender', 'crowdstrike', 'sentinelone')
             """
         )
     ).rowcount
     # The column of a record that never had the field reads its asset owner alone.
     bind.execute(
         sa.text(
-            f"""
+            """
             UPDATE organization_asset_records SET owner = ''
-             WHERE owner <> '' AND lower(source) IN {_IN_DEVICE}
+             WHERE owner <> '' AND lower(source) IN ('intune', 'tanium', 'defender', 'crowdstrike', 'sentinelone')
             """
         )
     )
     # Merged assets: the field object follows the source that won it.
     assets = bind.execute(
         sa.text(
-            f"""
+            """
             UPDATE organization_assets
                SET fields = (fields - 'owner')
                    || jsonb_build_object(
-                        CASE WHEN lower(coalesce(fields->'owner'->>'source', '')) IN {_IN_DEVICE}
+                        CASE WHEN lower(coalesce(fields->'owner'->>'source', '')) IN ('intune', 'tanium', 'defender', 'crowdstrike', 'sentinelone')
                              THEN 'device_user' ELSE 'asset_owner' END,
                         fields->'owner')
              WHERE fields ? 'owner'
@@ -109,10 +106,10 @@ def upgrade() -> None:
     # Echo suggestions: an unresolved CTEM owner suggestion from OpenCRQ or OpenAEV is no name to map.
     echoes = bind.execute(
         sa.text(
-            f"""
+            """
             DELETE FROM organization_asset_owners
              WHERE origin = 'suggestion' AND owner_user_id IS NULL AND owner_group_id IS NULL
-               AND lower(suggested_by) IN {_IN_ECHO}
+               AND lower(suggested_by) IN ('opencrq', 'openaev')
             """
         )
     ).rowcount

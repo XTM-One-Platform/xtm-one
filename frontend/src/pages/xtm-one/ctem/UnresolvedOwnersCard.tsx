@@ -441,7 +441,7 @@ export function UnresolvedOwnersCard() {
         {pending?.action === "set_owner" ? (
           <div className="space-y-1.5">
             <span id="unresolved-owners-bulk-owner" className="content-label">
-              {t_i18n("Owner")}
+              {t_i18n("CTEM owner")}
             </span>
             <OwnerSelect labelledBy="unresolved-owners-bulk-owner" current={null} value={ownerValue} onValueChange={setOwnerValue} pinned={[]} />
           </div>

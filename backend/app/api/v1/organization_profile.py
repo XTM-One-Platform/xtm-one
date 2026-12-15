@@ -2340,8 +2340,8 @@ async def get_canonical_asset(
     (``/asset-owners``) is what routes a case.
     """
     from app.services.ctem_crypto_store import components_for_asset
-    from app.services.inventory.asset_people import linked_people
     from app.services.inventory.asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
+    from app.services.inventory.asset_people import linked_people
     from app.services.inventory.asset_store import get_asset
 
     org = await _built_store(db)

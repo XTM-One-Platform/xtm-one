@@ -491,7 +491,7 @@ function EntryForm({
         {canSetOwner && (
           <SettingsField
             id="entry-owner"
-            label={t_i18n("Owner")}
+            label={t_i18n("CTEM owner")}
             helper={
               rowOwner.unavailable
                 ? t_i18n("The owner could not be loaded. The other fields still save.")

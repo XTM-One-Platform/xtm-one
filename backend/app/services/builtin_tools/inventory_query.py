@@ -263,7 +263,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             SEARCH_ASSETS,
             _search_assets,
-            "Search the organization's assets: text on name, OS, owner or id prefix, plus filters; one page with "
+            "Search the organization's assets: text on name, OS, asset owner or id prefix, plus filters; one page with "
             "the total. An empty category carries coverage: 0 there means not inventoried.",
             {"query": {"type": "string", "description": "Text to match."}, **_ASSET_FILTERS, **_PAGE},
             [],
@@ -335,7 +335,8 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             AGGREGATE_INVENTORY,
             _aggregate,
             "Count assets or software per value of one field (assets: category, subcategory, criticality, "
-            "internet_facing, os_family, environment, owner, status, source, last_seen_age; software: "
+            "internet_facing, os_family, environment, asset_owner (accountable, never the CTEM owner a case "
+            "routes to), device_user, status, source, last_seen_age; software: "
             "software_type, vendor, origin, cpe_state). source buckets overlap; category lists uncovered ones.",
             {
                 "entity": {"type": "string", "enum": ["assets", "software"]},
