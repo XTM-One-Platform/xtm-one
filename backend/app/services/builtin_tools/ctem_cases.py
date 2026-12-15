@@ -1291,6 +1291,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     events=pending,
                     inherit=inherit is not False,
                     report=inherited,
+                    # #5690: the new case takes the priority of the issues it holds, as the caller reads them.
+                    issues=view.issues,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)

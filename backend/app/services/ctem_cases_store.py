@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -117,6 +117,74 @@ def _rerank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> 
     case.severity = severity
     case.sla_due_at = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
     return True
+
+
+def _most_urgent(cases: Iterable[CtemCase]) -> str | None:
+    """The most urgent severity (P1 first) among *cases*, ``None`` when none holds one (#5690)."""
+    from app.services import ctem_case_loop as loop
+
+    held = [c.severity for c in cases if c.severity in loop.DEFAULT_SLA_HOURS]
+    return min(held, key=loop.severity_rank) if held else None
+
+
+def _earliest(values: Iterable[datetime | None]) -> datetime | None:
+    """The earliest of *values* in UTC, ``None`` when none is set (#5690)."""
+    found = [v for v in (rules.as_utc(x) for x in values) if v is not None]
+    return min(found) if found else None
+
+
+def _split_priority(
+    origins: list[CtemCase], moved: list[str], issues: Mapping[str, rules.SourceIssue] | None, now: datetime
+) -> tuple[str | None, datetime | None, datetime | None]:
+    """#5690: the severity, SLA and due date of a case a manual split creates.
+
+    The priority of the *moved* members when the splitter's read holds them (``rules.default_priority``),
+    else the most urgent severity of the *origins*. The SLA is the earliest origin SLA of that severity,
+    else ``now`` plus the severity's default SLA hours; the due date the earliest origin due date, else
+    that SLA. Nothing when neither the members nor the origins give a severity.
+    """
+    from app.services import ctem_case_loop as loop
+
+    read = [issues[m] for m in moved if issues and m in issues]
+    severity = PRIORITY_SEVERITY[rules.default_priority(read)] if read else _most_urgent(origins)
+    if severity is None:
+        return None, None, None
+    sla = _earliest(c.sla_due_at for c in origins if c.severity == severity)
+    sla = sla or now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
+    return severity, sla, _earliest(c.due_at for c in origins) or sla
+
+
+def _take_priority(target: CtemCase, merged: list[CtemCase]) -> str | None:
+    """#5690: the survivor of a merge takes the most urgent severity and its earliest SLA; never relaxes.
+
+    The severity is the most urgent of the survivor and the *merged* cases; the SLA the earliest
+    ``sla_due_at`` among the cases holding that severity; the due date, when the survivor has none,
+    the earliest due date of the merged cases. Answers the line the merge's note records, else ``None``.
+    """
+    from app.services import ctem_case_loop as loop
+
+    severity = _most_urgent([target, *merged])
+    changed: list[str] = []
+    if severity is not None:
+        holders = [c for c in [target, *merged] if c.severity == severity]
+        sla = _earliest(c.sla_due_at for c in holders)
+        if loop.severity_rank(severity) < loop.severity_rank(target.severity):
+            changed.append(f"priority {target.severity or 'none'} -> {severity}")
+            target.severity = severity
+        current = rules.as_utc(target.sla_due_at)
+        if sla is not None and (current is None or sla < current):
+            changed.append(f"SLA {current.isoformat() if current else 'none'} -> {sla.isoformat()}")
+            target.sla_due_at = sla
+    if target.due_at is None:
+        due = _earliest(c.due_at for c in merged)
+        if due is not None:
+            changed.append(f"due date none -> {due.isoformat()}")
+            target.due_at = due
+    return "; ".join(changed) or None
+
+
+#: #5690: the reason of the note a merge writes when the survivor takes a merged case's priority or dates.
+MERGE_PRIORITY_REASON = "taken from the merged cases (#5690)"
 
 
 def _event(case_id: uuid.UUID, actor: str, kind: str, **kw: Any) -> CtemCaseEvent:
@@ -1182,6 +1250,7 @@ async def create_manual_case(
     now: datetime | None = None,
     inherit: bool = True,
     report: Inheritance | None = None,
+    issues: Mapping[str, rules.SourceIssue] | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
 
@@ -1207,6 +1276,12 @@ async def create_manual_case(
     per key). A source case left with no open member is folded into the new case in the same
     transaction (:func:`merge_cases`): an emptied case never stays open with its keys, SLA and
     decisions, and never takes a new signal.
+
+    #5690: the new case takes a severity, SLA and due date (:func:`_split_priority`): the priority of the
+    moved members the splitter's read holds (*issues*, ``member id -> SourceIssue``), else the most urgent
+    severity of the origin cases with its earliest SLA. A source that keeps open members is re-ranked from
+    the ones that read holds (:func:`_rerank`); a source that folds hands its own to the merge
+    (:func:`merge_cases`), which never relaxes the new case's.
     """
     now = now or datetime.now(UTC)
     title = (title or "").strip()
@@ -1227,6 +1302,7 @@ async def create_manual_case(
     history = await events_of(db, [c.id for c in origins]) if inherit else {}
     signals, signal_rows = await _moved_signals(db, moved, members)
     keys = await _split_keys(db, origins, signals)
+    severity, sla_due_at, due_at = _split_priority(origins, wanted, issues, now)
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -1237,6 +1313,9 @@ async def create_manual_case(
         pinned_issues=wanted,
         state="new",
         state_since=now,
+        severity=severity,
+        sla_due_at=sla_due_at,
+        due_at=due_at,
     )
     db.add(case)
     await db.flush()
@@ -1273,6 +1352,14 @@ async def create_manual_case(
         source.keys = [k for k in source.keys or [] if not _same_key(k, case.keys or [])]
         for member_id in ids:
             db.add(_event(source_id, actor, "split", issue=member_id, to_value=str(case.id), reason=reason, at=now))
+        if source_id not in emptied and issues:
+            # #5690: a source that keeps open members is re-ranked from what it keeps, as the splitter reads it.
+            kept = [
+                issues[m]
+                for r in members.get(source_id, [])
+                if r.open and id(r) not in gone and (m := f"{r.source}:{r.external_id}") in issues
+            ]
+            _rerank(source, kept, now)
     if emptied:
         # #5672: an emptied source folds into the new case now: keys, signals, events and tickets move.
         await db.flush()
@@ -1394,6 +1481,10 @@ async def merge_cases(
     ``user`` (a person's merge) cancels an item a run holds too; an agent's or the loop's
     merge leaves a held item to its run.
 
+    #5690: the survivor takes the most urgent severity of itself and the merged cases with the earliest
+    SLA of that severity, and the earliest due date of the merged cases when it has none
+    (:func:`_take_priority`); never relaxes. One ``note`` event records what it took.
+
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
     maps all of their keys to it. The merged cases are removed; the survivor
@@ -1413,6 +1504,10 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
+    # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
+    taken = _take_priority(target, [cases[s] for s in wanted])
+    if taken:
+        db.add(_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
     from app.services import ctem_case_owner
 
     # #5460: the survivor's own owner event, read before the merged cases' events join its history.
@@ -1695,6 +1790,138 @@ async def run_split_fold_repair() -> dict[str, int]:
         logger.warning("CTEM #5672 split fold repair at upgrade: %s", totals)
     except Exception as exc:
         logger.error("CTEM split fold repair at upgrade not run: %s", format_exception_message(exc))
+    return totals
+
+
+#: #5690: the reason of the note the boot repair writes on a case it gives a priority.
+PRIORITY_FILL_REASON = "priority restored from its members and its split history (#5690)"
+
+
+def _signal_severity(signal: Any) -> str | None:
+    """#5690: a signal's severity: its scope gate decision's, else the priority its own KEV / CVSS give."""
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_cases_source import signal_own_facts
+    from app.services.ctem_scope_gate import _kev
+
+    severity, _, _ = loop.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
+    if severity:
+        return severity
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    facts = signal_own_facts(evidence, signal.decision)
+    kev = _kev(evidence)
+    if not kev and facts.get("cvss") is None and facts.get("epss") is None:
+        return None
+    issue = rules.SourceIssue(
+        source="signal", external_id=str(signal.id), name="", kev=kev, cvss=facts.get("cvss"), epss=facts.get("epss")
+    )
+    return PRIORITY_SEVERITY[rules.default_priority([issue])]
+
+
+async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
+    """#5690: give every open case with no severity the one of its open members or of its split history.
+
+    The severity is the most urgent of: the signals the case holds as open members (their scope gate
+    decision, else their own KEV / CVSS), and the live cases whose ``split`` events name it. The SLA is
+    the earliest SLA of a split source holding that severity, else the case's creation plus the
+    severity's default SLA hours; the due date, when the case has none, that SLA. One ``note`` event per
+    case. A case none of them gives a severity is left to the reader's next read. Idempotent: a case
+    with a severity is never read again. The caller commits.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+
+    now = now or datetime.now(UTC)
+    out = {"cases": 0}
+    query = select(CtemCase).where(
+        CtemCase.severity.is_(None), CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+    )
+    cases = list((await db.execute(query)).scalars())
+    if not cases:
+        return out
+    ids = [c.id for c in cases]
+    members = await _members(db, ids)
+    sources: dict[uuid.UUID, list[CtemCase]] = {}
+    split_query = (
+        select(CtemCaseEvent.to_value, CtemCase)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(CtemCaseEvent.kind == "split", CtemCaseEvent.to_value.in_([str(i) for i in ids]))
+    )
+    for to_value, source in (await db.execute(split_query)).all():
+        held = sources.setdefault(uuid.UUID(str(to_value)), [])
+        if source.id != uuid.UUID(str(to_value)) and source not in held:
+            held.append(source)
+    signal_query = select(CtemSignal).where(CtemSignal.case_id.in_(ids))
+    signals: dict[uuid.UUID, list[Any]] = {}
+    for signal in (await db.execute(signal_query)).scalars():
+        if signal.case_id is not None:
+            signals.setdefault(signal.case_id, []).append(signal)
+    for case in cases:
+        open_signals = {r.external_id for r in members.get(case.id, []) if r.open and r.source == "signal"}
+        found = [s for s in (_signal_severity(x) for x in signals.get(case.id, []) if str(x.id) in open_signals) if s]
+        found += [s.severity for s in sources.get(case.id, []) if s.severity in loop.DEFAULT_SLA_HOURS]
+        if not found:
+            continue
+        severity = min(found, key=loop.severity_rank)
+        sla = _earliest(s.sla_due_at for s in sources.get(case.id, []) if s.severity == severity)
+        created = rules.as_utc(case.created_at) or now
+        due = sla or created + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
+        case.severity = severity
+        case.sla_due_at = due
+        line = f"priority none -> {severity}; SLA none -> {due.isoformat()}"
+        if case.due_at is None:
+            case.due_at = due
+            line += "; due date set to the SLA"
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
+        out["cases"] += 1
+    return out
+
+
+#: #5690: the Redis key that records the boot fill of the open cases with no severity ran.
+PRIORITY_FILL_MARKER_KEY = "ctem:priority-fill-repair:5690"
+_PRIORITY_FILL_LOCK_KEY = "ctem-priority-fill-repair"
+
+
+async def run_priority_fill_repair() -> dict[str, int]:
+    """#5690: :func:`fill_missing_priority` once, at boot, one replica at a time; never raises.
+
+    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass that
+    changes nothing it already filled (the fill is idempotent).
+    """
+    import logging
+
+    from app.core.database import async_session
+    from app.core.redis import redis_client
+    from app.core.utils import format_exception_message
+
+    logger = logging.getLogger(__name__)
+    totals = {"cases": 0}
+    try:
+        client: Any = None
+        try:
+            client = await redis_client()
+            if await client.exists(PRIORITY_FILL_MARKER_KEY):
+                return totals
+        except Exception as exc:
+            logger.warning("CTEM priority fill repair: marker not read (%s)", format_exception_message(exc))
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _PRIORITY_FILL_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                async with async_session() as db:
+                    totals = await fill_missing_priority(db)
+                    await db.commit()
+                if client is not None:
+                    await client.set(PRIORITY_FILL_MARKER_KEY, datetime.now(UTC).isoformat())
+            finally:
+                await lock_db.execute(
+                    text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _PRIORITY_FILL_LOCK_KEY}
+                )
+        logger.warning("CTEM #5690 priority fill repair at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM priority fill repair at upgrade not run: %s", format_exception_message(exc))
     return totals
 
 

@@ -1014,7 +1014,11 @@ explained. A single-platform answer draws the card as before.
   work a merge left before the fix (idempotent). A card waiting for a person
   that names the merged-away case in its payload only (a PIR desk draft or
   rule card, `ctem_case_ids` / `ctem_case_id`) is handed to the survivor
-  instead: re-pointed, kept open, a note naming the merge (#5672). Manual
+  instead: re-pointed, kept open, a note naming the merge (#5672). The
+  survivor takes the most urgent severity of itself and the merged cases,
+  with the earliest `sla_due_at` among the cases holding it, and the earliest
+  due date of the merged cases when it has none; it never relaxes, and one
+  `note` event records what it took (#5690). Manual
   split: the user picks member issues; the new case pins those issue ids;
   recompute keeps them there while they stay open. The signals of the moved
   issues move with them (`CtemSignal.case_id` and their `signal:<id>`
@@ -1026,6 +1030,14 @@ explained. A single-platform answer draws the card as before.
   P1, an SLA or decisions, and never takes a new signal. The boot repair
   `run_split_fold_repair` folds, once, the open cases a split emptied before
   the fix (no open member, or only signals that joined after the split).
+  The new case takes a severity (#5690): the priority of the moved members
+  as the splitter reads them, else the most urgent severity of the origin
+  cases, with the earliest origin SLA of that severity (else now plus its
+  default SLA hours) and a due date; a source that keeps open members is
+  re-ranked from what it keeps. The boot repair `run_priority_fill_repair`
+  gives, once, every open case with no severity the one of its open signal
+  members or of the cases whose `split` events name it, with an SLA counted
+  from its creation and a `note` event (idempotent).
 - Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
   caller passes `inherit=false` (`create_ctem_case`, `POST /ctem-cases/split`),
   the new case inherits the loop context of the cases its issues leave, read as
