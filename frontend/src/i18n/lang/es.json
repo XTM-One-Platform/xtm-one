@@ -24347,7 +24347,6 @@
   "Use the inherited owner ({owner}, from {group})": "Usar el responsable heredado ({owner}, de {group})",
   "Use the default case owner ({owner})": "Usar el responsable predeterminado de los casos ({owner})",
   "Owner set on the asset removed": "Responsable definido en el activo quitado",
-  "Suggested owners to map": "Propietarios sugeridos por asignar",
   "No suggested owner matches these filters.": "Ningún propietario sugerido coincide con estos filtros.",
   "Nothing was changed": "No se cambió nada",
   "No suggested owner to map.": "Ningún propietario sugerido por asignar.",
@@ -24355,7 +24354,6 @@
   "Asset or group": "Activo o grupo",
   "Suggested owner": "Propietario sugerido",
   "Former owner field": "Antiguo campo de propietario",
-  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "Propietarios que sugirió una fuente y que no coinciden con ningún correo de cuenta ni con ningún nombre de equipo. Defina a mano el propietario de cada activo o grupo de activos; la sugerencia sale de la lista.",
   "Suggested by {source}": "Sugerido por {source}",
   "Set owner": "Definir propietario",
   "Deleted asset": "Activo eliminado",
@@ -24904,5 +24902,13 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "La última actualización falló: a su cuenta le falta un permiso en {modules}. Pida ayuda a un administrador.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "La última actualización falló: inicie sesión una vez en {modules} y vuelva a generar.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: a su cuenta le falta un permiso en {modules}. Pida ayuda a un administrador. Se muestra la evaluación anterior.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: inicie sesión una vez en {modules} y vuelva a generar. Se muestra la evaluación anterior."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: inicie sesión una vez en {modules} y vuelva a generar. Se muestra la evaluación anterior.",
+  "Suggested CTEM owners to map": "Responsables CTEM sugeridos por asignar",
+  "CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.": "Responsables CTEM sugeridos por una fuente que no coinciden con ningún correo de cuenta ni con ningún nombre de equipo. Elija el equipo o la persona que representa cada uno: pasa a ser el responsable CTEM de sus activos y grupos de activos, y la sugerencia sale de la lista.",
+  "Who receives the cases and tickets of this asset.": "Quién recibe los casos y los tickets de este activo.",
+  "Who is accountable for this asset. Information only: it does not route cases.": "Quién rinde cuentas de este activo. Solo informativo: no dirige los casos.",
+  "Who uses this device, as Intune or Defender reports it. Information only.": "Quién usa este dispositivo, según Intune o Defender. Solo informativo.",
+  "Accountable person or group; does not route cases.": "Persona o grupo que rinde cuentas; no dirige los casos.",
+  "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Persona o grupo que rinde cuentas; no dirige los casos. Si se deja vacío, cada fila conserva el suyo.",
+  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Elija un usuario o un grupo de su directorio, o escriba un nombre. Se muestra en el activo y lo leen los agentes CTEM; nunca se usa para asignar un caso."
 }
