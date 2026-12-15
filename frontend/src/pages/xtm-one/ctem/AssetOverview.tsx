@@ -156,6 +156,17 @@ export function fieldText(fields: Record<string, AssetFieldOrigin> | undefined, 
   return text.toLowerCase() === "unknown" ? "" : text;
 }
 
+/**
+ * The EDR records of the asset whose sensor is silent (#5617): the EDR still sees the device check in (its
+ * `last_seen`), but the sensor sends no activity (Defender `NoSensorData`). `since` is the sensor's last known
+ * activity (`sensor_active_at`), empty when the source never reported one.
+ */
+export function silentSensors(records: readonly AssetSourceRecord[]): { record: AssetSourceRecord; since: string }[] {
+  return records
+    .filter((r) => String(r.fields?.sensor_status ?? "").toLowerCase() === "silent")
+    .map((record) => ({ record, since: String(record.fields?.sensor_active_at ?? "").trim() }));
+}
+
 /** The words of the identifier kinds the overview shows. @i18n-keys */
 const IDENTIFIER_LABELS = {
   hostname: "Hostname",
@@ -228,6 +239,23 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
           <span key={`${r.source}|${r.external_id}`} className="inline-flex items-center gap-1.5">
             <SourceLogo source={r.source} />
             {sourceLabel(t_i18n, r.source)}: {date(r.last_seen!)}
+          </span>
+        ))}
+      />,
+    );
+  // #5617: a check-in is not sensor activity; a silent sensor says so in plain words, with its last activity.
+  const silent = silentSensors(asset.records);
+  if (silent.length)
+    facts.push(
+      <Fact
+        key="sensor_silent"
+        icon="eye-off"
+        label={t_i18n("EDR sensor")}
+        values={silent.map(({ record, since }) => (
+          <span key={`${record.source}|${record.external_id}`} className="whitespace-normal font-normal" data-testid="ctem-asset-sensor-silent">
+            {since
+              ? t_i18n("The EDR still sees this device check in, but its sensor has sent no activity since {date}.", { date: date(since) })
+              : t_i18n("The EDR still sees this device check in, but its sensor sends no activity.")}
           </span>
         ))}
       />,
