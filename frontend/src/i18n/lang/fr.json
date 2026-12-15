@@ -24933,5 +24933,7 @@
   "Sensor coverage": "Couverture des capteurs",
   "Last check-in": "Dernier signal de présence",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'a envoyé aucune activité depuis le {date}.",
-  "The EDR still sees this device check in, but its sensor sends no activity.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'envoie aucune activité."
+  "The EDR still sees this device check in, but its sensor sends no activity.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'envoie aucune activité.",
+  "This answer needs the value typed in the text field: type it, then send again.": "Cette réponse demande la valeur saisie dans le champ de texte : saisissez-la, puis renvoyez.",
+  "Your answer was not recorded. Try again.": "Votre réponse n'a pas été enregistrée. Réessayez."
 }
