@@ -51,6 +51,31 @@ def test_admission_stops_above_the_soft_limit_and_resumes_below_the_resume_thres
     assert worker_memory.paused() is False
 
 
+def test_reclaimable_page_cache_is_not_counted_against_the_thresholds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _cgroup(tmp_path, monkeypatch, limit=str(2048 * MIB), current=1800 * MIB)
+    (root / "memory.stat").write_text(
+        f"anon {900 * MIB}\nfile {900 * MIB}\nactive_file {100 * MIB}\ninactive_file {800 * MIB}\n",
+        encoding="utf-8",
+    )
+    assert worker_memory.used_bytes() == 1000 * MIB  # 88 % charged, 49 % working set
+    assert worker_memory.admits() is True
+
+    (root / "memory.stat").write_text(f"inactive_file {100 * MIB}\n", encoding="utf-8")
+    assert worker_memory.admits() is False  # 83 % working set: paused
+
+
+def test_cgroup_v1_working_set_subtracts_total_inactive_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    v1 = tmp_path / "memory"
+    v1.mkdir()
+    (v1 / "memory.limit_in_bytes").write_text(str(2048 * MIB), encoding="utf-8")
+    (v1 / "memory.usage_in_bytes").write_text(str(1500 * MIB), encoding="utf-8")
+    (v1 / "memory.stat").write_text(f"inactive_file {9 * MIB}\ntotal_inactive_file {600 * MIB}\n", encoding="utf-8")
+    monkeypatch.setattr(worker_memory, "CGROUP_ROOT", tmp_path)
+    assert worker_memory.used_bytes() == 900 * MIB
+
+
 def test_without_a_memory_limit_admission_never_pauses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _cgroup(tmp_path, monkeypatch, limit="max", current=50_000 * MIB)
     assert worker_memory.limit_bytes() is None

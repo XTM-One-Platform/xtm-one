@@ -12,8 +12,10 @@ This module lets the worker stop taking new work before the limit, without refus
 * :func:`limit_bytes` reads the container's memory limit from the cgroup (v2 ``memory.max``,
   v1 ``memory.limit_in_bytes``); ``None`` when no limit is set or readable (a laptop, a VM), and
   admission then never pauses: the behaviour of a deployment without a limit is unchanged.
-* :func:`used_bytes` reads what the cgroup charges (``memory.current`` / ``usage_in_bytes``), else
-  the process's resident set (``VmRSS``).
+* :func:`used_bytes` reads the cgroup's working set: what it charges (``memory.current`` /
+  ``usage_in_bytes``) less its inactive file cache (``inactive_file`` / ``total_inactive_file`` of
+  ``memory.stat``), the figure the kubelet uses, since the kernel reclaims that cache before an OOM
+  kill; else the process's resident set (``VmRSS``).
 * :func:`admits` says whether the worker may claim new work now: it stops above
   ``WORKER_MEMORY_SOFT_LIMIT_PERCENT`` of the limit (70 by default) and resumes only below
   ``WORKER_MEMORY_RESUME_PERCENT`` (60 by default), so it does not flap on the threshold. What
@@ -53,6 +55,8 @@ SAMPLE_SECONDS = 2.0
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 _LIMIT_FILES = ("memory.max", "memory/memory.limit_in_bytes")
 _USAGE_FILES = ("memory.current", "memory/memory.usage_in_bytes")
+#: The ``memory.stat`` file and its inactive file cache key, per cgroup version, in the order above.
+_STAT_FILES = (("memory.stat", "inactive_file"), ("memory/memory.stat", "total_inactive_file"))
 #: A v1 cgroup without a limit reports a number near 2^63: anything above this is no limit.
 _NO_LIMIT_ABOVE = 1 << 60
 
@@ -102,12 +106,33 @@ def _rss_bytes() -> int | None:
     return None
 
 
+def _inactive_file_bytes(relative: str, key: str) -> int:
+    """The reclaimable (inactive) file cache *relative* ``memory.stat`` reports under *key*; ``0`` unread."""
+    try:
+        lines = (CGROUP_ROOT / relative).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    for line in lines:
+        name, _, raw = line.partition(" ")
+        if name == key:
+            try:
+                return max(0, int(raw.strip()))
+            except ValueError:
+                return 0
+    return 0
+
+
 def used_bytes() -> int | None:
-    """The memory the container is charged for now, else this process's resident set; ``None`` unread."""
-    for relative in _USAGE_FILES:
+    """The container's working set now (charged memory less inactive file cache), else this process's
+    resident set; ``None`` unread.
+
+    The page cache the container charges is reclaimed by the kernel under pressure before any OOM kill:
+    counting it would let an idle worker that read files sit above the pause threshold for ever.
+    """
+    for relative, (stat_relative, key) in zip(_USAGE_FILES, _STAT_FILES, strict=True):
         value = _read_int(relative)
         if value is not None:
-            return value
+            return max(0, value - _inactive_file_bytes(stat_relative, key))
     return _rss_bytes()
 
 
