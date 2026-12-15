@@ -24902,5 +24902,8 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "Last refresh failed: sign in to {modules} once, then regenerate.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.",
+  "CTEM source signals not resolved": "CTEM source signals not resolved",
+  "Unresolved signals": "Unresolved signals",
+  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know."
 }
