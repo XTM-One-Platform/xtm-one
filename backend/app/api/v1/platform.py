@@ -6111,6 +6111,8 @@ async def send_platform_chat_message(
     # A client that follows the conversation's events stream names itself: its
     # turn is fanned out to the conversation's other clients, never back to it.
     _pf_fanout = PlatformTurnFanout(str(conv_id), request_client_id(request.headers.get(CLIENT_ID_HEADER)))
+    # The stored question reaches the conversation's viewers before its answer.
+    _pf_fanout.publish_user_message(_pf_user_msg)
 
     # Iterated after this route returned: the turn's known-secrets scope is the stream's own.
     @known_secrets_scoped()
