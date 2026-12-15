@@ -24354,7 +24354,6 @@
   "Use the inherited owner ({owner}, from {group})": "継承された担当者を使用 ({owner}、{group} から)",
   "Use the default case owner ({owner})": "ケースの既定の担当者を使用 ({owner})",
   "Owner set on the asset removed": "アセットに設定した担当者を削除しました",
-  "Suggested owners to map": "対応付けが必要な所有者の候補",
   "No suggested owner matches these filters.": "これらのフィルターに一致する所有者の候補はありません。",
   "Nothing was changed": "何も変更されませんでした",
   "No suggested owner to map.": "対応付けが必要な所有者の候補はありません。",
@@ -24362,7 +24361,6 @@
   "Asset or group": "資産またはグループ",
   "Suggested owner": "所有者の候補",
   "Former owner field": "旧所有者フィールド",
-  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "ソースが提案した所有者のうち、どのアカウントのメールアドレスにもチーム名にも一致しないものです。各資産または資産グループの所有者を手動で設定すると、その候補は一覧から消えます。",
   "Suggested by {source}": "{source} の提案",
   "Set owner": "所有者を設定",
   "Deleted asset": "削除された資産",
@@ -24904,5 +24902,13 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "前回の更新に失敗しました。{modules} でアカウントに権限が不足しています。管理者に依頼してください。",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。"
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。",
+  "Suggested CTEM owners to map": "対応付けが必要な CTEM 担当者の候補",
+  "CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.": "ソースが提案した CTEM 担当者のうち、どのアカウントのメールアドレスにもチーム名にも一致しないものです。それぞれが指すチームまたはユーザーを選ぶと、そのアセットとアセットグループの CTEM 担当者になり、候補は一覧から消えます。",
+  "Who receives the cases and tickets of this asset.": "このアセットのケースとチケットを受け取る人です。",
+  "Who is accountable for this asset. Information only: it does not route cases.": "このアセットの責任者です。情報のみで、ケースの割り当てには使われません。",
+  "Who uses this device, as Intune or Defender reports it. Information only.": "Intune または Defender が報告する、このデバイスを使う人です。情報のみです。",
+  "Accountable person or group; does not route cases.": "責任を負う人またはグループです。ケースの割り当てには使われません。",
+  "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "責任を負う人またはグループです。ケースの割り当てには使われません。空のままにすると、各行の値はそのままです。",
+  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "ディレクトリのユーザーまたはグループを選ぶか、名前を入力します。アセットに表示され、CTEM エージェントが読みますが、ケースの割り当てには使われません。"
 }
