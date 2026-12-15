@@ -24286,7 +24286,7 @@
   "Sync queued: it starts within a minute.": "Synchronisation en file : elle démarre dans la minute.",
   "Sync queued: waiting for the {module} run to finish.": "Synchronisation en file : elle attend la fin de l’exécution {module}.",
   "Interrupted at {time} by a restart.": "Interrompue à {time} par un redémarrage.",
-  "Interrupted at {time} by a restart, retried at {retry}.": "Interrompue à {time} par un redémarrage, relancée à {retry}.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrompue à {time} par un redémarrage, nouvelle tentative à {retry}.",
   "The sync did not start": "La synchronisation n’a pas démarré",
   "Findings skipped, by reason": "Ignorés, par raison",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Rien envoyé : chaque constat du périmètre a été ignoré, voir les raisons ci-dessus.",
