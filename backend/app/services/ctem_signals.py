@@ -177,7 +177,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
     "wiz": "Wiz",
-    "defender": "Microsoft Defender for Endpoint",
+    "defender": "Microsoft Defender XDR",
     "tenable": "Tenable",
     "cloudflare": "Cloudflare",
     "qualys": "Qualys",
@@ -223,8 +223,31 @@ def provider_name(key: str | None) -> str:
     value = (key or "").strip()
     keys = provider_keys(value)
     if len(keys) > 1:
-        return ", ".join(PROVIDER_NAMES.get(k, k) for k in keys)
-    return PROVIDER_NAMES.get(value.lower(), value)
+        return ", ".join(PROVIDER_NAMES.get(canonical_provider(k), k) for k in keys)
+    return PROVIDER_NAMES.get(canonical_provider(value.lower()), value)
+
+
+def canonical_provider(value: str | None) -> str:
+    """#5629: the stored key of a written provider: its signal source key when it names one, else as written.
+
+    A vendor or product form (``microsoft_defender_tvm``, ``ms-defender``, ``mde``, "microsoft defender
+    vulnerability management") reads the key of the configured integration (``defender``) through
+    :func:`ctem_signal_sources.signal_provider_key`; each provider of a joined source (``shodan+censys``) is
+    read on its own; a string naming no source (``manual``, a webhook name) is kept, lower-cased. A form that
+    would read as a module (``opencti_feed``) is kept too: the module's own rules key on its exact name. Pure.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    def one(part: str) -> str:
+        key = signal_provider_key(part)
+        return key if key and (key == part or key not in MODULE_PROVIDERS) else part
+
+    parts = [p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)]
+    return PROVIDER_SEPARATOR.join(one(p) for p in parts if p)
+
+
+#: #5629: the providers whose own rules key on their exact name; a vendor form never becomes one of them.
+MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq", "xtm_one"})
 
 
 def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
@@ -404,7 +427,10 @@ def normalize(inp: SignalInput) -> SignalInput:
     mismatch = subject_kind_error(inp.trigger_path, inp.subject_kind)
     if mismatch:
         raise SignalError(mismatch)
-    provider = _clean(inp.source_provider, 40).lower()
+    written = _clean(inp.source_provider, 40).lower()
+    # #5629: stored under the integration's key, so every reader draws its name and logo; the dedupe key
+    # keeps the written form, so a source seen again under its old spelling is never counted twice.
+    provider = canonical_provider(written)[:40]
     if not provider:
         raise SignalError("source_provider is required (the product or integration that saw it, or 'manual')")
     ref = _clean(inp.subject_ref, 300)
@@ -432,7 +458,7 @@ def normalize(inp: SignalInput) -> SignalInput:
     if observed is not None and observed.tzinfo is None:
         observed = observed.replace(tzinfo=UTC)
     key = _clean(inp.dedupe_key, 200) or default_dedupe_key(
-        inp.trigger_path, provider, external_id, inp.subject_kind, ref, evidence_cves(evidence)
+        inp.trigger_path, written, external_id, inp.subject_kind, ref, evidence_cves(evidence)
     )
     return SignalInput(
         trigger_path=inp.trigger_path,

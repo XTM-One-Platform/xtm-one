@@ -9,8 +9,12 @@
  * A free-text source (a signal provider key, #2971) opts in with `markUnknown`:
  * a built-in source takes its own glyph (`manual` the pencil, `api` the code
  * glyph, #2972) and a key that is neither built in, a module nor a known
- * integration takes a neutral question-mark glyph, so it never looks like a
- * configured integration.
+ * integration takes the neutral sources glyph (#5629: never a question mark),
+ * so it never looks like a configured integration.
+ *
+ * A written provider is read through `providerKey` (#5629): a vendor or
+ * product form (`microsoft_defender_tvm`, `mde`) draws the integration's own
+ * name and logo (Microsoft Defender XDR), never the raw string.
  *
  * A cut name is named whole by the design-system tooltip (`TruncatedText`, UX r1
  * B1 on #1358). The badge sits on the top of its line box (`align-top`), never on
@@ -22,6 +26,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { INTEGRATION_PROVIDER_NAMES, PROVIDER_LOGOS } from "@/lib/constants";
 import { pivotModuleOf } from "@/lib/module-pivot";
+import { canonicalProvider } from "@/lib/provider-key";
 import { cn } from "@/lib/utils";
 
 /**
@@ -37,12 +42,16 @@ export function sourceKeys(source: string): string[] {
   return keys.length > 1 ? keys : [source];
 }
 
+/** The key a single source is drawn under: its module, its integration (#5629), else as written. */
+function drawnKey(source: string): string {
+  return pivotModuleOf(source) ?? canonicalProvider(source);
+}
+
 /** The name a source is shown under: a module, an integration, else the given label or the key. */
 function sourceDisplayName(source: string, label?: string | null): string {
   const keys = sourceKeys(source);
   if (keys.length > 1) return keys.map((k) => sourceDisplayName(k)).join(", ");
-  const key = pivotModuleOf(source) ?? source;
-  return INTEGRATION_PROVIDER_NAMES[key] ?? label ?? source;
+  return INTEGRATION_PROVIDER_NAMES[drawnKey(source)] ?? label ?? source;
 }
 
 /** The marks a several-provider source draws before its names: the first two, then "+N" (#4013). */
@@ -66,24 +75,27 @@ function builtInGlyph(key: string) {
     : undefined;
 }
 
+/** The neutral glyph of a source the platform does not know (#5629): the sources glyph, never a question mark. */
+export const UNKNOWN_SOURCE_GLYPH = "satellite-dish";
+
 /** True when a source key is not built in and names no module and no known integration (#2971, #2972). */
 export function isUnknownSource(source: string): boolean {
   const keys = sourceKeys(source);
   if (keys.length > 1) return keys.every((k) => isUnknownSource(k));
-  const key = pivotModuleOf(source) ?? source;
+  const key = drawnKey(source);
   return !builtInGlyph(key) && !PROVIDER_LOGOS[key] && !(key in INTEGRATION_PROVIDER_NAMES);
 }
 
 /**
  * The mark of a free-text source (#2971): the integration's logo when it has one, the built-in
- * source's own glyph (#2972), else a neutral question-mark glyph; decorative, the name sits beside it.
+ * source's own glyph (#2972), else the neutral sources glyph (#5629); decorative, the name sits beside it.
  */
 export function SourceMark({ source, className }: { source: string; className?: string }) {
-  const key = pivotModuleOf(source) ?? source;
+  const key = drawnKey(source);
   if (PROVIDER_LOGOS[key]) return <ProviderLogo provider={key} decorative className={cn("size-4 shrink-0", className)} />;
   return (
     <Icon
-      name={builtInGlyph(key) ?? (isUnknownSource(key) ? "circle-question-mark" : "pencil")}
+      name={builtInGlyph(key) ?? (isUnknownSource(key) ? UNKNOWN_SOURCE_GLYPH : "pencil")}
       size={16}
       className={cn("shrink-0 text-default-secondary", className)}
       aria-hidden
@@ -129,7 +141,7 @@ export function SourceBadge({
       </span>
     );
   }
-  const key = pivotModuleOf(source) ?? source;
+  const key = drawnKey(source);
   return (
     <span
       className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 align-top", className)}
