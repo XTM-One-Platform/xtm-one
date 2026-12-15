@@ -101,7 +101,8 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: 4282: a bare OS family reference is compared with the device's OS build against the fix of its line.
 #: 5238: a reach whose every asset runs the named product at a version proven outside the CVE is
 #: discarded ``version_not_affected``, never held as unverified.
-VERSION_RULE = 5238
+#: 5700: an endpoint source's finding on the same CVE and asset recording a version below the fix verifies a hop.
+VERSION_RULE = 5700
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
@@ -1165,8 +1166,9 @@ def resolve(
         # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
         by_word = facts.trigger_path not in THREAT_PATHS
         fixes = signal_fixes(facts)[0] or None
+        # #5700: the signal's CVEs, so an endpoint finding's running version on the same CVE verifies a hop.
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=fixes, titles_by_word=by_word
+            refs, keys, keys_only=narrow, fixed_version=fixes, titles_by_word=by_word, cves=matched_cve_ids(facts)
         )
         out.primary_asset_totals = primary_assets.totals(
             refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes

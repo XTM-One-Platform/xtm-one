@@ -1147,6 +1147,9 @@ class Reacher:
     #: #4282: the full OS builds the device reports (``10.0.17763.9000``: Intune ``osVersion``, an endpoint's
     #: ``os_build``), so a bare family reference (``Windows``) is compared with the CVE's fix of its release line.
     os_builds: set[str] = field(default_factory=set)
+    #: #5700: CVE id (upper case) -> the running versions an endpoint source's open vulnerability finding on this
+    #: asset recorded (Defender ``installed_version``): a version below the CVE's fix verifies the hop.
+    cve_versions: dict[str, set[str]] = field(default_factory=dict)
     #: #2680 / #2685: a code repository record: a bare family reference never reaches it, and its
     #: SBOM dependencies never run a bare generic word (``client``).
     repository: bool = False
@@ -1184,6 +1187,7 @@ class PrimaryAssetIndex:
                     sorted(r.versioned),
                     sorted((label, sorted(found)) for label, found in r.versions.items()),
                     sorted(r.os_builds),
+                    sorted((cve, sorted(found)) for cve, found in r.cve_versions.items()),
                     r.repository,
                     sorted(
                         (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
@@ -1323,6 +1327,7 @@ class PrimaryAssetIndex:
         keys_only: bool = False,
         fixed_version: str | Sequence[str] | None = None,
         titles_by_word: bool = True,
+        cves: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1339,9 +1344,12 @@ class PrimaryAssetIndex:
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
         *titles_by_word* False (#3198, the threat path): a one-word label never reaches a multi-word
         title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
+        *cves* (#5700): the signal's CVE ids; a hop no installed row verified is verified ``below_fix`` by the
+        running version an endpoint source's finding on the same CVE and asset recorded below the CVE's fix.
         """
         if not self.reachers:
             return []
+        cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
@@ -1357,6 +1365,8 @@ class PrimaryAssetIndex:
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
+            if not basis and not family and matched not in generic:
+                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixed_version)
             verified = bool(basis)
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
@@ -1626,6 +1636,24 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     ]
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
+
+
+def finding_version_basis(
+    reacher: Reacher, cves: Iterable[str], *, fixed_version: str | Sequence[str] | None = None
+) -> str:
+    """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
+
+    The running version a Defender (or another endpoint source's) vulnerability finding read on the device for
+    the same CVE is compared with the CVE's fix as :func:`below_fix` does for an installed row. A version at or
+    above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
+    """
+    if not reacher.cve_versions or not _fix_list(fixed_version):
+        return ""
+    for cve in cves:
+        versions = reacher.cve_versions.get(cve)
+        if versions and below_fix(versions, fixed_version):
+            return "below_fix"
+    return ""
 
 
 def running_version_not_affected(
@@ -1980,6 +2008,7 @@ async def load_index(
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
         await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
+        _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
 
@@ -2017,6 +2046,55 @@ def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
             if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
                 owner.versioned.add(str(product))
                 owner.versions.setdefault(str(product), set()).add(str(version).strip())
+
+
+#: #5700: the endpoint finding versions :func:`load_index` reads at most (open CVE findings with a version).
+MAX_FINDING_VERSIONS = 20000
+
+
+def endpoint_finding_providers() -> frozenset[str]:
+    """#5700: the sources whose vulnerability findings read the running version on the device (``mdm``, ``edr``)."""
+    from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+
+    return frozenset(s for s, cls in BUILTIN_SOURCE_CLASSES.items() if cls in {"mdm", "edr"})
+
+
+async def _endpoint_finding_versions(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
+) -> list[Any]:
+    """#5700: ``(asset_id, cve, installed_version)`` of the open endpoint CVE findings on *asset_ids*."""
+    from app.models.exposure_finding import ExposureFinding
+
+    if not asset_ids:
+        return []
+    ef = ExposureFinding
+    rows = (
+        await db.execute(
+            select(ef.asset_id, ef.finding_key, ef.installed_version)
+            .where(
+                ef.organization_id == organization_id,
+                ef.asset_id.in_(asset_ids),
+                ef.kind == "vulnerability",
+                ef.state == "open",
+                ef.source_provider.in_(sorted(endpoint_finding_providers())),
+                ef.installed_version.is_not(None),
+                ef.finding_key.like("CVE-%"),
+            )
+            .distinct()
+            .limit(MAX_FINDING_VERSIONS)
+        )
+    ).all()
+    return list(rows)
+
+
+def _add_finding_versions(by_asset: dict[Any, Reacher], rows: list[Any]) -> None:
+    """#5700: the running versions endpoint findings recorded, added to their reachers by CVE, in place."""
+    for asset_id, cve, version in rows:
+        owner = by_asset.get(asset_id)
+        text = str(version or "").strip()
+        if owner is None or not cve or text.lower() in _UNKNOWN_VERSIONS:
+            continue
+        owner.cve_versions.setdefault(str(cve).strip().upper(), set()).add(text)
 
 
 #: Largest page of supporting assets one read answers.

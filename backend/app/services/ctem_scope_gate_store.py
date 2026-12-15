@@ -28,7 +28,7 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -3145,6 +3145,93 @@ async def recheck_source_unmatched(
                 .limit(max(1, int(batch)))
             )
         ).scalars()
+    )
+    if not rows:
+        return {}
+    await prepare_cve_reads(db, rows, release=False)
+    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+
+
+#: #5700: the parked ``version_not_verified`` signals one version recheck call reads (ids and decisions) at most.
+VERSION_RECHECK_SCAN = 5000
+
+
+def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
+    """#5700: the products an endpoint read reports with a running version, each once (pure).
+
+    *software* is the per-device list an endpoint source read (``ImportPlan.software``): a row whose version
+    is empty or ``unknown`` proves no running version and is left out.
+    """
+    out: dict[str, None] = {}
+    for rows in (software or {}).values():
+        for row in rows or ():
+            if not isinstance(row, Mapping):
+                continue
+            product = str(row.get("product") or "").strip()
+            version = str(row.get("version") or "").strip().lower()
+            if product and version and version not in {"unknown", "n/a", "-"}:
+                out[product] = None
+    return list(out)
+
+
+def _version_unverified_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*."""
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "to_validate",
+        CtemSignal.decision["reason_code"].as_string() == "version_not_verified",
+        CtemSignal.updated_at < since,
+    )
+
+
+def _names_a_product(decision: Any, products: Any) -> bool:
+    """#5700: whether a decision's software references (or matched products) name one of *products*."""
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    if not isinstance(reconcile, dict):
+        return False
+    refs = [*(reconcile.get("software_refs") or []), *(reconcile.get("products") or [])]
+    return any(products.any_match(str(ref)) for ref in refs if str(ref or "").strip())
+
+
+async def recheck_version_unverified(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    products: list[str],
+    since: datetime,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+) -> dict[str, int]:
+    """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
+
+    An endpoint source's assets sync (Defender, Intune...) writes installed software rows with a running
+    version, never a profile version, so :func:`recheck_parked` never sees it, and
+    :func:`recheck_source_unmatched` reads only that source's ``subject_unresolved`` signals: a CVE signal of
+    another source (an OpenCTI world signal) parked for want of a running version waited for a person's
+    profile save. Every ``to_validate`` / ``version_not_verified`` signal, of any source, last decided before
+    *since*, whose recorded software references name one of *products* (the products the read reported with a
+    version), is decided again, *batch* per call, oldest first. A read that wrote no versioned row for a
+    signal's product decides it not again. Idempotent: a decided signal's ``updated_at`` moves past *since*.
+    The caller (a sync run) commits; the OpenCTI reads are taken with ``release=False`` (#2781).
+    """
+    from app.services.ctem_primary_assets import ProductIndex
+
+    if not products:
+        return {}
+    candidates = (
+        await db.execute(
+            select(CtemSignal.id, CtemSignal.decision)
+            .where(*_version_unverified_filter(organization_id, since))
+            .order_by(CtemSignal.updated_at)
+            .limit(VERSION_RECHECK_SCAN)
+        )
+    ).all()
+    index = ProductIndex(products)
+    ids = [sid for sid, decision in candidates if _names_a_product(decision, index)][: max(1, int(batch))]
+    if not ids:
+        return {}
+    rows = list(
+        (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(CtemSignal.updated_at))).scalars()
     )
     if not rows:
         return {}
