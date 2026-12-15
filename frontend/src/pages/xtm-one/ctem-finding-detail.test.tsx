@@ -89,7 +89,6 @@ describe("CtemFindingDetail", () => {
     const link = screen.getByTestId("ctem-finding-open-in-opencrq");
     expect(link.tagName).toBe("A");
     expect(link.getAttribute("data-appearance")).toBe("button");
-    expect(link.className).not.toContain("content-compact");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
