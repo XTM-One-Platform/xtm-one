@@ -106,6 +106,8 @@ FOLDED_KEYS_CAP = 50
 FOLDED_ARTEFACTS_KEY = "folded_artefacts"
 #: Most characters one folded artefact keeps: a drafted rule is never cut below it.
 ARTEFACT_CAP = 20000
+#: Ends a Full context cut at its cap, so a draft shown cut on the card is never read as whole.
+FULL_CONTEXT_CUT_MARKER = f"\n[truncated, whole text in this decision's payload {FOLDED_ARTEFACTS_KEY}]"
 #: The payload fields of a folded card that carry a drafted artefact or what it is about, copied whole.
 _ARTEFACT_FIELDS: tuple[str, ...] = ("technique", "root_cause", "rule_language", "rule_draft", "approved_artefact")
 #: The lead of the line the kept decision's card shows about its folded drafts.
@@ -426,18 +428,23 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
     if not isinstance(ask, Mapping) or line is None:
         return ask
     shown = "\n".join(p for p in _without_folded_lines(ask.get("context")) if p.strip())
-    whole = "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context"))).split(
-        "\n\nFolded draft ", 1
-    )[0]
+    whole = (
+        "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context")))
+        .split("\n\nFolded draft ", 1)[0]
+        .replace(FULL_CONTEXT_CUT_MARKER, "")
+    )
     drafts = [
         f"Folded draft {entry.get('key')}:\n{str(entry.get('rule_draft') or entry.get('text') or '').strip()}"
         for entry in artefacts
     ]
     full = "\n\n".join(p for p in (f"{line}\n{whole.strip()}".strip(), *drafts) if p)
+    if len(full) > MAX_FULL_CONTEXT_CHARS:
+        # Never a silent cut: the person approving the card is told the shown draft stops here.
+        full = full[: MAX_FULL_CONTEXT_CHARS - len(FULL_CONTEXT_CUT_MARKER)] + FULL_CONTEXT_CUT_MARKER
     return {
         **ask,
         "context": f"{line}\n{shown}".strip()[:_ASK_CONTEXT_CHARS],
-        FULL_CONTEXT_FIELD: full[:MAX_FULL_CONTEXT_CHARS],
+        FULL_CONTEXT_FIELD: full,
     }
 
 

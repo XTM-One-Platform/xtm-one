@@ -83,6 +83,35 @@ def test_a_folded_card_keeps_its_whole_draft_on_the_decision() -> None:
     assert "2 folded cards" in decision.ask["context"]
 
 
+def test_a_full_context_over_its_cap_says_it_is_cut() -> None:
+    from app.services.decision_ask import MAX_FULL_CONTEXT_CHARS
+
+    decision = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload={},
+        description="brief",
+        title="Production change",
+        status="blocked",
+        last_activity_at=None,
+        ask={"question": "Deploy?", "context": "The case's rule change.", "options": []},
+    )
+    for n in range(3):
+        fold.note_folded_card(
+            decision,
+            key=f"openaev:detection-desk:gap:a:T10{n}:no_rule",
+            payload={"technique": f"T10{n}", "root_cause": "no_rule"},
+            title="t",
+            description=f"Drafted rule (kql):\n{LONG_RULE}",
+            now=NOW,
+        )
+    full = decision.ask[FULL_CONTEXT_FIELD]
+    assert len(full) == MAX_FULL_CONTEXT_CHARS
+    assert full.endswith(fold.FULL_CONTEXT_CUT_MARKER)
+    assert full.count(fold.FULL_CONTEXT_CUT_MARKER) == 1
+    # The whole drafts stay in the payload.
+    assert all(LONG_RULE in entry["text"] for entry in decision.payload[fold.FOLDED_ARTEFACTS_KEY])
+
+
 def test_a_desk_rerun_card_names_its_case_by_payload_or_by_the_gate_in_its_text() -> None:
     case = uuid.uuid4()
     assert fold.rerun_case({"ctem_case_id": str(case)}, "") == case
