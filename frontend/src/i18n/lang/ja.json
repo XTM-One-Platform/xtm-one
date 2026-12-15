@@ -24928,5 +24928,7 @@
   "Finding not found": "検出事項が見つかりません",
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
-  "Device with no name": "名前のないデバイス"
+  "Device with no name": "名前のないデバイス",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "パッシブ検索で再検出されましたが、ケースの解決以降に新しい事実はありません",
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "新しいポート、サービス、CVE、開いていることを示すアクティブな読み取り、または静観期間後の検出でケースになります"
 }

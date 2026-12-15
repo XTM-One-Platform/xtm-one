@@ -1791,6 +1791,14 @@ async def open_from_signal(
         case = await _exposure_case(db, signal, vertical)
         if case is not None and fix.key not in (case.keys or []):
             case.keys = [*(case.keys or []), fix.key]
+    if case is None:
+        # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
+        # the sighting recorded on the resolved case, no gate and no SLA.
+        from app.services.ctem_resolved_sighting import hold_on_resolved
+
+        keys = (fix.key, canonical_key(fix.key), *fix.aliases)
+        if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+            return None
     if case is None and not await case_opening.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
@@ -1955,6 +1963,8 @@ async def join_case(
 ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_policy", "dev_dependency"})
 #: #4840: the ``reason_code`` of a held signal that joined the open case covering its fix.
 JOINED_OPEN_CASE_CODE = "joined_open_case"
+#: #5618: the ``reason_code`` of a passive sighting with no new fact on the key of a resolved case.
+RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
 
 
 async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
