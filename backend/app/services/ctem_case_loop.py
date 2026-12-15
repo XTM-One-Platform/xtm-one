@@ -6515,12 +6515,14 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
         readings += [e for e, _ref in signals if isinstance(e, dict)]
         history = (
             await db.execute(
-                select(CtemCaseEvent.reason).where(
+                select(CtemCaseEvent.reason, CtemCaseEvent.to_value).where(
                     CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == side.EVENT_KIND
                 )
             )
         ).all()
-        for (reason,) in history:
+        refused: dict[str, int] = {}
+        for reason, *rest in history:
+            to_value = rest[0] if rest else side.RECORDED
             try:
                 data = json.loads(reason or "{}")
             except ValueError:
@@ -6528,8 +6530,13 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
             if not isinstance(data, dict):
                 continue
             if str(data.get("source") or "") == CONTROL_MEMBER_SOURCE:
-                # A member already recorded from the reading (its signal may still wait on the gate).
-                members.add(str(data.get("subject") or "").strip().lower())
+                # #5584 reopen 4: only a RECORDED member counts; a refused one is tried again here, at
+                # most CONTROL_MEMBER_RETRIES times, so a device the intake keeps refusing adds no event each sweep.
+                subject = str(data.get("subject") or "").strip().lower()
+                if to_value != side.UNRECORDED:
+                    members.add(subject)
+                else:
+                    refused[subject] = refused.get(subject, 0) + 1
             elif isinstance(data.get("evidence"), dict):
                 readings.append(data["evidence"])
         from types import SimpleNamespace
@@ -6547,15 +6554,19 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
 
             source_evidence = source_members.member_evidence(fix.key)
             if source_evidence is not None:
-                devices = await source_members.failing_devices(db, fix.key)
-                if devices:
-                    listed.append((devices, source_evidence))
+                answer = await source_members.read_source(db, fix.key)
+                if answer is not None and not answer.pending:
+                    await _note_source_read(db, case, fix.key, answer, now=now)
+                    if answer.read:
+                        await _retitle_control_case(db, case, fix.key, answer, now=now)
+                if answer is not None and answer.read and answer.devices:
+                    listed.append((list(answer.devices), source_evidence))
         recorded = 0
         for devices, member_evidence in listed:
             for device in devices:
                 if recorded >= CONTROL_MEMBERS_PER_FOLD:
                     break
-                if device.lower() in members:
+                if device.lower() in members or refused.get(device.lower(), 0) >= CONTROL_MEMBER_RETRIES:
                     continue
                 members.add(device.lower())
                 finding = side.SideFinding(
@@ -6572,6 +6583,98 @@ async def _record_control_members(db: AsyncSession, case: CtemCase, fix: CaseFix
     except Exception:
         logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
         return 0
+
+
+#: #5584 reopen 4: how many times a member the intake refused is recorded again before it is left out.
+CONTROL_MEMBER_RETRIES = 3
+#: #5584 reopen 4: the ``from_value`` of the one note a control case keeps about its source read.
+SOURCE_READ_NOTE = "control source read"
+
+
+def source_read_text(key: str, answer: Any) -> str:
+    """The plain words a control case shows about its source read (#5584 reopen 4, pure)."""
+    from app.services import ctem_control_source_members as source_members
+
+    control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
+    label = source_members.SOURCE_LABEL
+    tried = f" Last tried {answer.tried_at}." if getattr(answer, "tried_at", "") else ""
+    if answer.read:
+        count = len(answer.devices)
+        noun = "device" if count == 1 else "devices"
+        return f"{label} reports {count} {noun} failing {control}.{tried}"
+    return f"The failing devices of {control} could not be read from {label}: {answer.error}.{tried}"
+
+
+async def _note_source_read(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> None:
+    """Keep ONE note on *case* saying how its source was last read (#5584 reopen 4). Never raises.
+
+    The note is written once and refreshed in place (its time and words), so the case page shows the
+    source, the failing count or the reason it was not read, and when it was last tried, without one
+    more history line per sweep.
+    """
+    try:
+        text_ = source_read_text(key, answer)
+        row = (
+            (
+                await db.execute(
+                    select(CtemCaseEvent).where(
+                        CtemCaseEvent.case_id == case.id,
+                        CtemCaseEvent.kind == "note",
+                        CtemCaseEvent.from_value == SOURCE_READ_NOTE,
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        state = "read" if answer.read else "not read"
+        if row is None:
+            db.add(
+                _event(
+                    case.id, rules.SYSTEM_ACTOR, "note", now, from_value=SOURCE_READ_NOTE, to_value=state, reason=text_
+                )
+            )
+        elif row.reason != text_ or row.to_value != state:
+            row.reason, row.to_value, row.at = text_, state, now
+    except Exception:
+        logger.warning("CTEM case %s: source read note not written (#5584)", case.id, exc_info=True)
+
+
+def control_case_title(key: str, answer: Any) -> str:
+    """The readable title of a control case read from its source (#5584 reopen 4, pure).
+
+    The control's name (the source's configuration name) and its failing device count; the control id
+    stands in only when the source names nothing. Never a device alias.
+    """
+    control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
+    name = " ".join(str(getattr(answer, "name", "") or "").split()) or control
+    count = len(getattr(answer, "devices", None) or [])
+    noun = "device" if count == 1 else "devices"
+    return f"Restore the control {name} ({count} {noun} failing)"[:COLUMN_MAX]
+
+
+async def _retitle_control_case(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> None:
+    """Retitle a configuration control case from its source read, and its open card (#5584 reopen 4). Never raises.
+
+    Only a Defender configuration check (``scid-NNNN``) is retitled: its name and count come from the
+    source. The open decision cards are rewritten on the new title (:func:`refresh_open_decisions`).
+    """
+    from app.services import ctem_control_source_members as source_members
+
+    found = source_members.source_control(key)
+    if found is None or found[0] != "scid":
+        return
+    title = control_case_title(key, answer)
+    old = case.title or ""
+    if title == old:
+        return
+    try:
+        from app.services.ctem_decision_retitle import refresh_open_decisions
+
+        case.title = title
+        await refresh_open_decisions(db, case.id, old, title)
+    except Exception:
+        logger.warning("CTEM case %s: control title not refreshed (#5584)", case.id, exc_info=True)
 
 
 async def _device_control_case_reads(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, CaseFix]:
