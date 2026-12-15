@@ -190,3 +190,12 @@ def test_the_close_and_the_delete_hand_the_cards_over() -> None:
 
     assert 'ended=f"moved to {state}"' in inspect.getsource(ctem_cases_store.cancel_on_close)
     assert 'ended="deleted"' in inspect.getsource(ctem_case_delete)
+
+
+def test_the_retired_asset_and_proposed_close_resolves_hand_the_cards_over() -> None:
+    # _cancel_decisions serves the sweep's retired-asset resolve and apply_proposed_close (#5660 review).
+    import inspect
+
+    from app.services import ctem_case_asset_retire
+
+    assert 'ended="moved to resolved"' in inspect.getsource(ctem_case_asset_retire._cancel_decisions)

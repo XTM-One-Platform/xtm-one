@@ -381,6 +381,9 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         now=now,
         # A resolve on a retired asset closes the case: its loop item counts (#3251).
         count_decision=True,
+        # Both callers move the case to resolved: a PIR desk draft card goes to the desk,
+        # never cancelled with the case, as on a person's close (#5660).
+        ended="moved to resolved",
     )
     await answer_open_evidence_requests(db, case, now=now)
     # A closed case waits on nobody (#4677): the retired-asset and drift closes pair too.
