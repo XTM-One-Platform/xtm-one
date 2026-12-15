@@ -17,24 +17,18 @@
  *
  * One handshake at a time: a new `connect()` aborts the running one first,
  * every handshake opening the same named tab (left open, the restart reuses
- * it). Our Cancel and leaving the page abort it for good: they remove its
- * listener and timers and close the Hub tab, so a confirmation left open there
- * cannot register a platform that never gets its token. Disconnect is not here: it runs the
- * legacy popup (`useXtmHubLegacyFlow`) until it goes through the Hub too
- * (#4431).
+ * it). Our Cancel and leaving the page abort it for good (`useXtmHubTab`'s):
+ * they remove its listener and timers and close the Hub tab, so a confirmation
+ * left open there cannot register a platform that never gets its token.
+ * Disconnect is not here: it is `useXtmHubDisconnect` (#3602).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useFormatter } from "@/i18n";
-import { platformOrigin } from "@/lib/base-path";
-import { startXtmHubHandshake } from "@/lib/xtm-hub";
 import { useRegisterXtmHub } from "@/hooks/api/useXtmHubApi";
-import { useEdition, usePlatformName } from "@/hooks/usePlatformConfig";
 import type { XtmHubRegistration } from "@/types";
-
-type Handshake = ReturnType<typeof startXtmHubHandshake>;
-type Outcome = Awaited<Handshake["outcome"]>;
+import { useXtmHubTab, type XtmHubTabOutcome } from "./useXtmHubTab";
 
 export function useXtmHubConnect({
   registration,
@@ -46,21 +40,17 @@ export function useXtmHubConnect({
 }) {
   const { t_i18n } = useFormatter();
   const { toast: showToast } = useToast();
-  const edition = useEdition();
-  const platformName = usePlatformName("XTM One");
+  const tab = useXtmHubTab({ registration, hubUrl });
   const register = useRegisterXtmHub();
   // mutate is stable, the mutation result is a new object on every render.
   const { mutate: registerMutate } = register;
-
-  const handshakeRef = useRef<Handshake | null>(null);
-  const [waiting, setWaiting] = useState(false);
 
   const fail = useCallback(
     (description: string) => showToast({ title: t_i18n("XTM Hub registration failed"), description, variant: "error" }),
     [showToast, t_i18n],
   );
 
-  const settle = (result: Outcome, target: string) => {
+  const settle = (result: XtmHubTabOutcome, target: string) => {
     switch (result.outcome) {
       case "register":
         registerMutate(
@@ -95,49 +85,7 @@ export function useXtmHubConnect({
   };
 
   /** Call it synchronously from the click: the browser blocks a tab opened later. */
-  const connect = () => {
-    if (!registration || hubUrl === null) return;
-    handshakeRef.current?.abort();
-    // Not `noopener`: the Hub page posts its answer to this window (the handshake opens the tab that way).
-    const handshake = startXtmHubHandshake({
-      action: "register",
-      params: {
-        hubUrl,
-        platformId: registration.register_params.platform_id,
-        platformUrl: platformOrigin(),
-        platformTitle: platformName,
-        platformContract: edition === "enterprise" ? "EE" : "CE",
-        platformVersion: registration.register_params.platform_version,
-      },
-      window,
-    });
-    handshakeRef.current = handshake;
-    setWaiting(true);
-    void handshake.outcome.then((result) => {
-      // A newer connect(), a cancel or an unmount took over: this answer is not the current one's.
-      if (handshakeRef.current !== handshake) return;
-      handshakeRef.current = null;
-      setWaiting(false);
-      settle(result, hubUrl);
-    });
-  };
+  const connect = () => tab.start("register", settle);
 
-  const cancel = () => {
-    const handshake = handshakeRef.current;
-    handshakeRef.current = null;
-    setWaiting(false);
-    handshake?.abort({ closeTab: true });
-  };
-
-  // Leaving the page ends the handshake: its listener and timers go with it, and the Hub tab is closed.
-  useEffect(
-    () => () => {
-      const handshake = handshakeRef.current;
-      handshakeRef.current = null;
-      handshake?.abort({ closeTab: true });
-    },
-    [],
-  );
-
-  return { waiting, connect, cancel, register };
+  return { waiting: tab.waiting, connect, cancel: tab.cancel, register };
 }
