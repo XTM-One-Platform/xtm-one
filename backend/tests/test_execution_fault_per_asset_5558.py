@@ -180,9 +180,10 @@ async def test_one_injector_on_one_asset_across_four_cases_is_one_card_and_fixed
         assert [str(f.id) for f in faults] == [first["id"]]
         fault = faults[0]
         assert fault.needs_human is True
-        assert fault.payload[link.CASE_IDS_KEY] == list(CASES)
-        assert fault.payload[link.ASSET_ID_KEY] == ASSET
-        assert sorted(fault.payload[link.GATE_IDS_KEY]) == sorted(str(g) for g in gates)
+        fault_payload = fault.payload or {}
+        assert fault_payload[link.CASE_IDS_KEY] == list(CASES)
+        assert fault_payload[link.ASSET_ID_KEY] == ASSET
+        assert sorted(fault_payload[link.GATE_IDS_KEY]) == sorted(str(g) for g in gates)
         for case in CASES[1:]:
             assert f"Also fails the validation of case {case}" in (fault.description or "")
 
@@ -190,7 +191,7 @@ async def test_one_injector_on_one_asset_across_four_cases_is_one_card_and_fixed
         assert {g.id for g in parked} == set(gates)
         for gate in parked:
             assert gate.needs_human is None and gate.status == "blocked"
-            assert link.is_parked(gate.blocked_reason) and [str(b) for b in gate.blocked_on] == [first["id"]]
+            assert link.is_parked(gate.blocked_reason) and [str(b) for b in gate.blocked_on or []] == [first["id"]]
         # Zero re-run cards visible to the person: the one card left is the fault's.
         async with sessions() as db:
             visible = await db.execute(
