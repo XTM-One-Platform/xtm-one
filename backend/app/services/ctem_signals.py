@@ -177,7 +177,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
     "wiz": "Wiz",
-    "defender": "Microsoft Defender for Endpoint",
+    "defender": "Microsoft Defender XDR",
     "tenable": "Tenable",
     "cloudflare": "Cloudflare",
     "qualys": "Qualys",
@@ -223,8 +223,31 @@ def provider_name(key: str | None) -> str:
     value = (key or "").strip()
     keys = provider_keys(value)
     if len(keys) > 1:
-        return ", ".join(PROVIDER_NAMES.get(k, k) for k in keys)
-    return PROVIDER_NAMES.get(value.lower(), value)
+        return ", ".join(PROVIDER_NAMES.get(canonical_provider(k), k) for k in keys)
+    return PROVIDER_NAMES.get(canonical_provider(value.lower()), value)
+
+
+def canonical_provider(value: str | None) -> str:
+    """#5629: the stored key of a written provider: its signal source key when it names one, else as written.
+
+    A vendor or product form (``microsoft_defender_tvm``, ``ms-defender``, ``mde``, "microsoft defender
+    vulnerability management") reads the key of the configured integration (``defender``) through
+    :func:`ctem_signal_sources.signal_provider_key`; each provider of a joined source (``shodan+censys``) is
+    read on its own; a string naming no source (``manual``, a webhook name) is kept, lower-cased. A form that
+    would read as a module (``opencti_feed``) is kept too: the module's own rules key on its exact name. Pure.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    def one(part: str) -> str:
+        key = signal_provider_key(part)
+        return key if key and (key == part or key not in MODULE_PROVIDERS) else part
+
+    parts = [p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)]
+    return PROVIDER_SEPARATOR.join(one(p) for p in parts if p)
+
+
+#: #5629: the providers whose own rules key on their exact name; a vendor form never becomes one of them.
+MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq", "xtm_one"})
 
 
 def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
@@ -244,6 +267,43 @@ def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
         for pattern in (f"{escaped}{sep}%", f"%{sep}{escaped}", f"%{sep}{escaped}{sep}%"):
             conditions.append(CtemSignal.source_provider.like(pattern, escape="\\"))
     return or_(*conditions) if conditions else CtemSignal.source_provider.is_(None)
+
+
+def stored_provider_keys(value: str | None) -> list[str]:
+    """#5629: the canonical keys of a stored source, in order and once each (UX round 1 B1 of #5638).
+
+    A row written before #5629 holds the provider as an agent wrote it (``microsoft_defender_tvm``); it
+    reads as the key of its configured integration (``defender``), so the Source facet lists one option
+    per integration. A joined source reads each provider on its own (#4013).
+    """
+    keys: list[str] = []
+    for part in provider_keys(value) or ([str(value)] if value else []):
+        key = canonical_provider(part) or part
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+async def _provider_forms(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, providers: list[str]
+) -> list[str]:
+    """#5629: *providers* plus every stored source value that names one of them under another spelling.
+
+    A filter on ``defender`` keeps the rows stored before #5629 as ``microsoft_defender_tvm`` or
+    "microsoft defender vuln management" (UX round 1 B1 of #5638): the distinct stored values of the
+    reader's signals are read once and kept when one of their canonical keys is wanted. No backfill.
+    """
+    if not providers:
+        return []
+    wanted = {canonical_provider(p) or p.strip().lower() for p in providers}
+    statement = _visible(
+        select(CtemSignal.source_provider).distinct(), organization_id=organization_id, recorded_by=recorded_by
+    )
+    forms = list(providers)
+    for (value,) in (await db.execute(statement)).all():
+        if value and value not in forms and wanted.intersection(stored_provider_keys(str(value))):
+            forms.append(str(value))
+    return forms
 
 
 class SignalError(ValueError):
@@ -404,7 +464,10 @@ def normalize(inp: SignalInput) -> SignalInput:
     mismatch = subject_kind_error(inp.trigger_path, inp.subject_kind)
     if mismatch:
         raise SignalError(mismatch)
-    provider = _clean(inp.source_provider, 40).lower()
+    written = _clean(inp.source_provider, 40).lower()
+    # #5629: stored under the integration's key, so every reader draws its name and logo; the dedupe key
+    # keeps the written form, so a source seen again under its old spelling is never counted twice.
+    provider = canonical_provider(written)[:40]
     if not provider:
         raise SignalError("source_provider is required (the product or integration that saw it, or 'manual')")
     ref = _clean(inp.subject_ref, 300)
@@ -432,7 +495,7 @@ def normalize(inp: SignalInput) -> SignalInput:
     if observed is not None and observed.tzinfo is None:
         observed = observed.replace(tzinfo=UTC)
     key = _clean(inp.dedupe_key, 200) or default_dedupe_key(
-        inp.trigger_path, provider, external_id, inp.subject_kind, ref, evidence_cves(evidence)
+        inp.trigger_path, written, external_id, inp.subject_kind, ref, evidence_cves(evidence)
     )
     return SignalInput(
         trigger_path=inp.trigger_path,
@@ -1095,10 +1158,13 @@ async def list_signals(
     """
     paths = _values(trigger_path)
     _check_filters(state, paths, lens)
+    providers = await _provider_forms(
+        db, organization_id=organization_id, recorded_by=recorded_by, providers=_values(source_provider)
+    )
     base = _filtered(
         _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by),
         trigger_paths=paths,
-        source_providers=_values(source_provider),
+        source_providers=providers,
         lens=lens,
         case_id=case_id,
         since=since,
@@ -1261,8 +1327,10 @@ async def signal_facets(
     showed. Three GROUP BY queries, no row read: complete at first paint whatever the volume.
     """
     paths = _values(trigger_path)
-    providers = _values(source_provider)
     _check_filters(state, paths, lens)
+    providers = await _provider_forms(
+        db, organization_id=organization_id, recorded_by=recorded_by, providers=_values(source_provider)
+    )
 
     def grouped(
         column: Any,
@@ -1297,7 +1365,7 @@ async def signal_facets(
                 grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
             )
         ).all():
-            for key in provider_keys(str(value)) or [str(value)]:
+            for key in stored_provider_keys(str(value)) or [str(value)]:
                 out["source"][key] = 0
     for value, number in (
         await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
@@ -1308,7 +1376,8 @@ async def signal_facets(
     ).all():
         # A joined source counts once for each provider it names (#4013): picking Censys with
         # count N shows N rows, those Censys saw alone and those it saw with another provider.
-        for key in provider_keys(str(value)) or [str(value)]:
+        # A spelling stored before #5629 counts under its integration's key (UX round 1 B1 of #5638).
+        for key in stored_provider_keys(str(value)) or [str(value)]:
             out["source"][key] = out["source"].get(key, 0) + int(number)
     for value, number in (
         await db.execute(grouped(_counted_state_column(), with_paths=False, with_providers=False, with_table=False))
@@ -1409,7 +1478,10 @@ async def count_signals(
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
     if source_provider and source_provider.strip():
-        statement = statement.where(provider_condition([source_provider]))
+        forms = await _provider_forms(
+            db, organization_id=organization_id, recorded_by=recorded_by, providers=[source_provider]
+        )
+        statement = statement.where(provider_condition(forms))
     if reason_code and reason_code.strip():
         statement = statement.where(_reason_code_column() == reason_code.strip())
     if since is not None:

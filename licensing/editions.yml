@@ -640,6 +640,7 @@ ee:
   - frontend/src/lib/ask-assistant.ts
   - frontend/src/lib/ctem-fleet-*.ts
   - frontend/src/lib/signal-provider-name.ts
+  - frontend/src/lib/provider-key*.ts
   - frontend/src/lib/work-item-*.ts
   - frontend/src/lib/workspace-hosted-fleets.ts
   - frontend/src/lib/workset-collection*.ts

@@ -145,6 +145,8 @@ CHANGE_KINDS: frozenset[str] = frozenset(
         "sla_breached",
         "issue_closed",
         "issue_reopened",
+        # A title set through update_ctem_case (#5640).
+        "title",
     }
 )
 

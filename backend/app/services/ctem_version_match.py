@@ -74,25 +74,25 @@ _PROVIDER_NAMES = {
     "openaev": "OpenAEV",
     "opencti": "OpenCTI",
     "opencrq": "OpenCRQ",
-    "microsoft_defender": "Microsoft Defender",
 }
 
 
 def reader_provider_name(key: object) -> str:
     """The name a person reads on a card for a validation provider key, never the raw key (#3262, #4818).
 
-    A known key reads as its product (``microsoft_defender`` reads "Microsoft Defender", a signal
-    provider its ``ctem_signals.PROVIDER_NAMES`` name); an unknown lower-case key is humanized,
+    A known key reads as its product, a signal provider its ``ctem_signals.PROVIDER_NAMES`` name, a vendor
+    or product form read through ``ctem_signals.canonical_provider`` (#5629: ``microsoft_defender`` and
+    ``microsoft_defender_tvm`` read "Microsoft Defender XDR", the integration's name); an unknown lower-case key is humanized,
     underscores and dashes to spaces in title case (``some_tool`` reads "Some Tool"); a name
     already written with capitals reads as written. A source several providers saw reads each
     name, comma-separated. Pure.
     """
-    from app.services.ctem_signals import PROVIDER_NAMES, provider_keys
+    from app.services.ctem_signals import PROVIDER_NAMES, canonical_provider, provider_keys
 
     text = _clean(key)
     names: list[str] = []
     for part in provider_keys(text) if "+" in text else [text]:
-        known = _PROVIDER_NAMES.get(part.casefold()) or PROVIDER_NAMES.get(part.casefold())
+        known = _PROVIDER_NAMES.get(part.casefold()) or PROVIDER_NAMES.get(canonical_provider(part))
         if known:
             names.append(known)
         elif part:

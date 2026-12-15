@@ -1882,6 +1882,11 @@ async def open_from_signal(
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
+    elif not created and case.remediation_kind == "patch":
+        # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
+        from app.services.ctem_patch_case_title import retitle_patch_case
+
+        await retitle_patch_case(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -5137,9 +5142,17 @@ def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) 
 
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
-#: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
-#: them, or a reopen.
-FACT_EVENT_KINDS: tuple[str, ...] = ("validation", "signal", "issue_added", "issue_reopened", "retargeted")
+#: member reopened, a fix target moved, another case merged in (#5636: a fold brings its members, and
+#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one). A
+#: person's cancel or answer of a decision holds until one of them, or a reopen.
+FACT_EVENT_KINDS: tuple[str, ...] = (
+    "validation",
+    "signal",
+    "issue_added",
+    "issue_reopened",
+    "retargeted",
+    "merge",
+)
 
 
 def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
@@ -5161,7 +5174,7 @@ async def held_decision(
 
     ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
     again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
-    signal or member, or a reopen.
+    signal or member, another case merged in (#5636), or a reopen.
 
     A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
@@ -6173,6 +6186,10 @@ async def merge_open_duplicates(
                 survivor.keys = [key, *rest]
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
                 note_rekeyed_cves(db, survivor, [cve], kev, now)
+                # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
+                from app.services.ctem_patch_case_title import retitle_patch_case
+
+                await retitle_patch_case(db, survivor)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
