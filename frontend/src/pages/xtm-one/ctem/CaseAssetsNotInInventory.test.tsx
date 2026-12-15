@@ -50,7 +50,7 @@ describe("CaseAssetsNotInInventory", () => {
     expect(isRawDeviceId("deadbeef")).toBe(false);
   });
 
-  it("shows a raw device id as a device with no name, the id kept in its title, with the blind-spot line (#5614)", () => {
+  it("shows a raw device id as a device with no name, the id in the product tooltip, with the blind-spot line (#5614)", () => {
     const guid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     renderWithProviders(
       <MemoryRouter>
@@ -58,10 +58,29 @@ describe("CaseAssetsNotInInventory", () => {
       </MemoryRouter>,
     );
     const cell = screen.getByText("Device with no name");
-    expect(cell).toHaveAttribute("title", guid);
+    // The id is in the design-system tooltip, reachable on focus, never a native title (UX r1 B3 on #5635).
+    expect(cell).not.toHaveAttribute("title");
+    expect(cell).toHaveAttribute("data-cut-text");
     expect(screen.queryByText(guid)).toBeNull();
     expect(screen.getByText(/they are blind spots until an inventory source reports them/)).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /Source/ })).toBeInTheDocument();
+  });
+
+  it("draws each source by its mark and name in a last Sources column (UX r1 B1, B2 on #5635)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsNotInInventory
+          names={["ghost-1"]}
+          issues={[
+            { assets_not_in_inventory: ["ghost-1"], source_provider: "opencti" },
+            { assets_not_in_inventory: ["ghost-1"], source_provider: "openaev" },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent ?? "");
+    expect(headers.findIndex((h) => /Sources/.test(h))).toBe(headers.length - 1);
+    expect(headers.findIndex((h) => /Signals/.test(h))).toBeLessThan(headers.length - 1);
+    expect(screen.getAllByTestId("ctem-case-asset-not-in-inventory-source")).toHaveLength(2);
   });
 
   it("past the cap, lists the first page of 50 hosts and says how many more are not listed", () => {

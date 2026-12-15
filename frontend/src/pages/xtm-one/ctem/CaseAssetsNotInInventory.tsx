@@ -11,11 +11,12 @@
  *
  * #5614: each row names the source that named the host, and a host known only by a raw
  * device id (a GUID or a long hex machine id no asset holds) reads as a device with no
- * name, its id kept in the cell's title, the search and the export, never as its label.
+ * name, its id kept in the cell's tooltip, the search and the export, never as its label.
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { InfoTip } from "@/components/ui/info-tip";
+import { SourceBadge } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -88,24 +89,15 @@ export function CaseAssetsNotInInventory({
     {
       key: "name",
       header: "Asset",
+      // A raw device id reads as a device with no name; the id stays in the product tooltip, on hover and focus (UX r1 B3 on #5635).
       cell: (r) =>
         isRawDeviceId(r.name) ? (
-          <span className="text-default-secondary" title={r.name}>
-            {label(r)}
-          </span>
+          <TruncatedText text={label(r)} tip={r.name} className="max-w-[14rem] @4xl:max-w-none text-default-secondary" />
         ) : (
           <TruncatedText text={r.name} className="max-w-[14rem] @4xl:max-w-none" />
         ),
       sortValue: (r) => label(r).toLowerCase(),
       csv: (r) => r.name,
-    },
-    {
-      key: "source",
-      header: "Source",
-      cell: (r) => (r.sources.length ? <TruncatedText text={sourceNames(r)} className="max-w-[12rem] @4xl:max-w-none" /> : null),
-      sortValue: (r) => sourceNames(r).toLowerCase(),
-      csv: (r) => sourceNames(r),
-      hideable: true,
     },
     {
       key: "signals",
@@ -115,6 +107,21 @@ export function CaseAssetsNotInInventory({
       sortValue: (r) => r.signals,
       csv: (r) => r.signals,
       firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "sources",
+      header: "Sources",
+      // Each provider by its mark and name, as the Signals page draws the same key (UX r1 B1 on #5635).
+      cell: (r) => (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {r.sources.map((p) => (
+            <SourceBadge key={p} source={p} label={signalProviderName(p, t_i18n)} testId="ctem-case-asset-not-in-inventory-source" markUnknown />
+          ))}
+        </span>
+      ),
+      sortValue: (r) => sourceNames(r).toLowerCase(),
+      csv: (r) => sourceNames(r),
       hideable: true,
       // The last column takes the free width; the others stay on one line beside it (#2750, #4188).
       fill: true,
