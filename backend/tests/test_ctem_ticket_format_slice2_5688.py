@@ -82,6 +82,24 @@ def test_a_bracketed_case_title_keeps_its_link_on_every_tracker() -> None:
     assert f"{BRACKETED}: {url}" in plain and "\\[" not in plain
 
 
+def _paragraph_text(doc: dict[str, Any]) -> str:
+    return "".join(node.get("text", "") for node in doc["content"][0]["content"])
+
+
+def test_the_text_around_and_between_links_survives_in_adf() -> None:
+    line = (
+        "the CTEM case [\\[a\\] b](https://x.example/1) was reopened, "
+        "see [web-1](https://x.example/2), [web-2](https://x.example/3)."
+    )
+    doc = markdown_to_adf(line)
+    assert _paragraph_text(doc) == "the CTEM case [a] b was reopened, see web-1, web-2."
+    assert _link_texts(doc) == [
+        ("[a] b", "https://x.example/1"),
+        ("web-1", "https://x.example/2"),
+        ("web-2", "https://x.example/3"),
+    ]
+
+
 # --- The cut sentence ------------------------------------------------------------------
 
 

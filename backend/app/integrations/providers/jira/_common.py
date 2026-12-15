@@ -320,8 +320,8 @@ def _md_inline(text: str) -> list[dict[str, Any]]:
             nodes.extend(_line_to_inline(text[cursor : match.start()]))
         label, href, bold, code, bare = match.groups()
         if href:
-            text = re.sub(r"\\(.)", r"\1", label)
-            nodes.append({"type": "text", "text": text, "marks": [{"type": "link", "attrs": {"href": href}}]})
+            label_text = re.sub(r"\\(.)", r"\1", label)
+            nodes.append({"type": "text", "text": label_text, "marks": [{"type": "link", "attrs": {"href": href}}]})
         elif bold:
             nodes.extend(
                 {**n, "marks": [*n.get("marks", []), {"type": "strong"}]} if n["type"] == "text" else n
