@@ -46,7 +46,7 @@ def test_a_stored_ai_system_moves_to_the_assets_with_nothing_lost() -> None:
     rows = {a.name: a for a in profile.assets_exposure}
     assert list(rows) == ["Bot", "Helpdesk", "Planner"]
     helpdesk, planner = rows["Helpdesk"], rows["Planner"]
-    assert (helpdesk.category, helpdesk.subcategory, helpdesk.internet_facing, helpdesk.owner) == (
+    assert (helpdesk.category, helpdesk.subcategory, helpdesk.internet_facing, helpdesk.asset_owner) == (
         "ai_target",
         "",
         "yes",

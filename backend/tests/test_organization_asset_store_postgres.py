@@ -286,7 +286,7 @@ async def test_a_lookup_finds_an_asset_by_any_identifier_a_platform_holds_and_ne
         "category",
         "criticality",
         "internet_facing",
-        "owner",
+        "asset_owner",
         "matches",
         "match_kind",
         "ambiguous",

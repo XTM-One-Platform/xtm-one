@@ -58,10 +58,10 @@ def test_a_synced_ai_system_renamed_by_hand_is_refused():
 def test_local_fields_of_a_synced_row_and_every_field_of_a_hand_row_stay_editable():
     stored = _profile()
     incoming = copy.deepcopy(stored)
-    incoming["assets_exposure"][0]["owner"] = "Alice"
+    incoming["assets_exposure"][0]["asset_owner"] = "Alice"
     incoming["assets_exposure"][0]["environment"] = "production"
     incoming["assets_exposure"][1]["criticality"] = "very_high"
-    incoming["assets_exposure"][2]["owner"] = "IT"
+    incoming["assets_exposure"][2]["asset_owner"] = "IT"
     assert synced_edit_problems(stored, incoming) == []
 
 
