@@ -4411,9 +4411,9 @@ async def settle_waiting_coverage(
 async def settle_waiting_of_closed_cause(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
     """#5600: a coverage roll-up closed with no action sets aside its cause's waiting blind spots; how many.
 
-    Any other case is left as is (0).
+    Any other case is left as is (0), a stand-in without keys included.
     """
-    cause = _cause_of_key(case.keys or [])
+    cause = _cause_of_key(getattr(case, "keys", None) or [])
     if cause is None:
         return 0
     return await settle_waiting_coverage(
