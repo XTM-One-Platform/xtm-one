@@ -3,7 +3,7 @@
 // five number tiles, the signals per day by lens, the busiest sources and trigger paths; the first-run state unchanged.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -52,6 +52,8 @@ const fedPath = (id: string, count: number): CtemSignalPath =>
     sources: [{ provider: "github", kind: "listener", event: "", bound: true }],
   }) as CtemSignalPath;
 
+let findingRows: (day: string) => unknown[] = () => [];
+
 function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations: unknown[] = []) {
   const today = new Date();
   const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())).toISOString();
@@ -62,6 +64,7 @@ function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations
     if (url === "/exposure-findings/destinations") return { destinations };
     if (url.includes("group_by=recorded_day")) return { total: 5, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: 5 }] };
     if (url.includes("group_by=source")) return { total: 5, group_by: ["source"], rows: [{ source: "github", count: 5 }] };
+    if (url.startsWith("/exposure-findings/by-day")) return { rows: findingRows(day) };
     return {};
   });
 }
@@ -78,6 +81,23 @@ describe("signals configuration Overview dashboard (#4786)", () => {
   beforeEach(() => {
     get.mockReset();
     auth.isAdmin = true;
+    findingRows = () => [];
+  });
+
+  it("draws the findings tile as one measure: open now, first seen and closed, no delta over the value (#5698)", async () => {
+    // A young platform: 7 first seen in the window, 3 of them closed, nothing before; 4 open on the Sources table.
+    findingRows = (day) => [{ day, kind: "vulnerability", provider: "github", count: 7, closed: 3 }];
+    serve([source("github", "gh-1", { findings_30d: 4 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const tile = await screen.findByTestId("ctem-number-tile-overview-findings");
+    expect(screen.getByTestId("ctem-number-tile-overview-findings-value").textContent).toBe("4");
+    expect(screen.queryByTestId("ctem-number-tile-overview-findings-delta")).toBeNull();
+    await waitFor(() => expect(tile.textContent).toContain("open now, 7 first seen, 3 of them closed"));
+    // UX B1 (#5701 round 1): the closed count ends the context line, which wraps instead of being cut in fr, es or ja.
+    const context = screen.getByTestId("ctem-number-tile-overview-findings-context");
+    expect(context.textContent).toMatch(/3 of them closed$/);
+    expect(context.dataset.wraps).toBe("true");
+    expect(screen.getByTestId("ctem-number-tile-overview-signals-context").dataset.wraps).toBeUndefined();
   });
 
   it("keeps the first-run state with no source added", async () => {

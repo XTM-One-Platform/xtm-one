@@ -101,10 +101,27 @@ def test_the_sources_page_carries_signals_with_the_signals_list_visibility() -> 
 
 async def test_findings_by_day_is_one_aggregate_by_day_kind_and_provider() -> None:
     day = datetime(2026, 12, 14)
-    db = _Db([(day, "vulnerability", "defender", 12), (None, "secret", "github", 1)])
+    db = _Db([(day, "vulnerability", "defender", 12, 3), (None, "secret", "github", 1, 0)])
     rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=EARLIER)
-    assert rows == [{"day": "2026-12-14T00:00:00+00:00", "kind": "vulnerability", "provider": "defender", "count": 12}]
+    assert rows == [
+        {"day": "2026-12-14T00:00:00+00:00", "kind": "vulnerability", "provider": "defender", "count": 12, "closed": 3}
+    ]
     sql = _sql(db.statements[0])
     assert "date_trunc" in sql and "exposure_findings.first_seen_at >=" in sql
     assert "exposure_findings.last_seen_at >=" in sql
     assert "GROUP BY" in sql
+
+
+async def test_findings_by_day_counts_the_first_seen_already_closed_5698() -> None:
+    """#5698: every state counts as first seen, and ``closed`` says how many of them are no longer open."""
+    db = _Db(
+        [
+            (datetime(2026, 12, 14), "vulnerability", "defender", 232, 14),
+            # A finding with no integration counts as first seen too; none of these is closed.
+            (datetime(2026, 12, 13), "secret", "x", 3, None),
+        ]
+    )
+    rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=EARLIER)
+    assert [(r["count"], r["closed"]) for r in rows] == [(232, 14), (3, 0)]
+    sql = _sql(db.statements[0])
+    assert "count(*) FILTER (WHERE exposure_findings.state !=" in sql

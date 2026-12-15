@@ -24916,9 +24916,7 @@
   "events your trigger paths recorded": "トリガーパスが記録したイベント",
   "A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.": "シグナルは、トリガーパスがソースから記録したイベントです。再度検出された検出事項は新しいシグナルを記録することがあるため、シグナルと検出事項は一致しません。増減はその前の 30 日間との比較です。",
   "Findings, 30 days": "検出事項 (30 日)",
-  "{count, plural, =0 {open findings, none new} one {open findings, {new} new} other {open findings, {new} new}}": "{count, plural, =0 {未解決の検出事項、新規なし} other {未解決の検出事項、新規 {new} 件}}",
   "{count, plural, =0 {open findings, none new} one {open findings, # new} other {open findings, # new}}": "{count, plural, =0 {未解決の検出事項、新規なし} other {未解決の検出事項、新規 # 件}}",
-  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.": "検出事項は、ソースが読み取った項目 (脆弱性や漏えいしたシークレットなど) で、再読み取りの回数にかかわらず 1 件として数えます。値は 30 日間に確認された未解決の検出事項 (ソース表と同じ) で、棒グラフと増減は各日に初めて確認された検出事項を数えます。",
   "New findings per day by kind": "種類別の日ごとの新規検出事項",
   "{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}": "{count, plural, =0 {新規の検出事項なし} other {新規の検出事項 # 件}}",
   "The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.": "過去 30 日間の各日 (UTC) にソースが初めて読み取った検出事項を種類別に積み上げたもの。",
@@ -24950,5 +24948,7 @@
   "Who uses this device, as Intune or Defender reports it. Information only.": "Intune または Defender が報告する、このデバイスを使う人です。情報のみです。",
   "Accountable person or group; does not route cases.": "責任を負う人またはグループです。ケースの割り当てには使われません。",
   "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "責任を負う人またはグループです。ケースの割り当てには使われません。空のままにすると、各行の値はそのままです。",
-  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "ディレクトリのユーザーまたはグループを選ぶか、名前を入力します。アセットに表示され、CTEM エージェントが読みますが、ケースの割り当てには使われません。"
+  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "ディレクトリのユーザーまたはグループを選ぶか、名前を入力します。アセットに表示され、CTEM エージェントが読みますが、ケースの割り当てには使われません。",
+  "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {未解決、初回確認なし} other {未解決、初回確認 {first}件 (うち {closed}件は解決済み)}}",
+  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "検出事項は、ソースが読み取った項目 (脆弱性や漏えいしたシークレットなど) で、再読み取りの回数にかかわらず 1 件として数えます。値は 30 日間に確認された未解決の検出事項 (ソース表と同じ) です。棒グラフは各日に初めて確認された検出事項を、その後の解決の有無にかかわらず数え、値の下の行はそのうち解決済みの件数を示します。"
 }
