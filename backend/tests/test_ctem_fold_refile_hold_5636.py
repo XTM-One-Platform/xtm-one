@@ -116,7 +116,8 @@ async def test_a_decision_a_person_cancels_or_answers_after_the_fold_still_holds
 
 def test_the_stall_sweep_reads_a_merge_as_a_fact_change() -> None:
     """The stall SQL reads the same kinds: a cancel older than the fold is no wait on that person."""
-    from sqlalchemy import String, cast as sql_cast
+    from sqlalchemy import String
+    from sqlalchemy import cast as sql_cast
     from sqlalchemy.dialects import postgresql
 
     clause = stall._cancel_holds(sql_cast(CtemCase.id, String))
