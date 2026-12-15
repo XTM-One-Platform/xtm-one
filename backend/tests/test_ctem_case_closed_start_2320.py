@@ -26,10 +26,10 @@ class _Db:
         self.state = state
 
     async def execute(self, _query: Any) -> Any:
-        # The start read answers (state, demo) since #3475; none of these cases is a demo copy.
+        # The start read answers (state, demo, demo_live, title) since #3475 and #5708; none is a demo copy.
         return SimpleNamespace(
             scalar_one_or_none=lambda: self.state,
-            one_or_none=lambda: None if self.state is None else (self.state, False),
+            one_or_none=lambda: None if self.state is None else (self.state, False, False, "Upgrade OpenSSL"),
         )
 
 
@@ -56,8 +56,10 @@ async def test_a_closed_case_is_skipped_with_its_state(state: str) -> None:
     verdict = await run_start.case_start(_Db(state), case_id)  # type: ignore[arg-type]
     assert not verdict.proceed and verdict.context == {}
     assert verdict.error == run_start.CASE_NOT_OPEN
-    assert str(case_id) in verdict.summary and f"state {state}" in verdict.summary
-    assert "no model call" in verdict.summary
+    # Plain words for a person (#5708): the case title, the status in words, never the id.
+    assert str(case_id) not in verdict.summary and '"Upgrade OpenSSL"' in verdict.summary
+    assert f"status: {state.replace('_', ' ')}" in verdict.summary and "_" not in verdict.summary
+    assert verdict.summary.startswith("Skipped: ") and "No model call." in verdict.summary
 
 
 @pytest.mark.parametrize("state", OPEN_STATES)
@@ -102,10 +104,10 @@ class _Session:
         self.committed = False
 
     async def execute(self, _query: Any) -> Any:
-        # The start read answers (state, demo) since #3475; none of these cases is a demo copy.
+        # The start read answers (state, demo, demo_live, title) since #3475 and #5708; none is a demo copy.
         return SimpleNamespace(
             scalar_one_or_none=lambda: self.state,
-            one_or_none=lambda: None if self.state is None else (self.state, False),
+            one_or_none=lambda: None if self.state is None else (self.state, False, False, ""),
         )
 
     async def commit(self) -> None:
@@ -149,7 +151,9 @@ async def test_the_engine_ends_a_closed_case_run_at_zero_tokens(state: str, publ
         0,
         0,
     )
-    assert f"state {state}" in run.result_summary
+    # A case without a title is "the case" (#5708).
+    assert run.result_summary.startswith("Skipped: the case was closed before the run started")
+    assert f"status: {state.replace('_', ' ')}" in run.result_summary
 
 
 async def test_the_engine_lets_an_open_case_run_go_ahead(published: list[str]) -> None:

@@ -18016,6 +18016,7 @@
   "Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.": "Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.",
   "Open issues the fix closes. Issues you cannot see in their source product are counted as restricted.": "Open issues the fix closes. Issues you cannot see in their source product are counted as restricted.",
   "Reason": "Reason",
+  "Reason code": "Reason code",
   "Reopen this case": "Reopen this case",
   "Resolve this case": "Resolve this case",
   "Search CVE": "Search CVE",

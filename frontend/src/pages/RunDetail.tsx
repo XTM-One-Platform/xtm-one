@@ -95,7 +95,7 @@ import { answerProse, summaryPreview } from "@/pages/chat/answerMarkers";
 import RouteNotFound from "@/pages/RouteNotFound";
 import type { ChatMessageAttachment } from "@/types";
 import { cn, formatDateTime, formatCompactNumber, formatDurationShort, pluralize, attachmentTypeLabel } from "@/lib/utils";
-import { runErrorIsNeutral, runErrorText } from "@/lib/run-error-text";
+import { runErrorIsNeutral, runErrorText, runReasonIsSummary } from "@/lib/run-error-text";
 import { assignmentRunTracesPath } from "@/lib/trace-links";
 import { primeChatDraft } from "@/lib/chat-launch";
 import { ICON_MAP, INTEGRATION_PROVIDER_NAMES, runStatusConfig, TRIGGER_LABELS, REFETCH_INTERVAL_SLOW, DELEGATION_TOOL_NAMES, COPY_FEEDBACK_DELAY, HITL_CONTINUATION_MESSAGE } from "@/lib/constants";
@@ -1333,7 +1333,7 @@ export default function RunDetail() {
           </CardContent>
         </Card>
       )}
-      {/* A cancelled run reads neutral, its reason localised. */}
+      {/* A cancelled or skipped run reads neutral, its reason localised or in words (#5708). */}
       {run.error && runErrorIsNeutral(run) && !runInterrupted && (
         <RunCancelledCard run={run} />
       )}
@@ -1566,7 +1566,7 @@ export default function RunDetail() {
                               {summaryPreview(desc.result_summary, 100)}
                             </span>
                           )}
-                          {desc.error && (
+                          {desc.error && !runReasonIsSummary(desc) && (
                             <span className={cn("truncate max-w-[200px]", runErrorIsNeutral(desc) ? "content-caption text-default-secondary" : "text-[9px] text-feedback-error-primary")}>
                               {(() => { const text = runErrorText(desc, t_i18n); return text.length > 60 ? `${text.slice(0, 60)}…` : text; })()}
                             </span>

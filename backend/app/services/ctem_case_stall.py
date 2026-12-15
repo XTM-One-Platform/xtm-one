@@ -369,16 +369,17 @@ async def stale_stall(
     if row is None:
         return None
     state, waits, retest, busy, newer = row
+    # Each reason ends the sentence "Skipped: the case no longer needs this run, <why>." (#5708).
     if state not in OPEN_STATES:
-        return f"the case is no longer open (state {state})"
+        return f"it was closed (status: {str(state).replace('_', ' ')})"
     if waits:
-        return "the case waits on a gate or a reminder"
+        return "it already waits on a gate or a reminder"
     if retest:
-        return "its re-test item is open"
+        return "its re-test is already open"
     if busy:
-        return "another loop run or its background task works the case"
+        return "another loop run is already working on it"
     if newer:
-        return "the case has a newer event than the stall"
+        return "it changed after it was flagged as stalled"
     return None
 
 

@@ -115,11 +115,12 @@ class _Row:
     ("row", "why"),
     [
         (("validating", False, False, False, False), None),
-        (("resolved", False, False, False, False), "no longer open"),
+        (("resolved", False, False, False, False), "it was closed (status: resolved)"),
+        (("accepted_risk", False, False, False, False), "status: accepted risk"),
         (("validating", True, False, False, False), "gate or a reminder"),
-        (("validating", False, True, False, False), "re-test item"),
+        (("validating", False, True, False, False), "re-test is already open"),
         (("validating", False, False, True, False), "another loop run"),
-        (("analyzing", False, False, False, True), "newer event"),
+        (("analyzing", False, False, False, True), "changed after it was flagged as stalled"),
     ],
 )
 @pytest.mark.asyncio
@@ -211,7 +212,11 @@ async def test_a_stalled_event_delivered_after_a_gate_opened_starts_no_loop_run(
         0,
         0,
     )
-    assert str(case_id) in run.result_summary and "no model call" in run.result_summary
+    # Plain words for a person (#5708): no double negative, no case id; the code stays in error.
+    assert run.result_summary == (
+        "Skipped: the case no longer needs this run, it already waits on a gate or a reminder. No model call."
+    )
+    assert str(case_id) not in run.result_summary
     # The run asking is left out of the in-flight check of its own case.
     _, params = _compiled(session.statements[0])
     assert run.id in params
