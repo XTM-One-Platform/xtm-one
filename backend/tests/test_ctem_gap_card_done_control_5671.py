@@ -96,7 +96,9 @@ def _done(ask: dict[str, Any]) -> str:
 async def test_a_device_scoped_control_is_named_with_its_device(
     validated: SimpleNamespace, items: SimpleNamespace
 ) -> None:
-    await _propose(validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, scope="lapt-x")
+    await _propose(
+        validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, control_scope="lapt-x"
+    )
     [card] = items.stored.values()
     done = _done(card["ask"])
     assert DEVICE_CONTROL in done and "(lapt-x)" in done and "T1087.002" in done
@@ -108,9 +110,11 @@ async def test_a_second_technique_updates_the_title_and_done_the_question_unchan
     validated: SimpleNamespace, items: SimpleNamespace
 ) -> None:
     first = await _propose(
-        validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, scope="lapt-x"
+        validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, control_scope="lapt-x"
     )
-    second = await _propose(validated, "exercise-2", "inj-b", technique="T1041", control=DEVICE_CONTROL, scope="lapt-x")
+    second = await _propose(
+        validated, "exercise-2", "inj-b", technique="T1041", control=DEVICE_CONTROL, control_scope="lapt-x"
+    )
     assert second["deduplicated"] is True and second["decision_item_id"] == first["decision_item_id"]
     [card] = items.stored.values()
     [(item_id, update)] = items.updates
@@ -125,7 +129,9 @@ async def test_a_second_technique_updates_the_title_and_done_the_question_unchan
 async def test_a_technique_with_another_control_is_named_as_not_covered(
     validated: SimpleNamespace, items: SimpleNamespace
 ) -> None:
-    await _propose(validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, scope="lapt-x")
+    await _propose(
+        validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, control_scope="lapt-x"
+    )
     await _propose(validated, "exercise-2", "inj-b", technique="T1041", control="Firewall rule blocking outbound POST")
     [(_, update)] = items.updates
     done = _done(update["ask"])
@@ -135,7 +141,9 @@ async def test_a_technique_with_another_control_is_named_as_not_covered(
 async def test_a_later_technique_with_no_control_is_named_as_not_covered(
     validated: SimpleNamespace, items: SimpleNamespace
 ) -> None:
-    await _propose(validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, scope="lapt-x")
+    await _propose(
+        validated, "exercise-1", "inj-a", technique="T1087.002", control=DEVICE_CONTROL, control_scope="lapt-x"
+    )
     await _propose(validated, "exercise-2", "inj-b", technique="T1041")
     [(_, update)] = items.updates
     done = _done(update["ask"])
@@ -180,3 +188,24 @@ def test_the_title_lists_the_techniques_or_counts_them_past_the_room() -> None:
         "Detection gap T1087.002 + T1041 no response on case: Harden EDR"
     )
     assert gap_card_title("Harden EDR", "T1059.001", "no_rule") == "Detection gap T1059.001 no rule on case: Harden EDR"
+
+
+async def test_control_scope_never_shadows_the_acting_user_guard(validated: SimpleNamespace) -> None:
+    """Review of #5675: the tool argument is ``control_scope``; a run with no user still files nothing."""
+    [schema] = [d for d in validated.defs if d.name == "record_ctem_case_detection_gap"]
+    properties = schema.input_schema["properties"]
+    assert "control_scope" in properties and "scope" not in properties
+    _defs, call = validated.tools_for("")
+    answer = await call(
+        "record_ctem_case_detection_gap",
+        action="propose",
+        validation_provider="openaev",
+        simulation_id="exercise-1",
+        decision_key=f"{desk.REMEDIATION_PREFIX}inj-a:lapt-x",
+        inject_id="inj-a",
+        asset_id="lapt-x",
+        root_cause="no_response",
+        control=DEVICE_CONTROL,
+        control_scope="lapt-x",
+    )
+    assert answer.startswith("No case: file today's desk item")

@@ -2801,11 +2801,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         rule_id: str = "",
         response_action: str = "",
         control: str = "",
-        scope: str = "",
+        control_scope: str = "",
     ) -> str:
         """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer.
 
-        #5671: ``control`` (the control "Done" applies) and ``scope`` (the device, or tenant-wide) name the
+        #5671: ``control`` (the control "Done" applies) and ``control_scope`` (the device, or tenant-wide) name the
         fix on the card's "Done" option, else the remediation's first sentence does.
 
         #4384: ``accept`` records the controls a person accepted as unmet on the case (a residual
@@ -2954,7 +2954,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if str(control or "").strip():
                     # #5671: the control "Done" applies and its scope, named on the card.
                     detail["control"] = " ".join(str(control).split())[:300]
-                    detail["scope"] = " ".join(str(scope or "").split())[:120] or None
+                    # Never named ``scope``: that closure variable is the acting user the guard above reads.
+                    detail["scope"] = " ".join(str(control_scope or "").split())[:120] or None
                 if copy_of:
                     # #4377: the copy is named on the gap, never a validation result of the case.
                     detail["copy_of_scenario"] = copy_of
@@ -4406,7 +4407,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_detection_gap",
             description=(
-                "Case detection gap: propose, answer (done/declined/deferred), accept unmet; "
+                "Case gap: propose, answer (done/declined/deferred), accept unmet; "
                 "no_response+rule_id: one change per rule."
             ),
             input_schema={
@@ -4433,7 +4434,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "rule_id": {"type": "string"},
                     "response_action": {"type": "string"},
                     "control": {"type": "string"},
-                    "scope": {"type": "string"},
+                    "control_scope": {"type": "string"},
                 },
                 "required": ["asset_id"],
             },
