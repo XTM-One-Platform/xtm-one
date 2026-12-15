@@ -96,6 +96,23 @@ EXCLUDED_INJECTS_KEY = "excluded_inject_ids"
 #: injects on its injector (#5646): what ``accept`` and ``accept_injector`` exclude.
 FAILED_INJECTS_KEY = "failed_inject_ids"
 INJECTOR_INJECTS_KEY = "injector_inject_ids"
+#: The payload key keeping the simulation inject ids the desk read the failure on (#5670): OpenAEV copies the
+#: scenario's injects into a simulation with new ids, so ``failed_inject_ids`` holds their scenario ids once
+#: resolved, and these the ids the card's wording and the trace name.
+FAILED_SIMULATION_INJECTS_KEY = "failed_simulation_inject_ids"
+#: The payload key listing the failed simulation injects no scenario inject matched (#5670): the card then
+#: offers no "leave out the failed step" accept, which would remove nothing.
+UNRESOLVED_INJECTS_KEY = "unresolved_failed_inject_ids"
+#: The payload keys naming the simulation the failure was read in and the case scenario it copies (#5670).
+SIMULATION_ID_KEY = "simulation_id"
+SCENARIO_ID_KEY = "scenario_id"
+#: The context line of a card whose failed step was not found in the case scenario (#5670).
+ACCEPT_UNAVAILABLE_LINE = (
+    "Leaving out the failed step alone is not offered: failed step not found in the scenario, so it would "
+    "remove nothing from the re-run."
+)
+#: At most this many failed simulation injects are read in OpenAEV per filing (#5670).
+_MAX_RESOLVED_READS = 20
 #: The payload key of a re-run gate approving its injects (mirrors ctem_validation_scenario, #5431).
 APPROVED_INJECTS_KEY = "approved_inject_ids"
 #: The payload key of an execution-failure item naming the case scenario's enabled injects (#5646): what an
@@ -632,12 +649,16 @@ def accept_exclusion(failure: Any, answer: str) -> tuple[list[str], bool]:
     ``accept`` excludes the failed steps the fault names (``failed_inject_ids``);
     ``accept_injector`` excludes the injector's enabled injects (``injector_inject_ids``)
     and the injector itself. A fault filed before #5646 names no failed step: its
-    ``accept`` keeps the injector-wide exclusion it always had.
+    ``accept`` keeps the injector-wide exclusion it always had. A fault whose failed
+    steps resolved to no scenario inject (#5670) excludes nothing on ``accept``: never
+    the whole injector by default.
     """
     payload = failure.payload if isinstance(getattr(failure, "payload", None), Mapping) else {}
     failed = _ids(payload.get(FAILED_INJECTS_KEY))
     if answer == EXECUTION_FAILURE_ACCEPT and failed:
         return failed, False
+    if answer == EXECUTION_FAILURE_ACCEPT and _ids(payload.get(UNRESOLVED_INJECTS_KEY)):
+        return [], False
     return list(dict.fromkeys([*_ids(payload.get(INJECTOR_INJECTS_KEY)), *failed])), True
 
 
@@ -664,12 +685,29 @@ def accept_effect(removed: int, left: int | None, *, whole_injector: bool) -> st
     return f"{lead}, {left} left to run; the controls they measure stay unmeasured for this case's validation."
 
 
+def _step_unavailable(data: Mapping[str, Any], scope: Sequence[str], excluded: Sequence[str]) -> bool:
+    """Whether ``accept`` (the failed steps alone) cannot leave out every failed step (#5670). Pure.
+
+    True when a failed step resolved to no scenario inject (it would stay in the re-run while the
+    option says the failed steps leave it), or when the exclusion removes nothing from a known scope.
+    """
+    if _ids(data.get(UNRESOLVED_INJECTS_KEY)):
+        return True
+    if not excluded:
+        return False
+    counts = exclusion_counts(scope, excluded)
+    return counts is not None and counts[0] == 0
+
+
 def accept_effects_at_create(correlation_key: object, ask: Any, payload: object) -> Any:
     """*ask* of a new execution fault with each accept option's effect counting what it removes (#5646). Pure.
 
     Counts against the scenario's enabled injects (``scenario_inject_ids``) when the
     payload names them. An option the payload gives nothing to count keeps its effect;
-    any other item is returned as given.
+    any other item is returned as given. ``accept`` (leave out the failed step) is
+    never offered with an effect of 0 injects removed (#5670): when its failed steps
+    are not in the scenario it is dropped, the card says why in its context, and a
+    recommendation of it moves to ``route`` (else none).
     """
     if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(ask, Mapping):
         return ask
@@ -678,12 +716,16 @@ def accept_effects_at_create(correlation_key: object, ask: Any, payload: object)
     fault = type("_Fault", (), {"payload": data})()
     options: list[object] = []
     changed = False
+    dropped = False
     for option in ask.get("options") or []:
         key = str(option.get("key") or "").strip().casefold() if isinstance(option, Mapping) else ""
         if key not in ACCEPT_ANSWERS:
             options.append(option)
             continue
         excluded, whole = accept_exclusion(fault, key)
+        if key == EXECUTION_FAILURE_ACCEPT and not whole and _step_unavailable(data, scope, excluded):
+            dropped = changed = True
+            continue
         if not excluded:
             options.append(option)
             continue
@@ -691,7 +733,262 @@ def accept_effects_at_create(correlation_key: object, ask: Any, payload: object)
         removed, left = counts if counts else (len(excluded), None)
         options.append({**option, "effect": accept_effect(removed, left, whole_injector=whole)})
         changed = True
-    return {**ask, "options": options} if changed else ask
+    if not changed:
+        return ask
+    out: dict[str, Any] = {**ask, "options": options}
+    if dropped:
+        led = _with_context_line(out, ACCEPT_UNAVAILABLE_LINE)
+        out = dict(led) if isinstance(led, Mapping) else out
+        if str(ask.get("recommendation") or "").strip().casefold() == EXECUTION_FAILURE_ACCEPT:
+            keys = {str(o.get("key") or "").strip().casefold(): o.get("key") for o in options if isinstance(o, Mapping)}
+            out["recommendation"] = keys.get(EXECUTION_FAILURE_ROUTE)
+    return out
+
+
+def _contract_id(raw: object) -> str:
+    """The injector contract id of an inject's ``inject_injector_contract`` (an id or an object). Pure."""
+    if isinstance(raw, Mapping):
+        raw = raw.get("injector_contract_id")
+    return str(raw or "").strip()
+
+
+def _injector_id(row: Mapping[str, Any]) -> str:
+    """The injector id of an OpenAEV inject row (``inject_injector``, else its contract's injector), else ''. Pure."""
+    raw: object = row.get("inject_injector")
+    if not raw:
+        contract = row.get("inject_injector_contract")
+        raw = contract.get("injector_contract_injector") if isinstance(contract, Mapping) else None
+    if isinstance(raw, Mapping):
+        raw = raw.get("injector_id")
+    return str(raw or "").strip()
+
+
+def _signature(row: Mapping[str, Any]) -> tuple[str, str]:
+    """What a simulation keeps of the scenario inject it copies: title and injector contract. Pure."""
+    return (
+        " ".join(str(row.get("inject_title") or "").split()).casefold(),
+        _contract_id(row.get("inject_injector_contract")),
+    )
+
+
+def _delay(row: Mapping[str, Any]) -> int:
+    try:
+        return int(row.get("inject_depends_duration") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _ordered(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """*rows* by start delay, their order kept on a tie: an inject's position in its scenario. Pure."""
+    return [r for _, r in sorted(enumerate(rows), key=lambda pair: (_delay(pair[1]), pair[0]))]
+
+
+def resolve_simulation_injects(
+    failed: Sequence[Mapping[str, Any]],
+    scenario_rows: Sequence[Mapping[str, Any]],
+    simulation_rows: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, str | None]:
+    """``{failed simulation inject id: its scenario inject id, else None}`` (#5670). Pure.
+
+    OpenAEV copies a scenario's injects into the simulation with new ids. A failed id
+    that is already a scenario inject id is kept. Else the scenario inject with the
+    same title and injector contract; several of them are told apart by delay, then by
+    position among the injects of that signature (*simulation_rows*, the simulation's
+    injects, give the failed one's position). No match, or an ambiguity the position
+    cannot settle: ``None``, never a guess.
+    """
+    scenario_ids = {str(r.get("inject_id")) for r in scenario_rows if r.get("inject_id")}
+    by_signature: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for row in _ordered(scenario_rows):
+        if row.get("inject_id"):
+            by_signature.setdefault(_signature(row), []).append(row)
+    sim_by_signature: dict[tuple[str, str], list[str]] = {}
+    for row in _ordered(simulation_rows):
+        if row.get("inject_id"):
+            sim_by_signature.setdefault(_signature(row), []).append(str(row["inject_id"]))
+    out: dict[str, str | None] = {}
+    for row in failed:
+        sim_id = str(row.get("inject_id") or "").strip()
+        if not sim_id:
+            continue
+        if sim_id in scenario_ids:
+            out[sim_id] = sim_id
+            continue
+        signature = _signature(row)
+        candidates = by_signature.get(signature, []) if signature[0] or signature[1] else []
+        if len(candidates) > 1:
+            same_delay = [c for c in candidates if _delay(c) == _delay(row)]
+            candidates = same_delay if len(same_delay) == 1 else candidates
+        if len(candidates) > 1:
+            siblings = sim_by_signature.get(signature, [])
+            index = siblings.index(sim_id) if sim_id in siblings else -1
+            candidates = [candidates[index]] if len(siblings) == len(candidates) and index >= 0 else []
+        out[sim_id] = str(candidates[0]["inject_id"]) if len(candidates) == 1 else None
+    return out
+
+
+def injector_inject_ids_of(scenario_rows: Sequence[Mapping[str, Any]], injector: str) -> list[str] | None:
+    """The enabled scenario injects on *injector* (#5670), else ``None`` when one's injector is unreadable. Pure.
+
+    *injector* is the fault key's injector id, else the inject contract id the desk keyed it by.
+    """
+    out: list[str] = []
+    for row in scenario_rows:
+        if not row.get("inject_id") or row.get("inject_enabled") is False:
+            continue
+        found = _injector_id(row)
+        if injector in (found, _contract_id(row.get("inject_injector_contract"))):
+            out.append(str(row["inject_id"]))
+        elif not found:
+            return None
+    return out
+
+
+def with_resolved_injects(
+    payload: Mapping[str, Any],
+    mapping: Mapping[str, str | None],
+    scenario_rows: Sequence[Mapping[str, Any]],
+    injector: str | None,
+) -> dict[str, Any]:
+    """*payload* with its failed injects in the scenario's id space (#5670). Pure.
+
+    ``failed_inject_ids`` holds the scenario inject ids the failures resolve to; the
+    ids read on the simulation stay in ``failed_simulation_inject_ids``; those no
+    scenario inject matched in ``unresolved_failed_inject_ids``. With the scenario's
+    rows read, ``scenario_inject_ids`` is its enabled injects and, when every enabled
+    inject's injector is readable, ``injector_inject_ids`` the ones on *injector*.
+    """
+    out = dict(payload)
+    given = _ids(payload.get(FAILED_INJECTS_KEY))
+    if mapping:
+        resolved = [mapping[i] for i in given if mapping.get(i)]
+        out[FAILED_INJECTS_KEY] = list(dict.fromkeys(i for i in resolved if i))
+        simulation = [i for i in given if mapping.get(i) != i]
+        if simulation:
+            out[FAILED_SIMULATION_INJECTS_KEY] = _merged(payload.get(FAILED_SIMULATION_INJECTS_KEY), simulation)
+        unresolved = [i for i in given if i in mapping and not mapping[i]]
+        if unresolved:
+            out[UNRESOLVED_INJECTS_KEY] = unresolved
+    enabled = [
+        str(r["inject_id"]) for r in scenario_rows if r.get("inject_id") and r.get("inject_enabled") is not False
+    ]
+    if enabled:
+        out[SCENARIO_INJECTS_KEY] = enabled
+    if injector and scenario_rows:
+        on_injector = injector_inject_ids_of(scenario_rows, injector)
+        # Empty: the key names a contract or an injector the rows spell otherwise; the desk's list stays.
+        if on_injector:
+            out[INJECTOR_INJECTS_KEY] = on_injector
+    return out
+
+
+async def resolve_failed_injects_at_create(
+    db: AsyncSession, correlation_key: object, payload: dict[str, Any] | None, user_id: object = None
+) -> Any:
+    """*payload* of a new execution fault with its failed injects resolved to scenario ids (#5670).
+
+    The desk reads the failure on the simulation, whose injects OpenAEV copied from the
+    case scenario with new ids, while the re-run gate excludes and launches scenario
+    injects. Read in OpenAEV as *user_id*: each failed inject not already a scenario
+    inject, the case scenario's injects (``scenario_id``, else the case's recorded
+    scenario) and, when needed for a tie, the simulation's injects. Any other key, a
+    payload with no failed inject, no scenario or an OpenAEV that does not answer: the
+    failed ids not in a known ``scenario_inject_ids`` are marked unresolved, so the card
+    never offers an accept that removes nothing. Never fails the filing.
+    """
+    given = payload if isinstance(payload, dict) else None
+    if given is None or _key_parts(correlation_key) is None:
+        return payload
+    failed = _ids(given.get(FAILED_INJECTS_KEY))
+    if not failed:
+        return payload
+    scope = set(_ids(given.get(SCENARIO_INJECTS_KEY)))
+    injector = injector_of(correlation_key)
+    unknown = [i for i in failed if i not in scope]
+    try:
+        rows, sim_rows, reads = await _read_scenario_side(db, given, unknown, user_id)
+    except Exception:  # the fault is filed whatever OpenAEV answers
+        logger.info("execution fault %s: failed injects not resolved at filing", correlation_key, exc_info=True)
+        rows, sim_rows, reads = [], [], []
+    if rows:
+        mapping = resolve_simulation_injects(
+            [*reads, *({"inject_id": i} for i in failed if i not in {str(r.get("inject_id")) for r in reads})],
+            rows,
+            sim_rows,
+        )
+        return with_resolved_injects(given, mapping, rows, injector)
+    if not unknown or not scope:
+        return payload
+    # The scenario was not read: an id outside the known scope is the simulation's, never matched.
+    return with_resolved_injects(given, {i: (i if i in scope else None) for i in failed}, [], None)
+
+
+async def _read_scenario_side(
+    db: AsyncSession, payload: Mapping[str, Any], unknown: Sequence[str], user_id: object
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """(scenario inject rows, simulation inject rows, failed simulation inject reads) in OpenAEV (#5670)."""
+    if not user_id:
+        return [], [], []
+    from app.integrations.providers.openaev._common import _api
+    from app.services.ctem_metrics_collector import _user_creds
+
+    scenario_id = str(payload.get(SCENARIO_ID_KEY) or "").strip() or await _case_scenario(db, payload)
+    if not scenario_id:
+        return [], [], []
+    # release False: the work item write's transaction stays open under these reads.
+    cred = await _user_creds(db, str(user_id), "openaev", release=False)
+    if cred is None:
+        return [], [], []
+    base_url, headers = cred
+
+    async def rows_of(path: str, action: str) -> list[dict[str, Any]]:
+        resp, err = await _api(base_url, headers, "get", path, action)
+        if err or resp is None or not resp.content:
+            return []
+        data = resp.json()
+        items = data.get("content") if isinstance(data, dict) and "content" in data else data
+        if isinstance(items, dict):
+            items = [items]
+        return [r for r in items if isinstance(r, dict) and r.get("inject_id")] if isinstance(items, list) else []
+
+    rows = await rows_of(f"/api/scenarios/{scenario_id}/injects", "scenario injects at execution fault filing")
+    if not rows:
+        return [], [], []
+    known = {str(r["inject_id"]) for r in rows}
+    reads: list[dict[str, Any]] = []
+    for inject_id in [i for i in unknown if i not in known][:_MAX_RESOLVED_READS]:
+        reads += await rows_of(f"/api/injects/{inject_id}", "failed simulation inject at execution fault filing")
+    simulation_id = str(payload.get(SIMULATION_ID_KEY) or "").strip() or next(
+        (_exercise_id(r) for r in reads if _exercise_id(r)), ""
+    )
+    sim_rows: list[dict[str, Any]] = []
+    signatures = [_signature(r) for r in rows]
+    if simulation_id and any(signatures.count(_signature(r)) > 1 for r in reads):
+        sim_rows = await rows_of(
+            f"/api/exercises/{simulation_id}/injects", "simulation injects at execution fault filing"
+        )
+    return rows, sim_rows, reads
+
+
+def _exercise_id(row: Mapping[str, Any]) -> str:
+    raw: object = row.get("inject_exercise")
+    if isinstance(raw, Mapping):
+        raw = raw.get("exercise_id")
+    return str(raw or "").strip()
+
+
+async def _case_scenario(db: AsyncSession, payload: Mapping[str, Any]) -> str:
+    """The scenario the fault's first case recorded (#5670), else ''."""
+    case = _payload_case(payload)
+    if case is None:
+        return ""
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_validation_scenario import scenario_of
+
+    case_id = uuid.UUID(case)
+    events = (await store.events_of(db, [case_id])).get(case_id, [])
+    found = scenario_of(events) or {}
+    return str(found.get("scenario_id") or "").strip()
 
 
 def _close_empty(gate: Any, line: str, now: datetime) -> None:
@@ -1517,6 +1814,7 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 __all__ = [
     "ACCEPT_ANSWERS",
+    "ACCEPT_UNAVAILABLE_LINE",
     "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
     "ASSET_SCOPE",
@@ -1525,6 +1823,7 @@ __all__ = [
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
+    "FAILED_SIMULATION_INJECTS_KEY",
     "FAILURE_IDS_KEY",
     "GATE_IDS_KEY",
     "GATE_ID_KEY",
@@ -1539,7 +1838,10 @@ __all__ = [
     "REPAIR_ITEM_KEY",
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
+    "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
+    "SIMULATION_ID_KEY",
+    "UNRESOLVED_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
     "WAITS_REPAIR_LEAD",
     "CreateLink",
@@ -1555,6 +1857,7 @@ __all__ = [
     "former_keys",
     "gate_case",
     "give_repairs_an_audience",
+    "injector_inject_ids_of",
     "injector_label",
     "injector_of",
     "is_parked",
@@ -1577,6 +1880,8 @@ __all__ = [
     "repair_context_unreadable",
     "repair_ended_context",
     "repair_key",
+    "resolve_failed_injects_at_create",
+    "resolve_simulation_injects",
     "restore_after_repair",
     "restore_parked",
     "rewrite_routed_contexts",
@@ -1587,4 +1892,5 @@ __all__ = [
     "scoped_key",
     "stranded_repair",
     "waits_repair_context",
+    "with_resolved_injects",
 ]

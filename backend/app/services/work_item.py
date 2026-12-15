@@ -2461,8 +2461,6 @@ async def create_work_item(
 
     # An execution fault is filed as it is seen, never fixed yet: no card recommends fixed (#4591).
     structured_ask, fixed_warning = recommendation_at_create(key, structured_ask)
-    # Its accept options say how many injects each removes from the case's re-run (#5646).
-    structured_ask = accept_effects_at_create(key, structured_ask, payload)
     if fixed_warning:
         ask_warnings.append(fixed_warning)
 
@@ -2472,10 +2470,15 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
+        from app.services.ctem_execution_failure_link import resolve_failed_injects_at_create
         from app.services.decision_ask import keep_composed_ask_readable
 
-        written_ask = structured_ask
         reader = _case_reader(user_uuid, writer)
+        # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
+        # so its accept options say how many injects each removes from the case's re-run (#5646).
+        payload = await resolve_failed_injects_at_create(db, key, payload, reader)
+        structured_ask = accept_effects_at_create(key, structured_ask, payload)
+        written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
