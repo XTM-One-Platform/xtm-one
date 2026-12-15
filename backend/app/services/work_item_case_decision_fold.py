@@ -84,7 +84,8 @@ SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
 #: 5558: a card folds into any open decision of its case (payload-linked, per-rule, routed to another person).
 #: 5558-2: folded drafts carried whole, per-case execution faults merged per asset, desk re-run cards retired.
-UPGRADE_REPAIR_VERSION = "5558-2"
+#: 5558-3: a legacy-keyed fault survivor takes the asset key and merges with the asset card of its injector.
+UPGRADE_REPAIR_VERSION = "5558-3"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
@@ -886,6 +887,52 @@ async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
     return retired
 
 
+#: The question every production change decision of a rule asked before #5558 S5: two of them read the same.
+GENERIC_RULE_QUESTION = "Apply the response action to the existing detection rule?"
+
+
+async def reword_rule_decisions(db: Any, *, now: datetime) -> int:
+    """Give each open rule change decision filed with the generic question its own question and title (#5558 S5).
+
+    The question names the rule (else the case), the title is cut on a word and says "add"
+    once. The options, the recommendation and any answer are untouched; a card held by a run
+    is left to it. The caller commits; the count of decisions reworded.
+    """
+    from app.models.ctem_case import CtemCase
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.builtin_tools.ctem_cases import PRODUCTION_CHANGE_RULE_PREFIX, rule_change_texts
+    from app.services.fleet_health_cards import card_in_hand
+
+    rows = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.correlation_key.startswith(PRODUCTION_CHANGE_RULE_PREFIX, autoescape=True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reworded = 0
+    for decision in rows:
+        ask = decision.ask if isinstance(decision.ask, Mapping) else None
+        if ask is None or card_in_hand(decision) or str(ask.get("question") or "").strip() != GENERIC_RULE_QUESTION:
+            continue
+        payload = decision.payload if isinstance(decision.payload, Mapping) else {}
+        case_id = _uuid(str(payload.get("ctem_case_id") or ""))
+        case = await db.get(CtemCase, case_id) if case_id else None
+        question, title = rule_change_texts(
+            payload.get("rule_id"), payload.get("response_action"), getattr(case, "title", None)
+        )
+        decision.ask = {**ask, "question": question}
+        decision.title = title
+        decision.last_activity_at = now
+        reworded += 1
+    return reworded
+
+
 async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict[str, int]:
     """End the cards filed before #4388 that the fold now prevents; the counts. The caller commits.
 
@@ -906,6 +953,11 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
       its text kept on the gate (:func:`retire_desk_reruns`).
     * ``artefacts_restored`` (#5558): a decision whose folded cards were cut by the note cap
       gets each card's whole text back in ``folded_artefacts``, read from the cancelled card.
+    * ``fault_cards_rekeyed`` (#5558 S5): a fault filed under a former key whose asset is known
+      (its payload, or the one asset its injector fails on) takes the asset key, so the next
+      filing on that asset joins it; a card of the same pair is merged first.
+    * ``rule_decisions_reworded`` (#5558 S5): an open rule change decision asking the generic
+      question gets one naming its rule or case (:func:`reword_rule_decisions`).
 
     A held card (a run's, or answered) is left to its run. Idempotent.
     """
@@ -919,6 +971,7 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
     counts.update(await merge_open_faults(db, now=now))
     counts["reruns_retired"] = await retire_desk_reruns(db, now=now)
     counts["artefacts_restored"] = await restore_folded_artefacts(db)
+    counts["rule_decisions_reworded"] = await reword_rule_decisions(db, now=now)
     cards = (
         (
             await db.execute(

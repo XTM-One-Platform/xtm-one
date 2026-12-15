@@ -1951,19 +1951,25 @@ async def _same_case_legacy_fault(
     carried the asset (injector and case), is still the one a recurring fault of
     that case notes; a fault of another case is never folded into it.
     """
-    from app.services.ctem_execution_failure_link import former_keys, same_case
+    from app.services.ctem_execution_failure_link import former_keys, injector_of, same_asset, same_case
 
     keys = former_keys(correlation_key, payload)
     if not keys:
         return None
+    injector = injector_of(correlation_key)
     uid = safe_uuid(user_id) if user_id else None
     readable, _ = await _workspace_tiers(db, user_id)
     scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
+    # The former keys exactly, and any key of the same injector: a fault of another case filed
+    # under ``<injector>:<case>`` on the same asset is the same fault (#5558, S5).
+    shapes: list[Any] = [WorkItem.correlation_key.in_(keys)]
+    if injector:
+        shapes.append(WorkItem.correlation_key.startswith(f"{keys[0]}:", autoescape=True))
     rows = (
         await db.execute(
             select(WorkItem.id, WorkItem.title, WorkItem.payload, WorkItem.correlation_key)
             .where(
-                WorkItem.correlation_key.in_(keys),
+                or_(*shapes),
                 WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                 WorkItem.action_mode.is_(None),
                 scope,
@@ -1973,15 +1979,17 @@ async def _same_case_legacy_fault(
         )
     ).all()
     wanted = normalize_title(title) if title is not None else None
-    return next(
+    rows = [row for row in rows if wanted is None or normalize_title(row[1]) == wanted]
+    found = next(
         (
             row[0]
             for row in rows
-            if same_case(correlation_key, payload, row[3], row[2])
-            and (wanted is None or normalize_title(row[1]) == wanted)
+            if (row[3] in keys and same_case(correlation_key, payload, row[3], row[2]))
+            or same_asset(correlation_key, payload, row[3], row[2])
         ),
         None,
     )
+    return found
 
 
 DEDUPE_BY_MODES: tuple[str, ...] = ("key_and_title", "key", "similar")
