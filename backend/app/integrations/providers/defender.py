@@ -752,6 +752,104 @@ def _not_applicable(problems: list[str]) -> str:
     )
 
 
+# The ATT&CK enterprise tactics, as Defender names them in an alert category and in
+# ``alertTemplate.tactics`` (#5679). Defender refuses a technique filed under a tactic
+# it does not belong to ("not a valid parent technique under tactic ...").
+_ATTACK_TACTIC_NAMES = (
+    "Reconnaissance",
+    "ResourceDevelopment",
+    "InitialAccess",
+    "Execution",
+    "Persistence",
+    "PrivilegeEscalation",
+    "DefenseEvasion",
+    "CredentialAccess",
+    "Discovery",
+    "LateralMovement",
+    "Collection",
+    "CommandAndControl",
+    "Exfiltration",
+    "Impact",
+)
+
+
+def _tactic_key(name: Any) -> str:
+    """A tactic compared without case or separators: CommandAndControl, commandAndControl
+    and command-and-control are one tactic."""
+    return re.sub(r"[^a-z]", "", str(name or "").lower())
+
+
+_ATTACK_TACTICS = {_tactic_key(name): name for name in _ATTACK_TACTIC_NAMES}
+# How long a rule check waits for the ATT&CK catalogue before it goes on without it.
+_CATALOGUE_TIMEOUT_SECONDS = 20.0
+
+
+def _stored_techniques(template: dict[str, Any]) -> list[str]:
+    """The technique and sub-technique ids of an alert template: its ``tactics`` (what Defender
+    validates), else the deprecated ``mitreTechniques``."""
+    ids: list[str] = []
+    for tactic in template.get("tactics") or []:
+        for technique in (tactic or {}).get("techniques") or []:
+            for tid in [(technique or {}).get("technique"), *((technique or {}).get("subTechniques") or [])]:
+                if tid and str(tid) not in ids:
+                    ids.append(str(tid))
+    if not ids:
+        for tid in template.get("mitreTechniques") or []:
+            if tid and str(tid) not in ids:
+                ids.append(str(tid))
+    return ids
+
+
+def _mitre_tactics(category: str, techniques: list[str]) -> list[dict[str, Any]]:
+    """``alertTemplate.tactics`` built from the category and the technique ids (#5679)."""
+    if not category:
+        return []
+    return [{"tactic": category, "techniques": [{"technique": tid} for tid in techniques]}]
+
+
+async def _technique_tactics() -> dict[str, frozenset[str]] | None:
+    """ATT&CK technique id to its tactic keys, from the deployment's ATT&CK source; ``None``
+    when the catalogue cannot be read (the check is then skipped, never a failure)."""
+    from app.services.stix_extraction.knowledge import attack_catalogue
+
+    try:
+        catalogue = await asyncio.wait_for(attack_catalogue(), timeout=_CATALOGUE_TIMEOUT_SECONDS)
+    except Exception as exc:  # an enrichment of the check, never a failure of the write
+        logger.info("ATT&CK catalogue unavailable for the detection rule check: %s", exc)
+        return None
+    if not catalogue:
+        return None
+    return {str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue}
+
+
+async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]]:
+    """Each technique whose ATT&CK tactic (the parent's, for a sub-technique: Defender files
+    the parent too) is not *category*, with the categories it fits (#5679). Empty when the
+    category is not an ATT&CK tactic (SuspiciousActivity, Malware...) or the catalogue cannot
+    be read."""
+    key = _tactic_key(category)
+    if key not in _ATTACK_TACTICS or not techniques:
+        return []
+    catalogue = await _technique_tactics()
+    if catalogue is None:
+        return []
+    outside: list[tuple[str, str]] = []
+    for tid in techniques:
+        tactics = catalogue.get(str(tid).upper().split(".", 1)[0])
+        if tactics and key not in tactics:
+            fits = ", ".join(sorted(_ATTACK_TACTICS[k] for k in tactics if k in _ATTACK_TACTICS)) or "another tactic"
+            outside.append((str(tid), fits))
+    return outside
+
+
+def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
+    return [
+        f"MITRE technique {tid} belongs to {fits}, not to the category {category} "
+        "(Defender refuses it): use one of those categories or drop the technique"
+        for tid, fits in outside
+    ]
+
+
 def _fmt_impacted_assets(template: dict[str, Any]) -> str:
     """The entity mappings of an alert template, plus legacy impacted assets."""
     parts: list[str] = []
@@ -773,7 +871,10 @@ def _fmt_detection_rule(rule: dict[str, Any]) -> str:
     template = action.get("alertTemplate") or {}
     schedule = rule.get("schedule") or {}
     run = rule.get("lastRunDetails") or {}
-    techniques = ", ".join(template.get("mitreTechniques") or []) or "none"
+    techniques = ", ".join(_stored_techniques(template)) or "none"
+    tactics = ", ".join(str(t.get("tactic")) for t in template.get("tactics") or [] if t and t.get("tactic"))
+    if tactics:
+        techniques = f"{techniques} (tactics: {tactics})"
     return (
         f"  {rule.get('displayName', '?')} (id: {rule.get('id', '?')})\n"
         f"    Enabled: {rule.get('isEnabled', '?')} | Period: {schedule.get('period', '?')} | "
@@ -2581,7 +2682,9 @@ def build_tools(
             "description": description,
             "severity": severity.lower(),
             "category": category,
+            # Deprecated by Graph, kept in sync with ``tactics``, which Defender validates (#5679).
             "mitreTechniques": list(mitre_techniques or []),
+            "tactics": _mitre_tactics(category, list(mitre_techniques or [])),
         }
         if impacted:
             template["entityMappings"] = impacted
@@ -2627,6 +2730,7 @@ def build_tools(
         if malformed:
             return _not_applicable(malformed)
         problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
+        problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
         if problems:
             return _not_applicable(problems)
         if validate:
@@ -2723,6 +2827,9 @@ def build_tools(
             payload["queryCondition"] = {"queryText": query}
         if period is not None:
             payload["schedule"] = {"period": period}
+        # Stored MITRE techniques dropped because Defender refuses them under the category (#5679).
+        dropped: list[str] = []
+        category_now = ""
         template_changes: dict[str, Any] = {}
         for key, value in (
             ("title", alert_title),
@@ -2754,9 +2861,30 @@ def build_tools(
                 return err or "Error: no response."
             stored = current.json()
             action = dict(stored.get("detectionAction") or {})
-            template = {**(action.get("alertTemplate") or {}), **template_changes}
+            stored_template = action.get("alertTemplate") or {}
+            template = {**stored_template, **template_changes}
             # Removed from the Graph resource on 2026-10-01: never sent back.
             template.pop("impactedAssets", None)
+            # The template goes back whole and Defender validates its ``tactics``: rebuild them
+            # from the request, never re-send a stored list Defender now refuses (#5679).
+            category_now = str(
+                template.get("category")
+                or next((t.get("tactic") for t in stored_template.get("tactics") or [] if t and t.get("tactic")), "")
+                or ""
+            )
+            if mitre_techniques is not None:
+                techniques = list(mitre_techniques)
+                outside = await _techniques_outside(category_now, techniques)
+                if outside:
+                    return _not_applicable(_misplaced_problems(category_now, outside))
+            else:
+                techniques = _stored_techniques(stored_template)
+                dropped = [tid for tid, _ in await _techniques_outside(category_now, techniques)]
+                techniques = [tid for tid in techniques if tid not in dropped]
+            template["mitreTechniques"] = techniques
+            template["tactics"] = _mitre_tactics(category_now, techniques)
+            if category_now:
+                template["category"] = category_now
             action["alertTemplate"] = template
             if response_actions is not None:
                 action["responseActions"] = list(response_actions)
@@ -2774,14 +2902,32 @@ def build_tools(
                 payload["detectionAction"] = action
         if not payload:
             return "Error: give at least one field to change."
+        dropped_note = (
+            f" The stored MITRE techniques {', '.join(dropped)} are dropped: Defender refuses them under the "
+            f"category {category_now}."
+            if "detectionAction" in payload and dropped
+            else ""
+        )
         if validate:
-            return f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written)."
+            return (
+                f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written).{dropped_note}"
+            )
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload
         )
         if err:
+            sent_stored = mitre_techniques is None and bool(
+                ((payload.get("detectionAction") or {}).get("alertTemplate") or {}).get("mitreTechniques")
+            )
+            if sent_stored and ("mitre" in err.lower() or "HTTP 400" in err):
+                err += (
+                    " If Defender refused the MITRE data, it is the rule's stored data, not part of this request: "
+                    "pass mitre_techniques (and category) to replace it."
+                )
             return err
         changed = ", ".join(sorted([*payload.keys() - {"detectionAction"}, *template_changes]))
+        if dropped_note:
+            changed = f"{changed}.{dropped_note.rstrip('.')}"
         if response_actions is not None:
             mismatch = await _read_back_response_actions(rule_id, list(response_actions))
             if mismatch:

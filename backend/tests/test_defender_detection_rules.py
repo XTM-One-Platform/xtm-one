@@ -87,9 +87,22 @@ async def _token(*_a, **_k) -> str:
     return "graph-token"
 
 
+# The ATT&CK tactics of the techniques the tests use (#5679), instead of the live catalogue.
+_TECHNIQUE_TACTICS = {
+    "T1105": frozenset({"commandandcontrol"}),
+    "T1059": frozenset({"execution"}),
+    "T1027": frozenset({"defenseevasion"}),
+}
+
+
+async def _catalogue() -> dict[str, frozenset[str]]:
+    return _TECHNIQUE_TACTICS
+
+
 def _executor(monkeypatch, graph: _Graph) -> CallableToolExecutor:
     monkeypatch.setattr(df, "safe_request", graph)
     monkeypatch.setattr(df, "_get_token", _token)
+    monkeypatch.setattr(df, "_technique_tactics", _catalogue)
     executor = CallableToolExecutor()
     df.build_tools(token="tenant||client||secret", executor=executor)
     return executor
@@ -388,11 +401,16 @@ async def test_update_replaces_the_mitre_techniques_whole(monkeypatch):
     graph = _Graph((200, _STORED_RULE), (200, {}), (200, _STORED_RULE), (200, {}))
     executor = _executor(monkeypatch, graph)
 
-    await _call(executor, "update_defender_detection_rule", rule_id="72", mitre_techniques=["T1105", "T1027"])
+    await _call(executor, "update_defender_detection_rule", rule_id="72", mitre_techniques=["T1059", "T1059.001"])
     await _call(executor, "update_defender_detection_rule", rule_id="72", mitre_techniques=[])
 
-    assert graph.calls[1]["json"]["detectionAction"]["alertTemplate"]["mitreTechniques"] == ["T1105", "T1027"]
-    assert graph.calls[3]["json"]["detectionAction"]["alertTemplate"]["mitreTechniques"] == []
+    first = graph.calls[1]["json"]["detectionAction"]["alertTemplate"]
+    assert first["mitreTechniques"] == ["T1059", "T1059.001"]
+    assert first["tactics"] == [
+        {"tactic": "Execution", "techniques": [{"technique": "T1059"}, {"technique": "T1059.001"}]}
+    ]
+    cleared = graph.calls[3]["json"]["detectionAction"]["alertTemplate"]
+    assert cleared["mitreTechniques"] == [] and cleared["tactics"] == [{"tactic": "Execution", "techniques": []}]
 
 
 class _TimedOutGraph(_Graph):

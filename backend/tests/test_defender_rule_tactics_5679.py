@@ -1,0 +1,210 @@
+"""#5679: a custom detection rule update rebuilds ``alertTemplate.tactics`` from the request.
+
+Defender validates ``tactics`` (``mitreTechniques`` and ``category`` are deprecated) and expands a
+sub-technique to its parent: a rule created under CommandAndControl with T1059.001 stores T1059 under
+CommandAndControl, which Defender then refuses on every write of the template. The update never
+re-sends that stored list, and ``validate`` checks the body the PATCH will send.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.integrations.providers import defender as df
+from tests.test_defender_detection_rules import _QUERY, _STORED_RULE, _call, _executor, _Graph
+
+_BAD_TACTICS = [
+    {
+        "tactic": "commandAndControl",
+        "techniques": [
+            {"technique": "T1105"},
+            {"technique": "T1059", "subTechniques": ["T1059.001"]},
+        ],
+    }
+]
+_STORED_BAD: dict[str, Any] = {
+    **_STORED_RULE,
+    "detectionAction": {
+        **_STORED_RULE["detectionAction"],
+        "alertTemplate": {
+            **_STORED_RULE["detectionAction"]["alertTemplate"],
+            "category": "CommandAndControl",
+            "mitreTechniques": ["T1105", "T1059", "T1059.001"],
+            "tactics": _BAD_TACTICS,
+        },
+    },
+}
+
+
+def _sent_template(graph: _Graph) -> dict[str, Any]:
+    patch = next(c for c in graph.calls if c["method"] == "patch")
+    return patch["json"]["detectionAction"]["alertTemplate"]
+
+
+@pytest.mark.asyncio
+async def test_update_with_techniques_sends_only_the_requested_tactics(monkeypatch):
+    graph = _Graph((200, _STORED_BAD), (200, {}))
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(
+        executor,
+        "update_defender_detection_rule",
+        rule_id="72",
+        mitre_techniques=["T1105"],
+        category="CommandAndControl",
+    )
+
+    assert "updated" in answer
+    template = _sent_template(graph)
+    assert template["tactics"] == [{"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}]
+    assert template["mitreTechniques"] == ["T1105"]
+
+
+@pytest.mark.asyncio
+async def test_a_title_only_update_drops_the_stored_techniques_defender_refuses(monkeypatch):
+    graph = _Graph((200, _STORED_BAD), (200, {}))
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed")
+
+    template = _sent_template(graph)
+    assert template["title"] == "Renamed"
+    assert template["tactics"] == [{"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}]
+    assert "T1059" in answer and "dropped" in answer
+
+
+@pytest.mark.asyncio
+async def test_validate_checks_the_body_the_patch_will_send(monkeypatch):
+    graph = _Graph((200, _STORED_BAD))
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(
+        executor,
+        "update_defender_detection_rule",
+        rule_id="72",
+        mitre_techniques=["T1105", "T1059.001"],
+        category="CommandAndControl",
+        validate=True,
+    )
+
+    assert answer.startswith("Error: Defender cannot apply")
+    assert "T1059.001" in answer and "Execution" in answer
+    assert all(c["method"] != "patch" for c in graph.calls)
+
+
+@pytest.mark.asyncio
+async def test_validate_of_a_title_change_names_the_stored_techniques_it_drops(monkeypatch):
+    graph = _Graph((200, _STORED_BAD))
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed", validate=True)
+
+    assert answer.startswith("Applicable") and "T1059" in answer
+    assert all(c["method"] != "patch" for c in graph.calls)
+
+
+@pytest.mark.asyncio
+async def test_create_builds_tactics_from_the_category_and_the_techniques(monkeypatch):
+    graph = _Graph((201, {"id": "73"}))
+    executor = _executor(monkeypatch, graph)
+
+    await _call(
+        executor,
+        "create_defender_detection_rule",
+        display_name="x",
+        query=_QUERY,
+        alert_title="x",
+        category="CommandAndControl",
+        mitre_techniques=["T1105"],
+    )
+
+    template = graph.calls[0]["json"]["detectionAction"]["alertTemplate"]
+    assert template["tactics"] == [{"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}]
+    assert template["mitreTechniques"] == ["T1105"]
+
+
+@pytest.mark.asyncio
+async def test_create_refuses_a_sub_technique_outside_the_category(monkeypatch):
+    graph = _Graph()
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(
+        executor,
+        "create_defender_detection_rule",
+        display_name="x",
+        query=_QUERY,
+        alert_title="x",
+        category="CommandAndControl",
+        mitre_techniques=["T1105", "T1059.001"],
+    )
+
+    assert answer.startswith("Error: Defender cannot apply") and "T1059.001" in answer
+    assert graph.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_category_that_is_not_a_tactic_is_not_checked(monkeypatch):
+    graph = _Graph((201, {"id": "74"}))
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(
+        executor,
+        "create_defender_detection_rule",
+        display_name="x",
+        query=_QUERY,
+        alert_title="x",
+        category="SuspiciousActivity",
+        mitre_techniques=["T1059.001"],
+    )
+
+    assert "id: 74" in answer
+
+
+@pytest.mark.asyncio
+async def test_without_the_catalogue_the_check_is_skipped(monkeypatch):
+    graph = _Graph((200, _STORED_BAD), (200, {}))
+    executor = _executor(monkeypatch, graph)
+
+    async def _unavailable():
+        return None
+
+    monkeypatch.setattr(df, "_technique_tactics", _unavailable)
+
+    await _call(
+        executor,
+        "update_defender_detection_rule",
+        rule_id="72",
+        mitre_techniques=["T1105"],
+        category="CommandAndControl",
+    )
+
+    assert _sent_template(graph)["tactics"] == [{"tactic": "CommandAndControl", "techniques": [{"technique": "T1105"}]}]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_on_stored_mitre_data_says_it_was_not_in_the_request(monkeypatch):
+    error = {"error": {"code": "BadRequest", "message": "MITRE properties are invalid"}}
+    graph = _Graph((200, _STORED_BAD), (400, error))
+    executor = _executor(monkeypatch, graph)
+
+    async def _unavailable():
+        return None
+
+    monkeypatch.setattr(df, "_technique_tactics", _unavailable)
+
+    answer = await _call(executor, "update_defender_detection_rule", rule_id="72", alert_title="Renamed")
+
+    assert answer.startswith("Error") and "not part of this request" in answer
+    assert "mitre_techniques" in answer
+
+
+@pytest.mark.asyncio
+async def test_the_rule_read_shows_the_stored_tactics(monkeypatch):
+    graph = _Graph((200, _STORED_BAD))
+    executor = _executor(monkeypatch, graph)
+
+    got = await _call(executor, "get_defender_detection_rule", rule_id="72")
+
+    assert "T1059.001" in got and "tactics: commandAndControl" in got
