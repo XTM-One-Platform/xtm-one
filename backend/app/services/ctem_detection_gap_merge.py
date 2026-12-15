@@ -87,6 +87,19 @@ def _legacy_parts(key: str) -> tuple[str, str] | None:
     return parts[0].strip(), parts[1].strip()
 
 
+def gap_card_title(case_title: object, technique: object, root_cause: object = None) -> str:
+    """The title of a detection gap card, naming its technique and root cause (#5558). Pure.
+
+    Two gap cards of one case read apart in the person's list: the technique (and the root cause)
+    comes before the case title, which is cut first when the title is too long.
+    """
+    case = str(case_title or "").strip() or "this CTEM case"
+    parts = (str(technique or "").strip(), str(root_cause or "").strip().replace("_", " "))
+    what = " ".join(p for p in parts if p)
+    head = f"Detection gap {what} on case: " if what else "Detection gap on case: "
+    return f"{head}{case}"[:200]
+
+
 def item_identity(
     correlation_key: str, payload: dict[str, Any] | None, texts: list[str], event_detail: dict[str, Any] | None
 ) -> tuple[str, str, str] | None:
@@ -407,7 +420,11 @@ async def _apply_split(db: AsyncSession, split: dict[str, Any]) -> str:
     try:
         made = await create_work_item(
             user_id=str(row.user_id) if row.user_id else None,
-            title=f"Detection gap on case: {title}"[:200],
+            title=gap_card_title(
+                title,
+                (row.payload or {}).get("technique") if isinstance(row.payload, dict) else None,
+                (row.payload or {}).get("root_cause") if isinstance(row.payload, dict) else None,
+            ),
             description=f"{description}\n\n{note}".strip(),
             owner_agent_id=str(row.owner_agent_id) if row.owner_agent_id else None,
             created_by_agent_id=str(row.created_by_agent_id) if row.created_by_agent_id else None,
