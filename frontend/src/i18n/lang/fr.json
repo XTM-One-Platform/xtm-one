@@ -24347,7 +24347,6 @@
   "Use the inherited owner ({owner}, from {group})": "Utiliser le responsable hérité ({owner}, de {group})",
   "Use the default case owner ({owner})": "Utiliser le responsable par défaut des cas ({owner})",
   "Owner set on the asset removed": "Responsable défini sur l'actif retiré",
-  "Suggested owners to map": "Propriétaires suggérés à associer",
   "No suggested owner matches these filters.": "Aucun propriétaire suggéré ne correspond à ces filtres.",
   "Nothing was changed": "Rien n'a été modifié",
   "No suggested owner to map.": "Aucun propriétaire suggéré à associer.",
@@ -24355,7 +24354,6 @@
   "Asset or group": "Actif ou groupe",
   "Suggested owner": "Propriétaire suggéré",
   "Former owner field": "Ancien champ propriétaire",
-  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "Propriétaires suggérés par une source qui ne correspondent à aucun e-mail de compte ni à aucun nom d'équipe. Définissez le propriétaire de chaque actif ou groupe d'actifs à la main ; la suggestion quitte alors la liste.",
   "Suggested by {source}": "Suggéré par {source}",
   "Set owner": "Définir le propriétaire",
   "Deleted asset": "Actif supprimé",
@@ -24904,5 +24902,13 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Dernière actualisation en échec : il manque une permission à votre compte dans {modules}. Demandez à un administrateur.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "Dernière actualisation en échec : connectez-vous une fois à {modules}, puis régénérez.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : il manque une permission à votre compte dans {modules}. Demandez à un administrateur. L'évaluation précédente est affichée.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : connectez-vous une fois à {modules}, puis régénérez. L'évaluation précédente est affichée."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : connectez-vous une fois à {modules}, puis régénérez. L'évaluation précédente est affichée.",
+  "Suggested CTEM owners to map": "Responsables CTEM suggérés à associer",
+  "CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.": "Responsables CTEM suggérés par une source qui ne correspondent à aucune adresse e-mail de compte ni à aucun nom d'équipe. Choisissez l'équipe ou la personne que chacun désigne : elle devient le responsable CTEM de ses actifs et groupes d'actifs, et la suggestion quitte la liste.",
+  "Who receives the cases and tickets of this asset.": "Qui reçoit les cas et les tickets de cet actif.",
+  "Who is accountable for this asset. Information only: it does not route cases.": "Qui est redevable de cet actif. Information seulement : il n'oriente pas les cas.",
+  "Who uses this device, as Intune or Defender reports it. Information only.": "Qui utilise cet appareil, selon Intune ou Defender. Information seulement.",
+  "Accountable person or group; does not route cases.": "Personne ou groupe redevable ; n'oriente pas les cas.",
+  "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Personne ou groupe redevable ; n'oriente pas les cas. Laissé vide, chaque ligne garde le sien.",
+  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Choisissez un utilisateur ou un groupe de votre annuaire, ou saisissez un nom. Affiché sur l'actif et lu par les agents CTEM ; jamais utilisé pour attribuer un cas."
 }
