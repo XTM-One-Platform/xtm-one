@@ -53,6 +53,7 @@ from typing import Any
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
 from app.agents.retest_end_of_run import (
+    RETEST_CASE_GATE_RULE,
     RETEST_END_OF_RUN_RULE,
     RETEST_EXCLUDED_STEP_RULE,
     RETEST_RETIRED_INJECT_RULE,
@@ -718,7 +719,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_type": "work_item",
         "trigger_config": {"correlation_prefix": RETEST_PREFIX},
         "prompt": (
-            "A re-test is due for the gap in the work item below. Propose the re-run of the "
+            "A re-test is due for the gap in the work item below. "
+            + RETEST_CASE_GATE_RULE
+            + " Otherwise (a gap with no case, or a step the case gate approved) propose the re-run of the "
             "simulation (or the atomic test) that found it as an approval keyed "
             f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
             "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
@@ -747,7 +750,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
-            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once, and "
+            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once "
+            "(when the launch answers that its injects are outside the injects the validation gate approved, "
+            "it never ran: file the case's re-run gate the answer names, scoped to those injects, block every "
+            "re-test the approval lists on it, note the refusal on the approval, and stop, #5684), and "
             f"record it in shared state {STATE_KEY} with every re-test its payload lists (retest_ids, gap_keys); "
             "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
             "Declined: record the decline on every re-test it lists. "

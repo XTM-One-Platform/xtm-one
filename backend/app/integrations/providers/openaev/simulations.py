@@ -162,6 +162,8 @@ def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, 
 
 #: The longest spacing a launch accepts (a day), so a typo never parks a run for weeks.
 _MAX_STAGGER_SECONDS = 86400
+#: #5431: the refusal of a case launch naming an inject its validation gate did not approve; #5684 reads it.
+_OUTSIDE_APPROVED = "outside the injects the validation gate approved"
 
 
 def staggered_delays(rows: list[dict[str, Any]], stagger_seconds: int) -> dict[str, int]:
@@ -462,7 +464,7 @@ def register(
                     [],
                     [],
                     (
-                        f"inject(s) {', '.join(outside)} are outside the injects the validation gate approved "
+                        f"inject(s) {', '.join(outside)} are {_OUTSIDE_APPROVED} "
                         f"({', '.join(approved)}); a case launch runs only those."
                     ),
                 )
@@ -1380,6 +1382,13 @@ def register(
                         )
                         if line
                     )
+                    if approved is not None and _OUTSIDE_APPROVED in case_note:
+                        # #5684: never a silent end; the case's own gate is the path to run those injects.
+                        from app.services.ctem_copy_simulation import case_gate_owner, case_gate_request
+
+                        outside = [i for i in dict.fromkeys(chosen) if i not in approved]
+                        owner = await case_gate_owner(case_ref)
+                        case_note += " " + case_gate_request(case_ref, scenario_id, outside, owner)
                     return prefix + case_note + (f"\n{reset}" if reset else "")
                 prefix += case_note + "\n"
                 launched_id = scenario_id

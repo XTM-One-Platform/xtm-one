@@ -2544,6 +2544,10 @@ async def create_work_item(
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
         from app.services import ctem_retest_launches
 
+        # A desk launch card a case launch would refuse is never written: the case's gate is the path (#5684).
+        launch_refusal = await ctem_retest_launches.case_launch_refusal(key, payload)
+        if launch_refusal:
+            raise ValueError(launch_refusal)
         # A re-test launch approval is joined below, never returned unchanged here (#4386).
         if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
