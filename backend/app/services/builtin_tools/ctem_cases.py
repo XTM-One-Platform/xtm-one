@@ -859,7 +859,26 @@ async def case_read_extra(
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
     extra["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
+    # #5620: when the case's tickets are next asked about, from the stale-ticket window, never the SLA.
+    follow_up = await _ticket_follow_up(db, case)
+    if follow_up is not None:
+        extra["ticket_follow_up"] = follow_up
     return extra
+
+
+async def _ticket_follow_up(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """The case's ``ticket_follow_up`` (#5620); ``None`` when it holds no open ticket or the read fails."""
+    from app.services import ctem_ticket_behaviors as tb
+    from app.services import ctem_ticketing as tk
+
+    if not isinstance(getattr(case, "tickets", None), list) or not tk.managed_tickets(case):
+        return None
+    try:
+        behaviors = await tb.load(db, getattr(case, "organization_id", None))
+    except Exception as exc:  # the read never fails the case read
+        logger.info("CTEM case %s: ticket behaviours not read (%s)", getattr(case, "id", ""), exc)
+        behaviors = None
+    return tk.ticket_follow_up(case, behaviors, datetime.now(UTC))
 
 
 async def _compact_write(

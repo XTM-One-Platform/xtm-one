@@ -57,7 +57,9 @@ def test_a_peer_owned_gate_is_reminded_through_its_owner():
 def test_a_gate_the_loop_owns_keeps_its_note_and_the_sla_rearm():
     prompt = _reminder_prompt()
     assert "when you own it (no read-only line), add one note on it naming the decision" in prompt
-    assert "only if the case's SLA has not passed" in prompt
+    # #5620: the SLA no longer stops the re-arm; the next reminder is always armed.
+    assert "Then arm the next reminder, always as" in prompt
+    assert "only if the case's SLA has not passed" not in prompt
     assert "Never remind twice for the same gate in one run." in prompt
 
 
