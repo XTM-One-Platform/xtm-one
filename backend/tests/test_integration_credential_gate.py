@@ -334,6 +334,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who started the purge (integration_visible_filter), with a token
         # minted for that administrator; it only lists open issues and Dependabot alerts.
         "services/ctem_signal_resync.py",
+        # CTEM control members (#5584): each connected Defender integration of the platform whose
+        # intake is on, for its owner (integration.user_id); the token only reads the devices failing
+        # one control (the secure configuration assessment of a scid, the machines of a health state).
+        "services/ctem_control_source_members.py",
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/inventory/opencrq_primary_assets.py",
