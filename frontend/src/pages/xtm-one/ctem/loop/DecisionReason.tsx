@@ -89,6 +89,8 @@ const REASON_SENTENCE = {
   pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
   pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
   joined_open_case: "Joined an open case already covering it",
+  // #5618: a passive sighting that adds nothing to a case resolved on the same key.
+  resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -127,6 +129,7 @@ const NEXT_STEP = {
   finding_unread: "Decided again once OpenAEV can be read",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
+  resolved_no_new_fact: "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
