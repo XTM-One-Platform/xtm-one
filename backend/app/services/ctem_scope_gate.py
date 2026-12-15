@@ -1956,6 +1956,20 @@ def decide(
     if facts.subject_kind == "identity" and _account_disabled(facts.evidence):
         # CTEM-29: a leaked credential of a disabled account is no way in.
         return done("discarded", "not exposed: the account is disabled", code="account_disabled")
+    hunted = pir_desk_hunt(facts.source_provider, facts.subject_kind, facts.dedupe_key)
+
+    def hunt_case() -> Decision:
+        """#4968 / #5680: the PIR desk hunt rule: the case opens on the threat's OpenCTI id, reach unproven, P3."""
+        record["reconcile"]["reach"] = "unproven"
+        record["severity"] = NO_EXPOSURE_SEVERITY
+        record["sla_hours"] = getattr(policy.sla_hours, NO_EXPOSURE_SEVERITY.lower())
+        return done(
+            "case",
+            "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",
+            NO_EXPOSURE_SEVERITY,
+            code=PIR_DESK_HUNT_CODE,
+        )
+
     if not resolution.resolved:
         if facts.source_provider == "github" and is_advisory_fork(facts.evidence.get("repository")):
             # #5173: GitHub's temporary private fork of a security advisory is never an asset of the organization.
@@ -1973,18 +1987,10 @@ def decide(
                 code="repository_not_imported",
                 params={"reason": left_out},
             )
-        if pir_desk_hunt(facts.source_provider, facts.subject_kind, facts.dedupe_key):
+        if hunted:
             # #4968: a threat the PIR desk hunts opens or joins its case on its OpenCTI id (#4953) even
             # when no asset is reached yet: the hunt is the work, the reach is marked unproven (P3).
-            record["reconcile"]["reach"] = "unproven"
-            record["severity"] = NO_EXPOSURE_SEVERITY
-            record["sla_hours"] = getattr(policy.sla_hours, NO_EXPOSURE_SEVERITY.lower())
-            return done(
-                "case",
-                "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",
-                NO_EXPOSURE_SEVERITY,
-                code=PIR_DESK_HUNT_CODE,
-            )
+            return hunt_case()
         if pir_desk_hits(facts.source_provider, facts.subject_kind, facts.dedupe_key):
             # #5178: hits naming no asset (accounts, IPs) join the threat's open case after this decision
             # (the store reads it); with no open case they wait here, since hits alone never open one.
@@ -2130,6 +2136,14 @@ def decide(
     ]
     if name_only:
         record["scope"]["name_only_hops"] = len(name_only)
+    if hunted and (
+        (name_only and not criticality)
+        or (threat_path and unproven_reach and not proven and confidence == "low" and resolution.primary_assets)
+    ):
+        # #5680: a threat the PIR desk hunts that reaches inventory software by name only (or with no
+        # running version proven) opens its case like an unreached one, reach unproven (P3); the
+        # name-only hops stay in ``scope.name_only_hops`` as the possible reach, never its criticality.
+        return hunt_case()
     if name_only and not criticality:
         # Only software-name hops reach the organization: a candidate to validate, never a case.
         assets = len({h["asset"] for h in name_only})

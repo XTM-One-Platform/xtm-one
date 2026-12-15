@@ -428,6 +428,25 @@ _ONE_GATE_PER_ASSET = (
 #: unlinked tracks and contradictory verdicts. The package is a signal keyed on the entity's
 #: OpenCTI id: the scope gate opens or joins the threat's case (#4953), and every desk item about
 #: the entity names that case, so the case's decision fold carries it.
+#: #5680: a hunt package whose signal answer names no case (parked to_validate or watchlist) was
+#: still published through a draft approval card, a decision outside any CTEM case. The package
+#: waits staged until its signal opens or joins a case; a discarded signal discards its draft.
+NO_CASE_PENDING_LINE = "CTEM scoping pending: no case yet"
+_NO_CASE_NO_CARD = (
+    " When the record_ctem_signal answer for a threat names no case_id (the signal is parked "
+    "to_validate or watchlist), file no draft approval item for that threat's package: keep the "
+    "package staged in its draft, name the signal id and its state in the run result and in shared "
+    f"state {STATE_KEY} next to the draft id, and read the signal again at the next run. File the "
+    "approval item only once the signal opens or joins a case, naming that case in ctem_case_ids from "
+    "its first version. When the signal is discarded, discard the package's content from the draft "
+    "with the decision's reason as evidence and file no item for it. A draft that also holds content "
+    "of a threat with a case keeps its item for that case; its context lists the waiting threat under "
+    f"'{NO_CASE_PENDING_LINE}' with its signal id, and its validate effect leaves that content out. "
+    "An approval item already open for a draft whose only threat has no case is closed by the draft "
+    "card check below as pending scoping (status cancelled, the result naming the signal), never "
+    "answered for its owner; the next run files it again once the case exists."
+)
+
 _CASE_JOIN = (
     "\nEvery top threat whose hunt package you build joins the CTEM loop: before the delegation, "
     "record it with record_ctem_signal (trigger_path relevant_threat, source_provider opencti, "
@@ -439,7 +458,7 @@ _CASE_JOIN = (
     "case reopens on a new fact) and say on the package which fact; else build nothing for that "
     "threat and name the case in missing_context. Every work item you file about the entity (lock, "
     f"follow-up, hits) names that case id as {CASE_LINK_FIELD} in its payload; count the case in "
-    "cases_updated only when a record_ctem_signal answer of this run names its case_id."
+    "cases_updated only when a record_ctem_signal answer of this run names its case_id." + _NO_CASE_NO_CARD
 )
 
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
@@ -549,6 +568,12 @@ _DRAFT_CARDS_CHECK = (
     "complete_work_item: status done and the result "
     f"'{DRAFT_VALIDATED_RESULT}' when its case is in the live data, else status cancelled and the "
     f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
+    "An open draft card whose payload names no ctem_case_ids or ctem_case_id while the draft holds a "
+    "hunt package: read the package's pir-desk:hunt: signal; when it now names a case, refresh the "
+    "card with that case in ctem_case_ids (update_work_item payload and ask, the question unchanged); "
+    "when it still names none and the draft holds nothing for a threat with a case, close the card "
+    "with complete_work_item, status cancelled, result naming the signal and "
+    f"'{NO_CASE_PENDING_LINE}', never answered for its owner; the package stays staged. "
 )
 
 #: #4922: a delegate reads an OpenCTI object only by its full id; the short-id guard
