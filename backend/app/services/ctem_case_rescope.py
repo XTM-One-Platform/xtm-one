@@ -52,6 +52,11 @@ excluded or out of scope. Such a case resolves ``not_relevant`` through the held
 decisions cancelled with the evidence line. A verdict that rests on doubt or on an exposure judgement
 (``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
 
+A ``stale_asset`` member whose record carries a ``device_id`` that another record of the organization
+(any source) carries with a sighting within the threshold no longer holds (#5625,
+``superseded_by_live_record``, a source-evidence verdict): the device was renamed or re-onboarded, it is
+not stale. The match is on the device id alone, never on a hostname or a MAC.
+
 ``dry_run`` (the default) writes nothing. The caller commits, then publishes ``pending``.
 """
 
@@ -90,6 +95,8 @@ EVIDENCE_LEAD = "re-scope (#4181)"
 SEEN_AGAIN = "seen_again"
 UNDER_THRESHOLD = "under_threshold"
 SYNC_RESTORED = "sync_restored"
+#: #5625: the record's device is live under another record of the same ``device_id`` (renamed, re-onboarded).
+SUPERSEDED_BY_LIVE_RECORD = "superseded_by_live_record"
 #: Why a case stays open.
 OTHER_MEMBER_HOLDS = "other_member_holds"
 STILL_STALE = "still_stale"
@@ -194,6 +201,7 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         SEEN_AGAIN,
         UNDER_THRESHOLD,
         SYNC_RESTORED,
+        SUPERSEDED_BY_LIVE_RECORD,
         SENSOR_REPORTING,
         AGENT_REPORTING,
         SIGNAL_SOURCE_NOT_INVENTORY,
@@ -755,10 +763,14 @@ def decide_member(
     coverage: CoverageContext | None = None,
     record_sources: tuple[str, ...] = (),
     validations: Any = None,
+    live: Any = None,
 ) -> Verdict:
     """Whether *signal* still holds today (pure): see the module rule.
 
     *validations* are the case's validation references, read by the declared drift rule (#4300).
+
+    *live* (#5625) is ``ctem_inventory_staleness.live_devices`` of the members' records: an unseen
+    record whose device is live under another record of the same ``device_id`` no longer holds.
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
     member holds (``no_rescope_rule``), so the case stays open.
@@ -813,6 +825,17 @@ def decide_member(
                 return Verdict(True, STILL_STALE)
             return Verdict(False, SYNC_RESTORED, f"{where}: its sync exists again")
         seen = _utc(record.last_seen_at)
+        if seen is not None and seen < limit:
+            from app.services.ctem_inventory_staleness import live_twin
+
+            twin = live_twin(record, live, limit)
+            if twin is not None:
+                return Verdict(
+                    False,
+                    SUPERSEDED_BY_LIVE_RECORD,
+                    f"{where} last seen {seen.isoformat()} ({(now - seen).days} days): its device is live under "
+                    f"record {twin.id} (source {twin.source}), seen {twin.last_seen_at.isoformat()}",
+                )
         if seen is None or seen < limit:
             return Verdict(True, STILL_STALE)
         return Verdict(
@@ -932,6 +955,15 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[C
         )
     )
     return {str(r.id): r for r in rows.scalars()}
+
+
+async def _live_devices(
+    db: AsyncSession, organization_id: uuid.UUID, records: dict[str, Any], at: datetime, stale_days: int
+) -> dict[str, Any]:
+    """#5625: the live record of each device the members' records name (``ctem_inventory_staleness.live_devices``)."""
+    from app.services.ctem_inventory_staleness import live_devices
+
+    return await live_devices(db, organization_id, list(records.values()), since=at - timedelta(days=stale_days))
 
 
 async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
@@ -1495,6 +1527,7 @@ async def rescope(
     sync_ids = await _sync_ids(db)
     drift = await _drift_context(db, organization_id, profile) if "surface_drift" in paths else None
     coverage = await _coverage_context(db, organization_id, every) if "blind_spot" in paths else None
+    live = await _live_devices(db, organization_id, records, at, stale_days) if "stale_asset" in paths else {}
     pending = loop.PendingEvents()
     closing: list[str] = []
     proposing: list[str] = []
@@ -1526,6 +1559,7 @@ async def rescope(
                 coverage=coverage,
                 record_sources=record_sources,
                 validations=getattr(case, "validations", None),
+                live=live,
             )
             for s in mine
         ]
