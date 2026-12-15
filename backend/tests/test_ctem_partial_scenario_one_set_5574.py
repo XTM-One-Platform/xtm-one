@@ -131,6 +131,16 @@ def test_inject_ids_the_caller_lists_map_to_their_techniques_and_unknown_ids_dro
     assert not any(subset[0]["id"].lower() in m.lower() for m in mapped)
 
 
+def test_listed_ids_dropped_with_no_window_are_counted() -> None:
+    history, subset = _history()
+    given = [subset[0]["id"], "not-an-id", "T1003"]
+    # A ref with no recorded window maps no inject id: both non-technique ids are dropped and counted.
+    assert scenario_mod.untested_of(history, "case-ref-free-text", given) == ["T1003"]
+    assert scenario_mod.unmapped_count(history, "case-ref-free-text", given) == 2
+    assert scenario_mod.unmapped_count(history, "sim-7", given) == 1
+    assert scenario_mod.unmapped_count(history, "sim-7", None) == 0
+
+
 def test_the_partial_entry_keeps_technique_ids_only() -> None:
     raw = ["T1003", "0F6A3C2E-1B2D-4C5E-9F80-1A2B3C4D5E6F", "T1021.002"]
     kept = [t for t in case_loop._untested_ids(raw) if case_loop._TECHNIQUE_ID.match(t.upper())]

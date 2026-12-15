@@ -1684,6 +1684,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
                         conclusive = True
                 partial = None
+                dropped = 0
                 # The case history before the write, read once (#4817): the scenario's untested part and
                 # the events this call writes are both taken from it, so the post-commit read stays the
                 # only other history read and its failure never fails the answer (#2473).
@@ -1699,6 +1700,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #5432: the techniques of the launch this validation refers to (its simulation id).
                     partial = scenario_mod.partial_validation(history_before, ref)
                     # #5574: an inject id the caller lists stands for its techniques; an unknown id is dropped.
+                    dropped = scenario_mod.unmapped_count(history_before, ref, untested)
                     untested = scenario_mod.untested_of(history_before, ref, untested)
                 # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
                 # in their own fields on the entry, never in front of the verdict.
@@ -1706,6 +1708,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if untested:
                     # #1458: an id with no template was not tested; no negative is ever recorded for it.
                     generated.append(("not tested (no template)", untested))
+                    if result in rules.PASSING_RESULTS:
+                        conclusive = False
+                if dropped:
+                    # #5574: a listed id that maps to no inject of the launch is dropped, never stored raw,
+                    # but the caller still qualified the result: it stays non-conclusive.
+                    generated.append((f"not tested: {dropped} listed id(s) matched no inject of the launch", []))
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
                 if partial is not None:
@@ -1791,6 +1799,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if dropped:
+                    answer["not_tested_dropped"] = dropped
                 if partial is not None:
                     answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:

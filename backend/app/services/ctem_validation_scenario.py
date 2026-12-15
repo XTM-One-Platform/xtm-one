@@ -193,7 +193,7 @@ _FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(?:-(\d{1,4}))?(\+c)?
 #: A MITRE ATT&CK technique id (#4817).
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 #: A CVE id, which a caller lists as not tested when no template covers it (#1458), kept as given (#5574).
-_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
+_CVE = re.compile(r"^CVE-\d{4}-\d+$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
 _MAX_FIGURES_CHARS = 300
 #: The first words of the card of a scenario that is playable in part (#4817).
@@ -1091,6 +1091,16 @@ def _mapped_untested(ids: list[Any] | None, launch: Mapping[str, Any] | None) ->
 def untested_of(events: list[Any], ref: str | None, ids: list[Any] | None) -> list[str]:
     """The caller's untested *ids* of a scenario validation of *ref*, inject ids mapped (pure, #5574)."""
     return _mapped_untested(ids, launch_of(events, ref))
+
+
+def unmapped_count(events: list[Any], ref: str | None, ids: list[Any] | None) -> int:
+    """How many of the caller's untested *ids* map to nothing for *ref* and are dropped (pure, #5574).
+
+    A dropped id was still listed as not tested: the caller keeps the validation non-conclusive and the
+    answer names the count (no recorded window, or a window with no injects, maps no inject id).
+    """
+    launch = launch_of(events, ref)
+    return sum(1 for raw in ids or [] if str(raw).strip() and not _mapped_untested([raw], launch))
 
 
 def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any] | None:
