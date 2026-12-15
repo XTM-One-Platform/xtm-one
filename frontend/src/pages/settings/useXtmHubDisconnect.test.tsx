@@ -226,6 +226,31 @@ describe("useXtmHubDisconnect", () => {
     expect(client.getQueryData(["xtm-hub", "registration"])).toEqual(forgotten);
   });
 
+  it("shows exactly one error toast for a failing delete, with the app's own mutation cache mounted", async () => {
+    const appClient = testQueryClient({ appMutationCache: true });
+    function appWrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={appClient}>
+          <IntlProvider locale="en" messages={messages} onError={ignore}>
+            <ToastProvider>{children}</ToastProvider>
+          </IntlProvider>
+        </QueryClientProvider>
+      );
+    }
+    net.delete.mockRejectedValue(new Error("The platform could not forget its registration"));
+    const tab = newTab();
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const hook = renderHook(() => useXtmHubDisconnect({ registration, hubUrl: HUB }), { wrapper: appWrapper });
+    act(() => hook.result.current.disconnect());
+
+    post(tab, { action: "unregister", state: stateOf(open) });
+    await flush();
+    failedToast("The platform could not forget its registration");
+    // Not the app-wide "Error" toast on top of it.
+    expect(screen.queryByText("Error")).toBeNull();
+    expect(screen.getAllByText("The platform could not forget its registration")).toHaveLength(1);
+  });
+
   it("tells the outcome of a delete already sent even when the page is left meanwhile", async () => {
     let finish: (value: XtmHubRegistration) => void = () => {};
     net.delete.mockReturnValue(new Promise<XtmHubRegistration>((resolve) => (finish = resolve)));

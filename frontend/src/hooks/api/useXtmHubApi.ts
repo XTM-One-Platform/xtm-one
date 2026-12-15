@@ -48,6 +48,8 @@ function useRegistrationMutation<TVariables>(
       callbacks?.onSuccess?.();
     },
     onError: callbacks?.onError,
+    // A caller that tells its own error would otherwise show it twice: the app-wide "Error" toast too.
+    meta: callbacks?.onError ? { suppressGlobalErrorToast: true } : undefined,
   });
 }
 
