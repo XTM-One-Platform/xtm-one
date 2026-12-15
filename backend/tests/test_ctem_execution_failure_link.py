@@ -280,6 +280,7 @@ def test_the_keys_and_options_are_the_desk_s_own() -> None:
     assert set(link.RELEASING_ANSWERS) == {
         openaev_detection_desk.EXECUTION_FAILURE_FIXED,
         openaev_detection_desk.EXECUTION_FAILURE_ACCEPT,
+        openaev_detection_desk.EXECUTION_FAILURE_ACCEPT_INJECTOR,
     }
     assert link.injector_of(f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}") == INJECTOR
     assert link.gate_case(_gate_key()) == CASE and link.gate_case("ctem:validation:nope") is None
