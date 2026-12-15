@@ -766,7 +766,7 @@ One row per `(organization_id, recorded_by, dedupe_key)`.
 | `subject_kind`, `subject_ref`, `subject_label` | What it is about: `asset`, `software`, `identity`, `third_party`, `vulnerability`, `threat`, `code`; a stable reference (hostname, IP, URL, CPE, CVE id, account, organization) |
 | `observed_at`, `first_seen_at`, `last_seen_at`, `seen_count` | The latest sighting, the first, the latest time seen, how many sightings |
 | `evidence` | JSON, at most 8,000 characters: the facts and a `link` |
-| `dedupe_key` | Default `<path>:<provider>:<external id>`, else `<path>:<subject kind>:<lower-cased ref>`, hashed past 200 characters; a caller may set its own |
+| `dedupe_key` | Default `<path>:<provider>:<external id>`, else `<path>:<subject kind>:<lower-cased ref>` followed, when the evidence names CVEs under `cve` / `cve_id` / `cves` that the ref does not hold, by `:<cves sorted, + joined, lower case>` (#5572: one signal per CVE on a subject), hashed past 200 characters; a caller may set its own. A later sighting never takes away a CVE an earlier one named: `merge_evidence` keeps them in `cves` |
 | `state` | `new` (written here), then `confirmed`, `to_validate`, `discarded`, `watchlist` (reconcile and scope gate, `ctem-scope-gate.md`), `case_opened` (cases from signals; a check constraint requires `case_id`) |
 | `decision` | JSON written by the reconcile and scope gate: inputs, outcome, reason (`ctem-scope-gate.md` section 6) |
 | `case_id` | The case the signal opened or joined (FK to `ctem_cases`, set null on delete) |
