@@ -162,6 +162,53 @@ async def test_a_split_of_every_issue_moves_keys_and_signals_and_folds_the_sourc
         assert (await _signal_of(session, "v3")).case_id == new.id
 
 
+async def test_a_full_split_with_inherited_history_holds_each_event_once() -> None:
+    """#5672 review: the folded source brings its own history, so the inheritance copy writes none of it twice."""
+    async with _database() as sessions, sessions() as session:
+        org_id, owner_id = await _seed(session)
+        await store.apply_recompute(
+            session, organization_id=org_id, vertical="cyber", issues=[_tomcat("v1", "CVE-1")], now=NOW
+        )
+        source = (await session.execute(select(CtemCase))).scalar_one()
+        source_id = source.id
+        session.add_all(
+            [
+                CtemCaseEvent(
+                    case_id=source_id,
+                    actor="analyst",
+                    kind="treatment_plan",
+                    to_value="patch the DMZ hosts",
+                    at=NOW - timedelta(hours=2),
+                ),
+                CtemCaseEvent(
+                    case_id=source_id,
+                    actor="loop",
+                    kind="risk",
+                    evidence='{"score": 7.5}',
+                    at=NOW - timedelta(hours=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+        new = await store.create_manual_case(
+            session,
+            organization_id=org_id,
+            vertical="cyber",
+            title="Tomcat on the DMZ",
+            member_ids=["opencti:v1"],
+            visible={"opencti:v1"},
+            actor=str(owner_id),
+            now=NOW,
+        )
+        await session.commit()
+
+        assert await session.get(CtemCase, source_id) is None
+        rows = (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == new.id))).scalars().all()
+        assert [r.to_value for r in rows if r.kind == "treatment_plan"] == ["patch the DMZ hosts"]
+        assert len([r for r in rows if r.kind == "risk"]) == 1
+
+
 async def test_a_partial_split_leaves_the_source_its_members_and_their_keys() -> None:
     async with _database() as sessions, sessions() as session:
         org_id, owner_id = await _seed(session)

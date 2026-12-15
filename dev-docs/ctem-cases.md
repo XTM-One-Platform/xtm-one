@@ -1038,7 +1038,10 @@ explained. A single-platform answer draws the card as before.
   when every source holds the same value, else it is listed under
   `not_inherited`. The copies are new events of the new case written by the
   splitter in the order of the originals, then one `note` naming the source
-  cases and the parts; the source cases are left unchanged. The tool answer
+  cases and the parts; the source cases are left unchanged. When a source
+  folds into the new case (#5672), its own events move with the merge, so the
+  event parts (package, gate, scenario, plan, risk) are not copied a second
+  time; tickets and validations still are. The tool answer
   carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
 
 ## 5. Model (additive, reversible migration)

@@ -1253,17 +1253,19 @@ async def create_manual_case(
         signal.case_id = case.id
         signal.updated_at = now
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    gone = {id(r) for r in [*moved, *signal_rows]}
+    emptied = [c.id for c in origins if not any(r.open for r in members.get(c.id, []) if id(r) not in gone)]
     if inherit:
         from app.services import ctem_case_split_inherit as split_inherit
 
-        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now)
+        # #5672 review: a source that folds brings its own history events through merge_cases, and every
+        # inherited event part is the same on every source, so copying them too would write each one twice.
+        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now, copy_events=not emptied)
         if report is not None:
             report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
     elif report is not None:
         report.enabled = False
     announce(db, case, events, now, reason="manual split")
-    gone = {id(r) for r in [*moved, *signal_rows]}
-    emptied: list[uuid.UUID] = []
     for source_id, ids in left.items():
         source = cases[source_id]
         source.pinned_issues = [p for p in (source.pinned_issues or []) if p not in wanted]
@@ -1271,8 +1273,6 @@ async def create_manual_case(
         source.keys = [k for k in source.keys or [] if not _same_key(k, case.keys or [])]
         for member_id in ids:
             db.add(_event(source_id, actor, "split", issue=member_id, to_value=str(case.id), reason=reason, at=now))
-        if not any(r.open for r in members.get(source_id, []) if id(r) not in gone):
-            emptied.append(source_id)
     if emptied:
         # #5672: an emptied source folds into the new case now: keys, signals, events and tickets move.
         await db.flush()
