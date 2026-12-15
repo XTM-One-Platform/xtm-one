@@ -799,6 +799,8 @@ async def split_ctem_case(
             reason=(body.reason or "").strip() or None,
             events=pending,
             inherit=body.inherit,
+            # #5690: the new case takes the priority of the issues it holds, as the caller reads them.
+            issues=view.issues,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
