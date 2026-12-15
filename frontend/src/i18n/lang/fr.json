@@ -24928,5 +24928,7 @@
   "Finding not found": "Constat introuvable",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Une source a cité ces hôtes dans ses preuves, mais aucun enregistrement d'inventaire ne les couvre : ce sont des angles morts tant qu'aucune source d'inventaire ne les remonte.",
-  "Device with no name": "Appareil sans nom"
+  "Device with no name": "Appareil sans nom",
+  "This answer needs the value typed in the text field: type it, then send again.": "Cette réponse demande la valeur saisie dans le champ de texte : saisissez-la, puis renvoyez.",
+  "Your answer was not recorded. Try again.": "Votre réponse n'a pas été enregistrée. Réessayez."
 }
