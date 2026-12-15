@@ -109,7 +109,10 @@ def test_a_ref_matching_no_window_never_borrows_another_launch() -> None:
     partial = scenario_mod.partial_validation(history, "case-ref-free-text")
     assert partial is not None
     assert partial["played"] is None and "played set unknown" in partial["note"]
-    assert "18 of" not in partial["note"] and "17 of" not in partial["note"]
+    # No played count of another launch (sim-17 played 18 techniques); the #5529 playability clause
+    # ("the scenario could play 18 of 21") is the scenario's, not a launch's, and stays.
+    assert "techniques played" not in partial["note"] and "(launch sim-" not in partial["note"]
+    assert "could play 18 of 21 techniques" in partial["note"]
     assert partial["conclusive"] is False
     assert scenario_mod.launch_of(history, "case-ref-free-text") is None
 
