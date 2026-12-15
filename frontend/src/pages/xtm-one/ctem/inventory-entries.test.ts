@@ -28,7 +28,7 @@ describe("inventory entries (#1367, points 2 and 3; row APIs #1543)", () => {
   it("locks every field a source sends, keeps the local ones", () => {
     expect(fieldEditable("assets_exposure", synced, "criticality")).toBe(false);
     expect(fieldEditable("assets_exposure", synced, "name")).toBe(false);
-    expect(fieldEditable("assets_exposure", synced, "owner")).toBe(true);
+    expect(fieldEditable("assets_exposure", synced, "asset_owner")).toBe(true);
     expect(fieldEditable("assets_exposure", synced, "group")).toBe(true);
     expect(fieldEditable("asset_groups", { source: "openaev", external_id: "g1" }, "description")).toBe(true);
     expect(fieldEditable("assets_exposure", hand, "criticality")).toBe(true);
@@ -43,10 +43,10 @@ describe("inventory entries (#1367, points 2 and 3; row APIs #1543)", () => {
     const out = rowPatches("assets_exposure", [hand, synced], { criticality: "low" });
     expect(out.patches).toEqual([{ id: "r1", patch: { criticality: "low" } }]);
     expect(out.locked).toBe(1);
-    const owner = rowPatches("assets_exposure", [hand, synced], { owner: "SOC", criticality: "low" });
+    const owner = rowPatches("assets_exposure", [hand, synced], { asset_owner: "SOC", criticality: "low" });
     expect(owner.patches).toEqual([
-      { id: "r1", patch: { owner: "SOC", criticality: "low" } },
-      { id: "r2", patch: { owner: "SOC" } },
+      { id: "r1", patch: { asset_owner: "SOC", criticality: "low" } },
+      { id: "r2", patch: { asset_owner: "SOC" } },
     ]);
     expect(owner.locked).toBe(0);
   });

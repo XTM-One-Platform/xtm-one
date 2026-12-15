@@ -24,7 +24,10 @@ export interface CanonicalAssetSummary {
   subcategory: string | null;
   criticality: string | null;
   internet_facing: string | null;
-  owner: string | null;
+  /** The asset owner (#5583): the person or group accountable for it, informational (the CTEM owner routes). */
+  asset_owner?: string | null;
+  /** The person using the device as an endpoint manager or an EDR reports it (#5583). */
+  device_user?: string | null;
   os_family: string | null;
   os_version: string | null;
   sources: string[];
@@ -78,6 +81,22 @@ export interface CanonicalAssetDetail extends CanonicalAssetSummary {
   software: { items: AssetSoftware[]; total: number; offset: number; limit: number };
   /** The cryptographic components the discovery sources stored on it (#3976 slice 5), the quantum-vulnerable first. */
   crypto?: AssetCrypto;
+  /** The asset owner and the device user (#5583), each linked to the inventory identity of the same name; absent on an older API. */
+  people?: Partial<Record<"asset_owner" | "device_user", AssetPerson>>;
+}
+
+/** An inventory identity (an Entra or Okta user or group) a person's text matches (#5583). */
+export interface AssetPersonIdentity {
+  id: string;
+  name: string;
+  status: string | null;
+  subcategory: string | null;
+}
+
+/** A person an asset names: the text its source sent, and the identity it matches, if any (free text otherwise). */
+export interface AssetPerson {
+  name: string;
+  identity: AssetPersonIdentity | null;
 }
 
 /** Whether a cryptographic component is breakable by a quantum computer (ctem_crypto_inventory QV_*). */

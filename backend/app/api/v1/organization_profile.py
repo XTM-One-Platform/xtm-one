@@ -2334,8 +2334,13 @@ async def get_canonical_asset(
 
     Each record carries ``url`` (#4299): its page in the product it came from, ``null`` when unknown
     (an OpenCRQ record needs its tenant too, #4659).
+
+    ``people`` (#5583): the asset owner and the device user, each ``{name, identity}`` with the inventory
+    identity of the same name when one exists (free text otherwise). Informational: the CTEM owner
+    (``/asset-owners``) is what routes a case.
     """
     from app.services.ctem_crypto_store import components_for_asset
+    from app.services.inventory.asset_people import linked_people
     from app.services.inventory.asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
     from app.services.inventory.asset_store import get_asset
 
@@ -2360,6 +2365,7 @@ async def get_canonical_asset(
     if "opencrq" in bases and has_source(records, "opencrq"):
         bases["opencrq_tenant"] = await opencrq_tenant(db, str(_user.id))
     found["records"] = with_record_urls(records, bases)
+    found["people"] = (await linked_people(db, org, {str(asset_id): found.get("fields")})).get(str(asset_id), {})
     return found
 
 

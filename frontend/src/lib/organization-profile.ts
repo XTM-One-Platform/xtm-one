@@ -385,7 +385,10 @@ export interface AssetRow {
   criticality: string;
   environment: string;
   internet_facing: "yes" | "no" | "unknown";
-  owner: string;
+  /** The asset owner (#5583): the person or group accountable for it, an identity's name or free text. Never routes. */
+  asset_owner: string;
+  /** The person using the device, as an endpoint manager or an EDR reports it (#5583); absent on an older API. */
+  device_user?: string;
   group: string;
   products: string[];
   tags: string[];

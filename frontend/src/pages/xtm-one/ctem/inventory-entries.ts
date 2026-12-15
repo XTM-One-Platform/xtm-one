@@ -15,7 +15,7 @@ import { LOCAL_FIELDS, isPlatformSource } from "@/lib/organization-provenance";
 export type InventorySection = "assets_exposure" | "asset_groups";
 
 /** The fields a person sets on an asset from the Inventory. */
-export type AssetPatch = Partial<Pick<AssetRow, "name" | "category" | "subcategory" | "criticality" | "internet_facing" | "owner" | "environment" | "group">>;
+export type AssetPatch = Partial<Pick<AssetRow, "name" | "category" | "subcategory" | "criticality" | "internet_facing" | "asset_owner" | "environment" | "group">>;
 
 /** The fields a person sets on an asset group from the Inventory. */
 export type AssetGroupPatch = Partial<Pick<AssetGroupRow, "name" | "description" | "environment" | "internet_facing" | "owner" | "criticality" | "membership_rule">>;
@@ -98,7 +98,7 @@ export function newAssetRow(patch: AssetPatch): AssetRow {
     criticality: patch.criticality || "unknown",
     environment: patch.environment ?? "",
     internet_facing: patch.internet_facing ?? "unknown",
-    owner: (patch.owner ?? "").trim(),
+    asset_owner: (patch.asset_owner ?? "").trim(),
     group: patch.group ?? "",
     products: [],
     tags: [],

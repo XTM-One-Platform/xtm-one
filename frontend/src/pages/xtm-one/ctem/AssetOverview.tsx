@@ -8,31 +8,47 @@
  *
  * What the store holds per source today (the PR body lists it): Microsoft Intune sends the serial, the Entra device
  * id, the hostname and FQDN, the Wi-Fi and Ethernet MAC addresses, the OS family and version, the last sync and the
- * user (owner); Microsoft Defender adds the IP addresses and the OS build; OpenAEV sends the category, criticality,
+ * device user; Microsoft Defender adds the IP addresses and the OS build; OpenAEV sends the category, criticality,
  * internet facing, last seen and status. Architecture, manufacturer, model and the agents or executors are not
  * captured yet, so they are not drawn.
  */
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
-import type { AssetFieldOrigin, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useInventoryApi";
+import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import { assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
+import { INVENTORY_PATH, assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
 import { CategoryMark, OsMark, SourceLogo } from "./inventory-icons";
 import { OwnerPicker, assetPickerOwners, ownerDetail, ownerName, ownerOrigin } from "./AssetOwner";
 
-/** Sources whose `owner` is the person using the device (endpoint managers, EDRs): shown as the device user, never the owner (#5152). */
-const DEVICE_USER_SOURCES: ReadonlySet<string> = new Set(["intune", "tanium", "defender", "crowdstrike", "sentinelone"]);
+/**
+ * A person the asset names (#5583): the inventory identity it matches, linked to its page with its account status,
+ * else the free text its source sent. Never an owner a case is routed to.
+ */
+function personValue(person: AssetPerson | undefined, t_i18n: (key: string) => string): ReactNode[] {
+  if (!person?.name) return [];
+  const identity = person.identity;
+  if (!identity) return [person.name];
+  const inactive = identity.status === "inactive" || identity.status === "disabled";
+  return [
+    <RouterLink key="identity" to={`${INVENTORY_PATH}/assets/${identity.id}`} className="text-accent hover:underline">
+      {identity.name || person.name}
+    </RouterLink>,
+    ...(inactive ? [<span key="inactive" className="font-normal text-default-secondary">{t_i18n("Account inactive")}</span>] : []),
+  ];
+}
 
 /**
- * The owner of one asset (#5152): its name, where it comes from, and for an administrator a Change action opening
- * the team and people picker. Every inventory reader sees it; nobody owning the asset says so.
+ * The CTEM owner of one asset (#5152, named #5583): the team or person its cases are routed to, where it comes from,
+ * and for an administrator a Change action opening the team and people picker. Every inventory reader sees it;
+ * nobody owning the asset says so.
  */
 function AssetOwnerFact({ assetId }: { assetId: string }) {
   const { t_i18n } = useFormatter();
@@ -51,7 +67,7 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
     <div className="min-w-0 space-y-2" data-testid="ctem-asset-owner">
       <div className="flex min-w-0 items-start justify-between gap-2">
         <span id={labelId} className="min-w-0">
-          <Fact icon="user" label={t_i18n("Owner")} values={values} />
+          <Fact icon="user" label={t_i18n("CTEM owner")} values={values} />
         </span>
         {isAdmin && !editing && (
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-describedby={labelId} disabled={read.isLoading}>
@@ -206,11 +222,15 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     if (text) facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={[text]} hint={origin(name)} />);
   }
   facts.push(<AssetOwnerFact key="owner" assetId={asset.id} />);
-  // The person an endpoint manager reports on the device: its own field, never the owner (#5152).
-  const deviceUser = fieldText(fields, "owner");
-  const deviceSource = String(fields?.owner?.source ?? "");
-  if (deviceUser && DEVICE_USER_SOURCES.has(deviceSource))
-    facts.push(<Fact key="device_user" icon="user" label={t_i18n("Device user")} values={[deviceUser]} hint={origin("owner")} />);
+  // The asset owner and the device user (#5583): who is accountable and who uses it, informational, never routed to.
+  for (const [name, label] of [
+    ["asset_owner", "Asset owner"],
+    ["device_user", "Device user"],
+  ] as const) {
+    const person = asset.people?.[name] ?? (fieldText(fields, name) ? { name: fieldText(fields, name), identity: null } : undefined);
+    const values = personValue(person, t_i18n);
+    if (values.length) facts.push(<Fact key={name} icon="user" label={t_i18n(label)} values={values} hint={origin(name)} />);
+  }
   const group = fieldText(fields, "group");
   if (group) facts.push(<Fact key="group" icon="custom/asset-groups" label={t_i18n("Asset group")} values={[group]} hint={origin("group")} />);
   for (const { kind, icon } of IDENTIFIER_FACTS) {
