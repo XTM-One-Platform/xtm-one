@@ -21,6 +21,26 @@ ASSETS: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _pager(findings: list[dict[str, Any]], waiting: int = 0, *, size: int = 500) -> Any:
+    """A FindingPager over *findings*, *size* at a time; *waiting* > 0 cuts it after the first page (#5592)."""
+    from datetime import UTC, datetime
+
+    from app.services.exposure_distribution import FindingPager
+
+    seen = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+
+    # A keyset cursor ``(last_seen_at, offset)``: the offset stands in for the row id.
+    async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
+        at = cursor[1] if cursor else 0
+        nxt = (seen, at + size) if at + size < len(findings) or waiting else None
+        return findings[at : at + size], nxt
+
+    async def count_left(_cursor: Any) -> int:
+        return waiting
+
+    return FindingPager(fetch, count_left, budget_seconds=0 if waiting else 3600)
+
+
 def finding(
     fid: str, *, asset_key: str = REPO_KEY, key: str = "CVE-2026-1001", provider: str = "dependabot", **extra: Any
 ) -> dict[str, Any]:
@@ -115,8 +135,8 @@ async def _run(
 ) -> tuple[Any, dict[str, str], list[tuple[str, Any]]]:
     calls: list[tuple[str, Any]] = []
 
-    async def read(_db: Any, _org: Any, _filters: Any) -> tuple[list[dict[str, Any]], int]:
-        return findings, waiting
+    def read(_db: Any, _org: Any, _filters: Any, **_k: Any) -> Any:
+        return _pager(findings, waiting)
 
     async def used(*_a: Any, **_k: Any) -> None:
         return None
@@ -125,7 +145,7 @@ async def _run(
         calls.append((procedure, body))
         return answers.pop(0) if answers else ({}, None)
 
-    monkeypatch.setattr(ev, "read_findings", read)
+    monkeypatch.setattr(ev, "finding_pages", read)
     monkeypatch.setattr(ev, "_mark_used", used)
     plan, ids = await ev.run_evidence(
         None,  # type: ignore[arg-type]
@@ -165,7 +185,9 @@ async def test_a_run_above_the_old_50k_cap_pushes_every_finding_and_withdraws_a_
     plan, _ids, calls = await _run(
         monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=findings
     )
-    assert len(plan.push) == 50_001 and plan.complete and plan.waiting == 0
+    assert plan.summary()["push"] == 50_001 and plan.complete and plan.waiting == 0
+    # #5592: the run holds a sample of what it pushed, never the 50,001 findings.
+    assert len(plan.push) <= 20
     assert plan.withdraw == ["ev:dependabot:fixed"]
     assert calls[-1] == (
         ev.EVIDENCE_WITHDRAW_PROCEDURE,

@@ -98,6 +98,7 @@ test("the Signals page and its Sources page light CTEM > Signals (#1401)", () =>
     assert.equal(activeNavPath(sections, pathname), "/ctem/signals", pathname);
   }
   assert.equal(activeNavPath(sections, "/ctem/signalsx"), "/", "a longer path is not the page");
+  assert.equal(activeNavPath(sections, "/ctem/findings/f-1"), "/ctem/signals", "a finding page lights Signals (#5596)");
   const found = navDestinations(resolveNav(XTM_ONE, false)).find((dest) => dest.to === "/ctem/signals");
   assert.ok(found, "listed in the palette in XTM One mode");
   assert.equal(found.parent, "CTEM");

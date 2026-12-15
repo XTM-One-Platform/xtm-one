@@ -1273,14 +1273,29 @@ async def _record_failure(
         "transient": is_transient(exc),
         "started_at": started.isoformat(),
     }
+    previous = dict(failed.last_result) if isinstance(failed.last_result, dict) else {}
     if interrupted:
         # #4329: a worker shutdown cut the run; its writes were one transaction, rolled back: nothing
         # half-written, so the run is retried within the hour, never recorded as the sync's failure.
-        result["error"] = INTERRUPTED_ERROR
-        result["interrupted"] = True
-        result["transient"] = True
+        # #5592: the cut run never finished, so the last run the sync records stays the previous one, whole
+        # (its counts, its ``distribution`` block with its history, its ``last_run_at``): the run only adds
+        # that it was interrupted, when, and when it is retried.
+        result = {
+            **previous,
+            "error": INTERRUPTED_ERROR,
+            "interrupted": True,
+            "interrupted_at": datetime.now(UTC).isoformat(),
+            "transient": True,
+            "started_at": started.isoformat(),
+        }
+    else:
+        result.pop("interrupted", None)
+        failed_block = failure_distribution(previous.get("distribution"), result["error"], datetime.now(UTC))
+        if failed_block is not None:
+            # #5592: a failed run of a destination keeps the previous counts and history, its error beside them.
+            result["distribution"] = failed_block
     # #3509: a recheck the last committed run owed survives this failure.
-    keep_source_recheck_owed(failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {})
+    keep_source_recheck_owed(failed.section, result, previous)
     if isinstance(exc, records_busy_error()):
         # #4190, #5131: another writer held the organization's asset lock. The sync is queued behind it,
         # never failed: the last run it records stays the previous one, and it runs again at the next tick
@@ -1292,8 +1307,22 @@ async def _record_failure(
         await db.commit()
         return
     failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
-    ended = datetime.now(UTC)
-    result["ended_at"] = ended.isoformat()
-    failed.last_run_at = ended  # #4329: when the run ended, never the tick that started it
+    if not interrupted:
+        # #4329: when the run ended, never the tick that started it. An interrupted run keeps the previous run's
+        # ``ended_at`` and ``last_run_at`` (#5592): "Ran ... ago" names the last run that finished.
+        ended = datetime.now(UTC)
+        result["ended_at"] = ended.isoformat()
+        failed.last_run_at = ended
     failed.last_result = result
     await db.commit()
+
+
+def failure_distribution(previous: Any, error: str, now: datetime) -> dict[str, Any] | None:
+    """The ``distribution`` block of a destination run that raised (#5592), from the previous run's (pure).
+
+    The counts and the history of the previous run stay, the state says ``error`` and the error is said beside
+    them; ``None`` when the sync had no ``distribution`` block (not a destination, or never ran).
+    """
+    if not isinstance(previous, dict):
+        return None
+    return {**previous, "state": "error", "error": error[:500], "failed_at": now.isoformat()}

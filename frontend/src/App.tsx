@@ -59,6 +59,7 @@ const CtemCaseDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemCaseDetai
 const CtemInventory = lazyWithRetry(() => import("@/pages/xtm-one/CtemInventory"));
 const CtemAssetDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemAssetDetail"));
 const CtemSoftwareDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemSoftwareDetail"));
+const CtemFindingDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemFindingDetail"));
 const CtemAssetGroupDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemAssetGroupDetail"));
 const CtemPrimaryAssetDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemPrimaryAssetDetail"));
 /* Hub pages for the three nav groups that have one — the parent label in the
@@ -719,6 +720,8 @@ export default function App() {
         <Route path="/ctem/signals/configuration/paths/:pathId" element={<CtemRoute><Page><SignalPathPage /></Page></CtemRoute>} />
         <Route path="/ctem/signals/configuration/sources/:sourceKey" element={<CtemRoute><Page><SignalSourcePage /></Page></CtemRoute>} />
         <Route path="/ctem/cases/:id" element={<CtemRoute><Page><CtemCaseDetail /></Page></CtemRoute>} />
+        {/* One exposure finding, its own page (#5596). */}
+        <Route path="/ctem/findings/:id" element={<CtemRoute><Page><CtemFindingDetail /></Page></CtemRoute>} />
         {/* CTEM > Inventory (#1178). */}
         <Route path="/ctem/inventory/assets/:id" element={<CtemRoute><Page><CtemAssetDetail /></Page></CtemRoute>} />
         <Route path="/ctem/inventory/software/:id" element={<CtemRoute><Page><CtemSoftwareDetail /></Page></CtemRoute>} />
