@@ -369,8 +369,14 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     elif kind == "patch" and signal.subject_kind == "asset" and not finding:
         # #5409: a device exposed to exactly one CVE joins that CVE's patch case, the device a member of it;
         # a device signal naming several CVEs keeps its own case (each CVE needs its own decision).
-        named = signal_cves(signal)
-        cve = named[0] if len(named) == 1 else ""
+        cves = signal_cves(signal)
+        cve = cves[0] if len(cves) == 1 else ""
+        shared = device_fix_of(signal) if len(cves) > 1 else None
+        if shared is not None:
+            # #5558: several CVEs closed by one named fix are one decision: the devices that need that fix
+            # meet on one case keyed and titled on the fix, each device a member. Without a named fix the
+            # device keeps its own case, as before.
+            return _with_product_fixes(shared, evidence)
     if cve:
         # #2558: one CVE is one patch case, whether its subject is the CVE id, its STIX id or a name.
         canonical = _bounded_key(f"patch:vulnerability/{cve.lower()}")
@@ -573,6 +579,53 @@ def signal_cves(signal: Any) -> list[str]:
 
 def _fold(value: object) -> str:
     return " ".join(str(value or "").split()).casefold()
+
+
+#: Longest fix name a device patch case keys and titles on (#5558): a longer text is an advisory, not a name.
+_FIX_NAME_MAX = 120
+#: A sentence break, a link or a CVE id in a fix value marks an advisory paragraph, never a fix name (#5558).
+_ADVISORY_TEXT = re.compile(r"[.!?;:]\s|https?://|\bCVE-\d{4}-\d+", re.IGNORECASE)
+#: The prefix of a case keyed on one named fix across devices (#5558).
+FIX_KEY_PREFIX = "patch:fix/"
+
+
+def _plain_fix(value: object) -> str:
+    """*value* on one line when it is a plain, short fix name (a KB id, a version, an update), else ``""`` (#5558, pure)."""
+    if not isinstance(value, str) or "\n" in value.strip():
+        return ""
+    text = " ".join(value.split())
+    if not text or len(text) > _FIX_NAME_MAX or text.casefold() == "unknown" or _ADVISORY_TEXT.search(text):
+        return ""
+    return text
+
+
+def device_fix_of(signal: Any) -> CaseFix | None:
+    """The patch case of the fix a device signal names, keyed across devices (#5558, pure); ``None`` when none.
+
+    The fix is the evidence's ``recommended_update`` when it is a plain short value (a Defender
+    advisory paragraph is not), else its ``fixed_version`` together with the product the signal
+    reports (:func:`signal_product`). The key is ``patch:fix/<product>/<fix>`` (``-`` for no product),
+    so every device that needs the fix lands on one case; the title names the fix, never the device.
+    """
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    product = signal_product(signal)
+    update = _plain_fix(evidence.get("recommended_update"))
+    if update:
+        if not product or _fold(product) in _fold(update):
+            title = update
+        elif " " in update:
+            title = f"{update} ({product})"
+        else:
+            # A bare identifier (a KB id, a version) reads as the fix to apply to the product.
+            title = f"Apply {update} to {product}"
+        key = _bounded_key(f"{FIX_KEY_PREFIX}{_norm(product) or '-'}/{_norm(update)}")
+        return CaseFix(key=key, kind="patch", title=title[:COLUMN_MAX])
+    fixed = _plain_fix(evidence.get("fixed_version"))
+    if fixed and product:
+        key = _bounded_key(f"{FIX_KEY_PREFIX}{_norm(product)}/{_norm(fixed)}")
+        return CaseFix(key=key, kind="patch", title=f"Apply {fixed} to {product}"[:COLUMN_MAX])
+    return None
 
 
 def _evidence_values(evidence: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
@@ -5372,6 +5425,10 @@ async def merge_open_duplicates(
     one CVE is folded into the open patch case of that CVE (or, with none, the per-device cases of one
     CVE into the oldest, re-keyed on the CVE); the most urgent severity and the earliest SLA are kept,
     and the tickets follow ``merge_cases``, so one CVE holds one ticket.
+
+    #5558: last, an open per-device patch case whose signals name two CVEs or more and one common
+    named fix (:func:`device_fix_of`) is folded into the open case of that fix (or, with none, the
+    per-device cases of one fix into the oldest, re-keyed and retitled on the fix), the same way.
     """
     now = now or datetime.now(UTC)
     rows = list(
@@ -5406,21 +5463,16 @@ async def merge_open_duplicates(
                 events.frame(survivor, "merge", now)
         # #5409: an open per-device patch case whose only CVE has an open patch case is folded into it.
         left = [c for c in cases if c.id not in gone]
-        device_cves = await _device_patch_case_cves(db, [c for c in left if is_device_patch_case(c)])
+        device_cves, device_fixes = await _device_patch_case_reads(db, [c for c in left if is_device_patch_case(c)])
         for survivor, others, cve in device_patch_folds(left, device_cves):
             if _past_deadline(deadline):
                 return merged
-            joined = [survivor, *others]
             rekey = is_device_patch_case(survivor)
-            severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
-            slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
-            if not await _fold_cases(db, organization_id, vertical, survivor, others, DEVICE_MERGE_REASON, now):
+            if not await _fold_keeping_urgency(
+                db, organization_id, vertical, survivor, others, DEVICE_MERGE_REASON, now
+            ):
                 continue
-            # As for any join: the most urgent severity and the earliest SLA win.
-            if severities:
-                survivor.severity = min(severities, key=severity_rank)
-            if slas:
-                survivor.sla_due_at = min(slas)
+            gone.update(c.id for c in others)
             if rekey:
                 # No open case of the CVE: the oldest per-device case becomes it, its device keys kept as aliases.
                 key = _bounded_key(f"patch:vulnerability/{cve.lower()}")
@@ -5431,11 +5483,52 @@ async def merge_open_duplicates(
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)
+        # #5558: an open per-device patch case of several CVEs closed by one named fix joins that fix's case.
+        left = [c for c in cases if c.id not in gone]
+        for survivor, others, fix in device_fix_folds(left, device_cves, device_fixes):
+            if _past_deadline(deadline):
+                return merged
+            rekey = is_device_patch_case(survivor)
+            if not await _fold_keeping_urgency(db, organization_id, vertical, survivor, others, FIX_MERGE_REASON, now):
+                continue
+            if rekey:
+                # No open case of the fix: the oldest per-device case becomes it, its device keys kept as aliases.
+                survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
+                survivor.title = fix.title
+            merged += len(others)
+            logger.info("CTEM case %s took %s per-device patch case(s) of its fix", survivor.id, len(others))
+            if events is not None:
+                events.verticals.add(vertical)
+                events.frame(survivor, "merge", now)
     return merged
 
 
 #: Why the sweep folded a per-device patch case into the patch case of its CVE (#5409).
 DEVICE_MERGE_REASON = "per-device patch case of the same CVE (#5409)"
+#: Why the sweep folded a per-device patch case into the case of the one fix its CVEs share (#5558).
+FIX_MERGE_REASON = "per-device patch case of the same fix (#5558)"
+
+
+async def _fold_keeping_urgency(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    survivor: CtemCase,
+    others: list[CtemCase],
+    reason: str,
+    now: datetime,
+) -> bool:
+    """:func:`_fold_cases`, then, as for any join, the most urgent severity and the earliest SLA win (#5409)."""
+    joined = [survivor, *others]
+    severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
+    slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
+    if not await _fold_cases(db, organization_id, vertical, survivor, others, reason, now):
+        return False
+    if severities:
+        survivor.severity = min(severities, key=severity_rank)
+    if slas:
+        survivor.sla_due_at = min(slas)
+    return True
 
 
 async def _fold_cases(
@@ -5478,10 +5571,17 @@ def is_device_patch_case(case: Any) -> bool:
     )
 
 
-async def _device_patch_case_cves(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, list[str]]:
-    """``{case id: [CVE, ...]}``: the distinct CVEs the signals of each per-device patch case name (#5409)."""
+async def _device_patch_case_reads(
+    db: AsyncSession, cases: list[CtemCase]
+) -> tuple[dict[uuid.UUID, list[str]], dict[uuid.UUID, CaseFix]]:
+    """``({case id: [CVE, ...]}, {case id: fix})`` of the per-device patch cases, from their signals.
+
+    The first map holds the distinct CVEs the signals of each case name (#5409); the second the one
+    fix every signal of a case names (:func:`device_fix_of`, #5558), absent when one names none or
+    two signals name different fixes.
+    """
     if not cases:
-        return {}
+        return {}, {}
     from types import SimpleNamespace
 
     rows = (
@@ -5492,10 +5592,19 @@ async def _device_patch_case_cves(db: AsyncSession, cases: list[CtemCase]) -> di
         )
     ).all()
     found: dict[uuid.UUID, list[str]] = {}
+    fixes: dict[uuid.UUID, list[CaseFix | None]] = {}
     for case_id, evidence, ref, label in rows:
-        named = signal_cves(SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label))
+        signal = SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label, subject_kind="asset")
+        named = signal_cves(signal)
         found[case_id] = list(dict.fromkeys([*found.get(case_id, []), *named]))
-    return found
+        fixes.setdefault(case_id, []).append(device_fix_of(signal))
+    common: dict[uuid.UUID, CaseFix] = {}
+    for case_id, named_fixes in fixes.items():
+        keys = {f.key if f is not None else None for f in named_fixes}
+        first = named_fixes[0]
+        if first is not None and len(keys) == 1:
+            common[case_id] = first
+    return found, common
 
 
 def device_patch_folds(cases: list[Any], device_cves: dict[Any, list[str]]) -> list[tuple[Any, list[Any], str]]:
@@ -5530,6 +5639,46 @@ def device_patch_folds(cases: list[Any], device_cves: dict[Any, list[str]]) -> l
             folds.append((target, devices, cve))
         elif len(devices) > 1:
             folds.append((devices[0], devices[1:], cve))
+    return folds
+
+
+def device_fix_folds(
+    cases: list[Any], device_cves: dict[Any, list[str]], device_fixes: dict[Any, CaseFix]
+) -> list[tuple[Any, list[Any], CaseFix]]:
+    """``(survivor, [per-device patch cases], fix)`` the sweep folds (#5558, pure).
+
+    A per-device patch case (:func:`is_device_patch_case`) whose signals name two CVEs or more and
+    one common named fix (*device_fixes*, read from its signals) joins the open case keyed on that
+    fix (the oldest when several hold it). With no such case, two or more per-device cases of one fix
+    fold into the oldest of them, which the caller re-keys and retitles on the fix. A case naming one
+    CVE (the #5409 fold) or no common fix stays as it is.
+    """
+
+    def age(case: Any) -> tuple[datetime, str]:
+        created = rules.as_utc(getattr(case, "created_at", None)) or datetime.max.replace(tzinfo=UTC)
+        return created, str(case.id)
+
+    ordered = sorted(cases, key=age)
+    by_key: dict[str, Any] = {}
+    for case in ordered:
+        for key in case.keys or []:
+            if key.startswith(FIX_KEY_PREFIX):
+                by_key.setdefault(key, case)
+    groups: dict[str, list[Any]] = {}
+    fix_of_key: dict[str, CaseFix] = {}
+    for case in ordered:
+        fix = device_fixes.get(case.id)
+        if fix is None or not is_device_patch_case(case) or len(device_cves.get(case.id) or []) < 2:
+            continue
+        groups.setdefault(fix.key, []).append(case)
+        fix_of_key.setdefault(fix.key, fix)
+    folds: list[tuple[Any, list[Any], CaseFix]] = []
+    for key, devices in groups.items():
+        target = by_key.get(key)
+        if target is not None:
+            folds.append((target, devices, fix_of_key[key]))
+        elif len(devices) > 1:
+            folds.append((devices[0], devices[1:], fix_of_key[key]))
     return folds
 
 
