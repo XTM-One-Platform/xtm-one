@@ -301,6 +301,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
     monkeypatch.setattr(loop, "open_waiting", open_waiting)
     monkeypatch.setattr(loop, "merge_open_duplicates", merge)
     monkeypatch.setattr(loop, "merge_first_measurement_cases", zero)
+    monkeypatch.setattr(loop, "merge_coverage_cases", zero)
     monkeypatch.setattr(loop, "announce_unannounced", zero)
     monkeypatch.setattr(loop, "backfill_product_labels", zero)
     monkeypatch.setattr(loop, "repair_cve_cases", zero)
