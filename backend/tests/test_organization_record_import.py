@@ -55,10 +55,10 @@ def test_a_row_equal_to_its_record_is_unchanged_and_not_written() -> None:
 
 
 def test_an_update_keeps_the_local_fields_a_person_set() -> None:
-    stored = {("openaev", "a1"): _stored("a1", "web-01", owner="Alice", environment="production")}
+    stored = {("openaev", "a1"): _stored("a1", "web-01", asset_owner="Alice", environment="production")}
     plan = _plan(_read(_row("a1", "web-01", asset_criticality="HIGH")), stored=stored)
     assert plan.updated == ["web-01"]
-    assert plan.writes[0]["owner"] == "Alice" and plan.writes[0]["environment"] == "production"
+    assert plan.writes[0]["asset_owner"] == "Alice" and plan.writes[0]["environment"] == "production"
 
 
 def test_a_new_row_named_like_another_record_of_the_source_is_skipped() -> None:

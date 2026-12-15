@@ -266,7 +266,12 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
     bare = imp.opencti_system(
         {"id": "s3", "name": "x", "createdBy": {"name": "IT"}, "x_opencti_environment": "lab"}, "identity"
     )
-    assert (bare.category, bare.owner, bare.environment, bare.criticality) == ("identity", "IT", "other", "unknown")
+    assert (bare.category, bare.asset_owner, bare.environment, bare.criticality) == (
+        "identity",
+        "IT",
+        "other",
+        "unknown",
+    )
     assert imp.opencti_system_has_type(node) and not imp.opencti_system_has_type({"id": "s3"})
 
 
