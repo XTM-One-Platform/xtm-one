@@ -16,6 +16,11 @@ and once at the resync step of a purge (``ctem_signal_resync.resync_passes``):
   the asset's.
 - ``orphaned``: a record written by a sync that no longer exists.
 
+Staleness is judged per device (#5625): an ``unseen`` record whose ``device_id`` is carried by another
+record of the organization seen within the threshold (any source: the same machine renamed or
+re-onboarded under a new source id) raises nothing and is counted apart as
+``superseded_by_live_record``. The match is on the device id alone, never on a hostname or a MAC.
+
 Each finding goes through ``ctem_signals.record_signal`` like every other source
 (same exclusions, dedupe key, scope gate). The outcome of the last evaluation is
 kept so the signal sources view says why the path records nothing
@@ -28,6 +33,8 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -56,7 +63,7 @@ _CURSOR_KEY = "ctem:inventory-staleness:cursor"
 BATCH_SIZE = 100
 #: A cursor older than this is dropped (the run starts again from the first record).
 _CURSOR_SECONDS = 2 * 24 * 3600
-_COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed")
+_COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed", "superseded_by_live_record")
 _LAST_SECONDS = 30 * 24 * 3600
 
 
@@ -82,19 +89,103 @@ def _lifecycle_ended(record: Any) -> bool:
     return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
 
 
+#: Device ids that name no machine (an unjoined Entra device answers the null GUID).
+_NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000"})
+
+
+@dataclass(frozen=True)
+class LiveRecord:
+    """Another record of the same device seen within the threshold (#5625)."""
+
+    id: Any
+    source: str
+    last_seen_at: datetime
+
+
+def device_key(record: Any) -> str:
+    """The normalised ``device_id`` *record* carries (its ``fields``), or ``""`` when it names none (#5625)."""
+    from app.services.inventory.asset_identity import normalize_identifier
+
+    fields = getattr(record, "fields", None)
+    value = fields.get("device_id") if isinstance(fields, dict) else None
+    key = normalize_identifier("device_id", value) if isinstance(value, str) else ""
+    return "" if key in _NO_DEVICE_IDS else key
+
+
+def live_twin(record: Any, live: Mapping[str, LiveRecord] | None, limit: datetime) -> LiveRecord | None:
+    """The live record of *record*'s device, other than *record*, seen at or after *limit*, else ``None`` (pure)."""
+    if not live:
+        return None
+    key = device_key(record)
+    twin = live.get(key) if key else None
+    if twin is None or str(twin.id) == str(getattr(record, "id", "")):
+        return None
+    seen = twin.last_seen_at if twin.last_seen_at.tzinfo else twin.last_seen_at.replace(tzinfo=UTC)
+    return twin if seen >= limit else None
+
+
+async def live_devices(
+    db: AsyncSession, organization_id: uuid.UUID, records: Iterable[Any], *, since: datetime
+) -> dict[str, LiveRecord]:
+    """Per device id of *records*, the newest record of the organization carrying it seen since *since* (#5625).
+
+    Read through the indexed identity keys (``organization_asset_identifiers``, kind ``device_id``),
+    any source. No device id among *records*: no read.
+    """
+    keys = sorted({k for k in (device_key(r) for r in records) if k})
+    if not keys:
+        return {}
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    out: dict[str, LiveRecord] = {}
+    for start in range(0, len(keys), 500):
+        rows = await db.execute(
+            select(Ident.value, Rec.id, Rec.source, Rec.last_seen_at)
+            .join(Rec, Rec.id == Ident.record_id)
+            .where(
+                Ident.organization_id == organization_id,
+                Ident.kind == "device_id",
+                Ident.value.in_(keys[start : start + 500]),
+                Rec.organization_id == organization_id,
+                Rec.last_seen_at >= since,
+            )
+        )
+        for value, record_id, source, seen in rows.all():
+            if seen is None:
+                continue
+            best = out.get(value)
+            if best is None or seen > best.last_seen_at:
+                out[value] = LiveRecord(id=record_id, source=str(source or ""), last_seen_at=seen)
+    return out
+
+
 def findings(
-    records: list[Any], syncs: list[Any], *, now: datetime, stale_days: int
+    records: list[Any],
+    syncs: list[Any],
+    *,
+    now: datetime,
+    stale_days: int,
+    live: Mapping[str, LiveRecord] | None = None,
 ) -> tuple[list[tuple[Any, str, dict[str, Any]]], dict[str, int]]:
     """The ``(record, detail, evidence)`` findings of *records*, and the counts the outcome reports.
 
     *syncs* are every organization sync row (``OrganizationContextSync``); a record's
     ``sync_id`` names one of them, or none when the record was typed or imported once.
+    *live* is :func:`live_devices` of *records*: an unseen record whose device is live under
+    another record raises nothing (#5625).
     """
     by_id = {str(s.id): s for s in syncs}
     failed = {sid for sid, s in by_id.items() if _failed(s)}
     limit = now - timedelta(days=stale_days)
     out: list[tuple[Any, str, dict[str, Any]]] = []
-    counts = {"evaluated": len(records), "unseen": 0, "orphaned": 0, "withheld_sync_failed": 0}
+    counts = {
+        "evaluated": len(records),
+        "unseen": 0,
+        "orphaned": 0,
+        "withheld_sync_failed": 0,
+        "superseded_by_live_record": 0,
+    }
     for record in records:
         if _lifecycle_ended(record):
             # #4186: an archived, retired or decommissioned asset is decommissioned, not stale.
@@ -112,6 +203,10 @@ def findings(
             seen = seen.replace(tzinfo=UTC)
         if seen >= limit:
             continue
+        if live_twin(record, live, limit) is not None:
+            # #5625: the device is live under another record (renamed, re-onboarded): not stale.
+            counts["superseded_by_live_record"] += 1
+            continue
         if sync_id in failed:
             counts["withheld_sync_failed"] += 1
             continue
@@ -120,6 +215,16 @@ def findings(
         out.append((record, "unseen", {"last_seen_at": seen.isoformat(), "days_unseen": days}))
     counts["failed_syncs"] = len(failed)
     return out, counts
+
+
+def _unseen(records: list[Any], limit: datetime) -> list[Any]:
+    """The records of *records* last seen before *limit* (the only ones a live twin can spare)."""
+    out = []
+    for record in records:
+        seen = record.last_seen_at
+        if seen is not None and (seen if seen.tzinfo else seen.replace(tzinfo=UTC)) < limit:
+            out.append(record)
+    return out
 
 
 def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
@@ -260,7 +365,9 @@ async def evaluate(
         stopped = False
         for start in range(0, len(page), BATCH_SIZE):
             batch = page[start : start + BATCH_SIZE]
-            found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days)
+            since = at - timedelta(days=stale_days)
+            live = await live_devices(db, organization_id, _unseen(batch, since), since=since)
+            found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days, live=live)
             for key in _COUNT_KEYS:
                 counts[key] += batch_counts[key]
             pending = ctem_case_loop.PendingEvents()

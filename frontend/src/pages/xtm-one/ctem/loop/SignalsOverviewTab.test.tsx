@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemAddedSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalsOverviewTab } from "./SignalsOverviewTab";
+import { Tile } from "../NumberTilesCard";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -145,6 +146,37 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(await screen.findByTestId("ctem-signals-overview-tiles")).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-overview-needs-action")).toBeNull();
     expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
+  });
+
+  it("ties each tile definition to its link and keeps the switch with View all (#5598 UX r1 B2, B3)", async () => {
+    serve([source("github", "gh-1", { findings_30d: 4 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    for (const id of ["overview-signals", "overview-findings"]) {
+      const tile = await screen.findByTestId(`ctem-number-tile-${id}`);
+      const described = tile.getAttribute("aria-describedby");
+      expect(described).toBeTruthy();
+      expect(document.getElementById(described!)?.textContent).toBe(screen.getByTestId(`ctem-number-tile-${id}-definition`).textContent);
+    }
+    expect(screen.getByTestId("ctem-number-tile-overview-sources").getAttribute("aria-describedby")).toBeNull();
+    const actions = screen.getByTestId("ctem-signals-overview-top-sources-actions");
+    expect(within(actions).getByTestId("ctem-signals-overview-top-sources-measure")).toBeTruthy();
+    expect(within(actions).getByTestId("ctem-signals-overview-top-sources-view-all")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signals-overview-top-paths-actions")).toBeTruthy();
+  });
+
+  it("draws a delta of 1,000 or more compact, the exact figure read aloud (#5598 UX r1 B1)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <Tile id="t-big" title="Findings" value="144K" context="x" delta={26598} href="/" />
+        <Tile id="t-small" title="Findings" value="4" context="x" delta={-12} href="/" />
+      </MemoryRouter>,
+    );
+    const big = screen.getByTestId("ctem-number-tile-t-big-delta");
+    expect(big.textContent).toBe("+26.6K");
+    expect(big.getAttribute("aria-label")).toBe("+26,598 against the period before");
+    const small = screen.getByTestId("ctem-number-tile-t-small-delta");
+    expect(small.textContent).toBe("-12");
+    expect(small.getAttribute("aria-label")).toBe("-12 against the period before");
   });
 
   it("tells a CTEM viewer with no source only that none is added", async () => {

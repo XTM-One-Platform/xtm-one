@@ -118,6 +118,47 @@ def production_change_rule_key(rule_id: object) -> str:
     return f"{PRODUCTION_CHANGE_RULE_PREFIX}{rule}" if rule else ""
 
 
+#: Most characters of a decision title (the Tasks list shows it whole up to that).
+_DECISION_TITLE_CHARS = 200
+
+
+def _words(value: object, limit: int) -> str | None:
+    """*value* on one line when a person reads it (no id, no hex), at most *limit* characters, else ``None``."""
+    from app.services.decision_ask import fit, unreadable_reasons
+
+    text = " ".join(str(value or "").split())
+    return fit(text, limit) if text and not unreadable_reasons(text) else None
+
+
+def rule_change_texts(rule_id: object, action: object, case_title: object) -> tuple[str, str]:
+    """(question, title) of the production change decision of one rule (#5530, #5558 S5). Pure.
+
+    The question names the rule, else the case, so two waiting rule decisions never read
+    the same in the waiting list; the action is quoted, never put after a second verb
+    ("add Add ..."). The title is cut on a word with the cut mark, never mid-word.
+    """
+    from app.services.decision_ask import fit
+
+    rule = _words(rule_id, 120)
+    named = _words(action, 150)
+    what = f'the response action "{named}"' if named else "the response action"
+    if rule:
+        where = f"the detection rule {rule}"
+    elif case := _words(case_title, 150):
+        where = f"the existing detection rule of case {case}"
+    else:
+        where = "the existing detection rule"
+    question = fit(f"Apply {what} to {where}?", 500)
+    title = fit(f"Production change on {where}: {change_phrase(action)}".strip(), _DECISION_TITLE_CHARS)
+    return question, title
+
+
+def change_phrase(action: object) -> str:
+    """The change as a phrase: the action as written when it starts with "add", else "add" and the action. Pure."""
+    verb = " ".join(str(action or "").split())
+    return verb if verb.lower().startswith("add ") else f"add {verb}".strip()
+
+
 def merge_rule_changes(stored: object, change: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     """The changes of one rule decision with *change* reconciled in (#5530), and whether it was new. Pure.
 
@@ -859,7 +900,26 @@ async def case_read_extra(
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
     extra["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
+    # #5620: when the case's tickets are next asked about, from the stale-ticket window, never the SLA.
+    follow_up = await _ticket_follow_up(db, case)
+    if follow_up is not None:
+        extra["ticket_follow_up"] = follow_up
     return extra
+
+
+async def _ticket_follow_up(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """The case's ``ticket_follow_up`` (#5620); ``None`` when it holds no open ticket or the read fails."""
+    from app.services import ctem_ticket_behaviors as tb
+    from app.services import ctem_ticketing as tk
+
+    if not isinstance(getattr(case, "tickets", None), list) or not tk.managed_tickets(case):
+        return None
+    try:
+        behaviors = await tb.load(db, getattr(case, "organization_id", None))
+    except Exception as exc:  # the read never fails the case read
+        logger.info("CTEM case %s: ticket behaviours not read (%s)", getattr(case, "id", ""), exc)
+        behaviors = None
+    return tk.ticket_follow_up(case, behaviors, datetime.now(UTC))
 
 
 async def _compact_write(
@@ -1631,7 +1691,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
+        from app.services.ctem_signals import canonical_provider
 
+        # #5629: a vendor or product form of an integration (``microsoft_defender_tvm``, ``mde``) is stored
+        # under the integration's key, so the case page draws its name and logo; any other name as written.
+        written = (provider or "").strip()
+        canonical = canonical_provider(written)
+        provider = canonical if canonical != written.lower() else written
         # #4623: control.ports names the ports the check read, number/protocol (161/udp).
         checked_ports = control.get("ports") if isinstance(control, dict) else None
         if isinstance(control, dict):
@@ -2060,7 +2126,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if history is None:
                         history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
-                    # the case's facts change (a new validation result, signal or member, a reopen).
+                    # the case's facts change (a new validation result, signal or member, a case merged in, a
+                    # reopen). A fold that brings members is a fact change (#5636): the re-file it asks passes.
                     held = await case_loop.held_decision(
                         db,
                         case,
@@ -2071,8 +2138,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         return (
                             f"Refused: the remediation decision of case {case.id} was {held[0]} on "
                             f"{held[1].isoformat()} and nothing about the case changed since (no new validation "
-                            "result, signal or member, no reopen): a person's cancel or answer holds. Write a "
-                            "note on the case instead; file it again only once its facts change. Nothing was changed."
+                            "result, signal or member, no case merged in, no reopen): a person's cancel or answer "
+                            "holds. Write a note on the case instead; file it again only once its facts change. "
+                            "Nothing was changed."
                         )
                     item_id = await _park(
                         case,
@@ -3088,11 +3156,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         options.append(
             {"key": "declined", "label": "Declined", "effect": "The rule is not changed; the gap stays open."}
         )
+        question, decision_title = rule_change_texts(rule_id, action, case.title)
         ask = {
-            "question": "Apply the response action to the existing detection rule?",
+            "question": question,
             "context": gap_ask_context(
                 case.title,
-                f"Production change on one detection rule that fired without a response: add {action}. "
+                f"Production change on one detection rule that fired without a response: {change_phrase(action)}. "
                 + str(remediation or ""),
             ),
             "options": options,
@@ -3111,14 +3180,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             "changes": [change],
         }
         body = [
-            f"Production change on detection rule {rule_id}: add {action}.",
+            f"Production change on detection rule {rule_id}: {change_phrase(action)}.",
             f"CTEM case {change['case_id']}, gap {change['gap']}.",
             str(remediation or "").strip(),
         ]
         item = dict(
             await create_work_item(
                 user_id=str(scope),
-                title=f"Production change on a detection rule: add {action}"[:200],
+                title=decision_title,
                 description="\n\n".join(b for b in body if b),
                 owner_agent_id=agent_id,
                 created_by_agent_id=agent_id,

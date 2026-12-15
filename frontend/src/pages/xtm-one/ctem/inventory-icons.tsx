@@ -12,6 +12,7 @@ import { Icon } from "@filigran/design-system";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { PROVIDER_LOGOS, RUNNER_PLATFORM_CONFIG } from "@/lib/constants";
 import { isPlatformSource } from "@/lib/organization-provenance";
+import { canonicalProvider } from "@/lib/provider-key";
 import { cn } from "@/lib/utils";
 
 type IconName = ComponentProps<typeof Icon>["name"];
@@ -124,12 +125,15 @@ const HAND_GLYPHS: Record<string, IconName> = { manual: "pencil", csv: "file-tex
 
 /**
  * A source as its logo (a platform) or its glyph (a person, a file, the API, an agent), decorative. A key
- * with neither, a free-text provider, takes a neutral question-mark glyph, never the hand pencil of a
- * person's entry (#2971).
+ * with neither, a free-text provider, takes the neutral sources glyph (#5629: never a question mark),
+ * never the hand pencil of a person's entry (#2971). A vendor or product form of an integration
+ * (`microsoft_defender_tvm`) draws the integration's logo (#5629).
  */
 export function SourceLogo({ source, className }: { source: string; className?: string }) {
   const key = source.trim().toLowerCase();
   if (key.startsWith("agent:")) return <Icon name="bot" size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
   if (PROVIDER_LOGOS[key] || isPlatformSource(key)) return <ProviderLogo provider={key} decorative className={cn("h-4 w-4 shrink-0", className)} />;
-  return <Icon name={HAND_GLYPHS[key] ?? "circle-question-mark"} size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
+  const integration = HAND_GLYPHS[key] ? key : canonicalProvider(key);
+  if (PROVIDER_LOGOS[integration]) return <ProviderLogo provider={integration} decorative className={cn("h-4 w-4 shrink-0", className)} />;
+  return <Icon name={HAND_GLYPHS[key] ?? "satellite-dish"} size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
 }

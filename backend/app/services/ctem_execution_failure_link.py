@@ -279,6 +279,51 @@ def same_case(correlation_key: object, payload: object, existing_key: object, ex
     return failure_case(existing_key, existing_payload) == failure_case(correlation_key, payload)
 
 
+def asset_key(correlation_key: object, payload: object) -> str | None:
+    """The ``<prefix><injector>:asset:<asset>`` key of an execution-failure item whose asset is known, else ``None``. Pure.
+
+    Whatever shape the item was filed under (the injector alone, injector and case, or
+    already the asset key): the key every filing of the same injector on the same asset
+    writes since #5558, so the item is found again by key.
+    """
+    injector = injector_of(correlation_key)
+    asset = asset_of(correlation_key, payload)
+    return f"{EXECUTION_FAILURE_PREFIX}{injector}:{ASSET_SCOPE}{asset}" if injector and asset else None
+
+
+def same_asset(correlation_key: object, payload: object, existing_key: object, existing_payload: object) -> bool:
+    """Whether an open fault of any key shape is the same injector on the same asset as a new filing (#5558). Pure.
+
+    Both must name the injector and the asset (the payload's ``asset_id`` or the key's asset
+    scope): an item that recorded no asset is never matched here, it may be another host.
+    """
+    wanted = asset_key(correlation_key, payload)
+    return wanted is not None and asset_key(existing_key, existing_payload) == wanted
+
+
+#: The lead of the line a fault's card context carries once it covers several cases (#5558).
+CASES_LINE_LEAD = "One fault for "
+
+
+def cases_line(count: int) -> str:
+    """The card line of a fault covering *count* cases (#5558). Pure."""
+    return (
+        f"{CASES_LINE_LEAD}{count} cases: the same injector fails on the same asset for each of them; "
+        "one answer covers every case listed."
+    )
+
+
+def with_cases_line(ask: Any, count: int) -> Any:
+    """*ask* whose context opens with :func:`cases_line` for *count* cases, replacing a former one. Pure.
+
+    A fault of one case keeps its ask as written.
+    """
+    if not isinstance(ask, Mapping) or count < 2:
+        return ask
+    lines = [line for line in str(ask.get("context") or "").split("\n") if not line.startswith(CASES_LINE_LEAD)]
+    return _with_context_line({**ask, "context": "\n".join(lines).strip()}, cases_line(count))
+
+
 def is_parked(blocked_reason: object) -> bool:
     """Whether a blocked reason is the one of a re-run gate parked behind a fault. Pure."""
     return isinstance(blocked_reason, str) and blocked_reason.startswith(PARKED_REASON_LEAD)
@@ -525,6 +570,12 @@ async def join_case(
     if parked:
         stored[GATE_IDS_KEY] = _merged(stored.get(GATE_IDS_KEY), parked)
         stored.setdefault(GATE_ID_KEY, parked[0])
+    # A fault filed under a former key (injector, or injector and case) takes the asset key once
+    # its asset is known, so the next filing on that asset finds it by key (#5558).
+    rekeyed = asset_key(failure.correlation_key, stored)
+    if rekeyed is not None and rekeyed != failure.correlation_key:
+        failure.correlation_key = rekeyed
+    failure.ask = with_cases_line(failure.ask, len(stored[CASE_IDS_KEY]))
     failure.payload = stored
     failure.last_activity_at = now
     return {"case_ids": stored[CASE_IDS_KEY], "joined_case_ids": new_cases, GATE_IDS_KEY: parked}
@@ -1193,14 +1244,18 @@ async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int
         .scalars()
         .all()
     )
-    groups: dict[tuple[str, str | None, str], list[Any]] = {}
-    for row in rows:
-        group = fault_group(row)
-        if group is not None and getattr(row, "claimed_by_run_id", None) is None:
-            groups.setdefault(group, []).append(row)
-    counts = {"fault_cards_merged": 0, "fault_gates_reparked": 0}
+    groups = _with_single_asset(
+        [
+            (group, row)
+            for row in rows
+            if (group := fault_group(row)) is not None and getattr(row, "claimed_by_run_id", None) is None
+        ]
+    )
+    counts = {"fault_cards_merged": 0, "fault_gates_reparked": 0, "fault_cards_rekeyed": 0}
     for (_, asset, _), cards in groups.items():
         if len(cards) < 2:
+            if asset is not None and _rekey(cards[0], asset):
+                counts["fault_cards_rekeyed"] += 1
             continue
         kept = next((c for c in cards if _answered(c)), cards[0])
         stored = dict(kept.payload or {})
@@ -1255,7 +1310,54 @@ async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int
         if merged:
             stored[MERGED_FAULTS_KEY] = merged
         kept.payload = stored
+        kept.ask = with_cases_line(kept.ask, len(have))
+        if asset is not None and _rekey(kept, asset):
+            counts["fault_cards_rekeyed"] += 1
     return counts
+
+
+def _with_single_asset(
+    rows: Sequence[tuple[tuple[str, str | None, str], Any]],
+) -> dict[tuple[str, str | None, str], list[Any]]:
+    """The merge groups of :func:`merge_open_faults`, oldest first (#5558, S5).
+
+    A card that recorded no asset (filed before #5558) joins the group of the one asset its
+    injector and person fail on, when there is exactly one: the same fault filed again since,
+    under the asset key, is that asset's card. With several assets it stays in the
+    injector-only group: it may be any of them.
+    """
+    assets: dict[tuple[str, str], set[str]] = {}
+    for (injector, asset, person), _row in rows:
+        if asset is not None:
+            assets.setdefault((injector, person), set()).add(asset)
+    groups: dict[tuple[str, str | None, str], list[Any]] = {}
+    for (injector, asset, person), row in rows:
+        known = assets.get((injector, person), set())
+        if asset is None and len(known) == 1:
+            asset = next(iter(known))
+        groups.setdefault((injector, asset, person), []).append(row)
+    return groups
+
+
+def _rekey(card: Any, asset: str) -> bool:
+    """Give an open fault the asset key of its injector and *asset*, the asset in its payload; whether it changed.
+
+    A fault filed under the injector alone or under injector and case is found again by the
+    next filing on that asset (#5558, S5). Its card, answer and recommendation are untouched.
+    """
+    injector = injector_of(card.correlation_key)
+    if injector is None:
+        return False
+    key = f"{EXECUTION_FAILURE_PREFIX}{injector}:{ASSET_SCOPE}{asset}"
+    stored = dict(card.payload or {})
+    if card.correlation_key == key and _payload_asset(stored) == asset:
+        return False
+    if _payload_asset(stored) is None:
+        stored[ASSET_ID_KEY] = asset
+        card.payload = stored
+    changed = bool(card.correlation_key != key)
+    card.correlation_key = key
+    return changed
 
 
 async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:

@@ -1096,6 +1096,63 @@ def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
     return list(reversed(list(seen.values())))
 
 
+#: #5620: the stale-ticket window when no behaviour states one (``TicketingSync.stale_decision_days``).
+DEFAULT_STALE_DECISION_DAYS = 7
+
+
+def _parsed_at(value: object) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    try:
+        parsed = datetime.fromisoformat(str(value or ""))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def ticket_follow_up(case: CtemCase, behaviors: Any, now: datetime) -> dict[str, Any] | None:
+    """When a case waiting on its tickets is next asked about them (#5620), else ``None`` (pure).
+
+    The SLA or a target date never enters: it is indicative. Per open managed ticket, the window
+    (``stale_decision_days`` of its behaviour, default :data:`DEFAULT_STALE_DECISION_DAYS`) runs from
+    its last change (``at``, rewritten only when its status moves); the case's follow-up is the
+    earliest end. ``stale`` is true once a ticket stayed unchanged over its whole window: one
+    stale-ticket decision may then be filed, and its "keep waiting" re-arms at ``now`` + window.
+    """
+    from app.services.ctem_case_status import TICKET_ACTIVE
+
+    rows: list[dict[str, Any]] = []
+    for ticket in managed_tickets(case):
+        if str(ticket.get("status") or "open") not in TICKET_ACTIVE:
+            continue
+        target = behaviors.by_id(ticket_target(ticket)) if behaviors is not None else None
+        days = getattr(getattr(target, "sync", None), "stale_decision_days", None) or DEFAULT_STALE_DECISION_DAYS
+        since = _parsed_at(ticket.get("at")) or now
+        due = since + timedelta(days=int(days))
+        rows.append(
+            {
+                "ticket": str(ticket.get("key") or ""),
+                "status": str(ticket.get("status") or "open"),
+                "external_status": str((ticket.get("sync") or {}).get("external_status") or ""),
+                "unchanged_since": since.isoformat(),
+                "window_days": int(days),
+                "stale": due <= now,
+                "next_check_at": due.isoformat(),
+            }
+        )
+    if not rows:
+        return None
+    first = min(rows, key=lambda r: r["next_check_at"])
+    # A stale ticket's "keep waiting" re-arms at now + its window, never the next day.
+    after_keep_waiting = (now + timedelta(days=first["window_days"])).isoformat()
+    return {
+        "tickets": rows,
+        "stale": any(r["stale"] for r in rows),
+        "window_days": first["window_days"],
+        "next_check_at": after_keep_waiting if first["stale"] else first["next_check_at"],
+    }
+
+
 def every_ticket_done(case: CtemCase) -> bool:
     """Whether every ticket the sync manages on *case* is done (#5153): the case's re-test waits for the last one."""
     tickets = managed_tickets(case)
@@ -2976,7 +3033,9 @@ async def sync_case_routed(
 
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    if not create and not managed_tickets(case) and pending_creation(case) is None:
+    # #5620: a ticket recorded by hand never takes the early "no ticket" answer: routing runs, and the
+    # behaviour whose integration it names adopts it below, as the single-target sync does (#3112).
+    if not create and not managed_tickets(case) and pending_creation(case) is None and not hand_recorded_tickets(case):
         outcome.notes.append(
             "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
             if case.state in OPEN_STATES
@@ -3011,6 +3070,11 @@ async def sync_case_routed(
             continue
         sync = target.sync
         ticket = managed_ticket(case, target.id)
+        if ticket is None:
+            ticket = adopt_recorded_ticket_routed(case, adapter, target, now=now)
+            if ticket is not None:
+                outcome.updated = True
+                outcome.notes.append(f"{target.id}: the ticket {ticket.get('key')} recorded by hand joined the sync")
         if ticket is None:
             pending = pending_creation(case, target.id)
             if pending is not None and case.state not in OPEN_STATES:
@@ -3106,6 +3170,33 @@ async def sync_case_routed(
 MOVE_REFUSALS = ("unknown_target", "key_unreadable", "already_linked", "case_not_open", "not_connected")
 _GITHUB_ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)
 _JIRA_KEY = re.compile(r"(?:^|/browse/|selectedIssue=)([A-Z][A-Z0-9_]+-\d+)(?:$|[/?#&])")
+
+
+def hand_recorded_tickets(case: CtemCase) -> list[dict[str, Any]]:
+    """The tickets written by hand on *case* (``record_ctem_case_ticket``: a key, no sync record) (#5620)."""
+    return [
+        t for t in case.tickets or [] if isinstance(t, dict) and not t.get("sync") and str(t.get("key") or "").strip()
+    ]
+
+
+def adopt_recorded_ticket_routed(case: CtemCase, adapter: Any, target: Any, *, now: datetime) -> dict[str, Any] | None:
+    """Adopt into *target*'s sync the newest ticket recorded by hand of its integration (#5620), else ``None``.
+
+    The ticket's ``integration`` names the behaviour's integration (its id) or its provider key
+    (:func:`of_integration`), as :func:`adopt_recorded_ticket` reads it for the single target. The
+    adopted entry carries the behaviour as its target and is pinned, so routing never moves a ticket
+    a person chose to another team (#5541). Nothing is created, no ``ticket`` event is raised; its
+    status is read by the pull that follows. The caller commits.
+    """
+    integration = str(getattr(target, "integration", "") or "").strip()
+    if not integration:
+        return None
+    adopted = adopt_recorded_ticket(case, adapter, integration=integration, now=now)
+    if adopted is None:
+        return None
+    entry = {**adopted, "sync": {**(adopted.get("sync") or {}), **_target_extra(target.id), "pinned": True}}
+    case.tickets = [entry if t is adopted else t for t in (case.tickets or [])]
+    return entry
 
 
 def pinned_targets(case: CtemCase, behaviors: Any) -> list[Any]:

@@ -253,8 +253,36 @@ export default function SignalPathPage() {
       ),
     },
     {
+      // #5598: the signals beside the findings, as on the Sources tab.
+      key: "signals",
+      header: "Signals (30 days)",
+      hint: t_i18n("Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none."),
+      align: "right",
+      firstSort: "desc",
+      hideable: true,
+      sortValue: (r) => r.signals_30d ?? 0,
+      csv: (r) => r.signals_30d ?? 0,
+      cell: (r) => (
+        <CompactFigure exact={exactCount(r.signals_30d ?? 0)} testId="ctem-signal-path-source-signals">
+          {count(r.signals_30d ?? 0)}
+        </CompactFigure>
+      ),
+    },
+    {
+      key: "last_signal",
+      header: "Last signal",
+      hint: t_i18n("When this source last recorded a signal. A dash: none in the last 30 days."),
+      hideable: true,
+      hideBelow: "4xl",
+      firstSort: "desc",
+      sortValue: (r) => r.last_signal_at ?? "",
+      csv: (r) => r.last_signal_at ?? "",
+      cell: (r) => <DateTimeCell value={r.last_signal_at ?? null} />,
+    },
+    {
       key: "findings",
       header: "Findings (30 days)",
+      hint: t_i18n("Open findings this source read in the last 30 days, each counted once however often it is read again."),
       align: "right",
       firstSort: "desc",
       hideable: true,
@@ -270,6 +298,7 @@ export default function SignalPathPage() {
     {
       key: "last_seen",
       header: "Last finding",
+      hint: t_i18n("When this source last read an open finding. A dash: none in the last 30 days."),
       hideable: true,
       // Steps aside under 56rem of table, as the other CTEM tables' secondary columns do.
       hideBelow: "4xl",
