@@ -3762,7 +3762,9 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "'no case' without that read. Record every side finding in update_ctem_case side_findings "
     "(subject, subject_kind, trigger_path, source, evidence, cves), never only in a note: each becomes a "
     "signal, and no close happens before it is recorded. A finding about a CVE carries its CVE ids in "
-    "cves, never only in the evidence text, so the device joins that CVE's case."
+    "cves, never only in the evidence text, so the device joins that CVE's case. A device every source "
+    "last saw under the stale threshold is offline, not a coverage gap: no blind_spot side finding for it; a "
+    "real sensor gap carries sensor_last_seen_at in its evidence."
 )
 
 
