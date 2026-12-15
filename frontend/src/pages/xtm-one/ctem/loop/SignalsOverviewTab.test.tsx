@@ -93,6 +93,11 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(screen.getByTestId("ctem-number-tile-overview-findings-value").textContent).toBe("4");
     expect(screen.queryByTestId("ctem-number-tile-overview-findings-delta")).toBeNull();
     await waitFor(() => expect(tile.textContent).toContain("open now, 7 first seen, 3 of them closed"));
+    // UX B1 (#5701 round 1): the closed count ends the context line, which wraps instead of being cut in fr, es or ja.
+    const context = screen.getByTestId("ctem-number-tile-overview-findings-context");
+    expect(context.textContent).toMatch(/3 of them closed$/);
+    expect(context.dataset.wraps).toBe("true");
+    expect(screen.getByTestId("ctem-number-tile-overview-signals-context").dataset.wraps).toBeUndefined();
   });
 
   it("keeps the first-run state with no source added", async () => {

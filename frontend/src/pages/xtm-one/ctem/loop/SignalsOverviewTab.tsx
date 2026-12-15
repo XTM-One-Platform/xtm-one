@@ -384,6 +384,8 @@ export function SignalsOverviewTab() {
               first: n(findingDay.current),
               closed: n(findingDay.closed),
             })}
+            // The closed count ends the line: it wraps to a second line rather than being cut in fr, es or ja (#5698 UX B1).
+            contextWraps
             hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.")}
             spark={findingDayTotals(findingDay.days)}
             href={configurationHref("sources", "?src_sort=findings%3Adesc")}

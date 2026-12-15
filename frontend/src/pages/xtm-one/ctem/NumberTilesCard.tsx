@@ -40,6 +40,7 @@ export function Tile({
   title,
   value,
   context,
+  contextWraps,
   delta,
   goodWhenDown,
   segments,
@@ -53,6 +54,8 @@ export function Tile({
   hint?: string;
   value: string;
   context: string;
+  /** The context line wraps instead of being cut (#5698 UX B1: the closed count at its end must stay visible in every language). */
+  contextWraps?: boolean;
   delta?: number | null;
   goodWhenDown?: boolean;
   segments?: Segment[];
@@ -105,7 +108,13 @@ export function Tile({
       <span className="text-3xl font-semibold tabular-nums" data-testid={`ctem-number-tile-${id}-value`}>
         {value}
       </span>
-      <span className="truncate content-caption text-default-secondary">{context}</span>
+      <span
+        className={cn("content-caption text-default-secondary", contextWraps ? "break-words" : "truncate")}
+        data-wraps={contextWraps ? "true" : undefined}
+        data-testid={`ctem-number-tile-${id}-context`}
+      >
+        {context}
+      </span>
       {segments && total > 0 && (
         <>
           <div className="flex h-1.5 overflow-hidden rounded-full bg-elevation-hover" aria-hidden="true">
