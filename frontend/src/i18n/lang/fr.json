@@ -24902,5 +24902,7 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Dernière actualisation en échec : il manque une permission à votre compte dans {modules}. Demandez à un administrateur.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "Dernière actualisation en échec : connectez-vous une fois à {modules}, puis régénérez.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : il manque une permission à votre compte dans {modules}. Demandez à un administrateur. L'évaluation précédente est affichée.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : connectez-vous une fois à {modules}, puis régénérez. L'évaluation précédente est affichée."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La dernière actualisation n'a pas pu évaluer cette étape : connectez-vous une fois à {modules}, puis régénérez. L'évaluation précédente est affichée.",
+  "Finding not found": "Constat introuvable",
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici."
 }
