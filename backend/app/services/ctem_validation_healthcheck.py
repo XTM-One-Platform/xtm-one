@@ -33,6 +33,18 @@ the filing run acts for, else the decision's recipient, as the reader. When no r
 resolves (:data:`NO_READER`), the platform could not perform its own read: the unread line
 stays with that reason, and the recommendation stays the agent's. The move is kept for an
 error (read or recorded) and for a read OpenAEV refused or answered badly.
+
+A gate may declare where its verdict comes from (``payload.verdict_source``, #5662): ``openaev_score``
+(the default), ``edr_direct``, ``manual_check`` or ``external``. A collector error only makes a run
+unscored when OpenAEV scoring gives the verdict, so a gate whose verdict is read elsewhere lists the
+failing checks and a :data:`VERDICT_LEAD` line, and keeps the agent's recommendation. When the platform
+does move a recommendation, an :data:`AGENT_LEAD` line keeps the agent's own recommendation and its
+reason (``payload.recommendation_reason``, else the option's label) beside the move line.
+
+Whether an option runs the whole scope is read from the agent's own words (#5662): the platform's
+closing sentences ("Not tested: ...", "A run validates only the playable part, never the whole
+threat.") and negated scope words ("never the whole", "not every") never count, and an option that
+names its own injects or assets (``approved_inject_ids``, ``inject_ids``, ``asset_ids``) is bounded.
 """
 
 from __future__ import annotations
@@ -64,8 +76,23 @@ MOVED_LEAD = "Recommendation moved by the platform:"
 _MAX_PRECONDITION_CHARS = 240
 #: The room of the reason the platform could not read the healthcheck (#5552).
 _MAX_REASON_CHARS = 160
+#: The first words of the card line saying the verdict is read outside OpenAEV scoring (#5662).
+VERDICT_LEAD = "Verdict read outside OpenAEV scoring:"
+#: The first words of the card line keeping the agent's recommendation beside a move (#5662).
+AGENT_LEAD = "Agent recommended"
+#: The verdict source of a gate whose payload declares none: OpenAEV scores the run (#5662).
+OPENAEV_SCORE = "openaev_score"
+#: The verdict sources a gate may declare, and how the card says each one (#5662).
+VERDICT_SOURCES = {
+    OPENAEV_SCORE: "OpenAEV scoring",
+    "edr_direct": "a direct read in the EDR",
+    "manual_check": "a manual alert check",
+    "external": "a source outside OpenAEV",
+}
+#: The room of the agent's reason on the card (#5662).
+_MAX_AGENT_REASON_CHARS = 200
 #: The lines the platform writes from the healthcheck, removed before each re-write.
-_LEADS = (HEALTHCHECK_LEAD, UNREAD_LEAD, PRECONDITION_LEAD, WARNING_LEAD, MOVED_LEAD)
+_LEADS = (HEALTHCHECK_LEAD, UNREAD_LEAD, PRECONDITION_LEAD, WARNING_LEAD, MOVED_LEAD, VERDICT_LEAD, AGENT_LEAD)
 #: The status of an OpenAEV healthcheck that makes results unscored.
 ERROR_STATUS = "ERROR"
 #: The statuses of an OpenAEV healthcheck that warn without making results unscored.
@@ -97,6 +124,14 @@ _WHOLE = re.compile(r"\b(?:default|whole|every|entire|fleet|full)\b|\bscenario'?
 _CASE_ASSETS = re.compile(r"\bcase'?s?\s+(?:own\s+)?assets?\b", re.I)
 #: An option that runs on a sample of the scope.
 _SAMPLE = re.compile(r"\bsample[sd]?\b", re.I)
+#: A negated scope word (#5662): "never the whole threat", "not every endpoint" bound nothing to the whole.
+_NEGATED_WHOLE = re.compile(
+    r"\b(?:never|not|no|nor|without)\s+(?:on\s+)?(?:the\s+|a\s+|an\s+|its\s+)?(?:default|whole|every|entire|fleet|full)"
+    r"(?:\s+(?:default|whole|every|entire|fleet|full))*\b",
+    re.I,
+)
+#: The option fields that bound a run to named injects or assets (#5662).
+_BOUNDING_FIELDS = ("approved_inject_ids", "inject_ids", "asset_ids")
 
 
 def failing_types(rows: object) -> list[str]:
@@ -213,12 +248,67 @@ def _text(option: Mapping[str, Any]) -> str:
     return f"{option.get('label') or ''} {option.get('effect') or ''}"
 
 
+def _agent_text(option: Mapping[str, Any]) -> str:
+    """The label and effect of *option* without the platform's closing sentences (pure, #5662)."""
+    from app.services.ctem_validation_scenario import PARTIAL_RUN, _closing_tails
+
+    effect = str(option.get("effect") or "").strip()
+    for tail in _closing_tails(effect):
+        if tail and effect.endswith(tail):
+            effect = effect[: -len(tail)]
+            break
+    return f"{option.get('label') or ''} {effect.replace(PARTIAL_RUN, ' ')}"
+
+
+def _bounded(option: Mapping[str, Any]) -> bool:
+    """Whether *option* names its own injects or assets, so never the whole scope (pure, #5662)."""
+    for field in _BOUNDING_FIELDS:
+        value = option.get(field)
+        if isinstance(value, list | tuple) and any(str(v or "").strip() for v in value):
+            return True
+    return False
+
+
 def runs_whole_scope(option: Mapping[str, Any]) -> bool:
-    """Whether *option* runs the scenario on its whole scope, never on a sample (pure)."""
+    """Whether *option* runs the scenario on its whole scope, never on a sample (pure).
+
+    Read from the agent's words only (#5662): the platform's closing sentences and negated scope words
+    never count, and an option naming its own injects or assets is bounded.
+    """
     from app.services.ctem_validation_scenario import _runs
 
-    text = _text(option)
-    return _runs(option) and not _SAMPLE.search(text) and not _CASE_ASSETS.search(text) and bool(_WHOLE.search(text))
+    if not _runs(option) or _bounded(option):
+        return False
+    text = _NEGATED_WHOLE.sub(" ", _agent_text(option))
+    return not _SAMPLE.search(text) and not _CASE_ASSETS.search(text) and bool(_WHOLE.search(text))
+
+
+def verdict_source(payload: object) -> str:
+    """The verdict source a gate's *payload* declares, :data:`OPENAEV_SCORE` by default (pure, #5662).
+
+    An unknown value is read as the default: only a declared source outside OpenAEV keeps the card.
+    """
+    value = payload.get("verdict_source") if isinstance(payload, Mapping) else None
+    source = str(value or "").strip().lower()
+    return source if source in VERDICT_SOURCES else OPENAEV_SCORE
+
+
+def verdict_line(source: str) -> str:
+    """The card line of a gate whose verdict is read outside OpenAEV scoring (pure, #5662)."""
+    words = VERDICT_SOURCES.get(source, VERDICT_SOURCES["external"])
+    return f"{VERDICT_LEAD} the agent declared {words}, so the recommendation stays the agent's."
+
+
+def agent_line(option: Mapping[str, Any] | None, key: str, payload: object = None) -> str:
+    """The line keeping the agent's recommendation *key* and its reason beside a move (pure, #5662).
+
+    The reason is ``payload.recommendation_reason`` when the agent recorded one, else the option's label.
+    """
+    reason = payload.get("recommendation_reason") if isinstance(payload, Mapping) else None
+    text = " ".join(str(reason or (option or {}).get("label") or "").split()).rstrip(".")
+    if len(text) > _MAX_AGENT_REASON_CHARS:
+        text = text[: _MAX_AGENT_REASON_CHARS - 3].rstrip() + "..."
+    return f"{AGENT_LEAD} {key}: {text}." if text else f"{AGENT_LEAD} {key}."
 
 
 def runs_sample(option: Mapping[str, Any]) -> bool:
@@ -259,7 +349,9 @@ def apply_errors(
     recommendation the platform moved is said in a :data:`MOVED_LEAD` line, kept while it holds.
 
     *move* False (#5643: an unread healthcheck whose cause is the platform's, :data:`NO_READER`) writes
-    the lines and leaves the recommendation as written.
+    the lines and leaves the recommendation as written. A *payload* declaring a verdict source outside
+    OpenAEV scoring (#5662) does the same, with a :data:`VERDICT_LEAD` line; a move writes an
+    :data:`AGENT_LEAD` line with the agent's recommendation and reason.
     """
     from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence
     from app.services.decision_ask import full_context, lead_full_context
@@ -274,11 +366,15 @@ def apply_errors(
             return out
         head, _, tail = rest.partition("\n")
         return lead_full_context(out, head, tail, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+    source = verdict_source(payload)
     moved = _previous_move(whole, str(out.get("recommendation") or ""))
     options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
+    if moved is not None and source != OPENAEV_SCORE:
+        # #5662: a move an earlier completion wrote before the gate declared its source is undone.
+        out["recommendation"], moved = moved[0], None
     recommended = str(out.get("recommendation") or "")
     chosen = next((o for o in options if str(o.get("key")) == recommended), None)
-    if move and chosen is not None and runs_whole_scope(chosen):
+    if move and source == OPENAEV_SCORE and chosen is not None and runs_whole_scope(chosen):
         better = next((o for o in options if runs_sample(o)), None) or next(
             (o for o in options if _runs_nothing(o)), None
         )
@@ -286,8 +382,12 @@ def apply_errors(
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types)
+    if source != OPENAEV_SCORE:
+        head = f"{head}\n{verdict_line(source)}"
     if moved is not None:
+        origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
         head = f"{head}\n{MOVED_LEAD} from {moved[0]} to {moved[1]}, because nothing says a run on the whole scope would be scored."
+        head = f"{head}\n{agent_line(origin, moved[0], payload)}"
     return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
 
 

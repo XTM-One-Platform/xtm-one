@@ -3294,7 +3294,8 @@ CTEM_RETEST_HEALTHCHECK_RULE = (
     "Before filing the gate, read the scenario healthcheck with manage_openaev_scenario (action "
     "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: now in ISO 8601 "
     "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
-    "recommendation. "
+    "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
+    "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
