@@ -167,7 +167,7 @@ def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMI
         shown += len(part)
     if total <= limit:
         return lines, ""
-    lines.append(f"{total - shown} more assets in the attached CSV ({total} in all).")
+    lines += ["", f"{total - shown} more assets in the attached CSV ({total} in all)."]
     return lines, assets_csv(assets)
 
 

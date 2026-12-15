@@ -131,8 +131,10 @@ def test_the_ticket_opens_with_the_preconditions() -> None:
     sync = SimpleNamespace(priority_map={}, due_date_from_sla=False, labels=[], record_type="")
     draft = tk.draft_of(case, sync, preconditions=["check no secrets are left"])
     lines = draft.description.splitlines()
-    # #5541: one ticket format; the preconditions open the steps section, before the fix line.
-    at = lines.index("Before applying (required by the organization): check no secrets are left")
-    assert lines[at - 1] == tk.STEPS_SECTION_HEADING
-    assert lines[at + 1].startswith("Fix: ")
+    # #5541, #5688: one ticket format; the preconditions follow the fix line under Steps, in words.
+    at = lines.index("**Before applying** (required by the organization): check no secrets are left")
+    assert lines[at - 2] == "**Fix:** Restore the control"
+    assert lines[at - 4] == tk.STEPS_SECTION_HEADING
+    assert "restore_control" not in draft.description and "control_decay" not in draft.description
+    assert "**Trigger:** Control decay" in lines[0]
     assert "Before applying" not in tk.draft_of(case, sync).description

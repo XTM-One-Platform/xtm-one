@@ -192,7 +192,7 @@ async def test_adopt_brings_a_hand_written_ticket_onto_the_case(monkeypatch: pyt
     assert out.action == "adopted"
     correlation = tk.correlation_of(case)
     assert {"xtm-ctem", correlation} <= set(adapter.labels["SEC-9"])
-    assert f"https://x.example/xtm-one/ctem/cases/{case.id}" in adapter.comments[-1][1]
+    assert f"https://x.example/ctem/cases/{case.id}" in adapter.comments[-1][1]
     assert correlation in adapter.comments[-1][1]
     ticket = tk.managed_ticket(case)
     assert ticket is not None and ticket["key"] == "SEC-9" and ticket["sync"]["pinned"] is True
@@ -233,21 +233,22 @@ def test_the_title_drops_the_severity_and_the_repeated_host() -> None:
 
 
 @pytest.mark.parametrize("provider", ["jira", "servicenow", "github"])
-def test_the_body_reads_why_evidence_steps_done_when_on_every_tracker(provider: str) -> None:
+def test_the_body_reads_why_steps_done_when_links_on_every_tracker(provider: str) -> None:
     case = _case()
     lines = tk.draft_of(case, TicketingSync(), provider=provider, base_url="https://x.example").description.split("\n")
-    order = [lines.index(h) for h in (tk.WHY_HEADING, tk.EVIDENCE_HEADING, tk.STEPS_SECTION_HEADING)]
-    assert order == sorted(order) and lines.index(tk.DONE_WHEN_HEADING) > order[-1]
-    assert lines[-1].startswith("Correlation: ") and not any("Correlation" in x for x in lines[:-1])
+    order = [lines.index(h) for h in (tk.WHY_HEADING, tk.STEPS_SECTION_HEADING, tk.DONE_WHEN_HEADING, tk.LINKS_HEADING)]
+    assert order == sorted(order)
+    # #5688: the correlation is the footer alone, never the "keep it" sentence.
+    assert lines[-1].startswith(tk.REFERENCE_PREFIX) and not any(tk.REFERENCE_PREFIX in x for x in lines[:-1])
+    assert not any("keep it" in x or "Correlation" in x for x in lines)
 
 
-def test_the_routed_assets_sit_under_evidence() -> None:
+def test_the_routed_assets_sit_between_steps_and_done_when() -> None:
     case = _case()
-    draft = tk.targeted_draft(
-        case, tk.draft_of(case, TicketingSync()), target="infra", asset_lines=["Affected assets, by owner:"]
-    )
+    draft = tk.targeted_draft(case, tk.draft_of(case, TicketingSync()), target="infra", asset_lines=[tt.ASSETS_HEADING])
     lines = draft.description.split("\n")
-    assert lines.index(tt.ASSETS_HEADING) < lines.index(tk.STEPS_SECTION_HEADING)
+    assert lines.index(tk.STEPS_SECTION_HEADING) < lines.index(tt.ASSETS_HEADING) < lines.index(tk.DONE_WHEN_HEADING)
+    assert lines[-1] == tk.reference_line(draft.correlation)
 
 
 # --- The shared rule ------------------------------------------------------------

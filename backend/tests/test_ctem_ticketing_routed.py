@@ -138,7 +138,7 @@ async def test_one_ticket_per_target_never_per_asset_with_182_assets(wired: dict
     assert len(infra.drafts) == 1 and len(apps_adapter.drafts) == 1
     assert "default" not in wired["adapters"] or not wired["adapters"]["default"].drafts
     body = infra.drafts[0].description
-    assert "Affected assets, by owner:" in body and "120 more assets in the attached CSV (170 in all)." in body
+    assert tt.ASSETS_HEADING in body and "120 more assets in the attached CSV (170 in all)." in body
     assert len(infra.attached) == 1 and infra.attached[0][1].count("\n") == 171
     assert apps_adapter.attached == []
     # Each target's ticket carries its own correlation; the description names it.
@@ -243,7 +243,7 @@ def test_targeted_draft_lists_the_routed_assets_and_its_own_correlation() -> Non
     lines, _ = tt.assets_block([tt.AssetFacts("a", owner_label="Ops"), tt.AssetFacts("b")])
     out = tk.targeted_draft(case, draft, target="infra", asset_lines=lines)
     assert out.correlation == f"{tk.correlation_of(case)}-infra"
-    assert "- Ops (1): a" in out.description and "- No owner (1): b" in out.description
-    assert f"Correlation: {out.correlation}" in out.description
+    assert "- **Ops** (1): a" in out.description and "- **No owner** (1): b" in out.description
+    assert out.description.endswith(tk.reference_line(out.correlation))
     legacy = tk.targeted_draft(case, draft, target="default")
     assert legacy.correlation == tk.correlation_of(case)
