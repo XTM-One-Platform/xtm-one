@@ -1325,6 +1325,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         request_loop: bool = False,
         expected_state: str = "",
         side_findings: list[dict[str, Any]] | None = None,
+        title: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1333,6 +1334,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
+        from app.services import ctem_patch_case_title as case_title
 
         if expected_state and expected_state not in _STATES:
             return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
@@ -1344,6 +1346,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         wanted = _uuid(case_id)
         if state and state not in _STATES:
             return f"Unknown state {state!r}: one of {', '.join(_STATES)}."
+        # #5640: a title no rule keeps current is set here, with a reason, audited on the history.
+        if title and (bad_title := case_title.set_title_error(title)):
+            return f"Refused: {bad_title}. Nothing was changed."
+        if title and not reason.strip():
+            return "Refused: a title needs a reason (why the old one is wrong). Nothing was changed."
         if owner_user_id and _uuid(owner_user_id) is None:
             return "owner_user_id must be a user id."
         if owner_group_id and _uuid(owner_group_id) is None:
@@ -1530,6 +1537,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     exposure_read=exposure_read,
                     events=owner_events,
                 )
+                if title and not await case_title.set_case_title(
+                    db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
+                ):
+                    unchanged.append("title")
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
                 if attack_path is not None:
@@ -1649,6 +1660,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("risk", risk),
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
+                                    ("title", title),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
@@ -3860,7 +3872,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset"},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
@@ -3868,11 +3880,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "exposure_read": {"type": "object"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "resolved: not_relevant = out of scope.",
+                        "description": "resolved: not_relevant = out of scope",
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order; replaces.",
+                        "description": "Per asset, techniques in attack order; replaces",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3887,7 +3899,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "From get_opencrq_attack_path_reach; replaces.",
+                        "description": "From get_opencrq_attack_path_reach; replaces",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -3898,7 +3910,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "gate": {
                         "type": "object",
-                        "description": "Catalog gate outcome; by: level|pin if auto.",
+                        "description": "Catalog gate outcome; by: level|pin if auto",
                         "properties": {
                             "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
@@ -3918,7 +3930,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Grouping; refused before analyst approval.",
+                        "description": "Grouping; refused before analyst approval",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -3937,7 +3949,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "Fix pushed by an integration.",
+                        "description": "Fix pushed by an integration",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -3959,7 +3971,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks; none: no source reads it.",
+                        "description": "Fact scoping lacks; none: no source reads it",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
@@ -3974,9 +3986,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: rerun loop; needs reason.",
+                        "description": "Open case: rerun loop; needs reason",
                     },
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
+                    "title": {"type": "string"},
                     "side_findings": {
                         "type": "array",
                         "items": {"type": "object"},

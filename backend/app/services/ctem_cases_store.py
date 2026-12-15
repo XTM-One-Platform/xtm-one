@@ -1371,6 +1371,10 @@ async def merge_cases(
     restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)
     if restated is not None:
         db.add(restated)
+    # #5640: a patch survivor's title names every CVE and the device count it now holds; open decisions follow.
+    from app.services.ctem_patch_case_title import retitle_patch_case
+
+    await retitle_patch_case(db, target)
     return target
 
 
