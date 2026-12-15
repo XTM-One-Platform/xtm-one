@@ -7,6 +7,7 @@
  */
 import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { exactPercent } from "@/lib/number-format";
 import type { CtemCaseState } from "@/hooks/api/useCtemCasesApi";
@@ -226,11 +227,13 @@ export function FindingFacts({
             <Fact key="case" label={t_i18n(cases.length > 1 ? "Cases" : "Case")} testId="ctem-finding-detail-case">
               <ul className="flex min-w-0 flex-col gap-1">
                 {cases.map((c) => (
-                  <li key={c.id} className="flex min-w-0 flex-wrap items-center gap-2" data-testid="ctem-finding-detail-case-link">
-                    <RouterLink to={caseDetailPath(c.id)} className={findingLinkClass} onClick={onNavigate}>
-                      {c.title}
-                    </RouterLink>
+                  // UX round 1 on #5602, B2: the state chip first, then the title cut on one line, so every row keeps
+                  // one layout whatever the title's length.
+                  <li key={c.id} className="flex min-w-0 flex-nowrap items-center gap-2" data-testid="ctem-finding-detail-case-link">
                     {c.state in CASE_STATE_LABEL && <CaseStateChip state={c.state as CtemCaseState} />}
+                    <RouterLink to={caseDetailPath(c.id)} className={`${findingLinkClass} min-w-0`} onClick={onNavigate}>
+                      <TruncatedText text={c.title} className="block" />
+                    </RouterLink>
                   </li>
                 ))}
               </ul>

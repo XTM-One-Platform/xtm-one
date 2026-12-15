@@ -9,8 +9,9 @@
 import { useNavigate, useParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Card } from "@/components/ui/card";
-import { EntityPageHeader } from "@/components/ui/entity-page-header";
+import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
+import { ListSkeleton } from "@/components/ui/skeleton";
 import { useExposureFinding } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { FindingFacts } from "./ctem/FindingFacts";
@@ -44,21 +45,31 @@ export default function CtemFindingDetail() {
     );
   }
 
+  const backTo = window.history.length > 1 ? -1 : FINDINGS_HOME;
+
+  // UX round 1 on #5602, B4: while the finding loads, the header's own boxes and a card skeleton, as every sibling page.
+  if (!data) {
+    return (
+      <div className="space-y-4" aria-busy="true" data-testid="ctem-finding-page-loading">
+        <EntityPageHeaderSkeleton backTo={backTo} backLabel="Back" descriptionLines={1} />
+        <ListSkeleton label={t_i18n("Loading…")} variant="card" rows={3} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <EntityPageHeader
-        backTo={window.history.length > 1 ? -1 : FINDINGS_HOME}
+        backTo={backTo}
         backLabel="Back"
-        icon={data ? <Icon name="bug" size={20} className="text-default-secondary" aria-hidden /> : undefined}
-        title={data ? findingValue(data) : ""}
-        description={data ? findingCaption(data) || t_i18n(findingKindOneLabel(data.kind)) : undefined}
-        badges={data ? <FindingStateChip finding={data} /> : undefined}
+        icon={<Icon name="bug" size={20} className="text-default-secondary" aria-hidden />}
+        title={findingValue(data)}
+        description={findingCaption(data) || t_i18n(findingKindOneLabel(data.kind))}
+        badges={<FindingStateChip finding={data} />}
       />
-      {data && (
-        <Card className="space-y-5 p-4 content-base" data-testid="ctem-finding-page">
-          <FindingFacts finding={data} wide />
-        </Card>
-      )}
+      <Card className="space-y-5 p-4 content-base" data-testid="ctem-finding-page">
+        <FindingFacts finding={data} wide />
+      </Card>
     </div>
   );
 }
