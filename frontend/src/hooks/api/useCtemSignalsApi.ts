@@ -980,6 +980,39 @@ export interface ExposureFindingRow {
   software?: string | null;
   cwes?: string[] | null;
   identity_keys?: string[] | null;
+  /** #5596: the inventory asset it sits on, else null (never the source's raw key). */
+  asset_id?: string | null;
+  asset_name?: string | null;
+  /** #5596: every case its signals joined (the finding page); `case` is the first of them. */
+  cases?: { id: string; title: string; state: string }[];
+  external_id?: string | null;
+}
+
+/** The page of one finding (#5596): `/ctem/findings/:id`. */
+export function findingPath(id: string): string {
+  return `/ctem/findings/${encodeURIComponent(id)}`;
+}
+
+/** One finding for its page (`GET /exposure-findings/{id}`, #5596): the row, its asset and every case. */
+export function useExposureFinding(id: string | undefined) {
+  return useQuery<ExposureFindingRow>({
+    queryKey: ["exposure-findings", "one", id],
+    queryFn: () => api.get(`/exposure-findings/${encodeURIComponent(id ?? "")}`),
+    enabled: !!id,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** The findings of one case (`GET /ctem-cases/{id}/findings`, #5596), open first. */
+export function useCaseFindings(caseId: string | undefined) {
+  return useQuery<{ findings: ExposureFindingRow[]; total: number }>({
+    queryKey: ["exposure-findings", "case", caseId],
+    queryFn: () => api.get(`/ctem-cases/${encodeURIComponent(caseId ?? "")}/findings`),
+    enabled: !!caseId,
+    retry: false,
+    throwOnError: false,
+  });
 }
 
 /** The query of one source's Findings table: its filter, its server sort and its page. */

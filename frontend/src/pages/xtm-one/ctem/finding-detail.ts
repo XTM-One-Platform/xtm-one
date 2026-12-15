@@ -41,6 +41,8 @@ export interface FindingDetailFields {
   asset_id?: string | null;
   asset_name?: string | null;
   case?: { id: string; title: string; state: string } | null;
+  /** #5596: every case its signals joined, when the read carries it (the finding page). */
+  cases?: { id: string; title: string; state: string }[] | null;
 }
 
 const CVE = /^CVE-\d{4}-\d{4,}$/i;
