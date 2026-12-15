@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -41,7 +41,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
-    from app.services.ctem_cases_store import run_merged_work_cleanup
+    from app.services.ctem_cases_store import run_merged_work_cleanup, run_split_fold_repair
     from app.services.ctem_copy_simulation import run_upgrade_sweep
     from app.services.ctem_cross_case_cancel_repair import run_upgrade_repair as cross_case_cancel
     from app.services.ctem_decision_executor import run_upgrade_repair as executor_refile
@@ -74,6 +74,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-openaev-finding-class-repair", finding_class),
         ("ctem-copy-simulation-gap-sweep", run_upgrade_sweep),
         ("ctem-merged-work-cleanup", run_merged_work_cleanup),
+        # #5672: an open case a manual split emptied folds into the case its issues went to.
+        ("ctem-split-fold-repair", run_split_fold_repair),
         # #5572: the per-device patch cases of one CVE or fix folded, one card per survivor, accepted risk kept.
         ("ctem-device-case-fold-repair", device_case_fold),
         # #4968: the waiting PIR desk cards land in their CTEM case before the #4388 fold reads the cases.

@@ -1200,6 +1200,13 @@ async def create_manual_case(
     pins them; the cases they leave get a ``split`` event. Raises
     :class:`ctem_cases.CaseRuleError` on an empty title, no member, or an id
     that is not an open issue of a case the actor sees.
+
+    #5672: the signals of the moved issues move with them (``CtemSignal.case_id`` and their
+    ``signal:<id>`` members), and the new case takes the fix keys those signals name that no
+    member left behind still carries (a key both sides carry stays with the source: one owner
+    per key). A source case left with no open member is folded into the new case in the same
+    transaction (:func:`merge_cases`): an emptied case never stays open with its keys, SLA and
+    decisions, and never takes a new signal.
     """
     now = now or datetime.now(UTC)
     title = (title or "").strip()
@@ -1209,7 +1216,8 @@ async def create_manual_case(
     if not wanted:
         raise rules.CaseRuleError("a case needs at least one issue")
     cases = {c.id: c for c in await _scope_cases(db, organization_id, vertical)}
-    rows = [r for members in (await _members(db, list(cases))).values() for r in members if r.open]
+    members = await _members(db, list(cases))
+    rows = [r for held in members.values() for r in held if r.open]
     by_member = {f"{r.source}:{r.external_id}": r for r in rows if f"{r.source}:{r.external_id}" in visible}
     unknown = [m for m in wanted if m not in by_member]
     if unknown:
@@ -1217,13 +1225,15 @@ async def create_manual_case(
     moved = [by_member[m] for m in wanted]
     origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
     history = await events_of(db, [c.id for c in origins]) if inherit else {}
+    signals, signal_rows = await _moved_signals(db, moved, members)
+    keys = await _split_keys(db, origins, signals)
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
         vertical=vertical,
         title=title[:300],
         remediation_kind="manual",
-        keys=[],
+        keys=keys,
         pinned_issues=wanted,
         state="new",
         state_since=now,
@@ -1235,6 +1245,13 @@ async def create_manual_case(
         left.setdefault(row.case_id, []).append(member_id)
         db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=True))
         await db.delete(row)
+    # #5672: the signals of the moved issues go with them, as a merge moves them (#1529).
+    for row in signal_rows:
+        db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=row.open))
+        await db.delete(row)
+    for signal in signals:
+        signal.case_id = case.id
+        signal.updated_at = now
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
     if inherit:
         from app.services import ctem_case_split_inherit as split_inherit
@@ -1245,12 +1262,112 @@ async def create_manual_case(
     elif report is not None:
         report.enabled = False
     announce(db, case, events, now, reason="manual split")
+    gone = {id(r) for r in [*moved, *signal_rows]}
+    emptied: list[uuid.UUID] = []
     for source_id, ids in left.items():
         source = cases[source_id]
         source.pinned_issues = [p for p in (source.pinned_issues or []) if p not in wanted]
+        # #5672: a source keeps only the keys its remaining members still carry.
+        source.keys = [k for k in source.keys or [] if not _same_key(k, case.keys or [])]
         for member_id in ids:
             db.add(_event(source_id, actor, "split", issue=member_id, to_value=str(case.id), reason=reason, at=now))
+        if not any(r.open for r in members.get(source_id, []) if id(r) not in gone):
+            emptied.append(source_id)
+    if emptied:
+        # #5672: an emptied source folds into the new case now: keys, signals, events and tickets move.
+        await db.flush()
+        await merge_cases(
+            db,
+            organization_id=organization_id,
+            vertical=vertical,
+            target_id=case.id,
+            source_ids=emptied,
+            actor=actor,
+            reason=SPLIT_FOLD_REASON,
+            now=now,
+        )
     return case
+
+
+#: #5672: the reason of the ``merge`` event that folds a case a manual split left with no open member.
+SPLIT_FOLD_REASON = "emptied by a manual split: folded into the case its issues went to (#5672)"
+
+
+def _same_key(key: str, keys: Iterable[str]) -> bool:
+    """Whether *key* is one of *keys*, under its own spelling or its canonical one (#2558, #5672)."""
+    from app.services.ctem_case_loop import canonical_key
+
+    wanted = canonical_key(key)
+    return any(k == key or canonical_key(k) == wanted for k in keys)
+
+
+async def _moved_signals(
+    db: AsyncSession, moved: list[CtemCaseIssue], members: dict[uuid.UUID, list[CtemCaseIssue]]
+) -> tuple[list[Any], list[CtemCaseIssue]]:
+    """The signals of the *moved* members, and their ``signal:<id>`` member rows left on the source cases (#5672).
+
+    A ``signal:<id>`` member names its signal; a source issue member names the signals its source
+    reader recorded on that case (``source_provider`` / ``source_external_id``).
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_loop import SIGNAL_SOURCE
+
+    clauses: list[Any] = []
+    for row in moved:
+        if row.source == SIGNAL_SOURCE:
+            try:
+                clauses.append(and_(CtemSignal.id == uuid.UUID(row.external_id), CtemSignal.case_id == row.case_id))
+            except ValueError:
+                continue
+        else:
+            clauses.append(
+                and_(
+                    CtemSignal.source_provider == row.source,
+                    CtemSignal.source_external_id == row.external_id,
+                    CtemSignal.case_id == row.case_id,
+                )
+            )
+    if not clauses:
+        return [], []
+    signals: list[Any] = []
+    for start in range(0, len(clauses), 200):
+        query = select(CtemSignal).where(or_(*clauses[start : start + 200]))
+        signals.extend(s for s in (await db.execute(query)).scalars() if s not in signals)
+    taken = {(r.case_id, r.source, r.external_id) for r in moved}
+    wanted = {(s.case_id, SIGNAL_SOURCE, str(s.id)) for s in signals}
+    extra = [r for held in members.values() for r in held if (r.case_id, r.source, r.external_id) in wanted - taken]
+    return signals, extra
+
+
+async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[Any]) -> list[str]:
+    """The fix keys the moved *signals* name that no signal left on their source case names (#5672).
+
+    Each key comes under the source case's own spelling when it holds one. A key the members
+    left behind still carry stays with the source alone: a recompute maps a key to one case.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_loop import fix_of
+
+    if not signals:
+        return []
+    moved_ids = {s.id for s in signals}
+    query = select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in origins]))
+    staying: dict[uuid.UUID, list[str]] = {}
+    for signal in (await db.execute(query)).scalars():
+        if signal.id not in moved_ids and signal.case_id is not None:
+            staying.setdefault(signal.case_id, []).append(fix_of(signal).key)
+    by_case = {c.id: c for c in origins}
+    keys: list[str] = []
+    for signal in signals:
+        key = fix_of(signal).key
+        if _same_key(key, staying.get(signal.case_id, [])):
+            continue
+        origin = by_case.get(signal.case_id)
+        spelled = [k for k in (origin.keys if origin is not None else None) or [] if _same_key(k, [key])]
+        for found in spelled or [key]:
+            if found not in keys:
+                keys.append(found)
+    return keys
 
 
 async def merge_cases(
@@ -1399,7 +1516,9 @@ async def _cancel_merged_work(
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open items and armed timers of *source*, merged into *target* (#4379); answers both lists.
 
-    No decision is counted: a merge is not a close.
+    No decision is counted: a merge is not a close. #5672: a card waiting for a person that names
+    *source* in its payload only (a PIR desk draft card: the draft lives in OpenCTI) is handed to
+    *target* instead, kept open, so a merge never strands it.
     """
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
@@ -1412,6 +1531,7 @@ async def _cancel_merged_work(
         timer_outcome=MERGED_TIMER_OUTCOME.format(**names),
         now=now,
         keep_held=keep_held,
+        survivor_id=target.id,
     )
     # #5572: a merge is the platform's cancel, never a person's (#4312): the card is not read as a hold.
     for item in items:
@@ -1459,6 +1579,123 @@ async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = No
             out["items"] += len(items)
             out["timers"] += len(timers)
     return out
+
+
+async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
+    """#5672: fold every open case a manual split emptied before the fix into the case its issues went to.
+
+    An open case whose newest ``split`` event names a live open case, and whose open members are
+    none or only signals that joined it after that split (they belong to the fix the split moved),
+    is merged into that case (:func:`merge_cases`, reason :data:`SPLIT_FOLD_REASON`): its keys,
+    signals, events and tickets move, its PIR desk draft cards follow the survivor. Idempotent: a
+    folded case is gone, so a second pass finds nothing. The caller commits.
+    """
+    now = now or datetime.now(UTC)
+    out = {"cases": 0}
+    splits: dict[uuid.UUID, CtemCaseEvent] = {}
+    query = (
+        select(CtemCaseEvent)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(CtemCaseEvent.kind == "split", CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
+    )
+    for event in (await db.execute(query)).scalars():
+        held = splits.get(event.case_id)
+        if held is None or _utc(event.at) > _utc(held.at):
+            splits[event.case_id] = event
+    for source_id, split in splits.items():
+        try:
+            target_id = uuid.UUID(str(split.to_value))
+        except (TypeError, ValueError):
+            continue
+        if target_id == source_id:
+            # A folded source's split events moved to the case they name with its history: not a split of it.
+            continue
+        source, target = await db.get(CtemCase, source_id), await db.get(CtemCase, target_id)
+        if source is None or target is None or target.state not in OPEN_STATES or source.state not in OPEN_STATES:
+            continue
+        if (source.organization_id, source.vertical) != (target.organization_id, target.vertical):
+            continue
+        open_rows = [r for r in (await _members(db, [source_id]))[source_id] if r.open]
+        if open_rows and not await _all_joined_after(db, source_id, open_rows, _utc(split.at)):
+            continue
+        await merge_cases(
+            db,
+            organization_id=source.organization_id,
+            vertical=source.vertical,
+            target_id=target_id,
+            source_ids=[source_id],
+            actor=rules.SYSTEM_ACTOR,
+            reason=SPLIT_FOLD_REASON,
+            now=now,
+        )
+        out["cases"] += 1
+    return out
+
+
+def _utc(value: datetime | None) -> datetime:
+    """*value* in UTC; the earliest time for none, so an undated event never reads as newer (#5672)."""
+    return rules.as_utc(value) or datetime.min.replace(tzinfo=UTC)
+
+
+async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[CtemCaseIssue], after: datetime) -> bool:
+    """Whether every row is a ``signal:<id>`` member whose ``signal`` event on *case_id* is after *after* (#5672)."""
+    from app.services.ctem_case_loop import SIGNAL_SOURCE
+
+    if any(r.source != SIGNAL_SOURCE for r in rows):
+        return False
+    wanted = {f"{SIGNAL_SOURCE}:{r.external_id}" for r in rows}
+    query = select(CtemCaseEvent).where(
+        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "signal", CtemCaseEvent.issue.in_(wanted)
+    )
+    joined = {e.issue for e in (await db.execute(query)).scalars() if _utc(e.at) > after}
+    return wanted <= joined
+
+
+#: #5672: the Redis key that records the boot fold of the cases a manual split emptied ran.
+SPLIT_FOLD_MARKER_KEY = "ctem:split-fold-repair:5672"
+_SPLIT_FOLD_LOCK_KEY = "ctem-split-fold-repair"
+
+
+async def run_split_fold_repair() -> dict[str, int]:
+    """#5672: :func:`fold_emptied_split_sources` once, at boot, one replica at a time; never raises.
+
+    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass that
+    finds nothing (the fold is idempotent). The survivors' case events are published after the commit.
+    """
+    import logging
+
+    from app.core.database import async_session
+    from app.core.redis import redis_client
+    from app.core.utils import format_exception_message
+
+    logger = logging.getLogger(__name__)
+    totals = {"cases": 0}
+    try:
+        client: Any = None
+        try:
+            client = await redis_client()
+            if await client.exists(SPLIT_FOLD_MARKER_KEY):
+                return totals
+        except Exception as exc:
+            logger.warning("CTEM split fold repair: marker not read (%s)", format_exception_message(exc))
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _SPLIT_FOLD_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                async with async_session() as db:
+                    totals = await fold_emptied_split_sources(db)
+                    await db.commit()
+                if client is not None:
+                    await client.set(SPLIT_FOLD_MARKER_KEY, datetime.now(UTC).isoformat())
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _SPLIT_FOLD_LOCK_KEY})
+        logger.warning("CTEM #5672 split fold repair at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM split fold repair at upgrade not run: %s", format_exception_message(exc))
+    return totals
 
 
 #: #4379: the Redis key that records the boot cleanup of merged-away work ran.

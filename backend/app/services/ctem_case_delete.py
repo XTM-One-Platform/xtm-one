@@ -610,6 +610,39 @@ def _hand_draft_card(item: Any, case_id: str, *, ended: str, now: datetime) -> b
     return True
 
 
+def is_payload_linked_card(item: Any, case_id: str) -> bool:
+    """Whether *item* is a card waiting for a person that names *case_id* in its payload only (#5672).
+
+    A PIR desk card (a draft, a rule, an entity) is keyed on its own subject and names the cases it
+    serves in ``ctem_case_ids`` / ``ctem_case_id``; a case's own decision is keyed on the case.
+    """
+    if not getattr(item, "needs_human", None):
+        return False
+    if case_id in str(getattr(item, "correlation_key", None) or "").lower():
+        return False
+    return case_id in _served_cases(getattr(item, "payload", None))
+
+
+#: The note on a card handed to the survivor of a merge (#5672).
+MERGED_CARD_NOTE = "CTEM case {case_id} was merged into {survivor_id}: this card now serves the surviving case."
+
+
+def _hand_to_survivor(item: Any, case_id: str, survivor_id: str, *, now: datetime) -> None:
+    """Re-point a card of a merged-away case to the survivor (#5672): the survivor named once, in its place."""
+    from app.services.work_item import stamped_note
+
+    payload = dict(item.payload or {})
+    served = [survivor_id if c == case_id else c for c in _served_cases(payload)]
+    served = list(dict.fromkeys(served))
+    payload[CASE_LIST_FIELD] = served
+    payload[CASE_LINK_FIELD] = served[0]
+    item.payload = payload
+    item.last_activity_at = now
+    line = MERGED_CARD_NOTE.format(case_id=case_id, survivor_id=survivor_id)
+    note = stamped_note(line, now)
+    item.description = f"{note}\n\n{item.description}" if item.description else note
+
+
 def _publish_handed_cards(db: Any, answered: dict[Any, str]) -> None:
     """Raise the answered status events of the discarded draft cards once the caller's commit lands (#5660)."""
     if not answered:
@@ -647,6 +680,7 @@ async def cancel_case_work(
     count_decision: bool = False,
     filed_before: datetime | None = None,
     ended: str | None = None,
+    survivor_id: Any = None,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
 
@@ -674,6 +708,10 @@ async def cancel_case_work(
     PIR desk draft approval card of the case to the desk instead of cancelling it (#5660): the
     draft lives in OpenCTI and a cancelled card strands it (:func:`_hand_draft_card`). Every
     item it cancels has its ``blocked_reason`` cleared, so the page never shows a stale wait.
+
+    *survivor_id* (a merge, #5672): every card waiting for a person that names the case in its
+    payload only (a PIR desk draft or rule card, :func:`is_payload_linked_card`) is re-pointed to
+    the survivor and kept open instead of cancelled; the case's own decisions end as before.
     """
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
@@ -691,6 +729,12 @@ async def cancel_case_work(
             and (i.claimed_by_run_id is not None or str(i.id) in flow_held)
         )
     ]
+    if survivor_id is not None:
+        case_id, survivor = str(case.id).strip().lower(), str(survivor_id).strip().lower()
+        handed = [i for i in items if is_payload_linked_card(i, case_id)]
+        for card in handed:
+            _hand_to_survivor(card, case_id, survivor, now=now)
+        items = [i for i in items if i not in handed]
     if ended is not None:
         case_id = str(case.id).strip().lower()
         answered: dict[Any, str] = {}
