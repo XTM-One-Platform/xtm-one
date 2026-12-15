@@ -649,6 +649,55 @@ describe("the work item detail", () => {
       });
     });
 
+    describe("a PIR desk draft card always shows its cases and its draft (#5627)", () => {
+      const DRAFT_KEY = "opencti:pir-desk:approval:draft:9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+      const DRAFT_URL = "https://cti.example.test/dashboard/data/import/draft/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+      const A = { id: "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f", title: "Patch the VPN gateways", state: "validating", path: "/ctem/cases/a" };
+      const B = { id: "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", title: "", state: null, path: "/ctem/cases/b", pending: true };
+      const draftLink = { label: "Open the draft", url: DRAFT_URL, kind: "opencti_draft" };
+
+      it("leads with one Open the case per case, a pending one included, and links the draft", () => {
+        openDialog(
+          waiting({ correlation_key: DRAFT_KEY, ctem_case: A, ctem_cases: [A, B], ask: { ...ask, links: [draftLink] } }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).getAllByTestId("work-item-case-link").map((a) => a.getAttribute("href"))).toEqual([
+          "/ctem/cases/a",
+          "/ctem/cases/b",
+        ]);
+        expect(within(card).getAllByTestId("work-item-case-pending")).toHaveLength(1);
+        // Each lead is named after its case when its title is known (UX round 1 on #5644, A1).
+        expect(within(card).getByRole("link", { name: "Open the case: Patch the VPN gateways" }).getAttribute("href")).toBe(
+          "/ctem/cases/a",
+        );
+        const links = within(card).getAllByTestId("work-item-decision-link");
+        expect(links.map((a) => a.textContent)).toEqual(["Open the draft"]);
+        expect(links[0].getAttribute("href")).toBe(DRAFT_URL);
+      });
+
+      it("says No CTEM case with its PIR when the draft serves no case", () => {
+        openDialog(
+          waiting({
+            correlation_key: DRAFT_KEY,
+            ctem_case: null,
+            ctem_cases: [],
+            ctem_no_case: { pir_id: "pir-1", pir_url: "https://cti.example.test/dashboard/pirs/pir-1" },
+            ask: { ...ask, links: [draftLink] },
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).queryByTestId("work-item-case-link")).toBeNull();
+        expect(within(card).getByTestId("work-item-no-case").textContent).toContain("No CTEM case");
+        // The PIR is served in the card's links row, beside the draft (UX round 1 on #5644, B2).
+        expect(within(card).queryByTestId("work-item-no-case-pir")).toBeNull();
+        const links = within(card).getAllByTestId("work-item-decision-link");
+        expect(links.map((a) => a.textContent)).toEqual(["Open the draft", "Open the PIR"]);
+        expect(links[1].getAttribute("href")).toBe("https://cti.example.test/dashboard/pirs/pir-1");
+      });
+    });
+
     it("asks to confirm a terminal option before sending it, Back sends nothing (#2150)", () => {
       const terminal = {
         question: "Close the case?",

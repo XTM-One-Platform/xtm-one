@@ -20791,6 +20791,7 @@
   "No owner": "Sin responsable",
   "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}": "{days, plural, =0 {Abierto hoy} one {Abierto hace # día} other {Abierto hace # días}}",
   "Open the case": "Abrir el caso",
+  "Open the case: {title}": "Abrir el caso: {title}",
   "Onboarding": "Incorporación",
   "Clear the guided setup's progress, as after a fresh install.": "Borrar el progreso de la configuración guiada, como tras una instalación nueva.",
   "Reset onboarding": "Restablecer la incorporación",
@@ -24935,5 +24936,9 @@
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no ha enviado actividad desde el {date}.",
   "The EDR still sees this device check in, but its sensor sends no activity.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no envía actividad.",
   "This answer needs the value typed in the text field: type it, then send again.": "Esta respuesta necesita el valor escrito en el campo de texto: escríbalo y vuelva a enviar.",
-  "Your answer was not recorded. Try again.": "Su respuesta no se ha registrado. Inténtelo de nuevo."
+  "Your answer was not recorded. Try again.": "Su respuesta no se ha registrado. Inténtelo de nuevo.",
+  "No CTEM case": "Ningún caso CTEM",
+  "Open the PIR": "Abrir el PIR",
+  "Open the draft": "Abrir el borrador",
+  "Case details are loading. Reload to see them.": "Los detalles del caso se están cargando. Recargue para verlos."
 }

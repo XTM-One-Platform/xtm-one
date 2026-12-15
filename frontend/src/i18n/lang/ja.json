@@ -20791,6 +20791,7 @@
   "No owner": "担当者なし",
   "{days, plural, =0 {Opened today} one {Opened # day ago} other {Opened # days ago}}": "{days, plural, =0 {本日作成} other {# 日前に作成}}",
   "Open the case": "ケースを開く",
+  "Open the case: {title}": "ケースを開く：{title}",
   "Onboarding": "オンボーディング",
   "Clear the guided setup's progress, as after a fresh install.": "新規インストール後と同様に、ガイド付きセットアップの進捗をクリアします。",
   "Reset onboarding": "オンボーディングをリセット",
@@ -24935,5 +24936,9 @@
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
   "The EDR still sees this device check in, but its sensor sends no activity.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーはアクティビティを送信していません。",
   "This answer needs the value typed in the text field: type it, then send again.": "この回答にはテキスト欄への値の入力が必要です。入力してから再送してください。",
-  "Your answer was not recorded. Try again.": "回答は記録されませんでした。もう一度お試しください。"
+  "Your answer was not recorded. Try again.": "回答は記録されませんでした。もう一度お試しください。",
+  "No CTEM case": "CTEM ケースなし",
+  "Open the PIR": "PIR を開く",
+  "Open the draft": "ドラフトを開く",
+  "Case details are loading. Reload to see them.": "ケースの詳細を読み込み中です。再読み込みすると表示されます。"
 }
