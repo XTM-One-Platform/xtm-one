@@ -116,8 +116,10 @@ async def test_two_cases_with_the_same_gap_file_two_items_each_pending_on_its_ow
     assert x["case_id"] == str(env.case.id) and y["case_id"] == str(env.other.id)
     assert x["decision_item_id"] == "item-1" and y["decision_item_id"] == "item-2"
     assert "deduplicated" not in y
-    assert x["decision_key"] == f"{desk.REMEDIATION_PREFIX}{env.case.id}:laptop-1:T1560.001:no_rule"
-    assert y["decision_key"] == f"{desk.REMEDIATION_PREFIX}{env.other.id}:laptop-1:T1560.001:no_rule"
+    # #5659: the card is the fix (asset, remediation, root cause), scoped to its case.
+    fix = merge.fix_fingerprint("Deploy the drafted rule.")
+    assert x["decision_key"] == f"{desk.REMEDIATION_PREFIX}{env.case.id}:laptop-1:{fix}:no_rule"
+    assert y["decision_key"] == f"{desk.REMEDIATION_PREFIX}{env.other.id}:laptop-1:{fix}:no_rule"
     assert [i["payload"]["ctem_case_id"] for i in env.items.values()] == [str(env.case.id), str(env.other.id)]
     # The card of case Y names case Y.
     assert "Patch the laptop fleet" in env.items["item-2"]["ask"]["context"]

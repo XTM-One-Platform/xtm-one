@@ -1,8 +1,10 @@
 # Library feedback — XTM One integration of `@filigran/design-system`
 
-Every gap, defect and friction point found by adopting the design system in XTM
-One, in the form the library's own
-`process/PRODUCT-IMPLEMENTATION-PLAYBOOK.md` asks each pilot to file.
+The gaps, defects and friction points found by adopting the design system in
+XTM One, and the workarounds the code carries for them (`FDS-WORKAROUND #N`).
+A new gap is reported through a *Component gap* issue on the design system
+repository, one gap per issue; a new entry here links its issue. Existing
+entries are unchanged.
 
 - **Product:** XTM One (`XTM-One-Platform/xtm-one`)
 - **Pin:** npm `@filigran/design-system@1.4.0` (exact version, public registry; bumped from 1.2.0 on 2026-11-10, xtm-one #10533 slice 1)

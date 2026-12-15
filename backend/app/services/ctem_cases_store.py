@@ -949,6 +949,8 @@ async def cancel_on_close(
         # The close is the decision: its cancelled loop item counts (#3251).
         count_decision=True,
         filed_before=closed_at,
+        # A PIR desk draft card goes to the desk, never cancelled with the case (#5660).
+        ended=f"moved to {state}",
     )
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
