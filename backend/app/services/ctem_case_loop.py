@@ -185,6 +185,24 @@ _CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: Why the sweep folded an open case into another one (#2558).
 DUPLICATE_MERGE_REASON = "duplicate open case of the same fix (#2558)"
 
+#: #5587: the key of a coverage roll-up case: one case per cause (source, state), every device a member.
+COVERAGE_CAUSE_PREFIX = "restore_coverage:cause/"
+#: The key a per-device coverage case was opened on before #5587.
+PER_ASSET_COVERAGE_PREFIX = "restore_coverage:asset/"
+#: The blind-spot states that roll up per cause, with what the title says of the cause and the noun it counts.
+COVERAGE_CAUSES: dict[str, tuple[str, str]] = {
+    "version_unknown": ("OS version unreadable", "device"),
+    "no_source": ("no source reports", "asset"),
+}
+#: The display name of a source in a coverage roll-up title.
+_COVERAGE_SOURCE_NAMES: dict[str, str] = {"opencrq": "OpenCRQ"}
+#: Why the sweep folded a per-device coverage case into its cause's case (#5587).
+COVERAGE_MERGE_REASON = "blind spots rolled up per cause (#5587)"
+#: Most per-device coverage cases one sweep folds (#5587): the rest waits for the next sweep.
+COVERAGE_MERGE_BATCH = 500
+#: Why a coverage member closed: the merged XTM One inventory holds what the source missed (#5587).
+COVERED_BY_INVENTORY = "the XTM One inventory holds the OS version from another source"
+
 
 @dataclass
 class CaseFix:
@@ -413,6 +431,10 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         # #5584: a decayed control is one case per control, or per the fleet-wide fix that restores it.
         return control
     asset = (signal.subject_ref or "").strip()
+    cause = coverage_cause_fix(signal)
+    if cause is not None:
+        # #5587: blind spots of one cause are one action on the source, never one case per device.
+        return cause
     if path == "control_decay" and str(evidence.get("state") or "") == NEVER_MEASURED and asset:
         # #3202: a first measurement is one action for every never-measured asset of a group.
         return first_measurement_fix(signal)
@@ -473,6 +495,74 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     if (stix_type not in OPENCTI_THREAT_TYPES and not hunt and not hits) or not internal:
         return ""
     return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
+
+
+def coverage_cause(signal: Any) -> tuple[str, str] | None:
+    """``(provider, state)`` of a blind-spot signal that rolls up per cause (#5587, pure), else ``None``."""
+    if getattr(signal, "trigger_path", None) != "blind_spot" or getattr(signal, "subject_kind", None) != "asset":
+        return None
+    evidence = getattr(signal, "evidence", None)
+    state = str(evidence.get("state") or "") if isinstance(evidence, dict) else ""
+    provider = _norm(getattr(signal, "source_provider", None) or "")
+    if state not in COVERAGE_CAUSES or not provider:
+        return None
+    return provider, state
+
+
+def coverage_cause_key(provider: str, state: str) -> str:
+    """The key of the coverage roll-up case of one cause (#5587, pure)."""
+    return _bounded_key(f"{COVERAGE_CAUSE_PREFIX}{_norm(provider)}/{state}")
+
+
+def coverage_cause_title(provider: str, state: str, count: int) -> str:
+    """``Restore OpenCRQ coverage: OS version unreadable on <N> devices`` (#5587, pure)."""
+    words, noun = COVERAGE_CAUSES.get(state, (state.replace("_", " "), "asset"))
+    count = max(int(count), 1)
+    source = _COVERAGE_SOURCE_NAMES.get(_norm(provider), provider)
+    return f"Restore {source} coverage: {words} on {count} {noun if count == 1 else noun + 's'}"[:COLUMN_MAX]
+
+
+def coverage_cause_fix(signal: Any) -> CaseFix | None:
+    """The roll-up fix of a blind-spot signal of a known cause (#5587, pure), else ``None``."""
+    cause = coverage_cause(signal)
+    if cause is None:
+        return None
+    provider, state = cause
+    return CaseFix(
+        key=coverage_cause_key(provider, state), kind="restore_coverage", title=coverage_cause_title(provider, state, 1)
+    )
+
+
+def _cause_of_key(keys: Iterable[Any]) -> tuple[str, str] | None:
+    for key in keys or ():
+        text_ = str(key)
+        if text_.startswith(COVERAGE_CAUSE_PREFIX):
+            provider, _, state = text_[len(COVERAGE_CAUSE_PREFIX) :].partition("/")
+            if provider and state:
+                return provider, state
+    return None
+
+
+async def retitle_coverage_cause(db: AsyncSession, case: CtemCase) -> None:
+    """Count the devices a coverage roll-up still holds open in its title (#5587); other cases are left as is."""
+    cause = _cause_of_key(case.keys or [])
+    if cause is None:
+        return
+    await db.flush()
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(CtemCaseIssue)
+            .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))
+        )
+    ).scalar_one()
+    title = coverage_cause_title(cause[0], cause[1], int(count or 0))
+    if title != case.title:
+        old = case.title or ""
+        case.title = title
+        from app.services.ctem_decision_retitle import refresh_open_decisions
+
+        await refresh_open_decisions(db, case.id, old, title)
 
 
 #: #5584: the remediation kinds that never carry a version, in their title or anywhere else.
@@ -1665,6 +1755,9 @@ async def open_from_signal(
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
+    elif not created and fix.key.startswith(COVERAGE_CAUSE_PREFIX):
+        # #5587: the cause roll-up counts the devices the joining signal adds.
+        await retitle_coverage_cause(db, case)
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
@@ -4152,6 +4245,208 @@ async def close_first_measured(
     return closed
 
 
+async def close_covered(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    covered_asset_ids: set[str],
+    provider: str = "opencrq",
+    state: str = "version_unknown",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Close the coverage members whose device the XTM One inventory now covers (#5587); how many closed.
+
+    *covered_asset_ids*: the source's asset ids whose missing fact (the OS version) another
+    inventory source holds. The member of each such blind-spot signal closes on its case; a case
+    whose last member closes resolves (``fixed``, its work cancelled); one with members left is
+    retitled with the count. The caller commits.
+    """
+    if not covered_asset_ids:
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.trigger_path == "blind_spot",
+                    CtemSignal.dedupe_key.like(f"blind_spot:{provider}:asset:%:{state}:%"),
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    touched: set[uuid.UUID] = set()
+    closed = 0
+    for signal in signals:
+        assets = _first_measured_asset_ids(signal)
+        if not assets or not set(assets) <= covered_asset_ids or signal.case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == signal.case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        member.open = False
+        closed += 1
+        db.add(
+            _event(
+                signal.case_id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                reason=f"{COVERED_BY_INVENTORY}: {signal.subject_ref}"[:300],
+            )
+        )
+        touched.add(signal.case_id)
+    for case_id in touched:
+        await db.flush()
+        case = await locked_case(db, case_id)
+        if case is None or case.state not in OPEN_STATES:
+            continue
+        still_open = (
+            await db.execute(
+                select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True)).limit(1)
+            )
+        ).first()
+        if still_open is None:
+            db.add(_transition(case, "resolved", now, reason=COVERED_BY_INVENTORY[:300]))
+            case.resolution_kind = "fixed"
+            from app.services.ctem_cases_store import cancel_on_close
+
+            await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
+            if events is not None:
+                events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, "covered"))
+                events.verticals.add(case.vertical)
+                events.frame(case, "state", now)
+        else:
+            await retitle_coverage_cause(db, case)
+            if events is not None:
+                events.verticals.add(case.vertical)
+                events.frame(case, "issue_closed", now)
+    return closed
+
+
+async def merge_coverage_cases(
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+) -> int:
+    """Fold the per-device coverage cases into their cause's roll-up case (#5587); how many folded.
+
+    The repair of the burst opened before the roll-up: every open ``blind_spot`` case whose
+    signals all share one cause (:func:`coverage_cause`) and that carries no cause key yet is
+    grouped by that cause. The cause's open roll-up case takes it (``merge_cases``: keys,
+    members, history and signals move, its loop work cancelled, no notification); with none,
+    the case holding the most signals becomes the roll-up (a case a person already folded the
+    burst into by hand is kept, re-keyed and retitled). Idempotent: a second sweep finds no case
+    without its cause key. The caller commits.
+    """
+    from app.services import ctem_cases_store as store
+
+    now = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemCase).where(
+                    CtemCase.vertical == vertical,
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.demo.is_(False),
+                    CtemCase.trigger_path == "blind_spot",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return 0
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in rows])))).scalars().all()
+    causes: dict[uuid.UUID, set[tuple[str, str] | None]] = {}
+    held: dict[uuid.UUID, int] = {}
+    for signal in signals:
+        if signal.case_id is None:
+            continue
+        causes.setdefault(signal.case_id, set()).add(coverage_cause(signal))
+        held[signal.case_id] = held.get(signal.case_id, 0) + 1
+    roll_ups: dict[tuple[uuid.UUID, tuple[str, str]], CtemCase] = {}
+    pending: dict[tuple[uuid.UUID, tuple[str, str]], list[CtemCase]] = {}
+    for case in rows:
+        keyed = _cause_of_key(case.keys or [])
+        if keyed is not None:
+            roll_ups.setdefault((case.organization_id, keyed), case)
+            continue
+        found = causes.get(case.id) or set()
+        cause = next(iter(found)) if len(found) == 1 else None
+        if cause is None:
+            continue
+        pending.setdefault((case.organization_id, cause), []).append(case)
+    merged = 0
+    budget = COVERAGE_MERGE_BATCH
+    for (organization_id, cause), cases in pending.items():
+        if _past_deadline(deadline) or budget <= 0:
+            break
+        key = coverage_cause_key(*cause)
+        cases.sort(
+            key=lambda c: (
+                -held.get(c.id, 0),
+                rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC),
+                str(c.id),
+            )
+        )
+        survivor = roll_ups.get((organization_id, cause))
+        others = cases if survivor is not None else cases[1:]
+        survivor = survivor or cases[0]
+        others = others[:budget]
+        try:
+            async with db.begin_nested():
+                await hold_key_lock(db, organization_id, vertical, key)
+                if others:
+                    await store.merge_cases(
+                        db,
+                        organization_id=organization_id,
+                        vertical=vertical,
+                        target_id=survivor.id,
+                        source_ids=[c.id for c in others],
+                        actor=rules.SYSTEM_ACTOR,
+                        reason=COVERAGE_MERGE_REASON,
+                        now=now,
+                    )
+                # The per-device keys leave the roll-up: a device's own later gap joins by the cause key.
+                keys = [
+                    k
+                    for k in survivor.keys or []
+                    if not str(k).startswith((PER_ASSET_COVERAGE_PREFIX, COVERAGE_CAUSE_PREFIX))
+                ]
+                survivor.keys = [key, *keys]
+                await retitle_coverage_cause(db, survivor)
+        except Exception:
+            logger.warning("CTEM coverage cases of %s not rolled up; the next sweep retries", cause, exc_info=True)
+            continue
+        roll_ups[(organization_id, cause)] = survivor
+        merged += len(others)
+        budget -= len(others)
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(survivor, "merge", now)
+    return merged
+
+
 async def merge_first_measurement_cases(
     db: AsyncSession,
     *,
@@ -4839,6 +5134,10 @@ async def sweep(
             )
             # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
             counts["merged"] += await merge_first_measurement_cases(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+            )
+            # #5587: the per-device coverage cases opened before the roll-up join their cause's case.
+            counts["merged"] += await merge_coverage_cases(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
             )
 
@@ -5578,6 +5877,7 @@ async def merge_open_duplicates(
     events: PendingEvents | None,
     now: datetime | None = None,
     deadline: float | None = None,
+    fold_counts: dict[str, int] | None = None,
 ) -> int:
     """Fold every open case of a fix another open case already holds into the oldest one; how many folded (#2558).
 
@@ -5594,6 +5894,10 @@ async def merge_open_duplicates(
     #5558: last, an open per-device patch case whose signals name two CVEs or more and one common
     named fix (:func:`device_fix_of`) is folded into the open case of that fix (or, with none, the
     per-device cases of one fix into the oldest, re-keyed and retitled on the fix), the same way.
+
+    #5572: after each per-device patch fold the survivor's open remediation decisions are superseded
+    and the loop asked again (:func:`supersede_after_fold`), so one card names every member device;
+    *fold_counts* (the boot repair's) receives the cards superseded and the loop requests written.
     """
     now = now or datetime.now(UTC)
     rows = list(
@@ -5643,6 +5947,7 @@ async def merge_open_duplicates(
                 key = _bounded_key(f"patch:vulnerability/{cve.lower()}")
                 survivor.keys = [key, *(k for k in survivor.keys or [] if k != key)]
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
+            await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
             if events is not None:
@@ -5660,6 +5965,8 @@ async def merge_open_duplicates(
                 # No open case of the fix: the oldest per-device case becomes it, its device keys kept as aliases.
                 survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
                 survivor.title = fix.title
+            gone.update(c.id for c in others)
+            await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its fix", survivor.id, len(others))
             if events is not None:
@@ -5766,6 +6073,74 @@ def device_control_folds(cases: list[Any], controls: dict[Any, CaseFix]) -> list
 DEVICE_MERGE_REASON = "per-device patch case of the same CVE (#5409)"
 #: Why the sweep folded a per-device patch case into the case of the one fix its CVEs share (#5558).
 FIX_MERGE_REASON = "per-device patch case of the same fix (#5558)"
+#: The prefix of the remediation decision a fold supersedes on its survivor (#5572).
+REMEDIATION_DECISION_PREFIX = "ctem:remediation:"
+#: The result of a survivor's open remediation decision a device fold superseded (#5572).
+SUPERSEDED_DECISION_RESULT = (
+    "Cancelled by the platform: per-device case(s) were folded into this case (#5572); one decision naming "
+    "every member device is filed again by the case loop."
+)
+#: The ``loop_requested`` reason written on a survivor after a device fold (#5572).
+FOLD_REFILE_REASON = "per-device case(s) folded in: one remediation decision naming every member device (#5572)"
+
+
+async def supersede_after_fold(
+    db: AsyncSession,
+    survivor: CtemCase,
+    folded: int,
+    events: PendingEvents | None,
+    now: datetime,
+    counts: dict[str, int] | None = None,
+) -> int:
+    """After a device fold, supersede the survivor's open remediation decisions and ask the loop again (#5572).
+
+    The survivor's open ``ctem:remediation:<id>`` cards were asked before the members joined: each is
+    cancelled by the platform (never a person's cancel, ``work_item_case_decision_fold.platform_cancel``)
+    and one ``loop_requested`` row asks the loop to file one decision naming every member device. A card
+    a person answered is no longer open and is never touched; a card a run holds is left to it. A note on
+    the survivor names what was folded. Answers how many cards were superseded; never raises.
+    """
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_decision_retarget import open_decisions
+    from app.services.work_item_case_decision_fold import platform_cancel
+
+    superseded = 0
+    try:
+        async with db.begin_nested():
+            for item in await open_decisions(db, str(survivor.id)):
+                key = str(getattr(item, "correlation_key", None) or "")
+                if key != f"{REMEDIATION_DECISION_PREFIX}{survivor.id}":
+                    continue
+                if getattr(item, "status", None) in ("claimed", "in_progress") and getattr(
+                    item, "claimed_by_run_id", None
+                ):
+                    continue
+                platform_cancel(item, SUPERSEDED_DECISION_RESULT, now)
+                superseded += 1
+            db.add(
+                _event(
+                    survivor.id,
+                    rules.SYSTEM_ACTOR,
+                    "note",
+                    now,
+                    reason=(
+                        f"{folded} per-device case(s) folded into this case (#5572); "
+                        f"{superseded} open remediation decision(s) superseded, one decision naming every member "
+                        "device is filed again. Answers already given are kept."
+                    ),
+                )
+            )
+            history = (await store.events_of(db, [survivor.id])).get(survivor.id, [])
+            asked = request_loop(
+                db, events, survivor, actor=rules.SYSTEM_ACTOR, reason=FOLD_REFILE_REASON, history=history, now=now
+            )
+    except Exception:
+        logger.warning("CTEM case %s: decisions not superseded after a fold", survivor.id, exc_info=True)
+        return 0
+    if counts is not None:
+        counts["superseded"] = counts.get("superseded", 0) + superseded
+        counts["requested"] = counts.get("requested", 0) + int(asked)
+    return superseded
 
 
 async def _fold_keeping_urgency(

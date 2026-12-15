@@ -2022,11 +2022,18 @@ def decide(
                 "no primary asset depends on this organization",
                 code="no_dependency",
             )
+        # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
+        unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
         return done(
             "to_validate",
-            "subject not resolved to an asset, a primary asset, the software inventory or a shipped product",
+            "subject not resolved to an asset, a primary asset, the software inventory or a shipped product"
+            + (f"; source id not resolved: {', '.join(unresolved_ids[:5])}" if unresolved_ids else ""),
             code="subject_unresolved",
-            params={"keys": len(resolution.keys), "software": len(resolution.software_refs)},
+            params={
+                "keys": len(resolution.keys),
+                "software": len(resolution.software_refs),
+                **({"unresolved_source_ids": len(unresolved_ids)} if unresolved_ids else {}),
+            },
         )
 
     unverified = version_not_verified(facts, resolution)
