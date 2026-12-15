@@ -590,9 +590,15 @@ _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
     "discovery": (_STAGE_PASSES_READ,),
 }
 #: The ``ctem`` reads a stage holds beside its previous assessment: the
-#: prioritization analyst reads the open cases before excluding a CVE (#5405).
+#: prioritization analyst reads the open cases before excluding a CVE (#5405);
+#: the stages the posture event refresh delegates with a closed case (a test
+#: run is validation, a fix or rule deployed is remediation) read that case
+#: (#5718). Reads only, never a case write.
+_CASE_READS: tuple[str, ...] = ("get_ctem_case", "list_ctem_cases")
 _STAGE_CTEM_EXTRA_READS: dict[str, tuple[str, ...]] = {
     "prioritization": ("list_ctem_cases",),
+    "validation": _CASE_READS,
+    "remediation": _CASE_READS,
 }
 
 
@@ -621,6 +627,17 @@ _STAGE_STORED_RULE = (
     "The JSON you return IS the stored assessment of this stage: the platform "
     "keeps it as is; no write tool exists or is needed. caveats[] holds only "
     "caveats about the data, never about saving."
+)
+
+#: A stage delegated a refresh naming a closed case reads that case itself
+#: (#5718): the brief is a hand-off, never the case's state.
+_CASE_REASON_RULE = (
+    "When the request names a CTEM case as the reason, read it once with "
+    "get_ctem_case (the case id, or list_ctem_cases to find it) before "
+    "assessing, and write its state as of that read. Its own records (a run, "
+    "an alert found by run, a decision) win over the brief and over a search "
+    "by date: a fact the case records is never a discrepancy. A case you "
+    "could not read goes to caveats with the error."
 )
 
 
@@ -664,6 +681,7 @@ def _stage_persona(d: dict) -> str:
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
+        + (f"7. {_CASE_REASON_RULE}\n" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -711,6 +729,7 @@ def _stage_prompt(d: dict) -> str:
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
+        + (f" {_CASE_REASON_RULE}" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
         + " Output only the JSON object. "
         + _STAGE_STORED_RULE
     )
@@ -2898,7 +2917,8 @@ stage whose last_at under refresh (keyed by stage name) is less than \
 3. For each remaining stage, in this order: (a) read its stored assessment \
 with get_ctem_stage_assessment (history=1) and note its generated_at; (b) \
 delegate a fresh assessment to its stage analyst in your fleet, naming the \
-case as the reason; (c) collect every task result; (d) only then read \
+case as the reason with its case id and the facts you read of it, each with \
+its as-of time (the analyst reads the case itself with get_ctem_case); (c) collect every task result; (d) only then read \
 get_ctem_stage_assessment again. {_STAGE_SAVED_EVIDENCE} The previous \
 assessment of a stage is read with get_ctem_stage_assessment, never asked of \
 a member.
