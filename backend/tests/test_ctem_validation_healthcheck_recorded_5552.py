@@ -38,7 +38,7 @@ _ASK: dict[str, Any] = {
 }
 _ERROR_ROWS = [{"type": "security_system_collector", "detail": "EMPTY", "status": "ERROR"}]
 _WARN_ROWS = [
-    {"type": "agent_or_executor", "detail": "executor_concurrency", "status": "WARNING"},
+    {"type": "agent_or_executor", "detail": "INACTIVE", "status": "WARNING"},
     {"type": "smtp", "status": "OK"},
 ]
 
