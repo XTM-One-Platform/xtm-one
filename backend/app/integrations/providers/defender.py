@@ -334,6 +334,36 @@ def _dt(value: str | None) -> str:
     return (value or "")[:19]
 
 
+_NOT_RETURNED = "not returned by Defender"
+
+
+def _when(resource: dict[str, Any], *keys: str) -> str:
+    """The first time of ``keys`` the resource carries, or says none was returned.
+
+    A blank would read as a tool defect; the reader must tell a value Defender
+    left empty from one the tool failed to read (#5716).
+    """
+    for key in keys:
+        if resource.get(key):
+            return _dt(resource[key])
+    return _NOT_RETURNED
+
+
+def _machine_action_extras(a: dict[str, Any]) -> list[str]:
+    """The machineAction properties printed only when Defender sets them."""
+    extras: list[str] = []
+    if a.get("cancellationDateTimeUtc"):
+        extras.append(f"Cancelled: {_dt(a['cancellationDateTimeUtc'])}")
+    for key, label in (("title", "Title"), ("scope", "Scope"), ("externalID", "External id")):
+        if a.get(key):
+            extras.append(f"{label}: {a[key]}")
+    file_info = a.get("relatedFileInfo")
+    if isinstance(file_info, dict) and file_info.get("fileIdentifier"):
+        kind = file_info.get("fileIdentifierType") or "identifier"
+        extras.append(f"Related file: {file_info['fileIdentifier']} ({kind})")
+    return extras
+
+
 def _package_contents(data: bytes) -> str:
     """The entries of an investigation package ZIP, as the answer lists them."""
     try:
@@ -1922,7 +1952,10 @@ def build_tools(
                 f"Assigned to: {a.get('assignedTo') or 'Unassigned'}",
                 f"First activity: {_dt(a.get('firstActivityDateTime'))} | "
                 f"Last activity: {_dt(a.get('lastActivityDateTime'))}",
+                f"Created: {_when(a, 'createdDateTime')} | Last update: {_when(a, 'lastUpdateDateTime')}",
             ]
+            if a.get("resolvedDateTime"):
+                lines.append(f"Resolved: {_dt(a['resolvedDateTime'])}")
             if a.get("description"):
                 lines.append(f"\nDescription:\n{_trunc(a.get('description'), 500)}")
             if a.get("recommendedActions"):
@@ -3461,8 +3494,11 @@ def build_tools(
                     f"  [{a.get('type', '?')}] {a.get('status', '?')} — "
                     f"{a.get('computerDnsName', a.get('machineId', '?'))}\n"
                     f"    id: {a.get('id', '?')} | Requestor: {a.get('requestor', '?')} | "
-                    f"Created: {_dt(a.get('creationDateTime'))}\n"
+                    f"Request source: {a.get('requestSource') or '?'}\n"
+                    f"    Created: {_when(a, 'creationDateTimeUtc', 'creationDateTime')} | "
+                    f"Last updated: {_when(a, 'lastUpdateDateTimeUtc', 'lastUpdateDateTime')}\n"
                     f"    Comment: {_trunc(a.get('requestorComment'), 120)}"
+                    + "".join(f"\n    {line}" for line in _machine_action_extras(a))
                 )
 
             return format_entity_list(actions, _fmt, noun="machine action")
@@ -3490,9 +3526,11 @@ def build_tools(
                 f"Status: {a.get('status', '?')}",
                 f"Device: {a.get('computerDnsName', a.get('machineId', '?'))}",
                 f"Requestor: {a.get('requestor', '?')}",
+                f"Request source: {a.get('requestSource') or '?'}",
                 f"Comment: {a.get('requestorComment', '—')}",
-                f"Created: {_dt(a.get('creationDateTime'))} | "
-                f"Last updated: {_dt(a.get('lastUpdateDateTime'))}",
+                f"Created: {_when(a, 'creationDateTimeUtc', 'creationDateTime')} | "
+                f"Last updated: {_when(a, 'lastUpdateDateTimeUtc', 'lastUpdateDateTime')}",
+                *_machine_action_extras(a),
             ]
             return "\n".join(lines)
 
