@@ -1206,7 +1206,9 @@ export default function RunDetail() {
         </Card>
       )}
 
-      {/* Result summary — always show the card */}
+      {/* Result summary. A skipped run whose summary is its reason reads it
+          once, in the Skipped card below, never under a success check (#5708). */}
+      {!runReasonIsSummary(run) && (
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -1217,7 +1219,7 @@ export default function RunDetail() {
                 <><StatusIcon className={cn("h-4 w-4", statusCfg.color)} /> {t_i18n("Result")}</>
               ) : unfinishedNotice ? (
                 <><AlertTriangle className="h-4 w-4 text-feedback-warning-primary" /> {t_i18n("Result")}</>
-              ) : waitingOnCaller ? (
+              ) : waitingOnCaller || run.status === "skipped" ? (
                 <><StatusIcon className={cn("h-4 w-4", statusCfg.color)} /> {t_i18n("Result")}</>
               ) : (
                 <><CheckCircle2 className="h-4 w-4 text-feedback-success-primary" /> {t_i18n("Result")}</>
@@ -1272,6 +1274,7 @@ export default function RunDetail() {
           <OutcomeReview block={run.roi} />
         </CardContent>
       </Card>
+      )}
 
       {/* Generated files — produced by the agent's ``generate_file`` /
           custom-tool ``$output_files`` paths during this run. Shown right
