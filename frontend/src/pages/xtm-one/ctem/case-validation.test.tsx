@@ -329,4 +329,12 @@ describe("CaseValidation", () => {
     // An unknown provider keeps a mark: the conventional logo path or the generic glyph, never nothing.
     expect(providers.find((p) => p.textContent === "acme_scanner")?.querySelector("img, svg")).toBeTruthy();
   });
+
+  it("reads a Defender TVM validation under Microsoft Defender XDR with its logo, never the raw key (#5629)", () => {
+    const runs = [{ ...SAFE, provider: "microsoft_defender_tvm", ref: "t1", kind: "validation", result: "failed" as const }];
+    renderWithProviders(<CaseValidation caseId="c1" validations={runs} history={[]} />);
+    const [provider] = screen.getAllByTestId("ctem-case-validation-provider");
+    expect(provider.textContent).toBe("Microsoft Defender XDR");
+    expect(provider.querySelector("img")?.getAttribute("src") ?? "").toMatch(/\/logos\/defender\.svg$/);
+  });
 });

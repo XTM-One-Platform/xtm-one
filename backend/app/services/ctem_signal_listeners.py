@@ -1802,6 +1802,13 @@ async def note_event(
             # #3925: a resolved, rejected or deleted Wiz finding or issue closes the members it opened.
             await _close_at_source(provider, wiz_object_id(payload))
             return False
+    if provider == "aikido" and event_key in AIKIDO_ISSUE_EVENTS:
+        from app.services.ctem_aikido_issue_details import complete
+
+        # #5596: a delivery naming its issue by id alone is completed from the issue detail, so the
+        # finding reads as its rule, CVE or package, never ``aikido issue <id>``.
+        payload = await complete(payload, integration_id)
+        lap = record_step("aikido issue detail", lap)
     found = match(provider, event_key, payload)
     lap = record_step("match", lap)
     if found is None:

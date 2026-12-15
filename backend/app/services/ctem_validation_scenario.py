@@ -59,6 +59,11 @@ APPROVED_INJECTS_KEY = "approved_inject_ids"
 #: The payload key of a validation gate recording the activation of every inject of its scenario when it was filed
 #: (#5482): an inject filed disabled and found enabled at the launch was enabled out of band and is left disabled.
 FILED_ACTIVATIONS_KEY = "filed_inject_activations"
+#: The payload key of a validation gate naming the OpenAEV scenario it re-tests (#5639): on a merged case the newest
+#: ``scenario`` event may belong to another threat, so the card, its links and its healthcheck read this one.
+SCENARIO_ID_KEY = "validation_scenario_id"
+#: The first words of the card line saying the gate re-tests a scenario other than the case's newest (#5639).
+OTHER_SCENARIO_LEAD = "This gate re-tests"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -1822,6 +1827,87 @@ def filed_activations_of(payload: object) -> dict[str, bool] | None:
     return out or None
 
 
+def gate_scenario_id(payload: object) -> str | None:
+    """The scenario id a validation gate's *payload* names in :data:`SCENARIO_ID_KEY`, else ``None`` (pure, #5639)."""
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get(SCENARIO_ID_KEY)
+    if not isinstance(raw, str):
+        return None
+    return raw.strip() or None
+
+
+def gate_scenario(events: list[Any], payload: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """``(the scenario the gate re-tests, the case's newest scenario when it is another one)`` (pure, #5639).
+
+    The gate's scenario is the newest ``scenario`` event of the id its *payload* names; a payload naming
+    none (a gate filed before #5639), or an id the case never recorded, reads the case's newest scenario
+    as before, and the second value is then ``None``.
+    """
+    newest = scenario_of(events)
+    wanted = gate_scenario_id(payload)
+    if not wanted or newest is None or str(newest.get("scenario_id") or "").casefold() == wanted.casefold():
+        return newest, None
+    rows = [
+        row
+        for row in events
+        if getattr(row, "kind", None) == SCENARIO_KIND
+        and str(row.to_value or "").strip().casefold() == wanted.casefold()
+    ]
+    own = scenario_of(rows) if rows else None
+    return (own, newest) if own is not None else (newest, None)
+
+
+def _scenario_ids(events: list[Any]) -> set[str]:
+    """The distinct scenario ids the case's ``scenario`` events record (pure, #5639)."""
+    return {
+        str(row.to_value).strip().casefold()
+        for row in events
+        if getattr(row, "kind", None) == SCENARIO_KIND and getattr(row, "to_value", None)
+    }
+
+
+def gate_package(events: list[Any], found: Mapping[str, Any] | None, latest: Mapping[str, Any] | None) -> Any:
+    """The threat package of the gate's scenario *found* (pure, #5639).
+
+    When the gate re-tests a scenario other than the case's newest (*latest* set), the threat package
+    recorded with it is the newest ``threat_package`` event at or before that scenario; else, or when
+    none precedes it, the case's newest package as before.
+    """
+    from app.services import ctem_cases_view as view_of
+
+    at = str((found or {}).get("at") or "")
+    if latest is None or not at:
+        return view_of.threat_package_of(events)
+    try:
+        cutoff = datetime.fromisoformat(at)
+    except ValueError:
+        return view_of.threat_package_of(events)
+    earlier = [row for row in events if getattr(row, "kind", None) == "threat_package" and row.at and row.at <= cutoff]
+    return view_of.threat_package_of(earlier) or view_of.threat_package_of(events)
+
+
+def other_scenario_line(found: Mapping[str, Any], latest: Mapping[str, Any]) -> str:
+    """The card line naming the re-tested scenario and the case's newest one (pure, #5639)."""
+    own = found.get("name") or found.get("scenario_id")
+    newest = latest.get("name") or latest.get("scenario_id")
+    return f"{OTHER_SCENARIO_LEAD} {own}, not the case's latest scenario {newest}."
+
+
+def _with_other_scenario(
+    ask: dict[str, Any], found: Mapping[str, Any] | None, latest: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """*ask* led by :func:`other_scenario_line` when the gate re-tests another scenario, once (pure, #5639)."""
+    from app.services.decision_ask import full_context, lead_full_context
+
+    if not found or not latest:
+        return ask
+    rest = full_context(ask)
+    if has_lead(rest, OTHER_SCENARIO_LEAD):
+        return ask
+    return lead_full_context(dict(ask), other_scenario_line(found, latest), rest, _MAX_CONTEXT_CHARS)
+
+
 def activations_of(rows: object) -> dict[str, bool]:
     """``{inject id: enabled}`` of a GET /api/scenarios/{id}/injects answer, list or page (pure, #5482)."""
     items = rows.get("content") if isinstance(rows, Mapping) else rows
@@ -1855,10 +1941,15 @@ async def with_filed_activations(
 
     try:
         events = (await store.events_of(db, [case_id])).get(case_id, [])
-        found = scenario_of(events)
+        # #5639: the scenario the gate names, not the case's newest on a merged case.
+        found, _latest = gate_scenario(events, given)
         scenario_id = (found or {}).get("scenario_id")
         if not scenario_id:
             return payload
+        if not gate_scenario_id(given) and len(_scenario_ids(events)) == 1:
+            # A one-scenario case: the gate records it, so a later merge never moves its card (#5639).
+            given = {**given, SCENARIO_ID_KEY: str(scenario_id)}
+            payload = given
         from app.integrations.providers.openaev._common import _api
         from app.services.ctem_metrics_collector import _user_creds
 
@@ -2005,7 +2096,6 @@ async def complete_gate_ask(
         return ask
     from app.models.ctem_case import CtemCase
     from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view_of
 
     try:
         case = await db.get(CtemCase, case_id)
@@ -2015,8 +2105,10 @@ async def complete_gate_ask(
     except Exception:  # the card is written whatever the case answers
         logger.info("CTEM validation scenario unavailable for %s", case_id, exc_info=True)
         return ask
-    found = scenario_of(events)
-    package = view_of.threat_package_of(events)
+    # #5639: the scenario the gate re-tests (named on its payload) and the package recorded with it; on a
+    # merged case the newest scenario event may be another threat's.
+    found, latest = gate_scenario(events, payload)
+    package = gate_package(events, found, latest)
     if found is None and package is None:
         return ask
     atomic = is_atomic_gate(payload)
@@ -2041,6 +2133,7 @@ async def complete_gate_ask(
     )
     if atomic or not found or not found.get("scenario_id"):
         return out
+    out = _with_other_scenario(out, found, latest)
     from app.services import ctem_validation_healthcheck as healthcheck
 
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])

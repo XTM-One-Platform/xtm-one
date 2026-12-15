@@ -2281,17 +2281,26 @@ def decide(
             )
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
+        basis = _primary_asset_basis(sources, best)
+        # #5628: an account reaches no inventory asset by itself; with no primary asset resolved
+        # (none named by the evidence or reached by its devices), the owned domain it is on stands
+        # for what it reaches, at the policy's identity criticality. An unowned domain adds nothing.
+        if not best and facts.subject_kind == "identity" and resolution.domains:
+            best = _highest([s["criticality"] for s in sources if s.get("from") == "owned_domain"])
+            basis = "owned_domain" if best else None
         passed = _rank(best) >= _rank(policy.min_primary_asset_criticality)
-        checks.append(
-            {
-                "rule": "min_primary_asset_criticality",
-                "value": best or None,
-                # #2396: proven or inferred, the link of the primary asset that gives the value.
-                "basis": _primary_asset_basis(sources, best),
-                "threshold": policy.min_primary_asset_criticality,
-                "passed": passed,
-            }
-        )
+        pa_check: dict[str, Any] = {
+            "rule": "min_primary_asset_criticality",
+            "value": best or None,
+            # #2396: proven or inferred, the link of the primary asset that gives the value.
+            "basis": basis,
+            "threshold": policy.min_primary_asset_criticality,
+            "passed": passed,
+        }
+        if basis == "owned_domain":
+            pa_check["from"] = "owned_domain"
+            pa_check["domains"] = list(resolution.domains)
+        checks.append(pa_check)
         if not passed:
             return done(
                 "watchlist",
