@@ -148,7 +148,7 @@ export function findingKindOneLabel(kind: string): string {
 }
 
 /** The API sort (`key:asc|desc`) of the table's sort; a column the API does not sort reads as the name. */
-const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "findings", "last_seen", "last_read", "state", "created"] as const;
+const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "signals", "last_signal", "findings", "last_seen", "last_read", "state", "created"] as const;
 export function sourcesApiSort(sort: { key: string; direction: "asc" | "desc" } | null | undefined): string {
   const key = sort && (SOURCE_SORT_KEYS as readonly string[]).includes(sort.key) ? sort.key : "name";
   return `${key}:${sort?.direction ?? "asc"}`;
@@ -269,9 +269,12 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
         paused: false,
         state: ref.status === "error" ? "error" : ref.status && ref.status !== "connected" && ref.status !== "active" ? "not_connected" : "reading",
         kinds: [],
-        // The path's own count of the source, when the source reads one integration (else not split per integration).
-        findings_30d: refs.length === 1 ? (src.count_30d ?? 0) : 0,
-        last_seen_at: (refs.length === 1 ? src.last_signal_at : null) ?? ref.last ?? null,
+        // The path's own count of the source is a count of signals (#5598: it read as findings before), when the source
+        // reads one integration (else not split per integration); a source not added has no findings figure.
+        signals_30d: refs.length === 1 ? (src.count_30d ?? 0) : 0,
+        last_signal_at: (refs.length === 1 ? src.last_signal_at : null) ?? ref.last ?? null,
+        findings_30d: 0,
+        last_seen_at: null,
         origin: "path",
         created_by: null,
         created_at: null,

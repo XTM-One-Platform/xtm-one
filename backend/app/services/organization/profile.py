@@ -881,6 +881,10 @@ class TicketingSync(BaseModel):
     #: #5410: a ticket opened once its case's SLA is already past is due this many business days after the
     #: create (its description names the original SLA date and "breached"); never a due date already past.
     breached_lead_days: int = Field(default=2, ge=0, le=30)
+    #: #5620: the stale-ticket window. A case waiting on a ticket of this behaviour gets at most one stale-ticket
+    #: decision per window (ticket unchanged and exposure not reduced over it; a ticket move restarts it). An SLA
+    #: or target date passing is never by itself a decision; "keep waiting" re-arms the follow-up at +window.
+    stale_decision_days: int = Field(default=7, ge=1, le=90)
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
     #: The eligibility policy of an agent's ticket (#4904), every rule off by default. A member of a patch case

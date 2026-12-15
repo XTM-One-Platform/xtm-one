@@ -65,8 +65,8 @@ def test_the_card_no_longer_says_the_answer_decides_folded_changes() -> None:
 
 
 def test_the_boot_repair_runs_again_for_5611() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5611"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":5611")
+    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
+    assert fold.UPGRADE_MARKER_KEY.endswith(":5611-5558-3")
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

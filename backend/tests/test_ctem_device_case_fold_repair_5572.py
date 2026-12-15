@@ -228,8 +228,17 @@ async def test_repair_vertical_reports_the_counts(monkeypatch: pytest.MonkeyPatc
     async def flush() -> None:
         return None
 
+    async def none(*_a: object, **_k: object) -> int:
+        return 0
+
+    async def signals(*_a: object) -> dict[str, int]:
+        return {"signals_repaired": 0, "signals_split": 0}
+
     monkeypatch.setattr(loop, "merge_open_duplicates", merge)
     monkeypatch.setattr(repair, "note_accepted_devices", accepted)
+    monkeypatch.setattr(repair, "repair_signal_cves", signals)
+    for name in ("refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
+        monkeypatch.setattr(repair, name, none)
     out = await repair.repair_vertical(cast("Any", SimpleNamespace(flush=flush)), "cyber", now=NOW)
     assert {k: out[k] for k in ("merged", "superseded", "requested", "accepted_kept")} == {
         "merged": 7,
@@ -246,5 +255,6 @@ async def test_a_recorded_version_skips_the_run(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(repair, "_upgrade_done", done)
     assert await repair.run_upgrade_repair() == dict.fromkeys(repair.COUNTS, 0)
-    # #5606 bumped the version so the below-bar survivors are folded again at the next boot.
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5606")
+    assert repair.UPGRADE_MARKER_KEY.endswith(f":{repair.UPGRADE_REPAIR_VERSION}")
+    # #5606 then #5572c bumped the version so the next boot runs the repair again.
+    assert repair.UPGRADE_REPAIR_VERSION == "5572c"

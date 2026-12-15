@@ -260,6 +260,18 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
         return 0
 
     monkeypatch.setattr(repair, "note_accepted_devices", accepted)
+
+    # The #5572c steps (stored signals, re-keyed survivors, same fix, stale cards) have their own tests;
+    # this one reads the sweep the boot repair runs.
+    async def no_signals(*_a: object) -> dict[str, int]:
+        return {"signals_repaired": 0, "signals_split": 0}
+
+    async def none(*_a: object) -> int:
+        return 0
+
+    monkeypatch.setattr(repair, "repair_signal_cves", no_signals)
+    for step in ("refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
+        monkeypatch.setattr(repair, step, none)
     out = await repair.repair_vertical(cast("AsyncSession", session), "cyber", now=NOW)
 
     assert out["merged"] == 1
@@ -275,4 +287,5 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
         }
     ]
     assert superseded == [fix_case.id]
-    assert repair.UPGRADE_REPAIR_VERSION == "5606"
+    # #5572c moved the version past 5606, so a deployment that ran 5606 runs the repair once more.
+    assert repair.UPGRADE_REPAIR_VERSION == "5572c"

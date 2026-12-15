@@ -1521,6 +1521,67 @@ async def activity_by_source(
     return out
 
 
+async def activity_by_integration(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Per ``(provider, integration id)``: the signals recorded since *since* and the newest sighting (#5598).
+
+    The same definition as the signals tile and the Top sources panel of the signals configuration Overview (created
+    at or after *since*, by ``source_provider``), split by the integration that delivered each signal
+    (:data:`INTEGRATION_EVIDENCE`, lower-cased; ``""`` when the signal names none), so the Sources table adds up to
+    them. Only the signals last seen since *since* are read (``ix_ctem_signals_org_last_seen``): a signal recorded in
+    the window was seen in it. ``signals_30d`` counts the recorded ones, ``last_signal_at`` the newest sighting.
+    """
+    integration = func.lower(func.coalesce(CtemSignal.evidence[INTEGRATION_EVIDENCE].as_string(), ""))
+    provider = func.lower(CtemSignal.source_provider)
+    statement = _visible(
+        select(
+            provider,
+            integration,
+            func.count().filter(CtemSignal.created_at >= since),
+            func.max(CtemSignal.last_seen_at),
+        ).where(CtemSignal.last_seen_at >= since),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+    ).group_by(provider, integration)
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for name, iid, number, last in (await db.execute(statement)).all():
+        if not name:
+            continue
+        out[(str(name), str(iid or ""))] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
+    return out
+
+
+def attribute_signals(
+    sources: list[tuple[str, str]], activity: dict[tuple[str, str], dict[str, Any]]
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The signals of each added source ``(provider, integration id)``, from :func:`activity_by_integration`. Pure.
+
+    A signal naming an integration counts under that source; a signal naming none (or an integration no longer added)
+    counts under its provider's source without an integration, else under the provider's only source, so the rows add
+    up to the provider's total whenever the provider has a source. Keys of *sources* compare lower-cased.
+    """
+    keys = [(p.lower(), (i or "").lower()) for p, i in sources]
+    out: dict[tuple[str, str], dict[str, Any]] = {k: {"signals_30d": 0, "last_signal_at": None} for k in keys}
+    by_provider: dict[str, list[tuple[str, str]]] = {}
+    for key in keys:
+        by_provider.setdefault(key[0], []).append(key)
+    for (provider, iid), seen in activity.items():
+        target: tuple[str, str] | None = (provider, iid) if (provider, iid) in out else None
+        if target is None:
+            mine = by_provider.get(provider, [])
+            bare = [k for k in mine if k[1] == ""]
+            target = bare[0] if bare else (mine[0] if len(mine) == 1 else None)
+        if target is None:
+            continue
+        row = out[target]
+        row["signals_30d"] += int(seen.get("signals_30d") or 0)
+        last = seen.get("last_signal_at")
+        if last and (row["last_signal_at"] is None or last > row["last_signal_at"]):
+            row["last_signal_at"] = last
+    return out
+
+
 #: How long :func:`cached_activity_by_source` keeps one reader's answer (#3158).
 SOURCE_ACTIVITY_TTL_SECONDS = 60.0
 _source_activity_cache: dict[tuple[str, str | None], tuple[float, dict[str, dict[str, dict[str, Any]]]]] = {}

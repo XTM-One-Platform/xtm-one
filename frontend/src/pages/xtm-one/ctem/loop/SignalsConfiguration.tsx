@@ -244,7 +244,8 @@ function SourcesTab() {
       key: "kinds",
       header: "Produces",
       // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
-      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
+      // 9rem since #5598 (Signals and Last signal added): at 1728 in fr the Source column fell to 50 px with 12rem.
+      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[9rem]" />,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
       hideable: true,
@@ -252,8 +253,36 @@ function SourcesTab() {
       hideBelow: "4xl",
     },
     {
+      // #5598: the signals beside the findings, on the Overview's definition, so the two read together.
+      key: "signals",
+      header: "Signals (30 days)",
+      hint: t_i18n("Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none."),
+      align: "right",
+      cell: (r) => (
+        <CompactFigure className="tabular-nums" exact={exactCount(r.signals_30d ?? 0)}>
+          {count(r.signals_30d ?? 0)}
+        </CompactFigure>
+      ),
+      sortValue: (r) => r.signals_30d ?? 0,
+      csv: (r) => r.signals_30d ?? 0,
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "last_signal",
+      header: "Last signal",
+      hint: t_i18n("When this source last recorded a signal. A dash: none in the last 30 days."),
+      cell: (r) => <DateTimeCell value={r.last_signal_at ?? null} />,
+      sortValue: (r) => r.last_signal_at ?? "",
+      csv: (r) => r.last_signal_at ?? "",
+      firstSort: "desc",
+      hideable: true,
+      hideBelow: "4xl",
+    },
+    {
       key: "findings",
       header: "Findings (30 days)",
+      hint: t_i18n("Open findings this source read in the last 30 days, each counted once however often it is read again."),
       align: "right",
       // The compact count with its exact value on hover (UX r1 B1 on #5220, design standards s.5).
       cell: (r) => (
@@ -269,6 +298,7 @@ function SourcesTab() {
     {
       key: "last_seen",
       header: "Last finding",
+      hint: t_i18n("When this source last read an open finding. A dash: none in the last 30 days."),
       cell: (r) => <DateTimeCell value={r.last_seen_at ?? null} />,
       sortValue: (r) => r.last_seen_at ?? "",
       csv: (r) => r.last_seen_at ?? "",
@@ -281,6 +311,7 @@ function SourcesTab() {
       // #5219: when its findings reader last ran, never "0, no error" when none ran; the error on hover.
       key: "last_read",
       header: "Last read",
+      hint: t_i18n("When the findings reader of this source last ran, found something or not. A dash: the source has no findings reader of its own."),
       cell: (r) => {
         if (!r.findings_reader) return <span className="text-default-secondary">-</span>;
         const run = r.last_run;
@@ -298,8 +329,9 @@ function SourcesTab() {
       firstSort: "desc",
       hideable: true,
       interactive: true,
-      // Steps aside with Produces and Last finding below 56rem, so the 1080 card never scrolls.
-      hideBelow: "4xl",
+      // #5598 self-check: off by default since Signals and Last signal joined the table (fr at 1728 left Source ~75 px);
+      // one click away in the Columns pill, always in the CSV.
+      defaultHidden: true,
     },
     {
       key: "paths",
@@ -342,6 +374,9 @@ function SourcesTab() {
       csv: (r) => r.created_at ?? "",
       firstSort: "desc",
       hideable: true,
+      // #5598 self-check: with Signals (30 days) beside Findings, Added steps aside below 56rem so Source keeps its
+      // width at 1080 (fr read the Source header clipped, 72/69 px); still in the Columns pill and the CSV.
+      hideBelow: "4xl",
     },
   ];
   const selectedRefs = selected.map(sourceRefOfKey);

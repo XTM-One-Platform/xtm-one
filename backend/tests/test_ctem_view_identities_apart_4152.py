@@ -163,7 +163,7 @@ async def test_inventory_names_uses_the_index_given_instead_of_reading_it(monkey
         raise AssertionError("the index given is used, never read again")
 
     asset = SimpleNamespace(id=uuid.uuid4(), name="web-01")
-    given = SimpleNamespace(match=lambda value: ("hostname", [asset] if value.startswith("web-") else []))
+    given = SimpleNamespace(match=lambda value, **_kw: ("hostname", [asset] if value.startswith("web-") else []))
     monkeypatch.setattr(asset_store, "identifier_index", read_index)
     monkeypatch.setattr(asset_store, "MAX_LOOKUP_KEYS", 1)
 

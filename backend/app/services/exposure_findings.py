@@ -699,6 +699,34 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     }
 
 
+async def findings_by_day(
+    db: AsyncSession, organization_id: uuid.UUID, *, since: datetime
+) -> list[dict[str, Any]]:
+    """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
+
+    One aggregate, no finding row: rows ``{day, kind, provider, count}``, ``day`` the ISO UTC midnight. Every state
+    counts (a finding first seen then fixed was still new that day). Read through ``ix_exposure_findings_org_last_seen``:
+    a finding first seen since *since* was last seen since then too.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    day = func.date_trunc("day", func.timezone("UTC", F.first_seen_at))
+    rows = (
+        await db.execute(
+            select(day, F.kind, F.source_provider, func.count())
+            .where(F.organization_id == organization_id, F.last_seen_at >= since, F.first_seen_at >= since)
+            .group_by(day, F.kind, F.source_provider)
+        )
+    ).all()
+    out = []
+    for at, kind, provider, number in rows:
+        if at is None:
+            continue
+        stamp = at.replace(tzinfo=UTC) if at.tzinfo is None else at
+        out.append({"day": stamp.isoformat(), "kind": kind, "provider": provider, "count": int(number or 0)})
+    return out
+
+
 # ── demand ────────────────────────────────────────────────────────────────
 
 #: Source keys (``provider:kind``) a distribution destination asks to be read (S2 fills it at start).
