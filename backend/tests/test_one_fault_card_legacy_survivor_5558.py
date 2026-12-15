@@ -100,7 +100,7 @@ def test_the_rule_question_names_the_rule_else_the_case_and_says_add_once() -> N
 
 
 def test_the_boot_repair_runs_again_for_s5() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5558-3"
+    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
