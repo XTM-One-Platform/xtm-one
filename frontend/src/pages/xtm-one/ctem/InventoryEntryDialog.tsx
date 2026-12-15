@@ -333,7 +333,10 @@ function EntryForm({
     if (mode.kind === "add") {
       const value = isGroup ? newAssetGroupRow(patch as never) : newAssetRow(patch as never);
       // The strings of the new row, and a group's membership rule (#1773); never the legacy free-text owner (#5205).
-      const body = Object.fromEntries(Object.entries(value).filter(([key, v]) => key !== "owner" && (typeof v === "string" || key === "membership_rule"))) as RowPatch;
+      // The asset owner text is left out too (#5583): the dialog never edits it, so an empty value never clears it.
+      const body = Object.fromEntries(
+        Object.entries(value).filter(([key, v]) => key !== "owner" && key !== "asset_owner" && (typeof v === "string" || key === "membership_rule")),
+      ) as RowPatch;
       // The owner picked is set once the row exists; the row is added either way, a refused owner is said in a toast.
       const added = (subject: string | null | undefined) => {
         if (!ownerWanted) return done(0);

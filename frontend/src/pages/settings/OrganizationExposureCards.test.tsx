@@ -293,8 +293,8 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
     const form: ProfileForm = {
       ...BASE,
       assets_exposure: [
-        { name: "web-1", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "yes", owner: "", group: "web-2", products: [], tags: [], source: "manual", external_id: "" },
-        { name: "", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "unknown", owner: "", group: "ghost", products: [], tags: [], source: "manual", external_id: "" },
+        { name: "web-1", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "yes", asset_owner: "", group: "web-2", products: [], tags: [], source: "manual", external_id: "" },
+        { name: "", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "unknown", asset_owner: "", group: "ghost", products: [], tags: [], source: "manual", external_id: "" },
       ],
       prioritization_policy: { ...RECOMMENDED_POLICY, accepted_risks: [{ subject: "CVE-2024-3094", scope: "", owner: "", expires_on: "", reason: "" }] },
     };
@@ -318,7 +318,7 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
       ...BASE,
       assets_exposure: [
         { name: "", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "unknown", asset_owner: "", group: "", products: [], tags: [], source: "manual", external_id: "" },
-        { name: "web-1", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "yes", owner: "", group: "web-2", products: [], tags: [], source: "manual", external_id: "" },
+        { name: "web-1", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "yes", asset_owner: "", group: "web-2", products: [], tags: [], source: "manual", external_id: "" },
       ],
     };
     expect(exposureIssueFromRefusal(form, "asset 'web-1' is in group 'web-2', which is not an asset group")).toEqual(
