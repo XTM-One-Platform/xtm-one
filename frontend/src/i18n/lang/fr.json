@@ -21885,6 +21885,7 @@
   "Evidence coverage": "Couverture des preuves",
   "Surface change": "Changement de surface",
   "Inventory freshness": "Fraîcheur de l'inventaire",
+  "EDR sensor": "Capteur EDR",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, one {lien direct} other {liens directs}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, one {via un groupe d'actifs} other {via des groupes d'actifs}}",
   "≥ {threshold}": "≥ {threshold}",
@@ -24928,5 +24929,9 @@
   "Finding not found": "Constat introuvable",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Une source a cité ces hôtes dans ses preuves, mais aucun enregistrement d'inventaire ne les couvre : ce sont des angles morts tant qu'aucune source d'inventaire ne les remonte.",
-  "Device with no name": "Appareil sans nom"
+  "Device with no name": "Appareil sans nom",
+  "Sensor coverage": "Couverture des capteurs",
+  "Last check-in": "Dernier signal de présence",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'a envoyé aucune activité depuis le {date}.",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "L'EDR voit toujours cet appareil se signaler, mais son capteur n'envoie aucune activité."
 }
