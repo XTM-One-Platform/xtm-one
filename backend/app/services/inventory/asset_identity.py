@@ -942,6 +942,11 @@ def section_record(section: str, row: Mapping[str, Any], *, index: int = 0) -> S
     if section not in SECTION_IDENTITY:
         raise ValueError(f"section must be one of {', '.join(SECTION_IDENTITY)}")
     _kinds, ids, _weak = SECTION_IDENTITY[section]
+    if section == "assets" and "owner" in row:
+        # A record a release before #5583 wrote: its owner text is the asset owner or the device user.
+        from app.services.organization.profile import upgrade_legacy_owner
+
+        row = upgrade_legacy_owner(dict(row))
     source = str(row.get("source") or "manual")
     external_id = str(row.get("external_id") or "") or f"row-{index}"
     software = [dict(s) for s in row.get("software") or [] if isinstance(s, Mapping)]

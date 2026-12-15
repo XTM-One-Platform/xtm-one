@@ -923,7 +923,23 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_unfolded_publisher_record(db, organization_id)
         or await software_store.has_certificate_publisher_record(db, organization_id)
         or await has_conflicting_hostname_merge(db, organization_id)
+        or await has_legacy_owner_field(db, organization_id)
     )
+
+
+async def has_legacy_owner_field(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an asset still holds the retired ``owner`` field (#5583): a release before it wrote it after the migration.
+
+    One rebuild merges the records again into ``asset_owner`` and ``device_user`` (the records upgrade
+    their own ``owner`` as they are read, :func:`profile.upgrade_legacy_owner`).
+    """
+    return (
+        await db.scalar(
+            select(OrganizationAsset.id)
+            .where(OrganizationAsset.organization_id == organization_id, OrganizationAsset.fields.has_key("owner"))
+            .limit(1)
+        )
+    ) is not None
 
 
 async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid.UUID) -> bool:

@@ -1193,7 +1193,9 @@ class AssetIdentity(BaseModel):
             if len(cleaned) > 20:
                 raise ValueError(f"precedence of {name!r} names more than 20 sources")
             if cleaned:
-                out[name.strip().lower()] = cleaned
+                field = name.strip().lower()
+                # The retired ``owner`` rule is the asset owner's (#5583): the device user keeps its default order.
+                out["asset_owner" if field == "owner" else field] = cleaned
         return out
 
 

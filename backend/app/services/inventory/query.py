@@ -78,7 +78,9 @@ ASSET_GROUP_FIELDS: tuple[str, ...] = (
     "internet_facing",
     "os_family",
     "environment",
-    "owner",
+    # The asset owner and the device user (#5583); the CTEM owner is read with the asset owner tools.
+    "asset_owner",
+    "device_user",
     "status",
     "source",
     "last_seen_age",
