@@ -246,4 +246,5 @@ async def test_a_recorded_version_skips_the_run(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(repair, "_upgrade_done", done)
     assert await repair.run_upgrade_repair() == dict.fromkeys(repair.COUNTS, 0)
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5572")
+    # #5606 bumped the version so the below-bar survivors are folded again at the next boot.
+    assert repair.UPGRADE_MARKER_KEY.endswith(":5606")

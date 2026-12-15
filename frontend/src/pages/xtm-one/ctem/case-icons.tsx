@@ -38,6 +38,7 @@ export const CASE_SECTION_ICON = {
   validation: "shield-check",
   detection_rules: "file-text",
   decisions: "list-checks",
+  findings: "bug",
 } as const satisfies Record<string, IconName>;
 
 /** The icon of each kind of fact a decision or an event carries. */

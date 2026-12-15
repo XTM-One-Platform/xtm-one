@@ -179,6 +179,10 @@ class OutboundPlan:
     #: how many findings it left for the next run.
     findings_partial: bool = False
     findings_waiting: int = 0
+    #: #5592: a paged findings push keeps a sample in ``findings`` and counts here every finding it planned, and
+    #: where a read cut by its time budget stopped (the next run resumes there; "" for a read to the end).
+    findings_planned: int = 0
+    findings_cursor: str = ""
     #: OpenCTI findings (#5062): the open findings the card's filters selected, and why each one stayed home.
     findings_in_scope: int = 0
     findings_skipped: dict[str, int] = field(default_factory=dict)
@@ -237,8 +241,10 @@ class OutboundPlan:
                     "findings_create": [k for k, _, _ in self.findings],
                     "findings_delete": [k for k, _ in self.findings_delete],
                     "findings_matched": self.findings_matched,
+                    "findings_planned": self.findings_planned or len(self.findings),
                     "findings_partial": self.findings_partial,
                     "findings_waiting": self.findings_waiting,
+                    "findings_cursor": self.findings_cursor,
                     "findings_in_scope": self.findings_in_scope,
                     "findings_skipped": dict(self.findings_skipped),
                     "finding_systems_create": [name for _, name in self.finding_systems],
@@ -649,8 +655,12 @@ async def _run_openaev_findings(
     headers: dict[str, str],
     *,
     apply: bool,
+    start: Any = None,
 ) -> tuple[Any, dict[str, str]]:
-    """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection."""
+    """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection.
+
+    *start*: the cursor a run cut by its read budget left (#5592), ``None`` to read from the first finding.
+    """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
     from app.services import exposure_distribution_openaev as aev_findings
@@ -677,6 +687,7 @@ async def _run_openaev_findings(
         previous=finding_ids,
         call=call,
         apply=apply,
+        start=start,
     )
 
 

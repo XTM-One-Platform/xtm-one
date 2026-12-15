@@ -21,6 +21,11 @@ keep the CVE on new signals; this repair brings the open cases in line, once per
    accepted, their signals stay on it, so the survivor's new card never names them. The survivor gets
    one note naming each such device.
 
+4. **Below-bar survivors (#5606, version ``5606``).** A survivor an earlier sweep re-keyed on a CVE
+   scoping placed below the bar is folded again onto its relevant CVE or its fix; single-CVE cases one
+   named fix closes become one case of that fix. The sweep reads relevance itself, so the same pass
+   does both.
+
 Counts are logged. Idempotent: a folded case is gone, a second pass finds nothing. Recorded only when
 no vertical failed, so the next boot continues.
 """
@@ -42,7 +47,7 @@ from app.services.ctem_cases import SYSTEM_ACTOR
 logger = logging.getLogger(__name__)
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5572"
+UPGRADE_REPAIR_VERSION = "5606"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:device-case-fold-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-device-case-fold-repair"
