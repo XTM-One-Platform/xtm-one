@@ -164,6 +164,8 @@ class OutboundPlan:
     #: OpenCRQ assets: ``(XTM One asset id, stored id)`` of each stored id OpenCRQ no longer holds; the asset
     #: is matched again (``linked`` or ``create``) instead of updated.
     missing: list[tuple[str, str]] = field(default_factory=list)
+    #: OpenCRQ assets (#5577): the supporting assets this run withdrew, in slices of at most 200 ids.
+    withdrawn: int = 0
     #: OpenCTI findings (#4648): ``(key, System key, finding)`` of each open vulnerability sent as a
     #: Vulnerability and a ``has`` from its System.
     findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
@@ -221,6 +223,7 @@ class OutboundPlan:
                 {
                     "repointed": [{"asset_id": a, "from": o, ref: s} for a, o, s in self.repointed],
                     "missing_targets": [{"asset_id": a, ref: o} for a, o in self.missing],
+                    **({"withdrawn": self.withdrawn} if self.withdrawn else {}),
                 }
                 if self.platform == "opencrq"
                 else {}
