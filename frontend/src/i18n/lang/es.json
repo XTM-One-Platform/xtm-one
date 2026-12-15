@@ -24933,5 +24933,7 @@
   "Sensor coverage": "Cobertura de sensores",
   "Last check-in": "Última señal de presencia",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no ha enviado actividad desde el {date}.",
-  "The EDR still sees this device check in, but its sensor sends no activity.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no envía actividad."
+  "The EDR still sees this device check in, but its sensor sends no activity.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no envía actividad.",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "Visto de nuevo por una búsqueda pasiva, sin nada nuevo desde que se resolvió su caso",
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "Se convierte en caso con un puerto, servicio o CVE nuevo, una lectura activa que lo muestre abierto o una observación tras el periodo de silencio"
 }
