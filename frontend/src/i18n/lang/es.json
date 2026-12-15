@@ -21885,6 +21885,7 @@
   "Evidence coverage": "Cobertura de evidencias",
   "Surface change": "Cambio de superficie",
   "Inventory freshness": "Actualidad del inventario",
+  "EDR sensor": "Sensor EDR",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, one {vínculo directo} other {vínculos directos}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, one {a través de un grupo de activos} other {a través de grupos de activos}}",
   "≥ {threshold}": "≥ {threshold}",
@@ -24910,5 +24911,9 @@
   "Unresolved signals": "Señales no resueltas",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce.",
   "Finding not found": "Hallazgo no encontrado",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí."
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
+  "Sensor coverage": "Cobertura de sensores",
+  "Last check-in": "Última señal de presencia",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no ha enviado actividad desde el {date}.",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no envía actividad."
 }
