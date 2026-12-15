@@ -45,9 +45,13 @@ def test_case_id_of_reads_payload_ctem_case_id() -> None:
     case, other = uuid.uuid4(), uuid.uuid4()
     assert ctem_case.case_id_of("anything", {"ctem_case_id": str(case)}) == case
     assert ctem_case.case_id_of(_gap_key(uuid.uuid4(), "T1059"), {"ctem_case_id": str(case)}) == case
-    # payload.case_id and a ctem: key keep their precedence.
-    assert ctem_case.case_id_of("anything", {"case_id": str(case), "ctem_case_id": str(other)}) == case
-    assert ctem_case.case_id_of(f"ctem:remediation:{case}", {"ctem_case_id": str(other)}) == case
+    # #5627: the explicit CTEM case link wins over payload.case_id (a PIR desk card carries the
+    # OpenCTI PIR standing case there, not a CTEM case) and over a ctem: key.
+    assert ctem_case.case_id_of("anything", {"case_id": str(other), "ctem_case_id": str(case)}) == case
+    assert ctem_case.case_id_of(f"ctem:remediation:{other}", {"ctem_case_id": str(case)}) == case
+    # Without an explicit link, payload.case_id then the ctem: key still name the case.
+    assert ctem_case.case_id_of("anything", {"case_id": str(case)}) == case
+    assert ctem_case.case_id_of(f"ctem:remediation:{case}", {}) == case
     assert ctem_case.case_id_of("anything", {"ctem_case_id": "nope"}) is None
     assert ctem_case.case_id_of("anything", {}) is None
 

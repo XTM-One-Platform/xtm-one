@@ -357,8 +357,9 @@ async def opencti_public_url(user_id: str) -> str | None:
     Read through ``get_integration_public_url`` (secret-free, scheme-checked),
     on the platform's registered URL when XTM One reaches it internally. Never raises.
     """
-    from sqlalchemy import or_, select
+    from sqlalchemy import select
 
+    from app.api.v1.helpers import integration_visible_filter
     from app.core.database import async_session
     from app.core.platform_identity import platforms_reached_internally
     from app.models.integration import Integration
@@ -372,8 +373,8 @@ async def opencti_public_url(user_id: str) -> str | None:
                     await db.execute(
                         select(Integration).where(
                             Integration.provider == "opencti",
-                            # access_restricted: the reader's own OpenCTI or the company's, for a link only.
-                            or_(Integration.user_id == owner, Integration.is_company_managed.is_(True)),
+                            # The OpenCTI integrations the reader sees (own, shared, company-managed it may use).
+                            await integration_visible_filter(db, owner),
                         )
                     )
                 )
