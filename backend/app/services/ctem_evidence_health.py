@@ -284,6 +284,7 @@ def _resumed_from(
             "seen": {str(m) for m in resume.get("seen") or ()},
             "measured": {str(m) for m in resume.get("measured") or ()},
             "unmeasured": {str(m) for m in resume.get("unmeasured") or ()},
+            "covered": {str(m) for m in resume.get("covered") or ()},
             "counts": {str(k): int(v) for k, v in (resume.get("counts") or {}).items()},
             "by_state": {str(k): int(v) for k, v in (resume.get("by_state") or {}).items()},
             "resumed": int(resume.get("resumed", 0)),
@@ -343,6 +344,8 @@ async def run_pass(
     # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
     measured: set[str] = started["measured"] if started else set()
     unmeasured: set[str] = started["unmeasured"] if started else set()
+    # #5587: the devices found covered by the inventory; kept in the cursor so a cut pass closes them on resume.
+    covered_ids: set[str] = started["covered"] if started else set()
     resumed = started["resumed"] + 1 if started else 0
     first_scenario, first_offset = (started["scenario"], started["offset"]) if started else (0, 0)
 
@@ -357,6 +360,7 @@ async def run_pass(
             "seen": sorted(seen),
             "measured": sorted(measured),
             "unmeasured": sorted(unmeasured),
+            "covered": sorted(covered_ids),
             "counts": dict(counts),
             "by_state": dict(by_state),
             "resumed": resumed,
@@ -366,7 +370,6 @@ async def run_pass(
     excluded = await excluded_sources(db, organization_id)
     if covered is None:
         covered = await inventory_cover(db, organization_id)
-    covered_ids: set[str] = set()
     opened = counts.get("cases_opened", 0)
     pending = ctem_case_loop.PendingEvents()
     batch = 0

@@ -161,6 +161,36 @@ async def test_a_pass_opens_a_handful_of_cases_at_most(monkeypatch: pytest.Monke
     assert len(seen["recorded"]) == 40
 
 
+@pytest.mark.asyncio
+async def test_a_pass_cut_by_its_deadline_closes_every_covered_device_on_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _patch(monkeypatch, opens=False)
+    reader = _Reader([_asset(f"a{i}") for i in range(4)])
+    org = uuid.uuid4()
+    resume: dict[str, Any] | None = None
+    cuts = 0
+    while True:
+        # A deadline already past: each call handles one gap, then answers its cursor.
+        result = await health.run_pass(
+            object(),  # type: ignore[arg-type]
+            organization_id=org,
+            reader=reader,
+            max_age_days=30,
+            now=NOW,
+            deadline=0.0,
+            resume=resume,
+            covered=lambda _name, field: field == "os_version",
+        )
+        if result["complete"]:
+            break
+        cuts += 1
+        assert cuts < 10
+        resume = result["cursor"]
+    assert cuts >= 3
+    assert seen["covered"] == {f"a{i}" for i in range(4)}
+
+
 # --- On PostgreSQL ---------------------------------------------------------------
 
 
