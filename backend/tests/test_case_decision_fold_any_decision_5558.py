@@ -227,6 +227,33 @@ async def test_gap_cards_fold_into_a_rule_decision_naming_the_case_in_its_payloa
 
 
 @pytest.mark.integration
+async def test_a_case_joining_a_rule_decision_folds_its_earlier_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        other = uuid.uuid4()
+        rule = await _decision(
+            world,
+            "ctem:production-change:rule:edr-rule-3",
+            {"ctem_case_id": str(other), "changes": [{"case_id": str(other)}]},
+        )
+        card = await _gap_card(world, TECHNIQUES[0])
+        assert "folded_into" not in card
+        async with sessions() as session:
+            stored = await session.get(WorkItem, uuid.UUID(rule["id"]))
+            assert stored is not None
+            joined = [{"case_id": str(other)}, {"case_id": str(world["case"])}]
+            stored.payload = {**(stored.payload or {}), "changes": joined}
+            await session.commit()
+        assert await fold.absorb_joined_case(rule["id"], world["case"], now=NOW) == 1
+        assert await _waiting(sessions) == {uuid.UUID(rule["id"])}
+        # Idempotent: nothing left to fold.
+        assert await fold.absorb_joined_case(rule["id"], world["case"], now=NOW) == 0
+
+
+@pytest.mark.integration
 async def test_a_gap_card_folds_into_the_decision_routed_to_another_person() -> None:
     async with _database() as sessions:
         world = await _world(sessions)

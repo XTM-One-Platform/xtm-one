@@ -3128,6 +3128,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             )
         except Exception:
             logger.warning("CTEM rule change: decision %s not reconciled", item.get("id"), exc_info=True)
+        else:
+            if new:
+                # #5558: the joined case's cards filed before the join fold into the decision now.
+                from app.services.work_item_case_decision_fold import absorb_joined_case
+
+                await absorb_joined_case(item.get("id"), change.get("case_id"))
         item["joined"] = new
         return item
 

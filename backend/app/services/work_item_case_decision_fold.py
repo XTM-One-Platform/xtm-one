@@ -437,6 +437,38 @@ async def absorb_into_new_decision(db: Any, decision: Any, *, now: datetime) -> 
     return absorbed
 
 
+async def absorb_joined_case(decision_id: object, case_id: object, *, now: datetime | None = None) -> int:
+    """Fold the open cards of *case_id* into the open decision *decision_id* it just joined (#5558); how many.
+
+    A rule's production change decision gains a case when a later gap joins it (``changes``,
+    #5530): the cards of that case filed before the join fold then, as they would at the
+    decision's creation. Opens and commits its own session; never raises.
+    """
+    from app.core.database import async_session
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+    did, cid = _uuid(decision_id), _uuid(case_id)
+    if did is None or cid is None:
+        return 0
+    try:
+        async with async_session() as db:
+            decision = await db.get(WorkItem, did)
+            if (
+                decision is None
+                or decision.status not in WORK_ITEM_OPEN_STATUSES
+                or not decision.needs_human
+                or not decision_serves_case(decision.correlation_key, decision.payload, cid)
+                or not await _case_is_open(db, cid)
+            ):
+                return 0
+            absorbed = await _absorb_case(db, decision, cid, now or datetime.now(UTC))
+            await db.commit()
+            return absorbed
+    except Exception:
+        logger.warning("CTEM decision %s: the cards of joined case %s were not folded", did, cid, exc_info=True)
+        return 0
+
+
 async def _absorb_case(db: Any, decision: Any, case_id: uuid.UUID, now: datetime) -> int:
     """The open cards of *case_id* folded into *decision*; how many (:func:`absorb_into_new_decision`)."""
     from sqlalchemy import String, cast
@@ -783,6 +815,7 @@ __all__ = [
     "UPGRADE_REPAIR_VERSION",
     "Fold",
     "absorb_into_new_decision",
+    "absorb_joined_case",
     "active_ticket",
     "case_decision_waited_on",
     "case_of_key",
