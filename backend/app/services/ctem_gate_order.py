@@ -255,11 +255,13 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
 
     Keyed on a draft, a rule or an entity, never on the case, so the ``ctem:`` read misses them;
-    the case is their payload ``ctem_case_id`` (``pir_desk_case_fold``, ``opencti_pir_desk``).
+    the cases are their payload ``ctem_case_ids`` / ``ctem_case_id`` (``pir_desk_case_fold``,
+    ``opencti_pir_desk``): a draft serving several cases is listed on each of them (#5627).
     Never raises: an unreadable list answers ``[]``.
     """
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
+    from app.services.work_item_ctem_case import payload_case_ids
 
     try:
         found = await work_item_service.list_work_items(
@@ -271,8 +273,8 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     out: list[dict[str, Any]] = []
     for item in found:
         payload = item.get("payload")
-        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
-        if not item.get("needs_human") or linked != case_id:
+        linked = {str(linked_id) for linked_id in payload_case_ids(payload)}
+        if not item.get("needs_human") or case_id.strip().lower() not in linked:
             continue
         out.append(
             {
