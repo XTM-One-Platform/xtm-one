@@ -357,26 +357,6 @@ def _names(value: list[str], *, limit: int = 200) -> list[str]:
     return [name for name in dict.fromkeys(str(v).strip()[:limit] for v in value) if name]
 
 
-#: Sources whose person on an asset is the device user (endpoint managers and EDRs, #5150, #5583): never an owner.
-DEVICE_USER_SOURCES: frozenset[str] = frozenset({"intune", "tanium", "defender", "crowdstrike", "sentinelone"})
-
-
-def upgrade_legacy_owner(data: dict[str, Any]) -> dict[str, Any]:
-    """*data* with the retired ``owner`` text read as the asset owner, or the device user of an endpoint source (#5583).
-
-    A row that already carries the new field keeps it; ``owner`` is dropped either way, so a caller still on
-    the old shape (an API client, a CSV with an ``owner`` column, a stored row) lands on the new fields.
-    """
-    if "owner" not in data:
-        return data
-    data = dict(data)
-    legacy = str(data.pop("owner") or "").strip()[:200]
-    target = "device_user" if str(data.get("source") or "").strip().lower() in DEVICE_USER_SOURCES else "asset_owner"
-    if legacy and not str(data.get(target) or "").strip():
-        data[target] = legacy
-    return data
-
-
 def upgrade_legacy_type(data: dict[str, Any]) -> dict[str, Any]:
     """*data* with a #11543 ``type`` read as its category and subcategory (``ValueError`` on an unknown one).
 
@@ -441,11 +421,7 @@ class AssetEntry(BaseModel):
     criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
     environment: Literal["", "production", "staging", "development", "test", "other"] = ""
     internet_facing: Literal["yes", "no", "unknown"] = "unknown"
-    #: The asset owner (#5583): the person or group accountable for the asset, an inventory identity's name or
-    #: free text. Informational: it never routes a case (the CTEM owner, ``organization_asset_owners``, does).
-    asset_owner: str = Field(default="", max_length=200)
-    #: The person using the device as an endpoint manager or an EDR reports it (#5583): never an owner.
-    device_user: str = Field(default="", max_length=200)
+    owner: str = Field(default="", max_length=200)
     #: The ``asset_groups`` entry this asset belongs to, by name (empty: none).
     group: str = Field(default="", max_length=200)
     #: The software products running on it, by product name (the ``software`` rows it runs).
@@ -478,6 +454,12 @@ class AssetEntry(BaseModel):
     #: ``asset_last_seen``; #1251: Intune and Defender's last sync); empty when the source does
     #: not say. Owned by the source.
     last_seen: str = Field(default="", max_length=40)
+    #: An endpoint sensor's own state apart from its check-in (#5617): ``active`` when the source says the
+    #: sensor sends activity, ``silent`` when it checks in but sends none (Defender ``NoSensorData``);
+    #: empty when the source does not say. ``last_seen`` stays the check-in (a heartbeat).
+    sensor_status: Literal["", "active", "silent"] = ""
+    #: When the sensor was last known to send activity, ISO 8601 UTC (#5617); empty when unknown.
+    sensor_active_at: str = Field(default="", max_length=40)
     #: The source's activity status (OpenAEV ``asset_status`` lower-cased: ``stale`` when unseen
     #: past the tenant's threshold); empty when the source does not say.
     status: Literal["", "active", "inactive", "agentless", "stale"] = ""
@@ -491,7 +473,7 @@ class AssetEntry(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _legacy_type(cls, data: Any) -> Any:
-        return upgrade_legacy_owner(upgrade_legacy_type(data)) if isinstance(data, dict) else data
+        return upgrade_legacy_type(data) if isinstance(data, dict) else data
 
     @field_validator("ai_target_provider")
     @classmethod
@@ -1197,9 +1179,7 @@ class AssetIdentity(BaseModel):
             if len(cleaned) > 20:
                 raise ValueError(f"precedence of {name!r} names more than 20 sources")
             if cleaned:
-                field = name.strip().lower()
-                # The retired ``owner`` rule is the asset owner's (#5583): the device user keeps its default order.
-                out["asset_owner" if field == "owner" else field] = cleaned
+                out[name.strip().lower()] = cleaned
         return out
 
 

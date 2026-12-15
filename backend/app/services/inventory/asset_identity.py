@@ -67,6 +67,9 @@ WEAK_KINDS: frozenset[str] = frozenset({"ip"})
 #: sees its own subset of a machine's adapters (the wireless one, a sibling, a dock), so two MAC lists
 #: with no value in common are no proof of two machines, the way two different serials are.
 MERGE_ONLY_KINDS: frozenset[str] = frozenset({"mac"})
+#: Kinds naming exactly one machine: two groups holding different values are two machines, so a
+#: merge-only kind shared by them is a possible match, never a merge (#5617), whatever the key order.
+DEVICE_ID_KINDS: tuple[str, ...] = ("serial", "device_id")
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
@@ -424,6 +427,13 @@ def match_records(
             mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
             if mine and theirs and not (mine & theirs):
                 return "key"  # a more reliable key says they differ
+        if key_order[rank] in MERGE_ONLY_KINDS:
+            # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
+            # machines behind one dock or adapter): a device id is one machine, whatever its rank.
+            for kind in DEVICE_ID_KINDS:
+                held, other = groups.keys[ra].get(kind), groups.keys[rb].get(kind)
+                if held and other and not (held & other):
+                    return "key"
         return "split" if split(a, b) else ""
 
     #: Strong-key matches a more reliable key refused (#4229): answered as possible matches.
@@ -502,10 +512,9 @@ DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
     "internet_facing": ("openaev", "opencrq", HAND_CLASS, "*"),
     "category": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
     "subcategory": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
-    #: The asset owner (#5583): the accountable person or group, informational (routing reads the CTEM owner).
-    "asset_owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*"),
-    #: The device user (#5583): an endpoint manager's primary user before the account an EDR saw logged on (#4911).
-    "device_user": ("mdm", "edr", "*"),
+    #: An EDR's owner is the account seen logged on (#4911): any other source's owner wins over it,
+    #: an endpoint manager's primary user included; every other source keeps the fallback order.
+    "owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*", "edr"),
 }
 #: The class each endpoint source is registered under (#1251): what ``DEFAULT_PRECEDENCE`` ranks.
 BUILTIN_SOURCE_CLASSES: dict[str, str] = {
@@ -550,10 +559,8 @@ SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 }
 #: Fields a person sets on a synced thing (local enrichment, #1134): a hand record's value wins; without one, the
 #: value kept on the synced record is shown (#1367: the person's edit of a synced asset lives there).
-#: ``asset_owner`` is one (#4129, #5583): a person names the owner of a synced asset, and no source's precedence hides it.
-DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset(
-    {"environment", "group", "description", "business_service", "asset_owner"}
-)
+#: ``owner`` is one (#4129): a person names the owner of a synced asset, and no source's precedence hides it.
+DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service", "owner"})
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 
@@ -942,11 +949,6 @@ def section_record(section: str, row: Mapping[str, Any], *, index: int = 0) -> S
     if section not in SECTION_IDENTITY:
         raise ValueError(f"section must be one of {', '.join(SECTION_IDENTITY)}")
     _kinds, ids, _weak = SECTION_IDENTITY[section]
-    if section == "assets" and "owner" in row:
-        # A record a release before #5583 wrote: its owner text is the asset owner or the device user.
-        from app.services.organization.profile import upgrade_legacy_owner
-
-        row = upgrade_legacy_owner(dict(row))
     source = str(row.get("source") or "manual")
     external_id = str(row.get("external_id") or "") or f"row-{index}"
     software = [dict(s) for s in row.get("software") or [] if isinstance(s, Mapping)]
