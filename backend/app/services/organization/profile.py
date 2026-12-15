@@ -454,6 +454,12 @@ class AssetEntry(BaseModel):
     #: ``asset_last_seen``; #1251: Intune and Defender's last sync); empty when the source does
     #: not say. Owned by the source.
     last_seen: str = Field(default="", max_length=40)
+    #: An endpoint sensor's own state apart from its check-in (#5617): ``active`` when the source says the
+    #: sensor sends activity, ``silent`` when it checks in but sends none (Defender ``NoSensorData``);
+    #: empty when the source does not say. ``last_seen`` stays the check-in (a heartbeat).
+    sensor_status: Literal["", "active", "silent"] = ""
+    #: When the sensor was last known to send activity, ISO 8601 UTC (#5617); empty when unknown.
+    sensor_active_at: str = Field(default="", max_length=40)
     #: The source's activity status (OpenAEV ``asset_status`` lower-cased: ``stale`` when unseen
     #: past the tenant's threshold); empty when the source does not say.
     status: Literal["", "active", "inactive", "agentless", "stale"] = ""

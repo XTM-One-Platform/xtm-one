@@ -827,7 +827,8 @@ def opencrq_primary_asset(asset: dict[str, Any], min_level: str = "") -> Primary
 #: section -> (profile field, the row's name attribute, most rows the field holds, the fields a person may
 #: set on a synced row that the source does not send: kept across runs as local enrichment, #1134).
 SOURCED_FIELDS: dict[str, tuple[str, str, int, tuple[str, ...]]] = {
-    "assets": ("assets_exposure", "name", 5000, ("environment", "owner", "products", "group")),
+    # sensor_active_at: a silent sensor's last known activity is kept until the source reports activity (#5617).
+    "assets": ("assets_exposure", "name", 5000, ("environment", "owner", "products", "group", "sensor_active_at")),
     "asset_groups": ("asset_groups", "name", 500, ("environment", "owner", "products", "description")),
     "primary_assets": ("primary_assets", "name", 200, ("owner", "business_service", "asset_names")),
 }

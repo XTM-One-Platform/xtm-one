@@ -431,8 +431,8 @@ def match_records(
             # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
             # machines behind one dock or adapter): a device id is one machine, whatever its rank.
             for kind in DEVICE_ID_KINDS:
-                mine, theirs = groups.keys[ra].get(kind), groups.keys[rb].get(kind)
-                if mine and theirs and not (mine & theirs):
+                held, other = groups.keys[ra].get(kind), groups.keys[rb].get(kind)
+                if held and other and not (held & other):
                     return "key"
         return "split" if split(a, b) else ""
 

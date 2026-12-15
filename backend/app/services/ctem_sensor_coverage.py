@@ -53,6 +53,44 @@ def _aware(value: datetime | None) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+#: A device whose EDR checks in with a silent sensor of unknown last activity (#5617), in a sensor map.
+SILENT: Any = object()
+
+
+def sensor_activity(fields: Any, check_in: datetime | None) -> tuple[datetime | None, bool]:
+    """``(last sensor activity, silent)`` of an EDR record (#5617).
+
+    An EDR's ``last_seen`` is a check-in (a heartbeat). A record whose ``sensor_status`` is ``silent``
+    (Defender ``NoSensorData``) checks in but sends no activity: its activity is ``sensor_active_at``
+    when known, else unknown (``None``), never the check-in. Any other record: the check-in.
+    """
+    data = fields if isinstance(fields, dict) else {}
+    if str(data.get("sensor_status") or "").lower() != "silent":
+        return _aware(check_in), False
+    raw = str(data.get("sensor_active_at") or "").strip()
+    try:
+        return (_aware(datetime.fromisoformat(raw)) if raw else None), True
+    except ValueError:
+        return None, True
+
+
+def latest_activity(rows: Any) -> tuple[dict[Any, datetime | None], set[Any]]:
+    """From ``(key, fields, last_seen_at)`` rows: the latest sensor activity per key, and the keys whose
+    every record is a silent sensor of unknown activity (#5617)."""
+    latest: dict[Any, datetime | None] = {}
+    silent: dict[Any, bool] = {}
+    for key, fields, check_in in rows:
+        at, is_silent = sensor_activity(fields, check_in)
+        unknown = is_silent and at is None
+        silent[key] = silent.get(key, True) and unknown
+        if at is not None:
+            before = latest.get(key)
+            latest[key] = at if before is None else max(before, at)
+        else:
+            latest.setdefault(key, None)
+    return latest, {k for k, v in silent.items() if v}
+
+
 def device_key(record: Any) -> str:
     """The device a record belongs to: its canonical asset, else the record itself (not matched yet)."""
     return f"asset:{record.asset_id}" if record.asset_id else f"record:{record.id}"
@@ -71,6 +109,7 @@ def findings(
     *sensor_seen* maps a :func:`device_key` to the latest ``last_seen_at`` of an EDR record of
     that device (``None``: an EDR record with no date); a key absent means no sensor at all.
     *done* holds the devices already judged in this evaluation and is updated: one finding per device.
+    A device mapped to ``SILENT`` checks in with a silent sensor of unknown last activity (#5617).
     """
     limit = now - timedelta(days=stale_days)
     judged = done if done is not None else set()
@@ -81,14 +120,25 @@ def findings(
             continue
         judged.add(key)
         if str(record.source or "").lower() in EDR_SOURCES:
-            # The device's freshest EDR date (another sensor of the device may report), else the record's own.
-            seen: datetime | None = _aware(sensor_seen.get(key, record.last_seen_at))
+            # The device's freshest EDR activity (another sensor of the device may report), else the record's own.
+            own, own_silent = sensor_activity(getattr(record, "fields", None), record.last_seen_at)
+            value = sensor_seen.get(key, SILENT if own_silent and own is None else own)
             present = True
         else:
             present = key in sensor_seen
-            seen = _aware(sensor_seen.get(key))
+            value = sensor_seen.get(key)
+        quiet = value is SILENT
+        seen: datetime | None = None if quiet else _aware(value)
         if not present:
             out.append((record, "no_sensor", {"sensors": list(EDR_SOURCES)}))
+            continue
+        if quiet:
+            # #5617: the EDR still sees the device check in, but its sensor sends no activity.
+            check_in = _aware(getattr(record, "last_seen_at", None))
+            evidence: dict[str, Any] = {"sensor_status": "silent"}
+            if check_in is not None:
+                evidence["check_in_at"] = check_in.isoformat()
+            out.append((record, "sensor_silent", evidence))
             continue
         if seen is not None and seen < limit:
             days = max(stale_days, (now - seen).days)
@@ -100,6 +150,8 @@ def reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
     """The plain sentence of a finding, as the case lists it."""
     if detail == "no_sensor":
         return "no EDR sensor reports this device"
+    if evidence.get("sensor_status") == "silent" and "days_silent" not in evidence:
+        return "the EDR still sees this device check in, but its sensor sends no activity"
     return (
         f"its EDR sensor has not reported for {evidence.get('days_silent', stale_days)} days (threshold {stale_days})"
     )
@@ -142,7 +194,11 @@ async def _read_devices(db: AsyncSession, organization_id: uuid.UUID, after: uui
 
 
 async def _sensor_seen(db: AsyncSession, organization_id: uuid.UUID, records: list[Any]) -> dict[str, datetime | None]:
-    """The latest EDR ``last_seen_at`` per canonical asset of *records* (an EDR record with no date: ``None``)."""
+    """The latest EDR sensor activity per canonical asset of *records* (an EDR record with no date: ``None``).
+
+    #5617: a silent sensor's check-in is never its activity; a device whose EDR records are all silent
+    sensors of unknown activity maps to ``SILENT`` (``findings`` raises ``sensor_silent`` for it).
+    """
     from app.models.organization_asset_record import OrganizationAssetRecord
 
     asset_ids = list({r.asset_id for r in records if r.asset_id})
@@ -150,16 +206,17 @@ async def _sensor_seen(db: AsyncSession, organization_id: uuid.UUID, records: li
         return {}
     rows = (
         await db.execute(
-            select(OrganizationAssetRecord.asset_id, func.max(OrganizationAssetRecord.last_seen_at))
-            .where(
+            select(
+                OrganizationAssetRecord.asset_id, OrganizationAssetRecord.fields, OrganizationAssetRecord.last_seen_at
+            ).where(
                 OrganizationAssetRecord.organization_id == organization_id,
                 OrganizationAssetRecord.asset_id.in_(asset_ids),
                 func.lower(OrganizationAssetRecord.source).in_(EDR_SOURCES),
             )
-            .group_by(OrganizationAssetRecord.asset_id)
         )
     ).all()
-    return {f"asset:{asset_id}": seen for asset_id, seen in rows}
+    latest, silent = latest_activity((f"asset:{asset_id}", fields, seen) for asset_id, fields, seen in rows)
+    return {key: (SILENT if key in silent else at) for key, at in latest.items()}
 
 
 async def evaluate(

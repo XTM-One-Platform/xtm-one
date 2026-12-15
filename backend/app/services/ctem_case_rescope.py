@@ -428,7 +428,7 @@ def _decide_blind_spot(
         return Verdict(
             False,
             SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
-            f"device {device}: its EDR sensor reported {seen.isoformat()}, within the {stale_days}-day threshold",
+            f"device {device}: its EDR sensor sent activity {seen.isoformat()}, within the {stale_days}-day threshold",
         )
     ids, host = _agent_refs(key, evidence)
     if not ids and not host:
@@ -955,7 +955,7 @@ async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: 
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import EDR_SOURCES, latest_activity, sensor_activity
     from app.services.inventory.rows import name_key
 
     devices: set[str] = set()
@@ -980,13 +980,14 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         record_ids = [uuid.UUID(d[len("record:") :]) for d in devices if d.startswith("record:")]
         if record_ids:
             rows = await db.execute(
-                select(Rec.id, Rec.asset_id, Rec.source, Rec.last_seen_at).where(
+                select(Rec.id, Rec.asset_id, Rec.source, Rec.last_seen_at, Rec.fields).where(
                     Rec.organization_id == organization_id, Rec.id.in_(record_ids)
                 )
             )
-            for rid, asset_id, source, seen in rows.all():
+            for rid, asset_id, source, check_in, fields in rows.all():
                 if str(source or "").lower() in EDR_SOURCES:
-                    sensor_seen[f"record:{rid}"] = seen
+                    # #5617: the sensor's activity, never a silent sensor's check-in.
+                    sensor_seen[f"record:{rid}"] = sensor_activity(fields, check_in)[0]
                     if asset_id:
                         # #4803: its device's other sources are read through the canonical asset.
                         record_asset[f"record:{rid}"] = asset_id
@@ -996,15 +997,14 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         asset_ids = {uuid.UUID(d[len("asset:") :]) for d in devices if d.startswith("asset:")} | set(asset_of.values())
         if asset_ids:
             rows = await db.execute(
-                select(Rec.asset_id, func.max(Rec.last_seen_at))
-                .where(
+                select(Rec.asset_id, Rec.fields, Rec.last_seen_at).where(
                     Rec.organization_id == organization_id,
                     Rec.asset_id.in_(list(asset_ids)),
                     func.lower(Rec.source).in_(EDR_SOURCES),
                 )
-                .group_by(Rec.asset_id)
             )
-            by_asset = {asset_id: seen for asset_id, seen in rows.all()}
+            # #5617: the latest sensor activity of the asset's EDR records, never a silent sensor's check-in.
+            by_asset, _silent = latest_activity(rows.all())
             for asset_id, seen in by_asset.items():
                 sensor_seen[f"asset:{asset_id}"] = seen
             for device, asset_id in asset_of.items():
