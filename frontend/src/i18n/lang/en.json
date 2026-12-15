@@ -24928,5 +24928,7 @@
   "Finding not found": "Finding not found",
   "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
-  "Device with no name": "Device with no name"
+  "Device with no name": "Device with no name",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "Seen again by a passive lookup with nothing new since its case was resolved",
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period"
 }
