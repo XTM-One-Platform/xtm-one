@@ -24905,5 +24905,7 @@
   "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: inicie sesión una vez en {modules} y vuelva a generar. Se muestra la evaluación anterior.",
   "CTEM source signals not resolved": "Señales de un origen CTEM no resueltas",
   "Unresolved signals": "Señales no resueltas",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce."
+  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce.",
+  "Finding not found": "Hallazgo no encontrado",
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí."
 }
