@@ -426,7 +426,8 @@ async def inventory_names(
 ) -> dict[str, tuple[str, str]]:
     """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
 
-    The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC): a name it answers ambiguous
+    The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC, then the exact device id,
+    serial and bare source id, #5614): a name it answers ambiguous
     or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
     more read the inventory's identifier index once, or use *index* when the caller already read it
     (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
@@ -447,7 +448,7 @@ async def inventory_names(
                 if index is None:
                     index = await store.identifier_index(db, organization_id)
                 for value in wanted:
-                    _kind, assets = index.match(value)
+                    _kind, assets = index.match(value, exact_ids=True)
                     if len(assets) == 1:
                         out[value] = (str(assets[0].id), assets[0].name or value)
     except Exception:  # a read is served unfolded whatever the inventory answers
