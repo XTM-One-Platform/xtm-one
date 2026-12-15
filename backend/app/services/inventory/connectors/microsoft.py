@@ -253,6 +253,12 @@ def defender_owner(logon_users: list[dict[str, Any]], machine_id: str = "") -> s
     return f"{domain}\\{name}"[:200] if domain else name
 
 
+#: Defender ``healthStatus`` values of a machine that checks in but whose sensor sends no activity (#5617).
+SILENT_HEALTH: frozenset[str] = frozenset(
+    {"nosensordata", "impairedcommunication", "nosensordataimpairedcommunication"}
+)
+
+
 def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
     """A Defender for Endpoint machine as an asset row (source ``defender``).
 
@@ -298,6 +304,14 @@ def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -
         "os_build": str(build).strip()[:80] if build not in (None, "") else "",
         "last_seen": _seen(machine.get("lastSeen")),
     }
+    # #5617: lastSeen is a check-in; the health says whether the sensor sends activity. A sensor that
+    # checks in with NoSensorData (or that cannot send) is silent: its last activity is not the check-in.
+    health = _text(machine.get("healthStatus"), 40).lower()
+    if health == "active":
+        row["sensor_status"] = "active"
+        row["sensor_active_at"] = row["last_seen"]
+    elif health in SILENT_HEALTH:
+        row["sensor_status"] = "silent"
     if owner:
         row["owner"] = owner
     elif owner is not None:

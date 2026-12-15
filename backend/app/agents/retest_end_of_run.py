@@ -39,6 +39,17 @@ RETEST_END_OF_RUN_RULE = (
     "complete_work_item."
 )
 
+#: Appended to every "Re-test due" prompt (#5646): a re-test is never parked on a CTEM re-run gate
+#: that cannot carry its step (an accepted execution failure excluded it), so the loop never spins.
+RETEST_EXCLUDED_STEP_RULE = (
+    "Before blocking this re-test on a ctem:validation: gate (the one filed or the one already open), "
+    "read the gate's payload: when its excluded_inject_ids (or excluded_injectors) remove the inject "
+    "this re-test needs, never block on that gate: propose instead a launch decision scoped to that "
+    "inject alone (one launch re-including it, approved_inject_ids set to it), or, when it cannot run "
+    "at all, mark the re-test unavailable with the reason (the execution failure accepted on it) and "
+    "complete this item."
+)
+
 #: Appended to every "Re-test due" prompt (#5478): a step a person retired with 'replace' is never
 #: proposed again; the re-test names its successor, and a disabled inject is never named without its why.
 RETEST_RETIRED_INJECT_RULE = (

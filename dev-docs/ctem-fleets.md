@@ -2374,9 +2374,18 @@ gate the same way. Each payload names the other (`execution_failure_item_ids`
 on the gate, `ctem_validation_gate_id` on the fault). The fault's options are
 `fixed` and `accept` (`EXECUTION_FAILURE_FIXED`, `EXECUTION_FAILURE_ACCEPT`):
 either answer gives the gate its card back (`release_on_answer`, in
-`answer_work_item`), and `accept` adds the injector to the gate's
-`excluded_injectors`, which the loop's **Gate answered** run leaves out of the
-re-run's `inject_ids`. A fault finished another way (done or cancelled
+`answer_work_item`). Since #5646 `accept` adds the failed steps alone (the
+fault's `failed_inject_ids`) to the gate's `excluded_inject_ids`, so the
+injector's other steps keep running; `accept_injector`
+(`EXECUTION_FAILURE_ACCEPT_INJECTOR`, and `accept` on a fault filed before
+#5646 that names no failed step) also adds the injector to
+`excluded_injectors`. The loop's **Gate answered** run leaves both out of the
+re-run's `inject_ids`. Each accept effect states how many injects it removes
+(`accept_effects_at_create`, counted against `scenario_inject_ids`); a gate
+with nothing left to run is cancelled with a `NOTHING_LEFT_LEAD` result, never
+offered. Every **Re-test due** prompt carries `RETEST_EXCLUDED_STEP_RULE`: a
+re-test never blocks on a gate that excludes its step. Tests:
+`tests/test_execution_failure_accept_by_step_5646.py`. A fault finished another way (done or cancelled
 unanswered) gives the card back through the dependency sweep
 (`restore_parked`). The stall sweep and `open_gate_item_keys` count a parked
 gate as a decision the case waits on, like a grouped one. Tests:
