@@ -304,7 +304,7 @@ _MD_BULLET = re.compile(r"^\s*[-*]\s+(.*)$")
 _MD_ORDERED = re.compile(r"^\s*(\d{1,4})[.)]\s+(.*)$")
 _MD_RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 _MD_INLINE = re.compile(
-    r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)"  # [text](url)
+    r"\[((?:\\.|[^\]\\\n])+)\]\((https?://[^)\s]+)\)"  # [text](url), \[ and \] escaped in text
     r"|\*\*([^*\n]+)\*\*"  # **bold**
     r"|`([^`\n]+)`"  # `code`
     r"|(https?://[^\s<>()]+[^\s<>().,;:!?'\"])"  # a bare URL
@@ -320,7 +320,8 @@ def _md_inline(text: str) -> list[dict[str, Any]]:
             nodes.extend(_line_to_inline(text[cursor : match.start()]))
         label, href, bold, code, bare = match.groups()
         if href:
-            nodes.append({"type": "text", "text": label, "marks": [{"type": "link", "attrs": {"href": href}}]})
+            text = re.sub(r"\\(.)", r"\1", label)
+            nodes.append({"type": "text", "text": text, "marks": [{"type": "link", "attrs": {"href": href}}]})
         elif bold:
             nodes.extend(
                 {**n, "marks": [*n.get("marks", []), {"type": "strong"}]} if n["type"] == "text" else n
