@@ -15,6 +15,11 @@ history, so a close (a person's, an agent's, the re-scope sweep's) lost it. Now:
 * a one-off pass at upgrade (:func:`run_upgrade_repair`, dry run first) reads the notes of the cases
   closed in the last :data:`BACKFILL_DAYS` days and records the side findings an agent marked there.
 
+A side finding keeps its CVE (#5572): ``cves`` (and ``fixed_version``) on the write go to the signal's
+evidence, the CVE ids its evidence text names are read into ``evidence.cves`` when the write names
+none, and a device finding of a vulnerability path written on a CVE case inherits that case's CVEs.
+Without a CVE the loop keyed the device on its own ``patch:asset/<device>`` case, one per device.
+
 A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED` or
 :data:`UNRECORDED`, ``issue`` the signal when recorded, ``reason`` the finding as JSON,
 ``evidence`` why it is not recorded yet.
@@ -52,7 +57,15 @@ DEFAULT_SOURCE = "ctem-case"
 #: The lead of the refusal of a close a side finding holds.
 CLOSE_HELD = "close held: a side finding of this case could not be recorded as a signal"
 #: The fields of one side finding.
-FIELDS = ("subject", "subject_kind", "trigger_path", "source", "evidence")
+FIELDS = ("subject", "subject_kind", "trigger_path", "source", "evidence", "cves", "fixed_version")
+#: A CVE id anywhere in a text (#5572).
+_CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+#: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
+_CVE_KEYS = ("cve", "cve_id", "cves")
+#: The trigger paths of a vulnerability exposure: a device finding on them is the same exposure as its CVE case.
+_VULNERABILITY_PATHS = frozenset({"new_vulnerability", "proven_exploitable"})
+#: The case key prefix of a per-CVE patch case.
+_CVE_CASE_KEY = "patch:vulnerability/"
 
 #: Days of closed cases the backfill reads.
 BACKFILL_DAYS = 30
@@ -114,12 +127,14 @@ def parse(raw: Any) -> list[SideFinding]:
         evidence = item.get("evidence")
         if isinstance(evidence, str):
             evidence = {"summary": evidence}
+        if evidence is not None and not isinstance(evidence, dict):
+            raise SideFindingError(f"side finding {n}: evidence must be an object or a text")
         finding = SideFinding(
             subject=str(item.get("subject") or "").strip(),
             subject_kind=str(item.get("subject_kind") or "").strip(),
             trigger_path=str(item.get("trigger_path") or "").strip(),
             source=str(item.get("source") or "").strip() or DEFAULT_SOURCE,
-            evidence=dict(evidence or {}),
+            evidence=with_cves(dict(evidence or {}), item.get("cves"), item.get("fixed_version") or item.get("fix")),
         )
         try:
             signals.normalize(signal_input(finding, case_id=None))
@@ -127,6 +142,79 @@ def parse(raw: Any) -> list[SideFinding]:
             raise SideFindingError(f"side finding {n} ({finding.subject or 'no subject'}): {exc}") from exc
         out.append(finding)
     return out
+
+
+def _cve_list(raw: Any) -> list[str]:
+    """The distinct CVE ids *raw* names (a text or a list of texts), upper case, in order (pure)."""
+    values = raw if isinstance(raw, list) else [raw]
+    found = [m.group(0).upper() for v in values if isinstance(v, str) for m in _CVE_ID.finditer(v)]
+    return list(dict.fromkeys(found))
+
+
+def evidence_cves(evidence: dict[str, Any]) -> list[str]:
+    """The CVE ids an evidence names under its CVE keys (``cve``, ``cve_id``, ``cves``), in order (pure)."""
+    found: list[str] = []
+    for name in _CVE_KEYS:
+        found += _cve_list(evidence.get(name))
+    return list(dict.fromkeys(found))
+
+
+def _text_cves(value: Any, depth: int = 0) -> list[str]:
+    """The CVE ids written anywhere in the text values of *value* (nested objects and lists included, pure)."""
+    if isinstance(value, str):
+        return _cve_list(value)
+    if depth > 3:
+        return []
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    found: list[str] = []
+    for item in items:
+        found += _text_cves(item, depth + 1)
+    return list(dict.fromkeys(found))
+
+
+def with_cves(evidence: dict[str, Any], cves: Any = None, fixed_version: Any = None) -> dict[str, Any]:
+    """*evidence* with the side finding's CVEs structured under ``cves`` (#5572, pure).
+
+    The CVEs come from the write's ``cves`` (a text or a list), else from the evidence's own CVE keys,
+    else from the CVE ids its text names (an agent wrote the CVE in prose only). A plain
+    ``fixed_version`` goes to the evidence when it names none. An evidence naming no CVE is unchanged.
+    """
+    out = dict(evidence)
+    named = _cve_list(cves) or evidence_cves(out) or _text_cves(out)
+    if named and not evidence_cves(out):
+        out["cves"] = named
+    elif named and _cve_list(cves):
+        out["cves"] = list(dict.fromkeys([*_cve_list(out.get("cves")), *named]))
+    fix = str(fixed_version).strip() if isinstance(fixed_version, str) else ""
+    if fix and not out.get("fixed_version"):
+        out["fixed_version"] = fix[:100]
+    return out
+
+
+def case_cves(case: Any) -> list[str]:
+    """The CVE ids a patch case is keyed on (``patch:vulnerability/<cve>`` keys), in order (#5572, pure)."""
+    keys = getattr(case, "keys", None) or []
+    return _cve_list([k for k in keys if isinstance(k, str) and k.lower().startswith(_CVE_CASE_KEY)])
+
+
+def inherited(finding: SideFinding, case: Any) -> SideFinding:
+    """*finding* with the CVEs of the case it was found on when it names none and is the same exposure (#5572).
+
+    The same exposure is a device (``asset``) on a vulnerability trigger path found on a case keyed on
+    its CVEs: the device then joins that CVE's case as a member instead of opening its own
+    ``patch:asset/<device>`` case. Any other finding is returned unchanged.
+    """
+    if finding.subject_kind != "asset" or finding.trigger_path not in _VULNERABILITY_PATHS:
+        return finding
+    if evidence_cves(finding.evidence):
+        return finding
+    cves = case_cves(case)
+    if not cves:
+        return finding
+    evidence = dict(finding.evidence)
+    evidence["cves"] = cves
+    evidence.setdefault("cves_from_case", True)
+    return SideFinding(finding.subject, finding.subject_kind, finding.trigger_path, finding.source, evidence)
 
 
 def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
@@ -194,6 +282,8 @@ async def record(
 
     why: str | None = None
     ref: str | None = None
+    # #5572: a device finding of a vulnerability path keeps the CVE of the case it was found on.
+    finding = inherited(finding, case)
     try:
         async with db.begin_nested():
             row, created = await signals.record_signal(
