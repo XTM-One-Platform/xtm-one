@@ -30,6 +30,14 @@ settles the other. The merge groups by case too (an item names its case in ``pay
 a caseless item keeps the key without a case), and the version bump re-keys the open items filed
 before #5206. A case whose gap events name another case's open item gets its own item, a copy of
 that one for this case (:func:`plan_case_splits`), and its events name the new item.
+
+#5659: a gap card is one fix. The gaps of one case on one asset sharing a root cause and a remediation
+(the drafted rule included) are one item, keyed ``<prefix><case id>:<asset>:fix-<fingerprint>:<root
+cause>`` (:func:`fix_fingerprint`), its techniques and injects in ``payload.techniques`` and
+``payload.injects``. The merge reads that identity (from ``payload.fix``, else from the item's
+remediation paragraph), so the open cards of one fix merge into the oldest. A ``matching_defect`` or
+``broken_collector`` card is the collector's miss, never a person's fix: the version bump ends every
+open one as the platform (:func:`end_product_defect_items`), the case keeping its gap events.
 """
 
 from __future__ import annotations
@@ -57,7 +65,13 @@ CONFIGURATION_PREFIX = f"{GAP_PREFIX}no-platform-"
 GAP_EVENT_KIND = "detection_gap"
 #: The merge rules the boot run last ran for; a new rule bumps it so the next boot merges again.
 #: #5206: per case, and the items of before it re-keyed with their case.
-UPGRADE_MERGE_VERSION = "5206"
+#: #5659: one item per fix (root cause and remediation); product defect cards ended by the platform.
+UPGRADE_MERGE_VERSION = "5659"
+#: #5659: the root causes of a collector miss (``ctem_cases_view.PRODUCT_DEFECT_CAUSES``).
+PRODUCT_DEFECT_CAUSES: tuple[str, ...] = ("matching_defect", "broken_collector")
+_FIX_PREFIX = "fix-"
+_REMEDIATION_BLOCK = re.compile(r"Root cause:\s*[a-z_]+\.\s*\n\n(.*)", re.IGNORECASE | re.DOTALL)
+_RULE_BLOCK = re.compile(r"\n\nDrafted rule \([^)]*\):\n", re.IGNORECASE)
 UPGRADE_MARKER_KEY = f"ctem:detection-gap-merge:{UPGRADE_MERGE_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-detection-gap-merge"
 _ROOT_CAUSE_LINE = re.compile(r"Root cause:\s*([a-z_]+)", re.IGNORECASE)
@@ -72,6 +86,33 @@ def case_gap_item_key(case_id: str, gap_key: str) -> str:
     """
     case = str(case_id or "").strip()
     return f"{GAP_PREFIX}{case}:{gap_key}"[:200] if case else f"{GAP_PREFIX}{gap_key}"[:200]
+
+
+def fix_fingerprint(remediation: object) -> str:
+    """The identity of one fix (#5659): ``fix-<12 hex>`` of the remediation, ``""`` when none. Pure.
+
+    Case, spacing and line breaks do not count, so the same remediation written for three techniques
+    gives one fingerprint. A drafted rule is not part of it: a refreshed draft stays on the same card
+    (#4380), its note naming the new draft.
+    """
+    import hashlib
+
+    text = " ".join(str(remediation or "").lower().split())[:1000]
+    if not text:
+        return ""
+    return f"{_FIX_PREFIX}{hashlib.sha256(text.encode()).hexdigest()[:12]}"
+
+
+def fix_of_description(description: object) -> str:
+    """The fix fingerprint of a gap item filed before #5659, from its description. Pure.
+
+    The tool writes ``CTEM case <id>.``, ``Root cause: <cause>.``, the remediation, then the drafted
+    rule under ``Drafted rule (<language>):`` (left out); ``""`` when the description holds no remediation.
+    """
+    found = _REMEDIATION_BLOCK.search(str(description or ""))
+    if not found:
+        return ""
+    return fix_fingerprint(_RULE_BLOCK.split(found.group(1), maxsplit=1)[0].strip())
 
 
 def item_case(payload: dict[str, Any] | None) -> str:
@@ -128,6 +169,10 @@ def item_identity(
     technique = normalised_technique(technique_text) if technique_text else ""
     if not asset or not technique or not root:
         return None
+    # #5659: an item is one fix: its fingerprint stands for the technique, so the cards of one fix merge.
+    fix = str(data.get("fix") or "").strip() or fix_of_description(texts[1] if len(texts) > 1 else "")
+    if fix.startswith(_FIX_PREFIX):
+        return asset, fix, root
     return asset, technique, root
 
 
@@ -267,9 +312,15 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
         for row in rows
         if not str(row.correlation_key or "").startswith(CONFIGURATION_PREFIX)
     ]
+    # #5659: a collector miss is never a person's card: its open cards are ended first, never merged.
+    defects = [i for i in items if _item_root(i, by_item) in PRODUCT_DEFECT_CAUSES]
+    ended = 0 if dry_run else end_product_defect_items([i["row"] for i in defects], by_item)
+    defect_ids = {i["id"] for i in defects}
+    items = [i for i in items if i["id"] not in defect_ids]
     merges = plan_item_merges(items)
     out: dict[str, Any] = {
-        "items_read": len(items),
+        "product_defects_ended": len(defects) if dry_run else ended,
+        "items_read": len(items) + len(defects),
         "unreadable": sum(1 for i in items if i["identity"] is None),
         "groups": len(merges),
         "cancelled": 0,
@@ -374,6 +425,47 @@ def plan_case_splits(
         )
         split["events"].append(row)
     return list(splits.values())
+
+
+def _item_root(item: dict[str, Any], by_item: dict[str, dict[str, Any]]) -> str:
+    """The root cause of one desk gap item entry: its identity, its payload, else its case event (#5659). Pure."""
+    if item.get("identity") is not None:
+        return str(item["identity"][2])
+    row = item.get("row")
+    payload = row.payload if row is not None and isinstance(row.payload, dict) else {}
+    return str(payload.get("root_cause") or (by_item.get(str(item.get("id"))) or {}).get("root_cause") or "")
+
+
+def end_product_defect_items(rows: list[Any], by_item: dict[str, dict[str, Any]], now: datetime | None = None) -> int:
+    """End the open ``matching_defect`` / ``broken_collector`` gap cards as the platform (#5659); how many.
+
+    Cancelled with ``PLATFORM_CANCEL_KEY`` (never a person's cancel), the ask cleared, the result naming
+    the case and its evidence: the case's gap events stay, so nothing a person saw is lost. An item a
+    live run holds is left to that run.
+    """
+    from app.services.work_item_case_decision_fold import platform_cancel
+
+    at = now or datetime.now(UTC)
+    ended = 0
+    for row in rows:
+        if getattr(row, "claimed_by_run_id", None) is not None:
+            continue
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        case = item_case(payload) or "unknown"
+        root = str(payload.get("root_cause") or (by_item.get(str(row.id)) or {}).get("root_cause") or "")
+        technique = str(payload.get("technique") or "").strip() or "its technique"
+        platform_cancel(
+            row,
+            (
+                f"Ended by the platform (#5659): a {root or 'collector'} gap means the detection fired and the "
+                "collector did not attribute it to the inject, a product defect, never a fix a person makes. "
+                f"The evidence stays on CTEM case {case} (its detection gap of {technique}); the next simulation "
+                "reads the detection from the security platform directly."
+            ),
+            at,
+        )
+        ended += 1
+    return ended
 
 
 async def _closed_cases(db: AsyncSession, case_ids: set[str]) -> set[str]:
@@ -481,7 +573,20 @@ async def _apply_merge(merge: dict[str, Any], by_item: dict[str, dict[str, Any]]
     if lines:
         note = "Merged duplicates of this gap (#4380 upgrade); their evidence is this item's:\n" + "\n".join(lines)
     payload = dict(row.payload or {}) if isinstance(row.payload, dict) else {}
-    payload.update({"asset_id": payload.get("asset_id") or asset, "technique": payload.get("technique") or technique})
+    if str(technique).startswith(_FIX_PREFIX):
+        # #5659: one fix: its techniques and injects gathered on the kept item, the fingerprint kept.
+        payload["fix"] = technique
+        for name, single in (("techniques", "technique"), ("injects", "inject_id")):
+            gathered = [str(v) for v in (payload.get(name) or []) if v]
+            for source in (row, *(d["row"] for d in merge["drop"])):
+                data = source.payload if isinstance(source.payload, dict) else {}
+                for value in [*(data.get(name) or []), data.get(single)]:
+                    if value and str(value) not in gathered:
+                        gathered.append(str(value))
+            payload[name] = gathered
+    else:
+        payload["technique"] = payload.get("technique") or technique
+    payload["asset_id"] = payload.get("asset_id") or asset
     payload.setdefault("root_cause", root)
     await update_work_item(
         keep["id"],
