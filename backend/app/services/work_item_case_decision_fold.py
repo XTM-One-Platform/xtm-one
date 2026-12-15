@@ -83,7 +83,8 @@ SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: 4424: the unowned dated cards join the selection.
 #: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
 #: 5558: a card folds into any open decision of its case (payload-linked, per-rule, routed to another person).
-UPGRADE_REPAIR_VERSION = "5558"
+#: 5558-2: folded drafts carried whole, per-case execution faults merged per asset, desk re-run cards retired.
+UPGRADE_REPAIR_VERSION = "5558-2"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
@@ -101,6 +102,15 @@ NOTE_CAP = 1500
 FOLDED_KEYS_KEY = "_folded_card_keys"
 #: How many folded keys a decision remembers.
 FOLDED_KEYS_CAP = 50
+#: Payload key of a decision: the whole drafted text of each card folded into it (#5558), one entry per key.
+FOLDED_ARTEFACTS_KEY = "folded_artefacts"
+#: Most characters one folded artefact keeps: a drafted rule is never cut below it.
+ARTEFACT_CAP = 20000
+#: The payload fields of a folded card that carry a drafted artefact or what it is about, copied whole.
+_ARTEFACT_FIELDS: tuple[str, ...] = ("technique", "root_cause", "rule_language", "rule_draft", "approved_artefact")
+#: The lead of the line the kept decision's card shows about its folded drafts.
+FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
+_ASK_CONTEXT_CHARS = 800
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: How many open cards a new case decision takes in at its creation, at most.
@@ -355,12 +365,93 @@ class Fold:
 
 
 def fold_note(title: str | None, description: str | None, key: str | None) -> str:
-    """The note a folded card leaves on the open decision: what it would have asked, capped."""
+    """The note a folded card leaves on the open decision: what it would have asked, capped.
+
+    A text cut here is never lost (#5558): the whole of it is in the decision's payload
+    :data:`FOLDED_ARTEFACTS_KEY` (:func:`folded_artefact`), and the note says so.
+    """
     lead = f"Folded into this decision (#4388): a card about the same case for the same person ({key or 'no key'})"
     body = " ".join(part.strip() for part in (title or "", description or "") if part and part.strip())
     if len(body) > NOTE_CAP:
-        body = f"{body[:NOTE_CAP].rstrip()}..."
+        body = f"{body[:NOTE_CAP].rstrip()}... (whole text in this decision's payload {FOLDED_ARTEFACTS_KEY})"
     return f"{lead}: {body}" if body else f"{lead}."
+
+
+def folded_artefact(key: str, payload: object, title: str | None, description: str | None) -> dict[str, Any]:
+    """The whole drafted text of a folded card (#5558): its title, description and drafted fields. Pure.
+
+    A folded ``no_rule`` card carries its drafted rule (KQL, SPL...) in its description; a
+    ``no_response`` card its response action. The kept decision keeps them by value, so the
+    person approves and the delegate applies the exact text (#5453), never a cut note.
+    """
+    entry: dict[str, Any] = {"key": key, "title": str(title or "")[:300], "text": str(description or "")[:ARTEFACT_CAP]}
+    if isinstance(payload, Mapping):
+        for name in _ARTEFACT_FIELDS:
+            value = payload.get(name)
+            if value not in (None, "", [], {}):
+                entry[name] = value if isinstance(value, int | float | bool) else str(value)[:ARTEFACT_CAP]
+    return entry
+
+
+def folded_context_line(artefacts: Sequence[Mapping[str, Any]]) -> str | None:
+    """The card line naming the drafts a decision also decides (#5558), else ``None``. Pure."""
+    if not artefacts:
+        return None
+    names = []
+    for entry in artefacts:
+        what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
+        names.append(what or str(entry.get("title") or entry.get("key") or "a card").strip())
+    shown = ", ".join(dict.fromkeys(names))
+    count = len(artefacts)
+    noun = "folded card" if count == 1 else "folded cards"
+    return (
+        f"{FOLDED_CONTEXT_LEAD}{count} {noun} ({shown}): answering this card decides them too; "
+        "each drafted text is kept whole on this decision."
+    )
+
+
+def _without_folded_lines(text_: object) -> list[str]:
+    return [part for part in str(text_ or "").split("\n") if not part.startswith(FOLDED_CONTEXT_LEAD)]
+
+
+def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> object:
+    """*ask* with its folded-drafts line first in the context and the drafts under Full context. Pure.
+
+    The card's context keeps its cap; ``context_full`` (#2800) carries the line, the decision's
+    own whole context, then each folded draft, so the person reads the texts they approve.
+    """
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS
+
+    line = folded_context_line(artefacts)
+    if not isinstance(ask, Mapping) or line is None:
+        return ask
+    shown = "\n".join(p for p in _without_folded_lines(ask.get("context")) if p.strip())
+    whole = "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context"))).split(
+        "\n\nFolded draft ", 1
+    )[0]
+    drafts = [
+        f"Folded draft {entry.get('key')}:\n{str(entry.get('rule_draft') or entry.get('text') or '').strip()}"
+        for entry in artefacts
+    ]
+    full = "\n\n".join(p for p in (f"{line}\n{whole.strip()}".strip(), *drafts) if p)
+    return {
+        **ask,
+        "context": f"{line}\n{shown}".strip()[:_ASK_CONTEXT_CHARS],
+        FULL_CONTEXT_FIELD: full[:MAX_FULL_CONTEXT_CHARS],
+    }
+
+
+def keep_artefact(decision: Any, entry: Mapping[str, Any]) -> bool:
+    """Record *entry* in *decision*'s :data:`FOLDED_ARTEFACTS_KEY`, once per key; whether it was added."""
+    stored = dict(decision.payload or {})
+    kept = [a for a in stored.get(FOLDED_ARTEFACTS_KEY) or [] if isinstance(a, Mapping)]
+    if any(a.get("key") == entry.get("key") for a in kept):
+        return False
+    kept = [*kept, dict(entry)][-FOLDED_KEYS_CAP:]
+    stored[FOLDED_ARTEFACTS_KEY] = kept
+    decision.payload = stored
+    decision.ask = _with_folded_line(getattr(decision, "ask", None), kept)
+    return True
 
 
 async def fold_into_open_decision(
@@ -405,6 +496,7 @@ def note_folded_card(
     prepend_note(decision, note, now)
     stored[FOLDED_KEYS_KEY] = [*folded, key][-FOLDED_KEYS_CAP:]
     decision.payload = stored
+    keep_artefact(decision, folded_artefact(key, payload, title, description))
     return Fold(decision.id, note, getattr(decision, "title", None), getattr(decision, "status", None))
 
 
@@ -644,6 +736,149 @@ def active_ticket(tickets: Iterable[object] | None) -> Mapping[str, Any] | None:
     return found
 
 
+async def restore_folded_artefacts(db: Any) -> int:
+    """Give the open decisions the whole text of the cards folded into them before #5558; how many. The caller commits.
+
+    The fold kept a folded card's text as a note capped at :data:`NOTE_CAP`: a drafted rule longer
+    than it was cut on the decision, its whole text left only on the cancelled card. Each folded key
+    with no :data:`FOLDED_ARTEFACTS_KEY` entry yet is read back from the card the platform
+    cancelled under that key and kept whole on the decision.
+    """
+    from sqlalchemy import String, cast
+
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+    decisions = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.correlation_key.like(f"{CTEM_GATE_PREFIX}%"),
+                    cast(WorkItem.payload, String).like(f"%{FOLDED_KEYS_KEY}%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    restored = 0
+    for decision in decisions:
+        stored = decision.payload if isinstance(decision.payload, Mapping) else {}
+        have = {a.get("key") for a in stored.get(FOLDED_ARTEFACTS_KEY) or [] if isinstance(a, Mapping)}
+        missing = [k for k in stored.get(FOLDED_KEYS_KEY) or [] if isinstance(k, str) and k not in have]
+        for key in missing:
+            cards = (
+                (
+                    await db.execute(
+                        select(WorkItem)
+                        .where(
+                            WorkItem.correlation_key == key,
+                            WorkItem.status == "cancelled",
+                            WorkItem.result.like(f"%{decision.id}%"),
+                        )
+                        .order_by(WorkItem.completed_at.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            card = next((c for c in cards if is_platform_cancel(c.payload)), None)
+            if card is not None and keep_artefact(
+                decision, folded_artefact(key, card.payload, card.title, card.description)
+            ):
+                restored += 1
+    return restored
+
+
+#: The key prefix of the detection desk's launch approvals, a re-run card among them.
+DESK_LAUNCH_PREFIX = "openaev:detection-desk:launch:"
+#: A case's re-run gate key written in a card's text, the case id captured.
+_VALIDATION_GATE_IN_TEXT = re.compile(
+    r"ctem:validation:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+)
+
+
+def rerun_case(payload: object, description: object) -> uuid.UUID | None:
+    """The case a desk re-run card is about: its payload ``case_id`` / ``ctem_case_id``, else the gate its text names. Pure."""
+    if isinstance(payload, Mapping):
+        for name in ("case_id", "ctem_case_id"):
+            found = _uuid(payload.get(name)) if payload.get(name) else None
+            if found is not None:
+                return found
+    match = _VALIDATION_GATE_IN_TEXT.search(str(description or ""))
+    return _uuid(match.group(1)) if match else None
+
+
+async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
+    """Retire the desk's re-run cards of a case whose own re-run gate is open (#5558); how many. The caller commits.
+
+    The case's ``ctem:validation:<case>`` gate is its only re-run decision. A detection desk launch
+    card filed for the same case before #5558 asks it twice: its text (and any drafted rollback it
+    carries) is kept whole on the gate, as a note and in ``folded_artefacts``, and the card is cancelled
+    by the platform. A card held by a run or answered is left to its run; a launch card naming no
+    case (a simulation that validates none) is never touched.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.ctem_execution_failure_link import is_parked
+    from app.services.fleet_health_cards import card_in_hand
+
+    cards = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.correlation_key.like(f"{DESK_LAUNCH_PREFIX}%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    retired = 0
+    for card in cards:
+        if card_in_hand(card):
+            continue
+        case_id = rerun_case(card.payload, card.description)
+        if case_id is None or not await _case_is_open(db, case_id):
+            continue
+        gate = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.correlation_key == f"{CTEM_GATE_PREFIX}validation:{case_id}",
+                        WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        gate = next((g for g in gate if g.needs_human or is_parked(g.blocked_reason)), None)
+        if gate is None:
+            continue
+        body = " ".join(p.strip() for p in (card.title or "", card.description or "") if p and p.strip())
+        prepend_note(
+            gate,
+            f"Retired at upgrade (#5558): the detection desk's re-run card {card.id} asked this case's re-run "
+            f"too; this gate is the only re-run decision. Its text: {body[:NOTE_CAP]}"
+            + (f"... (whole text in this gate's payload {FOLDED_ARTEFACTS_KEY})" if len(body) > NOTE_CAP else ""),
+            now,
+        )
+        keep_artefact(gate, folded_artefact(card.correlation_key, card.payload, card.title, card.description))
+        platform_cancel(
+            card,
+            f"Retired at upgrade (#5558): the case's re-run gate {gate.id} is its only re-run decision; this "
+            "card's text is a note on it.",
+            now,
+        )
+        retired += 1
+    return retired
+
+
 async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict[str, int]:
     """End the cards filed before #4388 that the fold now prevents; the counts. The caller commits.
 
@@ -657,14 +892,26 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
     * ``sla_noted``: the same decision on a case still ``waiting_decision`` is kept and noted:
       the SLA is indicative (#4312).
 
+    * ``fault_cards_merged`` / ``fault_gates_reparked`` (#5558): the open per-case execution fault
+      cards of one injector and asset merged into one, their re-run gates parked behind it
+      (``ctem_execution_failure_link.merge_open_faults``).
+    * ``reruns_retired`` (#5558): a desk re-run card of a case whose own re-run gate is open,
+      its text kept on the gate (:func:`retire_desk_reruns`).
+    * ``artefacts_restored`` (#5558): a decision whose folded cards were cut by the note cap
+      gets each card's whole text back in ``folded_artefacts``, read from the cancelled card.
+
     A held card (a run's, or answered) is left to its run. Idempotent.
     """
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.ctem_execution_failure_link import merge_open_faults
     from app.services.fleet_health_cards import card_in_hand, is_past_due_card
 
     now = now or datetime.now(UTC)
     counts = {"past_due": 0, "folded": 0, "sla_ticket": 0, "sla_noted": 0}
+    counts.update(await merge_open_faults(db, now=now))
+    counts["reruns_retired"] = await retire_desk_reruns(db, now=now)
+    counts["artefacts_restored"] = await restore_folded_artefacts(db)
     cards = (
         (
             await db.execute(
