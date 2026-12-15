@@ -6752,7 +6752,7 @@ export interface WorkItemCtemCase {
 }
 
 /** A PIR desk draft card that serves no CTEM case (#5627): its PIR, linked when known. */
-export interface WorkItemNoCtemCase {
+interface WorkItemNoCtemCase {
   pir_id: string | null;
   pir_url: string | null;
 }
