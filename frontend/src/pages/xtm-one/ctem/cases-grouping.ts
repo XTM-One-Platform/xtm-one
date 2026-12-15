@@ -16,7 +16,7 @@ export type CaseGroupBy = (typeof CASE_GROUP_BYS)[number];
 /** English labels, translated where drawn. */
 export const CASE_GROUP_BY_LABEL: Record<CaseGroupBy, string> = {
   none: "No grouping",
-  owner: "Owner",
+  owner: "CTEM owner",
   state: "Status",
   phase: "CTEM phase",
   priority: "Priority",

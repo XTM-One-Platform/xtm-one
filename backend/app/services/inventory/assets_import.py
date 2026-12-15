@@ -57,7 +57,10 @@ COLUMNS: tuple[str, ...] = (
     "type",
     "environment",
     "internet_facing",
+    # The asset owner (#5583); ``owner``, the column of earlier files, reads as the same (a group's owner text).
+    "asset_owner",
     "owner",
+    "device_user",
     "group",
     "products",
     "tags",
@@ -154,7 +157,9 @@ def parse_assets_csv(data: bytes, profile: OrganizationProfile) -> AssetsPreview
             "criticality",
             "type",
             "environment",
+            "asset_owner",
             "owner",
+            "device_user",
             "group",
             "external_id",
         )
@@ -169,10 +174,11 @@ def parse_assets_csv(data: bytes, profile: OrganizationProfile) -> AssetsPreview
             source="csv",
         )
         if values.get("type") == LEGACY_ASSET_GROUP_TYPE and not values.get("category"):
+            group_values = {k: v for k, v in values.items() if k not in ("criticality", "asset_owner", "device_user")}
+            if values.get("asset_owner") and not group_values.get("owner"):
+                group_values["owner"] = values["asset_owner"]
             try:
-                group = AssetGroupEntry.model_validate(
-                    legacy_group_row({k: v for k, v in values.items() if k != "criticality"})
-                )
+                group = AssetGroupEntry.model_validate(legacy_group_row(group_values))
             except ValidationError as exc:
                 preview.errors.append(RowError(line, name, _first_error(exc)))
                 continue

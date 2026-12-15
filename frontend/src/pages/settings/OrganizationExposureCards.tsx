@@ -384,7 +384,7 @@ const NEW_ASSET: AssetRow = {
   criticality: "unknown",
   environment: "",
   internet_facing: "unknown",
-  owner: "",
+  asset_owner: "",
   group: "",
   products: [],
   tags: [],
@@ -582,16 +582,21 @@ export function OrganizationExposureCards({
       csv: ({ value }) => value.internet_facing,
     },
     {
+      // The asset owner (#5583): accountable, informational; the CTEM owner that routes is set in the Inventory.
       key: "owner",
-      header: "Owner",
+      header: "Asset owner",
       hideable: true,
       hideBelow: editing ? ASSET_EDIT_STEP_ASIDE : undefined,
       width: (editing ? ASSET_EDIT_WIDTHS : ASSET_READ_WIDTHS).owner,
       cell: ({ index, value }) =>
-        editing ? <Input aria-label={t_i18n("Owner")} placeholder={t_i18n("Owner")} value={value.owner} onChange={(e) => patchAsset(index, { owner: e.target.value })} /> : readCell(value.owner),
+        editing ? (
+          <Input aria-label={t_i18n("Asset owner")} placeholder={t_i18n("Asset owner")} value={value.asset_owner} onChange={(e) => patchAsset(index, { asset_owner: e.target.value })} />
+        ) : (
+          readCell(value.asset_owner)
+        ),
       interactive: true,
-      sortValue: sortable<AssetTableRow>(editing, ({ value }) => value.owner.toLowerCase()),
-      csv: ({ value }) => value.owner,
+      sortValue: sortable<AssetTableRow>(editing, ({ value }) => (value.asset_owner ?? "").toLowerCase()),
+      csv: ({ value }) => value.asset_owner,
     },
     {
       key: "group",
@@ -708,7 +713,7 @@ export function OrganizationExposureCards({
             aria-label={t_i18n("Decision owner")}
             aria-invalid={issue ? true : undefined}
             aria-describedby={issue ? errorId : undefined}
-            placeholder={t_i18n("Owner")}
+            placeholder={t_i18n("Decision owner")}
             value={value.owner}
             onChange={(e) => patchRisk(index, { owner: e.target.value })}
           />,
@@ -887,7 +892,7 @@ export function OrganizationExposureCards({
             layout="fixed"
             rowActionsWidth={EDIT_ACTIONS_WIDTH}
             rowKey={(row) => String(row.index)}
-            searchFields={assetsTable.search((value) => [value.name, value.owner, value.group, typeLabel(t_i18n, value.category, value.subcategory)])}
+            searchFields={assetsTable.search((value) => [value.name, value.asset_owner, value.group, typeLabel(t_i18n, value.category, value.subcategory)])}
             searchPlaceholder={t_i18n("Search...")}
             filters={(
               [

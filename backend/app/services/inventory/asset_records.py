@@ -200,7 +200,7 @@ def _columns(value: Mapping[str, Any]) -> dict[str, Any]:
         "criticality": str(value.get("criticality") or "unknown")[:20],
         "environment": str(value.get("environment") or "")[:20],
         "internet_facing": str(value.get("internet_facing") or "unknown")[:10],
-        "owner": str(value.get("owner") or "")[:200],
+        "asset_owner": str(value.get("asset_owner") or "")[:200],
         "group_key": _key(value.get("group"))[:200],
         "fields": fields,
         "last_seen_at": identity._row_last_seen(value.get("last_seen")),
@@ -1260,20 +1260,49 @@ async def upsert_records(
 
 
 async def _suggest_owners(db: AsyncSession, organization_id: uuid.UUID, record_ids: Sequence[uuid.UUID]) -> None:
-    """A synced record's ``owner`` text suggests its asset's owner (#5150), never a person's or a device user."""
+    """A synced record's asset owner suggests its asset's CTEM owner (#5150), never a person's or a device user.
+
+    A suite platform XTM One pushes assets to (OpenCRQ, OpenAEV) answers back what it was sent: its text is
+    no suggestion when another record of the same asset already holds it, as asset owner or device user
+    (#5583, the echo of a pushed name); :func:`asset_owners.suggest_owners` also drops a text that
+    resolves to nobody from those platforms.
+    """
     from app.services.inventory import asset_owners as owners
 
     rows = (
         await db.execute(
-            select(OrganizationAssetRecord.source, OrganizationAssetRecord.owner, OrganizationAsset.canonical_key)
+            select(
+                OrganizationAssetRecord.source,
+                OrganizationAssetRecord.asset_owner,
+                OrganizationAsset.canonical_key,
+                OrganizationAssetRecord.asset_id,
+            )
             .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetRecord.asset_id)
-            .where(OrganizationAssetRecord.id.in_(list(record_ids)), OrganizationAssetRecord.owner != "")
+            .where(OrganizationAssetRecord.id.in_(list(record_ids)), OrganizationAssetRecord.asset_owner != "")
         )
     ).all()
+    echo_assets = sorted({asset_id for source, _t, _k, asset_id in rows if source in owners.ECHO_SOURCES})
+    held: dict[uuid.UUID, set[str]] = {}
+    if echo_assets:
+        for asset_id, source, fields in (
+            await db.execute(
+                select(
+                    OrganizationAssetRecord.asset_id, OrganizationAssetRecord.source, OrganizationAssetRecord.fields
+                ).where(OrganizationAssetRecord.asset_id.in_(echo_assets))
+            )
+        ).all():
+            if source in owners.ECHO_SOURCES:
+                continue
+            for name in ("asset_owner", "device_user", "owner"):
+                text_value = owners.text_key((fields or {}).get(name))
+                if text_value:
+                    held.setdefault(asset_id, set()).add(text_value)
     batch = [
         (str(key), str(owner_text), str(source))
-        for source, owner_text, key in rows
-        if source not in owners.HAND_SOURCES and source not in owners.DEVICE_USER_SOURCES
+        for source, owner_text, key, asset_id in rows
+        if source not in owners.HAND_SOURCES
+        and source not in owners.DEVICE_USER_SOURCES
+        and not (source in owners.ECHO_SOURCES and owners.text_key(owner_text) in held.get(asset_id, set()))
     ]
     if batch:
         await owners.suggest_owners(db, organization_id, "asset", batch)

@@ -619,7 +619,7 @@ def _decide_by_executor(
 
 def _declared_line(asset: Any, by: str) -> str:
     parts = [f"source {getattr(asset, 'source', '') or 'manual'}"]
-    owner = str(getattr(asset, "owner", "") or "")
+    owner = str(getattr(asset, "asset_owner", "") or "")
     if owner:
         parts.append(f"owner {owner[:200]}")
     parts.append(f"matched on {by}")

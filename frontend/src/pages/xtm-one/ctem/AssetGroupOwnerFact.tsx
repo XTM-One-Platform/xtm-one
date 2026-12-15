@@ -34,7 +34,7 @@ export function AssetGroupOwnerFact({ groupId }: { groupId: string }) {
     <div className="min-w-0 space-y-2" data-testid="ctem-asset-group-owner">
       <div className="flex min-w-0 items-start justify-between gap-2">
         <span id={labelId} className="min-w-0">
-          <Fact icon="user" label={t_i18n("Owner")} values={values} />
+          <Fact icon="user" label={t_i18n("CTEM owner")} values={values} />
         </span>
         {isAdmin && !editing && (
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-describedby={labelId} disabled={read.isLoading}>

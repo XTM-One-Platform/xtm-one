@@ -289,7 +289,7 @@ export default function CtemCases() {
     },
     {
       key: "owner",
-      header: "Owner",
+      header: "CTEM owner",
       cell: (c) => (
         <span className="flex max-w-[10rem] min-w-0">
           <CaseOwner name={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} />
@@ -555,7 +555,7 @@ export default function CtemCases() {
           },
           {
             key: "owner",
-            label: "Owner",
+            label: "CTEM owner",
             // A team-owned case is assigned (#5271), as the Unassigned quick filter reads it.
             values: (c) => [c.owner_user_id || c.owner_group_id ? "assigned" : "unassigned"],
             options: [

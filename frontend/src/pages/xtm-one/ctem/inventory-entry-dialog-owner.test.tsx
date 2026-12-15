@@ -54,14 +54,14 @@ function render(section: "assets_exposure" | "asset_groups", mode: EntryDialogMo
 }
 
 async function pickTeam() {
-  fireEvent.click(await screen.findByRole("combobox", { name: "Owner" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "CTEM owner" }));
   fireEvent.click(await screen.findByRole("option", { name: /Payments team/ }));
 }
 
 describe("InventoryEntryDialog owner (#5205)", () => {
   it("has no free-text owner input: the Owner field is the team and person picker", async () => {
     render("assets_exposure", { kind: "update", id: "r-1" });
-    const field = await screen.findByRole("combobox", { name: "Owner" });
+    const field = await screen.findByRole("combobox", { name: "CTEM owner" });
     expect(field.getAttribute("maxlength")).toBeNull();
     expect(screen.queryByDisplayValue("legacy text")).not.toBeInTheDocument();
   });
@@ -83,14 +83,14 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(put).toHaveBeenCalled());
-    expect((await screen.findAllByText("The owner was not saved")).length).toBe(1);
+    expect((await screen.findAllByText("The CTEM owner was not saved")).length).toBe(1);
     expect(screen.queryByText(detail)).toBeNull();
   });
 
   it("a bulk form keeps each row's owner by default and writes no owner", async () => {
     const rows = recordRefs([{ id: "a-1", records: [{ id: "r-1", source: "manual", external_id: "x-1" }] }, { id: "a-2", records: [{ id: "r-2", source: "manual", external_id: "x-2" }] }]);
     const { onOpenChange } = render("assets_exposure", { kind: "bulk", rows });
-    expect(await screen.findByRole("combobox", { name: "Owner" })).toBeInTheDocument();
+    expect(await screen.findByRole("combobox", { name: "CTEM owner" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     // Nothing changed: the dialog closes without a write.
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
@@ -133,7 +133,7 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     auth.isAdmin = false;
     render("assets_exposure", { kind: "update", id: "r-1" });
     expect(await screen.findByTestId("ctem-entry-save")).toBeInTheDocument();
-    expect(within(screen.getByTestId("ctem-entry-dialog")).queryByText("Owner")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("ctem-entry-dialog")).queryByText("CTEM owner")).not.toBeInTheDocument();
   });
 
   it("a bulk form's helper describes the field, never a kept state once a team is picked (UX r1 B1 on #5208)", async () => {
@@ -150,15 +150,15 @@ describe("InventoryEntryDialog owner (#5205)", () => {
       return { ...RECORD };
     });
     render("assets_exposure", { kind: "update", id: "r-1" });
-    expect(await screen.findByText("The owner could not be loaded. The other fields still save.", {}, { timeout: 8000 })).toBeInTheDocument();
-    const field = screen.getByRole("combobox", { name: "Owner" });
+    expect(await screen.findByText("The CTEM owner could not be loaded. The other fields still save.", {}, { timeout: 8000 })).toBeInTheDocument();
+    const field = screen.getByRole("combobox", { name: "CTEM owner" });
     expect((field as HTMLInputElement).value).toBe("");
     expect(field.getAttribute("placeholder")).toBe("Not loaded");
   }, 10000);
 
   it("Add pins No owner, the term Update uses for the same state (UX r1 B3 on #5208)", async () => {
     render("assets_exposure", { kind: "add" });
-    fireEvent.click(await screen.findByRole("combobox", { name: "Owner" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "CTEM owner" }));
     expect(await screen.findByRole("option", { name: /Payments team/ })).toBeInTheDocument();
     const names = screen.getAllByRole("option").map((o) => o.textContent ?? "");
     expect(names.some((n) => n.includes("No owner"))).toBe(true);

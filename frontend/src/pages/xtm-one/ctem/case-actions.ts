@@ -32,7 +32,7 @@ export interface CaseActionDef {
 
 /** In the order of the bulk bar: the secondary actions, then Start, its filled primary. */
 export const CASE_ACTIONS: readonly CaseActionDef[] = [
-  { id: "assign", label: "Assign owner", scope: "both" },
+  { id: "assign", label: "Assign CTEM owner", scope: "both" },
   { id: "due", label: "Set due date", scope: "both" },
   { id: "accept", label: "Accept risk", scope: "both" },
   { id: "merge", label: "Merge", singleLabel: "Merge into another case", scope: "both" },

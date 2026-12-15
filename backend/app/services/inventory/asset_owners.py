@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The owner of an asset: an XTM One user or group, set or inherited (#5150, slice 1 of #5147).
+"""The CTEM owner of an asset: an XTM One user or group, set or inherited (#5150, slice 1 of #5147; named #5583).
+
+The CTEM owner is what case routing reads (case owner, decision cards, ticket
+queue). It is not the asset owner (``fields.asset_owner``, #5583): the person or
+group accountable for the asset, an inventory identity or free text, shown and
+given to the agents but never read to route.
 
 An owner is a reference to a platform account or a platform group (a team),
 never text (``models/organization_asset_owner.py``). The effective owner of an
@@ -36,6 +41,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset_owner import OrganizationAssetOwner
+from app.services.organization.profile import DEVICE_USER_SOURCES as _DEVICE_USER_SOURCES
 
 #: Where an effective owner comes from.
 FROM_ASSET = "asset"
@@ -46,14 +52,24 @@ BY_PERSON = "person"
 BY_SUGGESTION = "suggestion"
 #: A suggestion an administrator dismissed (#5393): kept out of the list until its source suggests another text.
 BY_DISMISSED = "dismissed"
-#: Record sources whose ``owner`` is the device user (endpoint managers, EDRs): never an owner.
-DEVICE_USER_SOURCES: frozenset[str] = frozenset({"intune", "tanium", "defender", "crowdstrike", "sentinelone"})
+#: Record sources whose person is the device user (endpoint managers, EDRs): never an owner.
+DEVICE_USER_SOURCES: frozenset[str] = _DEVICE_USER_SOURCES
 #: Record sources a person writes: their owner text is set from the inventory, never suggested.
 HAND_SOURCES: frozenset[str] = frozenset({"manual", "csv", "api"})
+#: Suite platforms XTM One pushes its assets to and reads them back from (#5583): what they answer may be what
+#: they were sent, so a name of theirs that matches no user or team is never kept as a suggestion to map.
+ECHO_SOURCES: frozenset[str] = frozenset({"opencrq", "openaev"})
 
 
 def _key(value: object) -> str:
     return " ".join(str(value or "").split()).casefold()
+
+
+def text_key(value: object) -> str:
+    """An owner text compared across sources: a stored field object reads its value, spaces and case folded."""
+    if isinstance(value, Mapping):
+        value = value.get("value")
+    return _key(value)
 
 
 @dataclass(frozen=True)
@@ -271,6 +287,13 @@ async def suggest_owners(
         row = existing.get(key)
         if row is not None and row.origin == BY_DISMISSED and owner is None and _key(row.unresolved) == _key(text):
             # A dismissal holds while the source suggests the same text (#5393); another text, or a match, lifts it.
+            continue
+        if owner is None and source.strip().lower() in ECHO_SOURCES:
+            # A suite platform's name that maps to nobody is not one to map (#5583): it is often the device user
+            # XTM One pushed there. It stays the asset owner text; an earlier unresolved echo row is cleared.
+            if row is not None and row.origin == BY_SUGGESTION and row.owner_user_id is None and row.owner_group_id is None:
+                await db.delete(row)
+                existing.pop(key, None)
             continue
         if row is None:
             row = OrganizationAssetOwner(organization_id=organization_id, subject_kind=kind, subject_key=key)

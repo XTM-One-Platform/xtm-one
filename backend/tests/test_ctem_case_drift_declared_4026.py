@@ -30,7 +30,9 @@ KEY = f"surface_drift:attack_surface:{HOST}:new_host"
 
 
 def _asset(name: str, *, owner: str = "", source: str = "openaev", ip: list[str] | None = None) -> Any:
-    return SimpleNamespace(name=name, external_id="", fqdn="", hostname="", ip=ip or [], owner=owner, source=source)
+    return SimpleNamespace(
+        name=name, external_id="", fqdn="", hostname="", ip=ip or [], asset_owner=owner, source=source
+    )
 
 
 def _index(*assets: Any) -> Any:

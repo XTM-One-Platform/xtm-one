@@ -14,6 +14,8 @@ from app.services.inventory import asset_records as records
 from app.services.inventory import rows
 
 _VALIDATE = {"assets": records.validate_asset, "asset_groups": records.validate_group}
+# #5583: an asset's accountable owner is asset_owner; a group keeps owner.
+_OWNER = {"assets": "asset_owner", "asset_groups": "owner"}
 
 
 def _stored(section: str, name: str) -> dict[tuple[str, str], dict[str, Any]]:
@@ -27,14 +29,14 @@ def test_an_owner_only_row_updates_the_stored_record_and_keeps_its_name(section:
     plan = rows.plan_record_upsert(
         section,
         "openaev",
-        [{"external_id": "x-1", "owner": "Blue team"}],
+        [{"external_id": "x-1", _OWNER[section]: "Blue team"}],
         validate=_VALIDATE[section],
         stored=stored,
         names={},
     )
     assert plan.refused == []
     assert plan.updated == ["Paris office"]
-    assert [(w["name"], w["owner"]) for w in plan.writes] == [("Paris office", "Blue team")]
+    assert [(w["name"], w[_OWNER[section]]) for w in plan.writes] == [("Paris office", "Blue team")]
 
 
 @pytest.mark.parametrize("section", ["assets", "asset_groups"])
@@ -42,7 +44,7 @@ def test_an_owner_only_row_with_no_stored_record_still_needs_a_name(section: str
     plan = rows.plan_record_upsert(
         section,
         "openaev",
-        [{"external_id": "x-1", "owner": "Blue team"}],
+        [{"external_id": "x-1", _OWNER[section]: "Blue team"}],
         validate=_VALIDATE[section],
         stored={},
         names={},

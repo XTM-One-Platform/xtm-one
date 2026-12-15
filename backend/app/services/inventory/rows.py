@@ -68,7 +68,16 @@ LISTED = 25
 #: Row formats the upsert maps on the server: ``profile`` rows are taken as they are.
 ROW_FORMATS: tuple[str, ...] = ("profile", "intune_device", "intune_detected_app")
 #: Fields a person may have set on a synced row, kept when the source does not send them.
-_KEPT_FIELDS: tuple[str, ...] = ("environment", "owner", "products", "group", "description", "criticality")
+#: ``owner`` is an asset group's text owner; an asset's is ``asset_owner`` (#5583), a stored legacy ``owner`` upgraded.
+_KEPT_FIELDS: tuple[str, ...] = (
+    "environment",
+    "owner",
+    "asset_owner",
+    "products",
+    "group",
+    "description",
+    "criticality",
+)
 
 
 @dataclass
@@ -484,7 +493,8 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
     }
     owner = str(device.get("userDisplayName") or "").strip()
     if include_owner and owner:
-        row["owner"] = owner[:200]
+        # Intune's primary user is the device user (#5583), never an owner.
+        row["device_user"] = owner[:200]
     return row
 
 

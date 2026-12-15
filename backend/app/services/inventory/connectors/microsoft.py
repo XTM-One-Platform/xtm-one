@@ -203,7 +203,8 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
         row["device_id"] = ""
     owner = _text(device.get("userDisplayName"))
     if include_owner and owner:
-        row["owner"] = owner
+        # The primary user is the device user (#5583), never an owner.
+        row["device_user"] = owner
     return row
 
 
@@ -313,7 +314,7 @@ def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -
     elif health in SILENT_HEALTH:
         row["sensor_status"] = "silent"
     if owner:
-        row["owner"] = owner
+        row["device_user"] = owner
     elif owner is not None:
         tags.append(f"owner:{OWNER_NONE_SEEN}")
     return row
@@ -854,7 +855,7 @@ async def _read_owners(
             result.owner_reasons[machine_id] = OWNER_REASONS[OWNER_UNREAD]
         else:
             row = defender_machine_row(machine, owner=owners.get(machine_id, ""))
-            if not row.get("owner"):
+            if not row.get("device_user"):
                 result.owner_reasons[machine_id] = OWNER_REASONS[OWNER_NONE_SEEN]
         rows.append(row)
     result.rows = rows

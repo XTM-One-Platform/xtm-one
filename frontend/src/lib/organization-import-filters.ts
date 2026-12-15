@@ -36,7 +36,7 @@ export const FILTER_LABELS = {
   compliance: "Compliance",
   ownership: "Ownership",
   last_seen_days: "Last seen",
-  include_owner: "Device owner",
+  include_owner: "Device user",
   os_platform: "OS platform",
   health_status: "Sensor health",
   exposure_level: "Exposure level",
@@ -217,7 +217,7 @@ const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_
 
 /** The on/off filters: a switch row of their own, "true" when on. @i18n-keys */
 const SWITCH_VALUE_LABELS = {
-  include_owner: "Kept as the asset owner",
+  include_owner: "Kept as the device user",
   include_archived: "Included",
   include_forks: "Included",
   skip_dependencies: "Not read",

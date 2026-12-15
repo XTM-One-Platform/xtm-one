@@ -255,7 +255,8 @@ def servicenow_ci_row(ci: dict[str, Any], *, ci_class: str = "cmdb_ci_computer")
     }
     owner = _display(ci.get("owned_by")) or _display(ci.get("managed_by"))
     if owner:
-        row["owner"] = owner[:200]
+        # A CMDB's owned_by or managed_by is the accountable person (#5583): the asset owner.
+        row["asset_owner"] = owner[:200]
     if environment:
         row["environment"] = environment
     return row

@@ -207,7 +207,7 @@ def test_openaev_asset_group_is_an_asset_groups_entry():
 def test_opencti_system_takes_the_batch_type_labels_and_author():
     node = {"id": "s1", "name": "SAP", "createdBy": {"name": "IT"}, "objectLabel": [{"value": "erp"}]}
     row = imp.opencti_system(node, "web_application/web_service")
-    assert (row.category, row.subcategory, row.owner, row.tags, row.source, row.external_id) == (
+    assert (row.category, row.subcategory, row.asset_owner, row.tags, row.source, row.external_id) == (
         "web_application",
         "web_service",
         "IT",
@@ -246,7 +246,7 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
         "x_opencti_platform": "Linux",
     }
     row = imp.opencti_system(node, "identity")
-    assert (row.category, row.subcategory, row.criticality, row.internet_facing, row.environment, row.owner) == (
+    assert (row.category, row.subcategory, row.criticality, row.internet_facing, row.environment, row.asset_owner) == (
         "host",
         "server",
         "very_high",
@@ -266,7 +266,12 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
     bare = imp.opencti_system(
         {"id": "s3", "name": "x", "createdBy": {"name": "IT"}, "x_opencti_environment": "lab"}, "identity"
     )
-    assert (bare.category, bare.owner, bare.environment, bare.criticality) == ("identity", "IT", "other", "unknown")
+    assert (bare.category, bare.asset_owner, bare.environment, bare.criticality) == (
+        "identity",
+        "IT",
+        "other",
+        "unknown",
+    )
     assert imp.opencti_system_has_type(node) and not imp.opencti_system_has_type({"id": "s3"})
 
 
@@ -389,10 +394,10 @@ def test_assets_merge_counts_new_updated_unchanged_skipped_and_keeps_hand_rows()
     plan = imp.plan_import(profile, "assets", "openaev", imp.ReadResult(rows=rows, total=4))
     assert (plan.new, plan.updated, plan.unchanged, plan.skipped) == (["CRM", "mail-01"], ["web-01"], ["db-01"], [])
     saved = {a.name: a for a in plan.profile.assets_exposure}
-    assert saved["crm"].owner == "Sales" and saved["crm"].source == "manual"
+    assert saved["crm"].asset_owner == "Sales" and saved["crm"].source == "manual"
     assert saved["CRM"].source == "openaev" and saved["CRM"].external_id == "a3"
     assert saved["web-01"].internet_facing == "yes"
-    assert saved["db-01"].owner == "DBA"
+    assert saved["db-01"].asset_owner == "DBA"
     assert plan.source_total == 4
     # The current profile is untouched.
     assert len(profile.assets_exposure) == 3

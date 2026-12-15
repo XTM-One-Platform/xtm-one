@@ -334,9 +334,9 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             AGGREGATE_INVENTORY,
             _aggregate,
-            "Count assets or software per value of one field (assets: category, subcategory, criticality, "
-            "internet_facing, os_family, environment, owner, status, source, last_seen_age; software: "
-            "software_type, vendor, origin, cpe_state). source buckets overlap; category lists uncovered ones.",
+            "Count assets or software by one field (assets: category, subcategory, criticality, "
+            "internet_facing, os_family, environment, asset_owner, device_user, status, source, last_seen_age; "
+            "software: software_type, vendor, origin, cpe_state). Source buckets overlap; category lists uncovered.",
             {
                 "entity": {"type": "string", "enum": ["assets", "software"]},
                 "group_by": {"type": "string", "description": "Field to count by."},

@@ -85,7 +85,7 @@ def test_a_row_upsert_adds_another_source_record_of_a_named_asset_beside_it() ->
     profile = oc.parse_profile({"assets_exposure": [{"name": "crm", "source": "manual", "owner": "Sales"}]})
     plan = rows.plan_upsert(profile, "assets", "intune", [{"name": "CRM", "external_id": "d-7", "category": "host"}])
     assert plan.added == ["CRM"] and not plan.refused
-    assert [(a.source, a.name, a.owner) for a in _saved(plan).assets_exposure] == [
+    assert [(a.source, a.name, a.asset_owner) for a in _saved(plan).assets_exposure] == [
         ("manual", "crm", "Sales"),
         ("intune", "CRM", ""),
     ]

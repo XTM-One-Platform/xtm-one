@@ -88,7 +88,9 @@ class OrganizationAssetRecord(Base):
     criticality: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
     environment: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
     internet_facing: Mapped[str] = mapped_column(String(10), nullable=False, default="unknown")
-    owner: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    #: The record's asset owner (#5583: ``fields.asset_owner``), never a device user. The column keeps its name
+    #: ``owner`` while a release still writes it (expand and contract, migrations-safety rule 2).
+    asset_owner: Mapped[str] = mapped_column("owner", String(200), nullable=False, default="", server_default="")
     #: The group's name, lower-cased (empty: no group).
     group_key: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     #: The whole ``AssetEntry`` value but ``source``, ``external_id`` and ``sync_id`` (``software`` included).
