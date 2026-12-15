@@ -377,9 +377,14 @@ export function SignalsOverviewTab() {
             id="overview-findings"
             title={t_i18n("Findings, 30 days")}
             value={n(kept)}
-            context={t_i18n("{count, plural, =0 {open findings, none new} one {open findings, {new} new} other {open findings, {new} new}}", { count: findingDay.current, new: n(findingDay.current) })}
-            hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.")}
-            delta={findingDay.current - findingDay.previous}
+            // One tile, one measure (#5698): the value is the open findings, the first seen of the window include findings
+            // closed since, so they are a context line that names its closed ones, never a delta of the value.
+            context={t_i18n("{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}", {
+              count: findingDay.current,
+              first: n(findingDay.current),
+              closed: n(findingDay.closed),
+            })}
+            hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.")}
             spark={findingDayTotals(findingDay.days)}
             href={configurationHref("sources", "?src_sort=findings%3Adesc")}
           />

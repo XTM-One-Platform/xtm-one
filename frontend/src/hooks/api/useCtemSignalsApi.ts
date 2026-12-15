@@ -1404,12 +1404,16 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
   });
 }
 
-/** One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider. */
+/**
+ * One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider;
+ * `closed` of them no longer open (#5698).
+ */
 export interface ExposureFindingDayRow {
   day: string;
   kind: string;
   provider: string;
   count: number;
+  closed?: number;
 }
 
 /** The findings first seen each UTC day since `since`, counts only (#5598, the signals configuration Overview). */
