@@ -553,6 +553,51 @@ def ticket_title(case_title: str) -> str:
     return head if len(first) >= 3 and first in words else title
 
 
+def unsent_priority_reason(draft: TicketDraft) -> str:
+    """Why *draft* carries no priority to send (pure, #5645), ``""`` when it carries one."""
+    if draft.priority:
+        return ""
+    if not draft.severity:
+        return "the case has no severity and no shown priority to derive one from"
+    return f"no priority is mapped for the severity {draft.severity}"
+
+
+#: #5645: the providers whose tickets carry no priority at all (a GitHub issue): nothing to report unsent.
+PRIORITYLESS_PROVIDERS = frozenset({"github"})
+
+
+def priority_not_sent(adapter: Any, draft: TicketDraft) -> str:
+    """Why the ticket *adapter* just created from *draft* went without a priority (#5645), ``""`` when one went.
+
+    The adapter's own reason when it resolves the priority against the target's scheme (Jira's
+    :attr:`JiraAdapter.priority_unsent`); else the draft's (:func:`unsent_priority_reason`). A
+    provider with no priority field (:data:`PRIORITYLESS_PROVIDERS`) answers ``""``.
+    """
+    if str(getattr(adapter, "provider", "")) in PRIORITYLESS_PROVIDERS:
+        return ""
+    reason = getattr(adapter, "priority_unsent", None)
+    return str(reason) if reason is not None else unsent_priority_reason(draft)
+
+
+#: #5645: the basis a ticket names when its severity comes from the case's shown priority, not the loop.
+SHOWN_PRIORITY_BASIS = "default policy"
+
+
+def ticket_severity(severity: str | None, shown_priority: str = "") -> tuple[str, str]:
+    """The ticket severity of a case and its basis (pure, #5645): ``("", "")`` when none can be derived.
+
+    The loop severity when set (basis ``""``); else the severity of the priority the case page
+    shows (``critical`` P1, ``high`` P2, ``medium`` and ``low`` P3, the scope gate's own mapping),
+    with the basis :data:`SHOWN_PRIORITY_BASIS`.
+    """
+    from app.services.ctem_cases_store import PRIORITY_SEVERITY
+
+    if severity:
+        return str(severity), ""
+    derived = PRIORITY_SEVERITY.get(str(shown_priority or "").strip().casefold(), "")
+    return (derived, SHOWN_PRIORITY_BASIS) if derived else ("", "")
+
+
 def draft_of(
     case: CtemCase,
     sync: Any,
@@ -563,6 +608,7 @@ def draft_of(
     assets: tuple[Sequence[str], int] | None = None,
     steps: Sequence[str] = (),
     now: datetime | None = None,
+    shown_priority: str = "",
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
@@ -574,9 +620,12 @@ def draft_of(
     written numbered under :data:`STEPS_HEADING` after the preconditions and before the header
     lines; only they are cut to the provider's description limit, the case link always kept.
     The due date follows :func:`ticket_due` (#5410): never a date already past.
+    #5645: a case with no loop severity takes the severity of its *shown_priority* (the priority the
+    case page shows, :func:`ctem_cases_view.case_priority`), so the priority, the body line and the
+    ``field_map`` fields follow it, and the body names that basis.
     """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
-    severity = case.severity or ""
+    severity, basis = ticket_severity(case.severity, shown_priority)
     custom = dict(getattr(sync, "priority_map", {}) or {})
     defaults = DEFAULT_SERVICENOW_URGENCY if provider == "servicenow" else DEFAULT_JIRA_PRIORITY
     priority = custom.get(severity) or defaults.get(severity, "")
@@ -585,7 +634,7 @@ def draft_of(
     lines = [
         WHY_HEADING,
         f"CTEM case: {case.title}",
-        f"Severity: {severity or 'not set'}",
+        f"Severity: {severity or 'not set'}" + (f" ({basis})" if severity and basis else ""),
         f"Trigger: {case.trigger_path}",
     ]
     if due_line:
@@ -1214,6 +1263,7 @@ async def ensure_ticket(
     target: str = "",
     asset_lines: Sequence[str] = (),
     attachment: str = "",
+    shown_priority: str = "",
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -1228,6 +1278,10 @@ async def ensure_ticket(
     legacy ``default`` keeps the case's). Its *asset_lines* (the assets routed to it,
     grouped by owner) replace the case-wide asset line, and *attachment* (the CSV of a
     list too long for the body) is attached to the new ticket.
+
+    *shown_priority* (#5645) is the priority the case shows its reader: a case with no loop severity
+    takes its severity (:func:`ticket_severity`). A ticket created with no priority sent says why in
+    the outcome's notes (``priority: not sent, <reason>``), never a bare success.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
@@ -1256,6 +1310,7 @@ async def ensure_ticket(
         assets=None if target and asset_lines else assets,
         steps=steps,
         now=now,
+        shown_priority=shown_priority,
     )
     if target:
         draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -1307,6 +1362,9 @@ async def ensure_ticket(
         await attach_assets(adapter, remote.key, attachment)
     if outcome.created:
         outcome.description = draft.description
+        unsent = priority_not_sent(adapter, draft)
+        if unsent:
+            outcome.notes.append(f"priority: not sent, {unsent}")
         _note_scope_disagreement(db, case, scope, now)
         await _note_refused_fields(db, case, adapter, remote, now, comment=True)
     return outcome
@@ -1685,6 +1743,8 @@ class JiraAdapter:
     """Jira Cloud on the provider's REST v3 helpers (``integrations/providers/jira/_common.py``)."""
 
     provider: ClassVar[str] = "jira"
+    #: #5645: why the last :meth:`resolve_priority` sent no priority, ``""`` when it sent one.
+    priority_unsent: str = ""
 
     def __init__(
         self,
@@ -1879,17 +1939,20 @@ class JiraAdapter:
 
         The mapped name when the scheme offers it; else the scheme's priority of the
         severity's rank (P1 the highest, P2 the next, P3 the next); nothing when the
-        scheme cannot be read or has no priority field (#2894).
+        scheme cannot be read or has no priority field (#2894). #5645: when nothing is sent, the reason
+        is kept on :attr:`priority_unsent` for the tool's answer, never a bare success.
         """
+        self.priority_unsent = ""
         if not draft.priority:
+            self.priority_unsent = unsent_priority_reason(draft)
             return ""
         allowed = await self.allowed_priorities(draft.record_type)
         if not allowed:
+            scheme = "could not be read" if allowed is None else "has no priority field"
             logger.warning(
-                "CTEM ticket in %s sent without a priority: the project's priority scheme %s",
-                self.project,
-                "could not be read" if allowed is None else "has no priority field",
+                "CTEM ticket in %s sent without a priority: the project's priority scheme %s", self.project, scheme
             )
+            self.priority_unsent = f"the priority scheme of {self.project} {scheme}"
             return ""
         for name in allowed:
             if name.casefold() == draft.priority.casefold():
@@ -1897,6 +1960,7 @@ class JiraAdapter:
         rank = SEVERITY_RANK.get(draft.severity)
         if rank is None:
             logger.warning("CTEM ticket in %s: priority %r not offered, none sent", self.project, draft.priority)
+            self.priority_unsent = f"{self.project} does not offer the priority {draft.priority!r}"
             return ""
         chosen = allowed[min(rank, len(allowed) - 1)]
         logger.info(
@@ -2536,6 +2600,7 @@ async def sync_case(
     by_person: bool = False,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    shown_priority: str = "",
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
@@ -2576,6 +2641,7 @@ async def sync_case(
                 adapter,
                 sync,
                 integration=integration,
+                shown_priority=shown_priority,
                 base_url=base_url,
                 now=now,
                 preconditions=kept_preconditions,
@@ -2607,6 +2673,7 @@ async def sync_case(
             adapter,
             sync,
             integration=integration,
+            shown_priority=shown_priority,
             base_url=base_url,
             now=now,
             preconditions=preconditions,
@@ -2645,6 +2712,7 @@ async def relink_ticket(
     by_person: bool = False,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    shown_priority: str = "",
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
@@ -2715,6 +2783,7 @@ async def relink_ticket(
         adapter,
         sync,
         integration=integration,
+        shown_priority=shown_priority,
         base_url=base_url,
         now=now,
         preconditions=preconditions,
@@ -2798,6 +2867,7 @@ async def sync_one(
     detach_reason: str = "",
     move_to: str = "",
     adopt_url: str = "",
+    shown_priority: str = "",
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -2809,6 +2879,8 @@ async def sync_one(
     the call opens carries the approved *steps* (#4801); a plain sync never writes them.
     #5541: *move_to* moves the case's ticket to that behaviour (:func:`move_case_ticket`); *adopt_url*
     brings a ticket written outside the sync onto the case (:func:`adopt_case_ticket`).
+    #5645: *shown_priority* is the priority the case shows its reader (the rendered case's
+    ``priority``); a ticket opened for a case with no loop severity takes its severity.
     """
     from app.services.organization import profile as oc
 
@@ -2837,6 +2909,7 @@ async def sync_one(
                 by_person=by_person,
                 preconditions=preconditions,
                 steps=steps,
+                shown_priority=shown_priority,
             )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
         answer = {
@@ -2870,6 +2943,7 @@ async def sync_one(
             by_person=by_person,
             preconditions=preconditions,
             steps=steps if create else (),
+            shown_priority=shown_priority,
         )
     elif isinstance(adapter, str):
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
@@ -2890,6 +2964,7 @@ async def sync_one(
             by_person=by_person,
             preconditions=preconditions,
             steps=steps,
+            shown_priority=shown_priority,
         )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
@@ -2906,6 +2981,7 @@ async def sync_one(
             by_person=by_person,
             preconditions=preconditions,
             steps=steps if create else (),
+            shown_priority=shown_priority,
         )
     answer: dict[str, Any] = {
         "connected": True,
@@ -3012,6 +3088,7 @@ async def sync_case_routed(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
+    shown_priority: str = "",
 ) -> SyncOutcome:
     """One sync step on *case* across its ticket behaviours (#5153, #5258). The caller commits.
 
@@ -3091,6 +3168,7 @@ async def sync_case_routed(
                     adapter,
                     sync,
                     integration=target.integration,
+                    shown_priority=shown_priority,
                     base_url=base_url,
                     now=now,
                     preconditions=kept_preconditions,
@@ -3115,6 +3193,7 @@ async def sync_case_routed(
                     adapter,
                     sync,
                     integration=target.integration,
+                    shown_priority=shown_priority,
                     base_url=base_url,
                     now=now,
                     preconditions=preconditions,
@@ -3261,6 +3340,7 @@ async def move_case_ticket(
     by_person: bool = False,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    shown_priority: str = "",
 ) -> SyncOutcome:
     """Move the ticket of *case* to the behaviour *to* names (#5541). The caller commits.
 
@@ -3305,6 +3385,7 @@ async def move_case_ticket(
             adapter,
             target.sync,
             integration=target.integration,
+            shown_priority=shown_priority,
             base_url=base_url,
             now=now,
             preconditions=preconditions,
