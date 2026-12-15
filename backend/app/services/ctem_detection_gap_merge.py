@@ -128,17 +128,105 @@ def _legacy_parts(key: str) -> tuple[str, str] | None:
     return parts[0].strip(), parts[1].strip()
 
 
-def gap_card_title(case_title: object, technique: object, root_cause: object = None) -> str:
-    """The title of a detection gap card, naming its technique and root cause (#5558). Pure.
+#: The room of the techniques in a gap card's title before the rest is counted as ``+N`` (#5671).
+TITLE_TECHNIQUES_CHARS = 40
 
-    Two gap cards of one case read apart in the person's list: the technique (and the root cause)
-    comes before the case title, which is cut first when the title is too long.
+
+def _technique_list(technique: object) -> list[str]:
+    """*technique* (one name, or a list of them) as distinct non-empty names, in order. Pure."""
+    values = technique if isinstance(technique, (list, tuple)) else [technique]
+    return list(dict.fromkeys(str(v).strip() for v in values if str(v or "").strip()))
+
+
+def techniques_label(technique: object, room: int = TITLE_TECHNIQUES_CHARS) -> str:
+    """The techniques of a gap card joined by `` + ``, or ``<first> +N`` past *room* (#5671). Pure."""
+    names = _technique_list(technique)
+    if not names:
+        return ""
+    joined = " + ".join(names)
+    if len(names) == 1 or len(joined) <= room:
+        return joined
+    return f"{names[0]} +{len(names) - 1}"
+
+
+def gap_card_title(case_title: object, technique: object, root_cause: object = None) -> str:
+    """The title of a detection gap card, naming its techniques and root cause (#5558, #5671). Pure.
+
+    Two gap cards of one case read apart in the person's list: the techniques (and the root cause)
+    come before the case title, which is cut first when the title is too long. *technique* is one
+    name or the list a card bundles for one fix (#5659): ``T1087.002 + T1041``, or ``<first> +N``.
     """
     case = str(case_title or "").strip() or "this CTEM case"
-    parts = (str(technique or "").strip(), str(root_cause or "").strip().replace("_", " "))
+    parts = (techniques_label(technique), str(root_cause or "").strip().replace("_", " "))
     what = " ".join(p for p in parts if p)
     head = f"Detection gap {what} on case: " if what else "Detection gap on case: "
     return f"{head}{case}"[:200]
+
+
+#: Scope words a desk may pass for a control applied to the whole tenant (#5671).
+_TENANT_SCOPES = frozenset({"tenant", "tenant-wide", "tenant_wide", "tenant wide", "organization", "global"})
+
+#: The room of the control named in a gap card's "Done" effect (#5671).
+DONE_CONTROL_CHARS = 200
+
+
+def _scope_text(scope: object) -> str:
+    """How a control's scope reads on the card: ``tenant-wide``, ``this device only`` or as written. Pure."""
+    text = " ".join(str(scope or "").split())
+    lowered = text.lower()
+    if lowered in _TENANT_SCOPES:
+        return "tenant-wide"
+    if lowered in ("device", "host", "asset"):
+        return "this device only"
+    return text
+
+
+def _first_sentence(remediation: object) -> str:
+    """The remediation's first sentence a person can read, cut on a word boundary, ``""`` when none. Pure."""
+    from app.services.decision_ask import fit, unreadable_reasons
+
+    text = " ".join(str(remediation or "").split())
+    first = next(iter(s for s in re.split(r"(?<=[.!?;])\s+", text) if s), "")
+    if not first or unreadable_reasons(first):
+        return ""
+    return fit(first.rstrip(".;"), DONE_CONTROL_CHARS)
+
+
+def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") -> str:
+    """The "Done" effect of a detection gap card: the control, its scope, the techniques re-tested (#5671). Pure.
+
+    The control and its scope come from the gap's structured ``control`` and ``scope`` (the desk
+    passes them), else the remediation's first readable sentence; never a fixed sentence alone. A
+    bundled card whose later techniques came with another control, or none, names the techniques
+    "Done" does not cover (``payload.controls`` maps each technique to the control it came with).
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit, unreadable_reasons
+
+    data = payload or {}
+    techniques = _technique_list(data.get("techniques") or data.get("technique"))
+    control = " ".join(str(data.get("control") or "").split())
+    if control and unreadable_reasons(control):
+        control = ""
+    if control:
+        control = fit(control, DONE_CONTROL_CHARS)
+    elif sentence := _first_sentence(remediation):
+        control = f"the fix: {sentence}"
+    scope = _scope_text(data.get("scope"))
+    if scope and unreadable_reasons(scope):
+        scope = ""
+    stored = data.get("controls")
+    controls: dict[str, Any] = stored if isinstance(stored, dict) else {}
+    own = str(data.get("control") or "").strip().lower()
+    uncovered = [t for t in techniques if str(controls.get(t) or "").strip().lower() not in ("", own)]
+    covered = [t for t in techniques if t not in uncovered]
+    retest = f"the desk re-tests {' and '.join(covered)}" if covered else "the desk re-tests the gap"
+    if control:
+        effect = f"Applies {control} ({scope}), then {retest}." if scope else f"Applies {control}, then {retest}."
+    else:
+        effect = f"The fix is made{f' ({scope})' if scope else ''}, then {retest}."
+    if uncovered:
+        effect = f"{effect} Done does not cover {' and '.join(uncovered)}: another control is needed."
+    return fit(effect, MAX_EFFECT_CHARS)
 
 
 def item_identity(

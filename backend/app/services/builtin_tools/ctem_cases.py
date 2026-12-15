@@ -2800,8 +2800,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         until: str = "",
         rule_id: str = "",
         response_action: str = "",
+        control: str = "",
+        scope: str = "",
     ) -> str:
         """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer.
+
+        #5671: ``control`` (the control "Done" applies) and ``scope`` (the device, or tenant-wide) name the
+        fix on the card's "Done" option, else the remediation's first sentence does.
 
         #4384: ``accept`` records the controls a person accepted as unmet on the case (a residual
         risk); a later ``propose`` whose every missing control is accepted files no decision item.
@@ -2946,6 +2951,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 }
                 if controls:
                     detail["missing"] = controls
+                if str(control or "").strip():
+                    # #5671: the control "Done" applies and its scope, named on the card.
+                    detail["control"] = " ".join(str(control).split())[:300]
+                    detail["scope"] = " ".join(str(scope or "").split())[:120] or None
                 if copy_of:
                     # #4377: the copy is named on the gap, never a validation result of the case.
                     detail["copy_of_scenario"] = copy_of
@@ -3467,13 +3476,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if rule and rule != (before or {}).get("rule_draft"):
             lines.append(f"Drafted rule refreshed ({detail.get('rule_language') or 'rule'}):\n{rule}")
         payload = dict(filed.get("payload") or {}) if isinstance(filed.get("payload"), dict) else None
+        card: dict[str, Any] = {}
         if payload is not None:
+            before_techniques = [str(v) for v in (payload.get("techniques") or []) if v]
             # #5659: a gap of the same fix adds its technique and inject to the one card.
             for name, value in (("techniques", detail.get("technique")), ("injects", detail.get("inject_id"))):
                 listed = [str(v) for v in (payload.get(name) or []) if v]
                 if value and str(value) not in listed:
                     listed.append(str(value))
                 payload[name] = listed
+            card = _refreshed_gap_card(filed, payload, detail, before_techniques)
         try:
             await update_work_item(
                 str(filed.get("id")),
@@ -3482,11 +3494,40 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 stamp_note=True,
                 payload=payload,
                 writer=agent_writer(is_company_managed=False, agent_id=agent_id),
+                **card,
             )
         except Exception:
             logger.warning("CTEM case detection gap: note on item %s not written", filed.get("id"), exc_info=True)
             return False
         return True
+
+    def _refreshed_gap_card(
+        filed: dict[str, Any], payload: dict[str, Any], detail: dict[str, Any], before: list[str]
+    ) -> dict[str, Any]:
+        """The title and ask of a gap card a new technique joined (#5671), ``{}`` when nothing changes.
+
+        The title lists the techniques and the "Done" effect names them, the question unchanged (the
+        in-place ask update a waiting gate allows); a technique that came with another control is named
+        as one "Done" does not cover.
+        """
+        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect
+
+        technique = str(detail.get("technique") or "").strip()
+        if not technique or technique in before:
+            return {}
+        controls = dict(payload.get("controls") or {}) if isinstance(payload.get("controls"), dict) else {}
+        controls.setdefault(technique, str(detail.get("control") or ""))
+        payload["controls"] = controls
+        out: dict[str, Any] = {}
+        case_title = str(filed.get("title") or "").split(" on case: ", 1)[-1]
+        if case_title:
+            out["title"] = gap_card_title(case_title, payload.get("techniques"), payload.get("root_cause"))
+        ask = filed.get("ask") if isinstance(filed.get("ask"), dict) else None
+        if ask and filed.get("needs_human") and str(filed.get("status") or "") not in ("done", "cancelled"):
+            effect = gap_done_effect(payload, payload.get("remediation"))
+            options = [dict(o, effect=effect) if o.get("key") == "done" else o for o in ask.get("options") or []]
+            out["ask"] = {**ask, "options": options}
+        return out
 
     def _gap_controls(missing: Any) -> tuple[list[str], list[str]]:
         """The gap's missing controls, known ones in order (#4384), and the unknown values named."""
@@ -3724,15 +3765,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
 
         from app.services.company_managed_writes import agent_writer
-        from app.services.ctem_detection_gap_merge import gap_card_title
+        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect
         from app.services.work_item import create_work_item
 
+        technique = detail.get("technique")
+        card_fix = {
+            "techniques": [t for t in [technique] if t],
+            "control": detail.get("control"),
+            "scope": detail.get("scope"),
+            "controls": {technique: detail.get("control") or ""} if technique else {},
+            # #5671: the "Done" effect is rebuilt from it when another technique joins the card.
+            "remediation": str(remediation or "").strip()[:1000] or None,
+        }
         fix = {
             "no_rule": "Deploy the drafted detection rule?",
             "no_log": "Repair the missing log source?",
             "no_response": "Add a prevention or response action to the existing detection?",
         }.get(root_cause, "Fix this detection gap?")
-        options = [{"key": "done", "label": "Done", "effect": "The fix is made; the desk re-tests the gap."}]
+        # #5671: "Done" names the control it applies, its scope and the techniques re-tested.
+        options = [{"key": "done", "label": "Done", "effect": gap_done_effect(card_fix, remediation)}]
         controls = list(detail.get("missing") or [])
         if controls:
             # #5025: accepting the missing controls records them on the case (accepted_residual):
@@ -3762,7 +3813,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             body.append(f"Drafted rule ({detail.get('rule_language') or 'rule'}):\n{detail['rule_draft']}")
         item = await create_work_item(
             user_id=str(scope),
-            title=gap_card_title(case.title, detail.get("technique"), root_cause),
+            title=gap_card_title(case.title, card_fix["techniques"], root_cause),
             description="\n\n".join(b for b in body if b),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
@@ -3778,8 +3829,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "inject_id": detail.get("inject_id"),
                 # #5659: one card per fix: its techniques and injects, read by the merge and the case read.
                 "fix": _fix_of_key(decision_key),
-                "techniques": [t for t in [detail.get("technique")] if t],
                 "injects": [i for i in [detail.get("inject_id")] if i],
+                **card_fix,
             },
             needs_human=True,
             ask=ask,
@@ -4323,8 +4374,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="delete_ctem_cases",
             description=(
-                "Admin: delete CTEM cases by id or filter; cancels their items and timers, signals go back "
-                "to the gate (still matching: reopens, so merge duplicates). dry_run (default true) lists."
+                "Admin: delete CTEM cases by id or filter; cancels items and timers, signals back to the "
+                "gate (still matching: reopens, merge duplicates). dry_run (default true) lists."
             ),
             input_schema={
                 "type": "object",
@@ -4355,8 +4406,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_detection_gap",
             description=(
-                "CTEM case detection gap: propose, answer (outcome done, declined, deferred) or accept unmet "
-                "controls; no_response+rule_id: one production change per rule."
+                "Case detection gap: propose, answer (done/declined/deferred), accept unmet; "
+                "no_response+rule_id: one change per rule."
             ),
             input_schema={
                 "type": "object",
@@ -4381,6 +4432,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "until": {"type": "string"},
                     "rule_id": {"type": "string"},
                     "response_action": {"type": "string"},
+                    "control": {"type": "string"},
+                    "scope": {"type": "string"},
                 },
                 "required": ["asset_id"],
             },

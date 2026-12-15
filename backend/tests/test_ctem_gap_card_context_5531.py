@@ -36,7 +36,7 @@ REMEDIATION = (
 )
 BASE = {
     "question": "Add a prevention or response action to the existing detection?",
-    "options": [{"key": "done", "label": "Done", "effect": "The fix is made; the desk re-tests the gap."}],
+    "options": [{"key": "done", "label": "Done", "effect": "The fix is made, then the desk re-tests the gap."}],
     "recommendation": "done",
 }
 
