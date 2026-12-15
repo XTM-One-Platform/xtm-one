@@ -287,14 +287,14 @@ function EntryForm({
   const ownerPinned: SelectOption[] = bulk
     ? [
         { value: KEEP, label: t_i18n("Keep as is") },
-        { value: NO_OWNER, label: t_i18n("Remove the owner set on the rows") },
+        { value: NO_OWNER, label: t_i18n("Remove the CTEM owner set on the rows") },
       ]
     : // One term for "nothing set" in Add and Update (UX r1 B3 on #5208); never a pinned choice while the owner is unknown (B2).
       rowOwner.unavailable
       ? []
       : [{ value: NO_OWNER, label: mode.kind === "update" ? fallbackLabel(rowOwner.fallback, t_i18n) : t_i18n("No owner") }];
   const ownersNotSaved = (count: number) =>
-    mode.kind === "update" ? t_i18n("The owner was not saved") : t_i18n("{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}", { count });
+    mode.kind === "update" ? t_i18n("The CTEM owner was not saved") : t_i18n("{count, plural, one {The CTEM owner of # row was not saved.} other {The CTEM owners of # rows were not saved.}}", { count });
   /** Set the owner picked on each asset or group, through the owner API; a refused write is counted, never thrown. */
   const writeOwners = async (ids: readonly string[], owner: OwnerChoice): Promise<OwnersOutcome> => {
     const settled = await Promise.allSettled(ids.map((id) => setOwner.mutateAsync({ subject: isGroup ? "asset_group" : "asset", id, owner })));
@@ -347,7 +347,7 @@ function EntryForm({
       const added = (subject: string | null | undefined) => {
         if (!ownerWanted) return done(0);
         void (subject ? writeOwners([subject], owner) : Promise.resolve({ written: 0, failed: 1 })).then((o) => {
-          if (o.failed) toast({ title: t_i18n("The owner was not saved"), description: ownersNotSaved(o.failed), variant: "error" });
+          if (o.failed) toast({ title: t_i18n("The CTEM owner was not saved"), description: ownersNotSaved(o.failed), variant: "error" });
           done(0);
         });
       };
@@ -503,10 +503,10 @@ function EntryForm({
             label={t_i18n("CTEM owner")}
             helper={
               rowOwner.unavailable
-                ? t_i18n("The owner could not be loaded. The other fields still save.")
+                ? t_i18n("The CTEM owner could not be loaded. The other fields still save.")
                 : t_i18n("The team or person who fixes its exposures, for example Payments team.")
             }
-            info={t_i18n("A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.")}
+            info={t_i18n("A team or a person of this platform. CTEM cases name the CTEM owner as the one to act. An asset without a CTEM owner of its own takes its group's, else the default case owner.")}
           >
             <OwnerSelect
               id="entry-owner"

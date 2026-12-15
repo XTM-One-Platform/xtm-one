@@ -162,7 +162,7 @@ export function UnresolvedOwnersCard() {
   };
   const dismissedLine = (count: number) => t_i18n("{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}", { count });
   const restoredLine = (count: number) => t_i18n("{count, plural, one {# suggestion restored} other {# suggestions restored}}", { count });
-  const ownersLine = (count: number) => t_i18n("{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}", { count });
+  const ownersLine = (count: number) => t_i18n("{count, plural, one {CTEM owner set on # asset or group} other {CTEM owner set on # assets or groups}}", { count });
 
   const scope = bulkScope(query, selected, allMatching);
   const selectedCount = allMatching ? total : selected.length;
@@ -194,7 +194,7 @@ export function UnresolvedOwnersCard() {
     () => [
       {
         key: "text",
-        header: "Suggested owner",
+        header: "Suggested CTEM owner",
         className: "max-w-0",
         cell: (row) => <TruncatedText text={row.text} className="font-medium" />,
         csv: (row) => row.text,
@@ -267,7 +267,7 @@ export function UnresolvedOwnersCard() {
             }}
             data-testid="ctem-inventory.unresolved-owners.bulk-set-owner"
           >
-            {t_i18n("Set owner")}
+            {t_i18n("Set CTEM owner")}
           </Button>
           <Button
             size="sm"
@@ -348,7 +348,7 @@ export function UnresolvedOwnersCard() {
         }}
         defaultSort={DEFAULT_SORT}
         defaultPageSize={PAGE_SIZE}
-        searchPlaceholder={t_i18n("Search by owner, asset or group...")}
+        searchPlaceholder={t_i18n("Search by CTEM owner, asset or group...")}
         filters={filters}
         toolbar={toolbar}
         selection={{
@@ -385,7 +385,7 @@ export function UnresolvedOwnersCard() {
                 aria-describedby={`unresolved-owner-${rowKey(row)}`}
                 disabled={row.subject_kind === "asset" && owners.isLoading}
               >
-                {t_i18n("Set owner")}
+                {t_i18n("Set CTEM owner")}
               </Button>
               <Button
                 variant="ghost"
@@ -406,8 +406,8 @@ export function UnresolvedOwnersCard() {
           ) : null
         }
         toggleInCell
-        emptyLabel={showDismissed ? t_i18n("No dismissed owner suggestion.") : t_i18n("No suggested owner to map.")}
-        noResultsLabel={t_i18n("No suggested owner matches these filters.")}
+        emptyLabel={showDismissed ? t_i18n("No dismissed CTEM owner suggestion.") : t_i18n("No suggested CTEM owner to map.")}
+        noResultsLabel={t_i18n("No suggested CTEM owner matches these filters.")}
         rowTestId="ctem-inventory.unresolved-owners.row"
       />
       <ConfirmDialog
@@ -418,15 +418,15 @@ export function UnresolvedOwnersCard() {
         }}
         title={
           pending?.action === "set_owner"
-            ? t_i18n("{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}", { count: pending.count })
-            : t_i18n("{count, plural, one {Dismiss # owner suggestion} other {Dismiss # owner suggestions}}", { count: pending?.count ?? 0 })
+            ? t_i18n("{count, plural, one {Set the CTEM owner of # asset or group} other {Set the CTEM owner of # assets or groups}}", { count: pending.count })
+            : t_i18n("{count, plural, one {Dismiss # CTEM owner suggestion} other {Dismiss # CTEM owner suggestions}}", { count: pending?.count ?? 0 })
         }
         description={
           pending?.action === "set_owner"
             ? t_i18n("The team or person picked owns each of them; the suggestions leave the list.")
-            : t_i18n("A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.")
+            : t_i18n("A dismissed suggestion leaves the list until its source suggests another CTEM owner. Show dismissed lists them with Restore.")
         }
-        confirmLabel={pending?.action === "set_owner" ? t_i18n("Set owner") : t_i18n("Dismiss suggestion")}
+        confirmLabel={pending?.action === "set_owner" ? t_i18n("Set CTEM owner") : t_i18n("Dismiss suggestion")}
         confirmDisabled={bulk.isPending || (pending?.action === "set_owner" && pickedOwner === null)}
         onConfirm={() => {
           if (!pending) return;

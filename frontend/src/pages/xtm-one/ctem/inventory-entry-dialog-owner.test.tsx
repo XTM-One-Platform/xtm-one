@@ -83,7 +83,7 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(put).toHaveBeenCalled());
-    expect((await screen.findAllByText("The owner was not saved")).length).toBe(1);
+    expect((await screen.findAllByText("The CTEM owner was not saved")).length).toBe(1);
     expect(screen.queryByText(detail)).toBeNull();
   });
 
@@ -150,7 +150,7 @@ describe("InventoryEntryDialog owner (#5205)", () => {
       return { ...RECORD };
     });
     render("assets_exposure", { kind: "update", id: "r-1" });
-    expect(await screen.findByText("The owner could not be loaded. The other fields still save.", {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByText("The CTEM owner could not be loaded. The other fields still save.", {}, { timeout: 8000 })).toBeInTheDocument();
     const field = screen.getByRole("combobox", { name: "CTEM owner" });
     expect((field as HTMLInputElement).value).toBe("");
     expect(field.getAttribute("placeholder")).toBe("Not loaded");

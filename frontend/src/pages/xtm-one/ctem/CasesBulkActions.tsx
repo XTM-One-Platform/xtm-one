@@ -270,7 +270,7 @@ export function useCaseActionDialogs({
   };
 
   const titles: Record<Exclude<BulkDialog, null>, string> = {
-    assign: t_i18n("Assign owner"),
+    assign: t_i18n("Assign CTEM owner"),
     due: t_i18n("Set due date"),
     accept: t_i18n("Accept risk"),
     merge: mergeTargets
@@ -427,7 +427,7 @@ export function CasesBulkActions({
     <>
       {only === "assign" && (
         <Button size="sm" variant="ghost" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => open("assign")} data-testid="ctem-cases-single-assign">
-          {t_i18n("Assign owner")}
+          {t_i18n("Assign CTEM owner")}
         </Button>
       )}
       {only === "due" && (

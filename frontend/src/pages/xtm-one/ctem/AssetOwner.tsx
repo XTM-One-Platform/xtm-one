@@ -204,7 +204,7 @@ export function OwnerPicker({
           toast({ title: next === NO_OWNER ? removed : t_i18n("Owner saved"), variant: "success" });
           onDone();
         },
-        onError: (error) => toast({ title: t_i18n("The owner was not saved"), description: error.message, variant: "error" }),
+        onError: (error) => toast({ title: t_i18n("The CTEM owner was not saved"), description: error.message, variant: "error" }),
       },
     );
   };

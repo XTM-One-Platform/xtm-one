@@ -69,7 +69,7 @@ describe("CaseAttentionNow for a CTEM viewer (#5130)", () => {
       expect(screen.getByTestId("ctem-case-attention-why").textContent).toContain("CVE-2026-1234");
       expect(screen.queryByTestId("ctem-case-attention-next")).toBeNull();
       expect(screen.queryByTestId("ctem-cases-single-assign")).toBeNull();
-      expect(screen.queryByText("Assign owner")).toBeNull();
+      expect(screen.queryByText("Assign CTEM owner")).toBeNull();
     } finally {
       rights.decide = true;
     }

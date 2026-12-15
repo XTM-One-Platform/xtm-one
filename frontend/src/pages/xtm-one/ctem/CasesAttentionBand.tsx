@@ -6,7 +6,7 @@
  * why and the next action. The band reads the same rows as the table; it is
  * absent when no case is open.
  *
- * The next action is the control it names (UX round 1 on #1182, B3): "Assign owner"
+ * The next action is the control it names (UX round 1 on #1182, B3): "Assign CTEM owner"
  * and "Set due date" open the Cases bulk dialog for that one case, with the same
  * labels; "Open the case" links to it.
  */
