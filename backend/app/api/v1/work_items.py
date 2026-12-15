@@ -685,8 +685,12 @@ async def get_work_item(
     if item is None:
         raise HTTPException(status_code=404, detail="Work item not found")
     described = (await work_item_context.describe_work_items([item], viewer=user))[0]
+    # #5680: a PIR desk draft card with no explicit link serves its signal's and its threats' open cases.
+    derived = await work_item_ctem_case.derived_cases(described)
     # Every case the item serves (#5627): a pending lead when a case cannot be read now.
-    ctem_cases = await work_item_ctem_case.readable_cases(described, user)
+    ctem_cases = await work_item_ctem_case.readable_cases(
+        described, user, derived=derived.case_ids if derived is not None else None
+    )
     # A PIR desk draft card always carries "Open the draft" and, with no case, says so (#5627).
     opencti_url = (
         await work_item_ctem_case.opencti_public_url(str(user.id))
@@ -697,6 +701,12 @@ async def get_work_item(
         described = {
             **described,
             "ask": work_item_ctem_case.with_draft_link(described["ask"], described.get("correlation_key"), opencti_url),
+        }
+    if derived is not None and isinstance(described.get("ask"), dict):
+        # #5680: a "wait for scoping" option is never offered once every case served has its verdict.
+        described = {
+            **described,
+            "ask": work_item_ctem_case.without_concluded_scoping_wait(described["ask"], ctem_cases),
         }
     access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id))
     can_write, read_only_reason = access if access is not None else (False, None)
@@ -716,7 +726,7 @@ async def get_work_item(
         # the decision card leads with "Open the case".
         "ctem_case": ctem_cases[0] if ctem_cases else None,
         "ctem_cases": ctem_cases,
-        "ctem_no_case": work_item_ctem_case.no_case_block(described, ctem_cases, opencti_url),
+        "ctem_no_case": work_item_ctem_case.no_case_block(described, ctem_cases, opencti_url, derived),
     }
 
 
