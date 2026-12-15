@@ -15,6 +15,14 @@ Two guards, generic to every repository:
   nothing written, the issue named. A reference to a pull request is never
   refused here (the closing-keyword guard of :mod:`.closing_refs` covers it),
   and a reference whose kind cannot be read never blocks.
+* :func:`slice_close_refusal`, called by ``create_github_pr``,
+  ``update_github_pr`` and ``merge_github_pr`` (on the PR's current title and
+  body) before any write: a text that names an issue as an earlier slice
+  (``Refs #N``, ``Part of #N``, or ``#N`` on a line saying ``S2 of 4``) and
+  also writes a closing keyword before the same issue anywhere (``S4 (Closes
+  #N)`` in a next-slices line) is refused with nothing written, the issue and
+  the phrase named: GitHub would close the issue when this slice merges. A
+  reference whose kind cannot be read never blocks.
 * :func:`still_open_line`, called by ``merge_github_pr`` once the merge is read
   back: every issue the PR title or body references without a closing keyword
   (and, on a base that is not the default branch, with one too) that is still
@@ -30,7 +38,7 @@ from typing import Any
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER
-from .closing_refs import closing_refs
+from .closing_refs import _CLOSING_REF, closing_refs
 
 #: References resolved per write or merge: a body is prose, not a list.
 MAX_ISSUES = 10
@@ -48,6 +56,11 @@ _SLICE_WORD = re.compile(r"(?:\brefs?|\bpart\s+of)\s*:?\s*$", re.IGNORECASE)
 _LAST = re.compile(r"\b(?:last|final)\s+(?:slice|part|step|pr|pull\s+request)\b", re.IGNORECASE)
 _K_OF_N = re.compile(r"\b(?:slices?\s*|parts?\s*|S)(\d+)\s*(?:of|/)\s*(\d+)\b", re.IGNORECASE)
 _COMPLETES = re.compile(r"\bcomplete[sd]?\s*:?\s*$", re.IGNORECASE)
+
+#: A closing keyword right before a reference: that reference is the closing one, not a slice reference.
+_CLOSING_BEFORE = re.compile(
+    r"(?<![\w/-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:[\w.-]+/[\w.-]+)?$", re.IGNORECASE
+)
 
 
 def _refs(text: str, default_repo: str) -> list[tuple[str, int, int]]:
@@ -99,6 +112,49 @@ def completing_refs(body: str, default_repo: str) -> list[tuple[str, int]]:
     return found
 
 
+def _earlier_slice_line(line: str) -> bool:
+    """Whether *line* marks an earlier slice (``S2 of 4``, ``slice 1/3``)."""
+    return any(0 < int(k) < int(n) for k, n in _K_OF_N.findall(line))
+
+
+def slice_closing_refs(text: str, default_repo: str) -> list[tuple[str, int, str]]:
+    """The issues *text* names as an earlier slice and closes too, as ``(owner/repo, number, phrase)``.
+
+    A slice reference is a reference after ``Refs`` or ``Part of``, or a bare
+    one on a line marking an earlier slice (``S2 of 4``); a reference after a
+    closing keyword is never one. *phrase* is the closing keyword and its
+    reference as written. A closing reference to a pull request URL is left to
+    the closing-keyword guard of :mod:`.closing_refs`.
+    """
+    body = text or ""
+    closing: dict[tuple[str, int], str] = {}
+    for m in _CLOSING_REF.finditer(body):
+        if m.group("url_kind") == "pull":
+            continue
+        if m.group("url_num"):
+            key = (m.group("url_repo").lower(), int(m.group("url_num")))
+        else:
+            key = ((m.group("repo") or default_repo).lower(), int(m.group("num")))
+        closing.setdefault(key, m.group(0))
+    if not closing:
+        return []
+    found: list[tuple[str, int, str]] = []
+    seen: set[tuple[str, int]] = set()
+    for line in body.splitlines():
+        earlier = _earlier_slice_line(line)
+        for repo, number, start in _refs(line, default_repo):
+            key = (repo.lower(), number)
+            if key not in closing or key in seen:
+                continue
+            before = line[:start]
+            if _CLOSING_BEFORE.search(before):
+                continue
+            if _SLICE_WORD.search(before) or earlier:
+                seen.add(key)
+                found.append((repo, number, closing[key]))
+    return found
+
+
 async def _kind(client: Any, repo: str, number: int, headers: dict[str, str]) -> str | None:
     """``"pull"``, ``"issue"`` or ``None`` when the reference cannot be read."""
     resp, err = await _common.safe_request(
@@ -138,6 +194,35 @@ async def last_slice_refusal(client: Any, repo: str, body: str, headers: dict[st
     lines.append(
         "Write 'Closes #N' for the issue this PR completes (keep 'Refs #N (S2 of 4)' for an earlier "
         "slice) and call again."
+    )
+    return "\n".join(lines)
+
+
+async def slice_close_refusal(
+    client: Any, repo: str, texts: dict[str, str], headers: dict[str, str], action: str
+) -> str | None:
+    """The refusal when a slice reference and a closing keyword aim at the same issue; ``None`` otherwise.
+
+    *texts* maps a label (``title``, ``body``) to its text; the texts are read
+    together, so ``Refs #N`` in the body and ``Closes #N`` in the title count.
+    """
+    joined = "\n".join(t for t in texts.values() if t)
+    hits: list[tuple[str, int, str]] = []
+    for ref_repo, number, phrase in slice_closing_refs(joined, repo)[:MAX_ISSUES]:
+        if await _kind(client, ref_repo, number, headers) == "issue":
+            hits.append((ref_repo, number, phrase))
+    if not hits:
+        return None
+    lines = [
+        f"Error: {action} refused, nothing was written: the text names an issue as an earlier slice "
+        "and also writes a closing keyword before it, so GitHub would close that issue when this "
+        "slice merges."
+    ]
+    for ref_repo, number, phrase in hits:
+        lines.append(f"  {ref_repo}#{number}: slice reference plus '{phrase}'")
+    lines.append(
+        "Drop the keyword from the later-slice line (write 'S4: the scope', no keyword and no #N) and "
+        "call again; only the slice that completes the issue writes 'Closes #N'."
     )
     return "\n".join(lines)
 

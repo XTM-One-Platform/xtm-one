@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.issue_close import completing_refs
+from app.integrations.providers.github.issue_close import completing_refs, slice_closing_refs
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 
@@ -117,6 +117,86 @@ def test_a_body_wide_marker_is_read_as_the_closed_issue_not_an_epic() -> None:
     assert completing_refs("Closes #10 (last slice)\n\nPart of #3", "acme/app") == []
     assert completing_refs("This is the last slice.\n\nCloses #10\nRefs #3", "acme/app") == []
     assert completing_refs("Closes #10\nRefs #3 (slice 4 of 4)", "acme/app") == [("acme/app", 3)]
+
+
+_NEXT_SLICES = "Refs #7 (S2 of 4)\n\n## Next slices\n- S3: the read side\n- S4 (Closes #7): boot repair"
+
+
+def test_slice_closing_refs_reads_a_slice_reference_closed_elsewhere() -> None:
+    assert slice_closing_refs(_NEXT_SLICES, "acme/app") == [("acme/app", 7, "Closes #7")]
+    assert slice_closing_refs("Part of #7.\nThe UI PR fixes #7.", "acme/app") == [("acme/app", 7, "fixes #7")]
+    assert slice_closing_refs("S2 of 4 for #7.\nresolves acme/app#7", "acme/app") == [
+        ("acme/app", 7, "resolves acme/app#7")
+    ]
+
+
+def test_slice_closing_refs_lets_a_single_reference_or_another_issue_pass() -> None:
+    assert slice_closing_refs("Closes #7", "acme/app") == []
+    assert slice_closing_refs("Refs #7 (S2 of 4)", "acme/app") == []
+    assert slice_closing_refs("Refs #7 (S2 of 4)\nCloses #8", "acme/app") == []
+    assert slice_closing_refs("Closes #7 (S4 of 4)", "acme/app") == []
+    assert slice_closing_refs("Closes #7\nPart of #3", "acme/app") == []
+    assert slice_closing_refs("Refs other/repo#7\nCloses #7", "acme/app") == []
+    assert slice_closing_refs("", "acme/app") == []
+
+
+@pytest.mark.asyncio
+async def test_create_refuses_a_slice_that_closes_its_issue_in_a_next_slices_line() -> None:
+    fake = _GitHub()
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["create_github_pr"](
+            repo="acme/app", title="feat: a slice (#7)", head="f", base="main", body=_NEXT_SLICES
+        )
+    assert result.startswith("Error: create PR refused, nothing was written")
+    assert "acme/app#7: slice reference plus 'Closes #7'" in result
+    assert "Drop the keyword from the later-slice line" in result
+    assert fake.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_create_passes_a_slice_closing_another_issue() -> None:
+    fake = _GitHub()
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["create_github_pr"](
+            repo="acme/app", title="feat: a slice (#7)", head="f", base="main", body="Refs #7 (S2 of 4)\nCloses #8"
+        )
+    assert result.startswith("PR #12 created"), result
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_reference_never_blocks_the_slice_check() -> None:
+    fake = _GitHub()
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["create_github_pr"](
+            repo="acme/app", title="feat: a slice (#9)", head="f", base="main", body="Refs #9 (S2 of 4)\nS4 (Closes #9)"
+        )
+    assert result.startswith("PR #12 created"), result
+
+
+@pytest.mark.asyncio
+async def test_update_refuses_a_slice_that_closes_its_issue() -> None:
+    fake = _GitHub()
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["update_github_pr"](repo="acme/app", number=12, body=_NEXT_SLICES)
+    assert result.startswith("Error: update PR #12 refused")
+    assert "acme/app#7: slice reference plus 'Closes #7'" in result
+    assert fake.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_merge_refuses_a_slice_whose_body_closes_its_issue() -> None:
+    fake = _GitHub(
+        {
+            "title": "feat: a slice (#7)",
+            "body": _NEXT_SLICES,
+            "base": {"ref": "main", "repo": {"default_branch": "main"}},
+        }
+    )
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["merge_github_pr"](repo="acme/app", number=12, merge_method="squash")
+    assert result.startswith("Error: merge PR #12 refused"), result
+    assert "acme/app#7: slice reference plus 'Closes #7'" in result
+    assert fake.writes() == []
 
 
 @pytest.mark.asyncio
