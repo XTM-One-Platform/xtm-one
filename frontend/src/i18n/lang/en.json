@@ -24902,5 +24902,15 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "Last refresh failed: sign in to {modules} once, then regenerate.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.",
+  "Kanban": "Kanban",
+  "No value": "No value",
+  "Lane column": "Lane column",
+  "Card title column": "Card title column",
+  "Card subtitle column": "Card subtitle column",
+  "Card badge column": "Card badge column",
+  "Card link column": "Card link column",
+  "Alert column (true marks the card)": "Alert column (true marks the card)",
+  "Cards per lane": "Cards per lane",
+  "Show the empty lanes of the lane order": "Show the empty lanes of the lane order"
 }

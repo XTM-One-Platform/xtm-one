@@ -51,6 +51,9 @@ test("a type switches to those drawing a shape it draws", () => {
   assert.deepEqual(typesLike("xtm.answer"), ["xtm.answer"]);
   assert.deepEqual(typesLike("xtm.platformlink"), []);
   assert.deepEqual(typesForShape("tree"), ["xtm.treemap"]);
+  assert.ok(typesForShape("rows").includes("xtm.kanban") && typesLike("xtm.table").includes("xtm.kanban"));
+  // A table switched to a Kanban keeps only what a Kanban takes.
+  assert.deepEqual(switchType({ laneField: "status", count: 5, link: { label: "x", href: "/a" } }, "xtm.kanban"), { laneField: "status", link: { label: "x", href: "/a" } });
 });
 
 test("a switch keeps the options the new type takes", () => {

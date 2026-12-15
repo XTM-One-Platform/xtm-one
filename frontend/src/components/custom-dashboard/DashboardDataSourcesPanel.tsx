@@ -143,6 +143,7 @@ const VISUALIZATION_LABELS = {
   "xtm.distribution": "Distribution",
   "xtm.list": "List",
   "xtm.table": "Table",
+  "xtm.kanban": "Kanban",
   "xtm.answer": "Answer text",
 } as const satisfies Record<string, string>;
 const visualizationLabel = (type: string): string => (VISUALIZATION_LABELS as Record<string, string>)[type] ?? type;

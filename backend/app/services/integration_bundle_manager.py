@@ -467,6 +467,7 @@ def parse_integration_bundle_zip(raw: bytes) -> ParsedIntegrationBundle:
         _validate_tools_execution_specs(metadata_raw)
         _validate_oauth_exchange(metadata_raw, auth_type=metadata.auth_type)
         _validate_oauth_endpoints(metadata_raw, auth_type=metadata.auth_type)
+        _validate_dashboard(metadata_raw)
         integration_instance = _parse_integration_instance(
             metadata_raw,
             default_auth_type=metadata.auth_type,
@@ -511,6 +512,17 @@ def _validate_tools_execution_specs(metadata: dict[str, Any]) -> None:
         errors = validate_execution_spec(execution, tool_index=idx)
         if errors:
             raise ValueError("; ".join(errors))
+
+
+def _validate_dashboard(metadata: dict[str, Any]) -> None:
+    """Validate the optional ``dashboard`` the bundle ships (``dashboard_integration_packs``): a dashboard
+    definition whose ``integration`` sources read the bundle's own read tools."""
+    from app.services.dashboard_integration_packs import IntegrationDashboardError, check_bundle_dashboard
+
+    try:
+        check_bundle_dashboard(metadata)
+    except IntegrationDashboardError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _validate_oauth_exchange(metadata: dict[str, Any], *, auth_type: str) -> None:
@@ -592,6 +604,7 @@ def build_integration_bundle_zip(
     _validate_tools_execution_specs(metadata)
     _validate_oauth_exchange(metadata, auth_type=parsed.auth_type)
     _validate_oauth_endpoints(metadata, auth_type=parsed.auth_type)
+    _validate_dashboard(metadata)
     metadata_json = json.dumps(
         {
             **metadata,

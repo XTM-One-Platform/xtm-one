@@ -63,6 +63,7 @@ const VIEW_ROWS: Record<string, number> = {
   number: 3,
   list: 4,
   table: 4,
+  kanban: 6,
   map: 5,
   choroplethsvg: 5,
   linkgraph: 5,

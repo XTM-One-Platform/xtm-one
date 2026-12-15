@@ -111,6 +111,8 @@ DATA_TYPES: tuple[str, ...] = (
     "xtm.area",
     "xtm.pie",
     "xtm.table",
+    # A table drawn as lanes of cards, one lane per value of a column (``rows`` data).
+    "xtm.kanban",
     "xtm.scatter",
     "xtm.bubble",
     "xtm.punchcard",
@@ -167,6 +169,7 @@ VIEW_TO_TYPE: dict[str | None, str] = {
     "area": "xtm.area",
     "donut": "xtm.pie",
     "table": "xtm.table",
+    "kanban": "xtm.kanban",
     "scatter": "xtm.scatter",
     "bubble": "xtm.bubble",
     "punchcard": "xtm.punchcard",

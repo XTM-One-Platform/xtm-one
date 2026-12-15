@@ -818,10 +818,14 @@ def _custom_row_to_catalog_entry(row: CustomIntegrationDefinition) -> dict:
             }
         )
 
+    from app.services.dashboard_integration_packs import bundle_dashboard, dashboard_summary
+
     return {
         "name": row.name,
         "description": row.description,
         "logo": row.logo_data_url,
+        # The dashboard the bundle ships, as the catalog says it (``dashboard_integration_packs``).
+        "shipped_dashboard": dashboard_summary(bundle_dashboard(row.metadata_json)),
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["automation"],
@@ -1022,7 +1026,7 @@ async def list_provider_catalog(
                 extra_field_inputs=val.get("extra_field_inputs"),
                 description=val.get("description"),
                 logo=val.get("logo"),
-                shipped_dashboard=shipped_summary(key),
+                shipped_dashboard=val.get("shipped_dashboard") or shipped_summary(key),
                 integration_types=val.get("integration_types", []),
                 available_events=[
                     ProviderEvent(**e) for e in val.get("available_events", [])

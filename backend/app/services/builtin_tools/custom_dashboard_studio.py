@@ -150,7 +150,7 @@ def describe_read(result: dict) -> str:
 
 #: The dashboard grid's columns (OpenCTI's), and the views that draw a table's columns side by side.
 GRID_COLUMNS = 12
-ROW_VIEWS = ("xtm.table", "xtm.list")
+ROW_VIEWS = ("xtm.table", "xtm.list", "xtm.kanban")
 
 
 def _widths(definition: dict) -> dict[str, int]:

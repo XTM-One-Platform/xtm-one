@@ -58,6 +58,7 @@ export const TYPE_TO_VIEW: Record<string, string | undefined> = {
   "xtm.area": "area",
   "xtm.pie": "donut",
   "xtm.table": "table",
+  "xtm.kanban": "kanban",
   "xtm.scatter": "scatter",
   "xtm.bubble": "bubble",
   "xtm.punchcard": "punchcard",
@@ -419,7 +420,7 @@ export const VISUALIZATION_TYPES_BY_SHAPE: Record<string, string[]> = {
   number: ["xtm.singlevalue"],
   series: ["xtm.line", "xtm.area", "xtm.column", "xtm.bar"],
   distribution: ["xtm.pie", "xtm.column", "xtm.bar", "xtm.distribution", "xtm.list"],
-  rows: ["xtm.table", "xtm.list"],
+  rows: ["xtm.table", "xtm.list", "xtm.kanban"],
   text: ["xtm.answer"],
 };
 

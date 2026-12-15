@@ -95,6 +95,8 @@ export const PLATFORM_VIEWS = [
   "scoregauge",
   "ringgauge",
   "domaincards",
+  // A table as lanes of cards (`charts/KanbanView`).
+  "kanban",
 ] as const;
 export type PlatformSource = (typeof PLATFORM_SOURCES)[number];
 /** The platforms' names, as they spell them. */

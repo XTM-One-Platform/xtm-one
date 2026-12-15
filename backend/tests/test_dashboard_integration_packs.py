@@ -105,3 +105,67 @@ async def test_an_integration_shipping_nothing_is_refused():
     integration = SimpleNamespace(id=uuid.uuid4(), provider="openrouter", name="OR")
     with pytest.raises(packs.IntegrationDashboardError):
         await packs.create_from_integration(None, user_id=uuid.uuid4(), integration=integration)
+
+
+# ── A dashboard an imported bundle ships ─────────────────────────────────
+
+
+def _bundle_metadata(dashboard: dict | None) -> dict:
+    """An imported bundle's metadata whose read tool is the one abliteration's file reads."""
+    shipped = _document()
+    tools = sorted({s["options"]["tool"] for s in shipped["dataSources"].values() if s["type"] == "integration"})
+    metadata: dict = {
+        "tools": [{"name": name, "description": "Reads.", "tool_type": "read"} for name in tools]
+        + [{"name": "change_it", "description": "Writes.", "tool_type": "write"}],
+    }
+    if dashboard is not None:
+        metadata[packs.BUNDLE_DASHBOARD_KEY] = dashboard
+    return metadata
+
+
+def test_a_bundle_ships_a_dashboard_reading_its_own_read_tools():
+    checked = packs.check_bundle_dashboard(_bundle_metadata(_document()))
+    assert checked is not None and packs.dashboard_summary(checked)["visualization_count"] > 0
+    assert packs.check_bundle_dashboard(_bundle_metadata(None)) is None
+
+
+@pytest.mark.parametrize("tool", ["change_it", "not_declared"])
+def test_a_bundle_dashboard_reading_a_tool_that_is_not_its_read_tool_is_refused(tool):
+    document = _document()
+    next(s for s in document["dataSources"].values() if s["type"] == "integration")["options"]["tool"] = tool
+    with pytest.raises(packs.IntegrationDashboardError, match=f"reads '{tool}'"):
+        packs.check_bundle_dashboard(_bundle_metadata(document))
+    # A stored definition that now fails is no dashboard, never an error.
+    assert packs.bundle_dashboard(_bundle_metadata(document)) is None
+
+
+def test_a_bundle_carrying_a_malformed_dashboard_is_refused_at_import():
+    from app.services.integration_bundle_manager import build_integration_bundle_zip, parse_integration_bundle_zip
+
+    base = {
+        "format": "filigran-integration-v1",
+        "version": "1.0.0",
+        "name": "Acme Tracker",
+        "slug": "acme-tracker",
+        "provider": "acme-tracker",
+        "description": "Acme Tracker.",
+        "author": "Acme",
+        "auth_type": "api_key",
+        "exported_at": "2026-12-14T00:00:00Z",
+    }
+    good = {**base, **_bundle_metadata(_document())}
+    assert parse_integration_bundle_zip(build_integration_bundle_zip(good)).metadata_raw[packs.BUNDLE_DASHBOARD_KEY]
+    document = _document()
+    document["dataSources"]["run"] = {"type": "assignment", "options": {"assignment_id": str(uuid.uuid4())}}
+    with pytest.raises(ValueError, match=r"metadata\.json field 'dashboard'"):
+        build_integration_bundle_zip({**base, **_bundle_metadata(document)})
+
+
+async def test_creating_it_from_a_bundle_reads_the_bundle_s_definition():
+    class _Db:
+        async def execute(self, _query):
+            return SimpleNamespace(scalar_one_or_none=lambda: _bundle_metadata(_document()))
+
+    assert await packs.provider_dashboard(_Db(), "custom:acme-tracker") is not None  # type: ignore[arg-type]
+    # A built-in provider never reads a bundle.
+    assert await packs.provider_dashboard(None, "openrouter") is None  # type: ignore[arg-type]
