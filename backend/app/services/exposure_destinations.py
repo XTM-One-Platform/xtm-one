@@ -289,7 +289,25 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         else None,
         "run_status": await run_status(sync) if sync is not None else None,
     }
+    view["waiting_for"] = await waiting_for(db, module) if view["run_status"] == "queued" else None
     return view
+
+
+async def waiting_for(db: AsyncSession, module: str) -> str | None:
+    """The destination a queued run of *module* waits behind (#5592), by its platform name; ``None`` when none.
+
+    The scheduler tick runs the due syncs one after another, so a queued destination starts only when the run
+    in progress ends: the card names it instead of promising a minute.
+    """
+    from app.services.inventory import sync as syncs
+
+    for other in KINDS:
+        if other == module:
+            continue
+        other_sync = await module_sync(db, other)
+        if other_sync is not None and await syncs.lock_seconds_left(other_sync.id) is not None:
+            return PLATFORM_NAMES[other]
+    return None
 
 
 async def run_status(sync: Any) -> str | None:

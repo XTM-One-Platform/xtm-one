@@ -120,7 +120,7 @@ def test_a_desk_rerun_card_names_its_case_by_payload_or_by_the_gate_in_its_text(
 
 
 def test_the_boot_repair_runs_again() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5558-2"
+    assert fold.UPGRADE_REPAIR_VERSION == "5611"
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

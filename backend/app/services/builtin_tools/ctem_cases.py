@@ -654,8 +654,15 @@ def _cve_rollups(rendered: dict[str, Any], issues: list[dict[str, Any]]) -> dict
     open_rows = [r for r in issues if r.get("open") and r.get("cve")]
     # A signal row names every KEV CVE of its signal in ``kev_cves`` (#2755), not only its first.
     named_kev = {str(c) for r in open_rows for c in (r.get("kev_cves") or ())}
-    cves = sorted({str(r["cve"]) for r in open_rows} | named_kev)
-    kev = sorted({str(r["cve"]) for r in open_rows if r.get("kev") and not r.get("kev_cves")} | named_kev)
+    # #5606: the CVEs the duplicate sweep re-keyed the case on, recorded on the case.
+    raw = rendered.get("recorded_cves")
+    recorded: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    recorded_ids = {str(c) for c in recorded.get("cve_ids") or []}
+    recorded_kev = {str(c) for c in recorded.get("kev_cve_ids") or []}
+    cves = sorted({str(r["cve"]) for r in open_rows} | named_kev | recorded_ids | recorded_kev)
+    kev = sorted(
+        {str(r["cve"]) for r in open_rows if r.get("kev") and not r.get("kev_cves")} | named_kev | recorded_kev
+    )
     lead = max(
         open_rows,
         key=lambda r: (bool(r.get("kev")), float(r.get("cvss") or 0), float(r.get("epss") or 0)),

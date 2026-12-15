@@ -24284,6 +24284,9 @@
   "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {Ningún caso abierto fue asignado por una persona.} one {# caso abierto fue asignado por una persona.} other {# casos abiertos fueron asignados por una persona.}} {other, plural, =0 {Todos los demás casos abiertos tienen un propietario asignado.} one {# caso abierto no tiene propietario asignado.} other {# casos abiertos no tienen propietario asignado.}}",
   "Sync running...": "Sincronización en curso...",
   "Sync queued: it starts within a minute.": "Sincronización en cola: empieza en menos de un minuto.",
+  "Sync queued: waiting for the {module} run to finish.": "Sincronización en cola: espera a que termine la ejecución de {module}.",
+  "Interrupted at {time} by a restart.": "Interrumpida a las {time} por un reinicio.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrumpida a las {time} por un reinicio, se reintenta a las {retry}.",
   "The sync did not start": "La sincronización no se inició",
   "Findings skipped, by reason": "Omitidos, por motivo",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Nada enviado: se omitieron todos los hallazgos del alcance, vea los motivos arriba.",
@@ -24905,5 +24908,7 @@
   "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: inicie sesión una vez en {modules} y vuelva a generar. Se muestra la evaluación anterior.",
   "CTEM source signals not resolved": "Señales de un origen CTEM no resueltas",
   "Unresolved signals": "Señales no resueltas",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce."
+  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce.",
+  "Finding not found": "Hallazgo no encontrado",
+  "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí."
 }

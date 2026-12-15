@@ -24291,6 +24291,9 @@
   "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}",
   "Sync running...": "Sync running...",
   "Sync queued: it starts within a minute.": "Sync queued: it starts within a minute.",
+  "Sync queued: waiting for the {module} run to finish.": "Sync queued: waiting for the {module} run to finish.",
+  "Interrupted at {time} by a restart.": "Interrupted at {time} by a restart.",
+  "Interrupted at {time} by a restart, next try at {retry}.": "Interrupted at {time} by a restart, next try at {retry}.",
   "The sync did not start": "The sync did not start",
   "Findings skipped, by reason": "Skipped, by reason",
   "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Nothing pushed: every finding in scope was skipped, see the reasons above.",
@@ -24905,5 +24908,7 @@
   "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.",
   "CTEM source signals not resolved": "CTEM source signals not resolved",
   "Unresolved signals": "Unresolved signals",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know."
+  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
+  "Finding not found": "Finding not found",
+  "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here."
 }

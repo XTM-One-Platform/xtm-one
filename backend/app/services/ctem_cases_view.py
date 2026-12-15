@@ -51,6 +51,14 @@ from app.services import ctem_version_match as version_match
 
 logger = logging.getLogger(__name__)
 
+
+def _recorded_cves(events: list[Any]) -> dict[str, list[str]]:
+    """The CVEs the duplicate sweep recorded on a case it re-keyed (#5606)."""
+    from app.services import ctem_case_loop as loop
+
+    return loop.recorded_cves(events)
+
+
 #: How long one viewer's source read answers before it is read again.
 VIEW_TTL_SECONDS = 300
 #: How long the ids a viewer was shown decide visibility while a source is unreachable.
@@ -2269,6 +2277,8 @@ def hydrate(
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
+        # #5606: the CVEs the duplicate sweep re-keyed the case on, which its rows may not carry.
+        "recorded_cves": _recorded_cves(events),
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
