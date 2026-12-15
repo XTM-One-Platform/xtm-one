@@ -79,13 +79,23 @@ def repository_name(detail: Mapping[str, Any], *, kind: str = "code_repo_id") ->
 
 
 async def _read_detail(integration_id: str, path: str) -> Mapping[str, Any] | None:
-    """The detail answer with the integration's credential, ``None`` on any failure."""
+    """The detail answer with the credential of the Aikido integration the delivery came on, for its
+    owner (``integration.user_id``), ``None`` on any failure. The token only reads one repository
+    detail; any other integration, or one of another provider, reads nothing.
+    """
+    import uuid
+
     from app.core.database import async_session
     from app.integrations.providers.aikido._client import AikidoClient, parse_aikido_token
+    from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
     async with async_session() as db:
-        token = await _get_token(db, integration_id, "aikido")
+        integration = await db.get(Integration, uuid.UUID(str(integration_id)))
+        if integration is None or integration.provider != "aikido":
+            return None
+        owner = str(integration.user_id) if integration.user_id else None
+        token = await _get_token(db, str(integration.id), "aikido", user_id=owner, integ=integration)
     if not token:
         return None
     resp, err = await AikidoClient(parse_aikido_token(token)).request("GET", path, "read a repository detail")
