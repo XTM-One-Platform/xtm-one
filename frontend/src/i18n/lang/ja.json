@@ -24934,6 +24934,6 @@
   "Last check-in": "最終チェックイン",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
   "The EDR still sees this device check in, but its sensor sends no activity.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーはアクティビティを送信していません。",
-  "Seen again by a passive lookup with nothing new since its case was resolved": "パッシブ検索で再検出されましたが、ケースの解決以降に新しい事実はありません",
-  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "新しいポート、サービス、CVE、開いていることを示すアクティブな読み取り、または静観期間後の検出でケースになります"
+  "This answer needs the value typed in the text field: type it, then send again.": "この回答にはテキスト欄への値の入力が必要です。入力してから再送してください。",
+  "Your answer was not recorded. Try again.": "回答は記録されませんでした。もう一度お試しください。"
 }
