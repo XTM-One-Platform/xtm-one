@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import String, and_, cast, delete, func, or_, select, update
@@ -44,6 +45,8 @@ WEBHOOK_PROVIDER = "webhook"
 MAX_SOURCES_PER_CALL = 200
 #: Rows one page of :func:`list_sources` may hold.
 MAX_PAGE = 200
+#: The days of the Signals (30 days) column (#5598): the Overview's window, today included.
+SIGNALS_WINDOW_DAYS = 30
 
 
 class AddedSourceError(ValueError):
@@ -295,7 +298,7 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
-SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "last_read", "state", "created")
+SORT_KEYS = ("name", "kinds", "paths", "signals", "last_signal", "findings", "last_seen", "last_read", "state", "created")
 
 
 def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
@@ -429,6 +432,10 @@ def _sort_value(row: dict[str, Any], key: str) -> Any:
         return ", ".join(row["kinds"])
     if key == "paths":
         return len(row["paths"])
+    if key == "signals":
+        return row.get("signals_30d") or 0
+    if key == "last_signal":
+        return row.get("last_signal_at") or ""
     if key == "findings":
         return row["findings_30d"]
     if key == "last_seen":
@@ -462,6 +469,9 @@ async def list_sources(
     sort: str = "name:asc",
     offset: int = 0,
     limit: int = 50,
+    signals_reader: str | None = None,
+    signals_since: datetime | None = None,
+    with_signals: bool = True,
 ) -> dict[str, Any]:
     """One page of the added sources, searched, filtered and sorted on the server.
 
@@ -470,7 +480,9 @@ async def list_sources(
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
     open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
-    that integration, ``None`` when no reader ran), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
+    that integration, ``None`` when no reader ran), ``signals_30d`` and ``last_signal_at`` (#5598: the signals it
+    delivered recorded since *signals_since*, default the UTC day 29 days before today, the Overview's window, seen
+    by *signals_reader*, and its newest signal; :func:`ctem_signals.attribute_signals`), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
     the source's option for a finding on no inventory asset), ``findings_reader`` (#5219 S5: its provider has a
     findings reader of its own that reconciles in the inventory, so the option applies). *providers*, *states*
     and *kinds* keep the rows carrying one of them; *integration_id* keeps the rows of that integration (with
@@ -539,6 +551,30 @@ async def list_sources(
     except Exception:
         runs_on = None
     counts = await intake_counts(db, organization_id)
+    # #5598: the signals of each source, on the Overview's definition, so the table, the tiles and Top sources add up.
+    from app.services.ctem_signals import activity_by_integration, attribute_signals
+
+    if signals_since is None:
+        today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        signals_since = today - timedelta(days=SIGNALS_WINDOW_DAYS - 1)
+    delivered: dict[tuple[str, str], dict[str, Any]] = {}
+    if with_signals:
+        try:
+            delivered = await activity_by_integration(
+                db, organization_id=organization_id, recorded_by=signals_reader, since=signals_since
+            )
+        except Exception:
+            delivered = {}
+    # Attributed over every added source of the organization, not the filtered page, so a row reads the same
+    # figure on the Sources tab and on its own page.
+    every = (
+        await db.execute(
+            select(CtemAddedSource.provider, CtemAddedSource.integration_id).where(
+                CtemAddedSource.organization_id == organization_id
+            )
+        )
+    ).all()
+    signals_of = attribute_signals([(p, i or "") for p, i in every], delivered)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
     from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers
@@ -567,6 +603,7 @@ async def list_sources(
         if wanted_kinds and not wanted_kinds.intersection(produces):
             continue
         seen = counts.get((source.integration_id or "").lower(), {})
+        signalled = signals_of.get((source.provider.lower(), (source.integration_id or "").lower()), {})
         out.append(
             {
                 "provider": source.provider,
@@ -581,6 +618,8 @@ async def list_sources(
                 "paths": paths,
                 "excluded_paths": excluded_paths,
                 "kinds": produces,
+                "signals_30d": int(signalled.get("signals_30d") or 0),
+                "last_signal_at": signalled.get("last_signal_at"),
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
                 "last_run": runs.get((source.integration_id or "").lower()),

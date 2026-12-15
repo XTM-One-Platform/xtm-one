@@ -692,7 +692,14 @@ export default function SignalSourcePage() {
               )}
             </CardHeader>
             <CardContent>
-              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {/* #5598: the signals beside the findings, as on the Sources tab and the Overview. */}
+                <Fact label={t_i18n("Signals (30 days)")} testId="ctem-signal-source-signals">
+                  <ExactCount value={source.signals_30d ?? 0} />
+                </Fact>
+                <Fact label={t_i18n("Last signal")}>
+                  <DateTimeCell value={source.last_signal_at ?? null} />
+                </Fact>
                 <Fact label={t_i18n("Findings (30 days)")} testId="ctem-signal-source-findings">
                   <ExactCount value={source.findings_30d ?? 0} />
                 </Fact>
