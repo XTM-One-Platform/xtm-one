@@ -172,7 +172,7 @@ function AssetsTab({ add }: { add: AddRequest }) {
     },
     {
       key: "owner",
-      header: "Owner",
+      header: "CTEM owner",
       cell: (a) => <OwnerCell effective={owners.data?.items[a.id]} failed={owners.isError} />,
       csv: (a) => ownerName(owners.data?.items[a.id]?.owner, t_i18n),
       hideable: true,
