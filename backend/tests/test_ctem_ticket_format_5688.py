@@ -98,9 +98,8 @@ def test_the_body_has_words_not_codes_and_a_linked_case(provider: str) -> None:
     lines = body.split("\n")
     assert lines[0].startswith("**Severity:** P3") and "**Trigger:** Control decay" in lines[0]
     assert "**Fix:** Restore the control" in lines
-    assert ["- PC-1", "- PC-2", "- and 3 more (listed on the case)"] == lines[
-        lines.index(tk.ASSETS_SECTION_HEADING) + 2 : lines.index(tk.ASSETS_SECTION_HEADING) + 5
-    ]
+    start = lines.index(tk.ASSETS_SECTION_HEADING) + 2
+    assert lines[start : start + 3] == ["- PC-1", "- PC-2", "- and 3 more (listed on the case)"]
     assert f"- [{tk.CASE_LINK_TEXT}]({BASE}/ctem/cases/{case.id})" in lines
     assert lines[-2:] == ["---", f"XTM One reference: `{tk.correlation_of(case)}`"]
     # The case UUID appears only inside the link's URL, never as text.
@@ -159,7 +158,7 @@ def test_jira_gets_headings_lists_and_link_marks() -> None:
 def test_markdown_to_adf_keeps_mentions_bare_urls_and_code_blocks() -> None:
     doc = markdown_to_adf("Hi [~accountid:abc], see https://x.example/a.\n\n```csv\na,b\n```")
     assert _nodes(doc, "mention")[0]["attrs"]["id"] == "abc"
-    link = [t for t in _nodes(doc, "text") if t.get("marks")][0]
+    link = next(t for t in _nodes(doc, "text") if t.get("marks"))
     assert link["text"] == "https://x.example/a" and link["marks"][0]["attrs"]["href"] == "https://x.example/a"
     block = _nodes(doc, "codeBlock")[0]
     assert block["attrs"] == {"language": "csv"} and block["content"][0]["text"] == "a,b"
