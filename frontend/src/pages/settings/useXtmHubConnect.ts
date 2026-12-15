@@ -137,5 +137,5 @@ export function useXtmHubConnect({
     [],
   );
 
-  return { waiting, connect, cancel, fail, register };
+  return { waiting, connect, cancel, register };
 }
