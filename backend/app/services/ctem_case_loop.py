@@ -606,10 +606,25 @@ def signal_control(evidence: Any) -> str:
         value = _plain_fix(evidence.get(name)) if isinstance(evidence.get(name), str) else ""
         if value:
             return value
-    for value in evidence.values():
-        found = _SCID.search(value) if isinstance(value, str) else None
-        if found:
-            return found.group(0).lower()
+    return _scid_in(evidence)
+
+
+def _scid_in(value: Any, depth: int = 0) -> str:
+    """The first Defender configuration id (``scid-NNNN``) in the text of *value*, nested values included (#5584).
+
+    A reading or a side finding nests its prose (``reading.summary``, ``findings[0].text``): the
+    reopened #5584 case named its check only there. ``""`` when none, past three levels too.
+    """
+    if isinstance(value, str):
+        found = _SCID.search(value)
+        return found.group(0).lower() if found else ""
+    if depth > 3:
+        return ""
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    for item in items:
+        found_id = _scid_in(item, depth + 1)
+        if found_id:
+            return found_id
     return ""
 
 
@@ -5279,6 +5294,17 @@ async def sweep(
         for step in steps.values():
             await step()
         return counts
+    # #5584 reopen: the per-device control cases fold onto their control before the steps, on a floor of
+    # their own, so a sweep that stops partial at its deadline still completes that repair (what the floor
+    # leaves, the next sweep folds first again).
+    if await _writer():
+        folded = await merge_device_control_cases(
+            db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
+        )
+        if folded:
+            counts["merged"] += folded
+            await db.commit()
+            await publish_pending(events)
     order, stale, skipped = await _sweep_order(vertical)
     if skipped is not None:
         counts["skipped_step"] = skipped
@@ -6061,42 +6087,195 @@ async def merge_open_duplicates(
                 events.frame(survivor, "merge", now)
         # #5584: an open per-device control case joins the case of its control or fleet-wide fix.
         left = [c for c in cases if c.id not in gone]
-        controls = await _device_control_case_reads(db, [c for c in left if is_device_control_case(c)])
-        for survivor, others, fix in device_control_folds(left, controls):
-            if _past_deadline(deadline):
-                return merged
-            rekey = is_device_control_case(survivor)
-            if not await _fold_keeping_urgency(
-                db, organization_id, vertical, survivor, others, CONTROL_MERGE_REASON, now
-            ):
-                continue
-            gone.update(c.id for c in others)
-            if rekey:
-                # No open case of the control: the oldest per-device case becomes it, its device keys kept.
-                survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
-                old = survivor.title or ""
-                survivor.title = fix.title
-                from app.services.ctem_decision_retitle import refresh_open_decisions
-
-                await refresh_open_decisions(db, survivor.id, old, fix.title)
-            merged += len(others)
-            logger.info(
-                "CTEM case %s took %s per-device control case(s) of its control (#5584)", survivor.id, len(others)
-            )
-            if events is not None:
-                events.verticals.add(vertical)
-                events.frame(survivor, "merge", now)
+        folded = await _fold_device_controls(
+            db, organization_id, vertical, left, events=events, now=now, deadline=deadline, fold_counts=fold_counts
+        )
+        if folded is None:
+            return merged
+        merged += folded
     return merged
+
+
+async def merge_device_control_cases(
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    fold_counts: dict[str, int] | None = None,
+) -> int:
+    """Fold or re-key the open per-device control cases of *vertical* on their control (#5584 reopen).
+
+    The control part of :func:`merge_open_duplicates` alone: the budgeted sweep runs it before its
+    steps (:data:`CONTROL_FOLD_SECONDS`), so a sweep that stops partial at its deadline still brings
+    the per-device control cases onto their control case; a deadline hit leaves the rest to the next
+    sweep, which runs it first again. Answers how many cases were folded or re-keyed. The caller commits.
+    """
+    now = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemCase).where(
+                    CtemCase.vertical == vertical, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_org: dict[uuid.UUID, list[CtemCase]] = {}
+    for case in rows:
+        by_org.setdefault(case.organization_id, []).append(case)
+    done = 0
+    for organization_id, cases in by_org.items():
+        if not any(is_device_control_case(c) for c in cases):
+            continue
+        folded = await _fold_device_controls(
+            db, organization_id, vertical, cases, events=events, now=now, deadline=deadline, fold_counts=fold_counts
+        )
+        if folded is None:
+            break
+        done += folded
+    return done
+
+
+async def _fold_device_controls(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    cases: list[CtemCase],
+    *,
+    events: PendingEvents | None,
+    now: datetime,
+    deadline: float | None,
+    fold_counts: dict[str, int] | None,
+) -> int | None:
+    """The #5584 control folds of one organization's open cases; how many cases folded or re-keyed.
+
+    ``None`` when the deadline passed before a fold (the folds left wait for the next sweep). A fold
+    with no other case (a lone per-device case, #5584 reopen) re-keys and retitles the case on its
+    control or fix: the devices failing that control join it as their signals arrive, by the key.
+    After every fold or re-key the case's open remediation card is superseded and the loop asked
+    once for one card naming every member device (:func:`supersede_after_fold`); an answered card
+    and an accepted-risk case are never touched.
+    """
+    devices = [c for c in cases if is_device_control_case(c)]
+    if not devices:
+        return 0
+    controls = await _device_control_case_reads(db, devices)
+    done = 0
+    for survivor, others, fix in device_control_folds(cases, controls):
+        if _past_deadline(deadline):
+            return None
+        rekey = is_device_control_case(survivor)
+        if others and not await _fold_keeping_urgency(
+            db, organization_id, vertical, survivor, others, CONTROL_MERGE_REASON, now
+        ):
+            continue
+        if rekey:
+            # No open case of the control: the oldest per-device case becomes it, its device keys kept.
+            await hold_key_lock(db, organization_id, vertical, fix.key)
+            survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
+            old = survivor.title or ""
+            survivor.title = fix.title
+            from app.services.ctem_decision_retitle import refresh_open_decisions
+
+            await refresh_open_decisions(db, survivor.id, old, fix.title)
+            db.add(
+                _event(
+                    survivor.id,
+                    rules.SYSTEM_ACTOR,
+                    "note",
+                    now,
+                    to_value=fix.key[:COLUMN_MAX],
+                    reason=f"{CONTROL_REKEY_REASON}: {old[:200]} -> {fix.title}",
+                )
+            )
+        joined = await _join_loose_control_signals(db, organization_id, survivor, fix, events=events, now=now)
+        await supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
+        done += len(others) or 1
+        logger.info(
+            "CTEM case %s took %s per-device control case(s) of its control%s (#5584)",
+            survivor.id,
+            len(others),
+            ", re-keyed on it" if rekey else "",
+        )
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(survivor, "merge", now)
+    return done
 
 
 #: Why the sweep folded a per-device control case into the case of its control or fix (#5584).
 CONTROL_MERGE_REASON = "per-device control case of the same control (#5584)"
+#: The history note of a per-device control case re-keyed on its control or fix (#5584 reopen).
+CONTROL_REKEY_REASON = "re-keyed from one device to its control or fleet-wide fix (#5584)"
+#: #5584 reopen: the time the budgeted sweep gives the control folds before its steps.
+CONTROL_FOLD_SECONDS = 5.0
+#: #5584 reopen: the case history kinds whose text may name the control of a per-device case.
+_CONTROL_EVENT_KINDS: tuple[str, ...] = ("side_finding", "note", "signal", "created")
+
+
+#: #5584 reopen: most loose control signals one control fold reads to join its case.
+LOOSE_CONTROL_BATCH = 500
+
+
+async def _join_loose_control_signals(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    case: CtemCase,
+    fix: CaseFix,
+    *,
+    events: PendingEvents | None,
+    now: datetime,
+) -> int:
+    """Join to *case* the confirmed ``control_decay`` signals of other devices naming its control; how many.
+
+    #5584 reopen: a device whose signal waits outside any case (opening paused, a drain not run yet)
+    becomes a member of the control's case at the fold, as a new signal would by the case key. The
+    join is :func:`join_case`'s: a signal that opens no case, or a vertical whose opening is paused,
+    stays as it is. Never raises (logged); the caller commits.
+    """
+    try:
+        rows = list(
+            (
+                await db.execute(
+                    select(CtemSignal)
+                    .where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.trigger_path == "control_decay",
+                        CtemSignal.state == "confirmed",
+                        CtemSignal.case_id.is_(None),
+                    )
+                    .order_by(CtemSignal.created_at.asc())
+                    .limit(LOOSE_CONTROL_BATCH)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        joined = 0
+        matching = [s for s in rows if (named := control_fix_of(s)) is not None and named.key == fix.key]
+        if not matching:
+            return 0
+        async with db.begin_nested():
+            for signal in matching:
+                if await join_case(db, signal, case, events=events, now=now):
+                    joined += 1
+        return joined
+    except Exception:
+        logger.warning("CTEM case %s: loose control signals not joined (#5584)", case.id, exc_info=True)
+        return 0
 
 
 async def _device_control_case_reads(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, CaseFix]:
-    """``{case id: fix}``: the one control fix every signal of a per-device control case names (#5584).
+    """``{case id: fix}``: the one control fix the signals of a per-device control case name (#5584).
 
-    Absent when a signal names none (:func:`control_fix_of`) or two signals name different ones.
+    A signal naming none (:func:`control_fix_of`) is left out (#5584 reopen: the expiry signal of the
+    device names no check, its reading does); two signals naming different ones leave the case
+    absent. A case whose signals name none reads its control from the text of its history (a side
+    finding, a note, the opening reason: :data:`_CONTROL_EVENT_KINDS`), the same way, one control only.
     """
     if not cases:
         return {}
@@ -6109,22 +6288,62 @@ async def _device_control_case_reads(db: AsyncSession, cases: list[CtemCase]) ->
             )
         )
     ).all()
-    fixes: dict[uuid.UUID, list[CaseFix | None]] = {}
+    fixes: dict[uuid.UUID, list[CaseFix]] = {}
     for case_id, path, evidence in rows:
-        fixes.setdefault(case_id, []).append(control_fix_of(SimpleNamespace(trigger_path=path, evidence=evidence)))
-    out: dict[uuid.UUID, CaseFix] = {}
-    for case_id, named in fixes.items():
-        if named[0] is not None and len({f.key if f is not None else None for f in named}) == 1:
-            out[case_id] = named[0]
-    return out
+        fix = control_fix_of(SimpleNamespace(trigger_path=path, evidence=evidence))
+        if fix is not None:
+            fixes.setdefault(case_id, []).append(fix)
+    unnamed = [c.id for c in cases if c.id not in fixes]
+    if unnamed:
+        events = (
+            await db.execute(
+                select(CtemCaseEvent.case_id, CtemCaseEvent.reason, CtemCaseEvent.evidence).where(
+                    CtemCaseEvent.case_id.in_(unnamed), CtemCaseEvent.kind.in_(_CONTROL_EVENT_KINDS)
+                )
+            )
+        ).all()
+        for case_id, reason, evidence in events:
+            fix = control_fix_of_text(reason, evidence)
+            if fix is not None:
+                fixes.setdefault(case_id, []).append(fix)
+    return {case_id: named[0] for case_id, named in fixes.items() if len({f.key for f in named}) == 1}
+
+
+def control_fix_of_text(*texts: Any) -> CaseFix | None:
+    """The control fix the text of a case history event names, ``None`` when none (#5584 reopen, pure).
+
+    A side finding event holds its finding as JSON (its evidence then reads as for a signal); any
+    other text is read for a Defender configuration id (``scid-NNNN``) alone.
+    """
+    from types import SimpleNamespace
+
+    for value in texts:
+        if not value:
+            continue
+        evidence: Any = value
+        if isinstance(value, str) and value.lstrip().startswith("{"):
+            try:
+                data = json.loads(value)
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                evidence = data.get("evidence") if isinstance(data.get("evidence"), dict) else data
+        if not isinstance(evidence, dict):
+            evidence = {"summary": evidence}
+        fix = control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
+        if fix is not None:
+            return fix
+    return None
 
 
 def device_control_folds(cases: list[Any], controls: dict[Any, CaseFix]) -> list[tuple[Any, list[Any], CaseFix]]:
     """``(survivor, [per-device control cases], fix)`` the sweep folds (#5584, pure).
 
     A per-device control case (:func:`is_device_control_case`) whose signals name one control or fix
-    (*controls*) joins the open case keyed on it (the oldest when several hold it). With none, two or
-    more per-device cases of one control fold into the oldest, which the caller re-keys and retitles.
+    (*controls*) joins the open case keyed on it (the oldest when several hold it). With none, the
+    per-device cases of one control fold into the oldest, which the caller re-keys and retitles; a lone
+    one is re-keyed alone (``others`` empty, #5584 reopen), so the next device failing the control
+    joins it by its key instead of opening its own case.
     """
 
     def age(case: Any) -> tuple[datetime, str]:
@@ -6151,7 +6370,7 @@ def device_control_folds(cases: list[Any], controls: dict[Any, CaseFix]) -> list
         target = by_key.get(key)
         if target is not None:
             folds.append((target, devices, fix_of_key[key]))
-        elif len(devices) > 1:
+        else:
             folds.append((devices[0], devices[1:], fix_of_key[key]))
     return folds
 

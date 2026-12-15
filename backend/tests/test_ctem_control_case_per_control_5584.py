@@ -119,10 +119,15 @@ def test_without_a_control_case_the_oldest_device_case_becomes_it() -> None:
     assert loop.device_control_folds([c, b, a], {a.id: fix, b.id: fix, c.id: fix}) == [(a, [b, c], fix)]
 
 
-def test_a_lone_device_case_or_a_first_measurement_case_is_not_folded() -> None:
+def test_a_lone_device_case_is_re_keyed_alone_on_its_control() -> None:
+    # #5584 reopen: the lone PUA block-mode case stayed keyed on one Mac; it now becomes the control case.
     fix = loop.fix_of(_signal("mac-1", check_id="scid-5091"))
     alone = _case(["restore_control:asset/mac-1"], 0)
-    assert loop.device_control_folds([alone], {alone.id: fix}) == []
+    assert loop.device_control_folds([alone], {alone.id: fix}) == [(alone, [], fix)]
+    assert loop.device_control_folds([alone], {}) == []
+
+
+def test_a_first_measurement_or_patch_case_is_not_a_device_control_case() -> None:
     first = _case(["restore_control:asset/host-1"], 0, title="Measure host-1 for the first time (no test evidence yet)")
     assert not loop.is_device_control_case(first)
     patch = _case(["restore_control:asset/host-2"], 0, remediation_kind="patch")
