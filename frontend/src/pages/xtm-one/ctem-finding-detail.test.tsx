@@ -83,6 +83,16 @@ describe("CtemFindingDetail", () => {
     expect(link.textContent).toContain("Open in OpenCRQ");
   });
 
+  it("draws the OpenCRQ pivot as a header button, not an inline link (UX round 1 on #5656, B1)", () => {
+    state.data = { ...FINDING, opencrq: { url: "https://ocrq.example.com/t/findings/ev-9/overview" } };
+    renderPage();
+    const link = screen.getByTestId("ctem-finding-open-in-opencrq");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("data-appearance")).toBe("button");
+    expect(link.className).not.toContain("content-compact");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("says the finding is gone when the read fails", () => {
     state.data = undefined;
     state.isError = true;

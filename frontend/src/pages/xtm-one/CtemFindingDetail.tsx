@@ -73,6 +73,7 @@ export default function CtemFindingDetail() {
             baseUrl={null}
             id={null}
             href={data.opencrq?.url}
+            appearance="button"
             testId="ctem-finding-open-in-opencrq"
           />
         }
