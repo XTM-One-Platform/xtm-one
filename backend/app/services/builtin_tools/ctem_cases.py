@@ -1788,7 +1788,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # reads as a validation of the whole threat.
                     history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
                     # #5432: the techniques of the launch this validation refers to (its simulation id).
-                    partial = scenario_mod.partial_validation(history_before, ref)
+                    # #5720: what that launch executed, read now from its inject statuses: an inject that
+                    # ended in ERROR or TIMEOUT, or never started, is not played.
+                    from app.services import ctem_validation_window as window_mod
+
+                    launch = scenario_mod.launch_of(history_before, ref)
+                    executions, unread = await window_mod.executions_at_record(
+                        db, user_id, (launch or {}).get("simulation_id")
+                    )
+                    partial = scenario_mod.partial_validation(
+                        history_before, ref, executions=executions, executions_unread=unread
+                    )
                     # #5574: an inject id the caller lists stands for its techniques; an unknown id is dropped.
                     dropped = scenario_mod.unmapped_count(history_before, ref, untested)
                     untested = scenario_mod.untested_of(history_before, ref, untested)
@@ -1859,11 +1869,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "total": partial["total"],
                             "not_tested": partial["ids"],
                             "summary": partial["note"],
+                            # #5720: the launched techniques that did not execute, with their status.
+                            **({"not_executed": partial["not_executed"]} if partial.get("not_executed") else {}),
                         }
                         if partial is not None
                         else None
                     ),
-                    run_order=[str(n) for n in run_order] if isinstance(run_order, list) else None,
+                    # #5720: a step that did not execute leaves the played run order.
+                    run_order=scenario_mod.played_run_order(run_order, partial),
                     conclusive=conclusive if isinstance(conclusive, bool) else None,
                     evidence_type=(evidence_type or "").strip() or None,
                     running_versions=running_versions if isinstance(running_versions, list) else None,
@@ -1893,6 +1906,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["not_tested_dropped"] = dropped
                 if partial is not None:
                     answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
+                    if partial.get("not_executed"):
+                        answer["partial_scenario"]["not_executed"] = partial["not_executed"]
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if composed["truncated"]:

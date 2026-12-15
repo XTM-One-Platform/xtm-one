@@ -109,6 +109,81 @@ async def ran_injects(read: Read, simulation_id: str) -> list[dict[str, Any]] | 
     return await _inject_facts(read, [row for row in _rows(body) if row.get("inject_enabled") is not False])
 
 
+#: #5720: the inject statuses whose execution ran the technique (OpenAEV ExecutionStatus; SUCCESS is the
+#: legacy alias of EXECUTED; a MAYBE_* status ran and was likely stopped by a control).
+PLAYED_STATUSES = frozenset({"SUCCESS", "EXECUTED", "MAYBE_PREVENTED", "MAYBE_PARTIAL_PREVENTED"})
+#: A PARTIAL execution played only with an execution trace other than a cleanup.
+_PARTIAL_STATUS = "PARTIAL"
+_CLEANUP_ACTION = "CLEANUP_EXECUTION"
+
+
+def execution_of(row: Mapping[str, Any]) -> dict[str, Any]:
+    """``{status, played}`` of one inject result row (pure, #5720).
+
+    Played: a completed execution (``SUCCESS`` / ``EXECUTED``, a ``MAYBE_*`` prevention), or ``PARTIAL``
+    with at least one execution trace that is not a cleanup. ``ERROR``, ``TIMEOUT``,
+    ``PREREQUISITE_FAILED``, a queued or pending inject and one never started (no status) did not play.
+    """
+    raw = row.get("inject_status")
+    status = raw.get("status_name") if isinstance(raw, Mapping) else raw
+    name = str(status or "").strip().upper()
+    if name == _PARTIAL_STATUS:
+        traces = raw.get("status_traces") if isinstance(raw, Mapping) else None
+        played = any(
+            isinstance(t, Mapping) and str(t.get("execution_action") or "").upper() != _CLEANUP_ACTION
+            for t in traces or []
+        )
+    else:
+        played = name in PLAYED_STATUSES
+    return {"status": name or "NOT_STARTED", "played": played}
+
+
+async def inject_executions(read: Read, simulation_id: str) -> dict[str, dict[str, Any]] | None:
+    """#5720: the simulation's injects as executed, inject id (lower case) to ``{status, played}``.
+
+    Read at record time from ``/api/exercises/{simulation_id}/injects/results``; ``None`` when the
+    statuses cannot be read, so the caller reports the played set as unknown, never the launch-time list.
+    """
+    if not simulation_id:
+        return None
+    body = await read(f"/api/exercises/{simulation_id}/injects/results")
+    listed = body.get("content") if isinstance(body, Mapping) else body
+    if not isinstance(listed, list):
+        return None
+    return {str(row["inject_id"]).strip().lower(): execution_of(row) for row in _rows(body) if row.get("inject_id")}
+
+
+async def executions_at_record(db: Any, user_id: str, simulation_id: str | None) -> tuple[dict[str, Any] | None, bool]:
+    """#5720: ``(executions, unread)`` of the launch a validation records, read as *user_id* in OpenAEV.
+
+    *executions* as :func:`inject_executions` answers; *unread* True when they could not be read (no
+    OpenAEV integration for the user, an API error), so the validation reports the played set as unknown.
+    ``(None, False)`` without a simulation id, or with the module off (the unit suite), where the launch
+    window's list stands as before. Never raises.
+    """
+    if not ACTIVE or not simulation_id:
+        return None, False
+    try:
+        from app.integrations.providers.openaev._common import _api
+        from app.services.ctem_metrics_collector import _user_creds
+
+        # release False: the validation write's transaction stays open under this read.
+        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        if cred is None:
+            return None, True
+        base_url, headers = cred
+
+        async def read(path: str) -> Any:
+            resp, err = await _api(base_url, headers, "get", path, "read inject statuses at validation record")
+            return resp.json() if not err and resp is not None and resp.content else None
+
+        executions = await inject_executions(read, simulation_id)
+    except Exception:
+        logger.warning("Inject statuses of simulation %s not read at record time", simulation_id, exc_info=True)
+        return None, True
+    return executions, executions is None
+
+
 async def _inject_facts(read: Read, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``{id, techniques}`` of each inject row, its ATT&CK ids upper-cased; a contract given by id is read once."""
     from app.integrations.providers.openaev._common import inject_technique_ids

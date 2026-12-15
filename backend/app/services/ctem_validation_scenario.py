@@ -1108,13 +1108,58 @@ def unmapped_count(events: list[Any], ref: str | None, ids: list[Any] | None) ->
     return sum(1 for raw in ids or [] if str(raw).strip() and not _mapped_untested([raw], launch))
 
 
-def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any] | None:
+def _not_executed(
+    launch: Mapping[str, Any], executions: Mapping[str, Mapping[str, Any]]
+) -> tuple[set[str], list[dict[str, str]], list[str]]:
+    """#5720: the techniques the launch's injects executed, and those of the injects that did not (pure).
+
+    *executions* maps an inject id (lower case) to ``{status, played}`` as
+    :func:`app.services.ctem_validation_window.execution_of` reads it. An inject of the launch with no row
+    there never started (``NOT_STARTED``). A technique another inject executed is played, never listed.
+    The third part is the ids of the injects that did not execute.
+    """
+    played: set[str] = set()
+    failed: list[tuple[str, str]] = []
+    failed_injects: list[str] = []
+    for inject in launch.get("injects") or []:
+        if not isinstance(inject, Mapping):
+            continue
+        techniques = [str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())]
+        execution = executions.get(str(inject.get("id") or "").strip().lower()) or {}
+        if execution.get("played"):
+            played.update(techniques)
+        else:
+            status = str(execution.get("status") or "").strip().upper() or "NOT_STARTED"
+            failed += [(t, status) for t in techniques]
+            failed_injects.append(str(inject.get("id") or "").strip())
+    not_executed: dict[str, str] = {}
+    for technique, status in failed:
+        if technique not in played:
+            not_executed.setdefault(technique, status)
+    return played, [{"technique": t, "status": s} for t, s in not_executed.items()], [i for i in failed_injects if i]
+
+
+def _launched_partial(
+    found: Mapping[str, Any],
+    launch: Mapping[str, Any],
+    executions: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """What the recorded launch did not play of the scenario (pure, #5432); ``None`` when it played it all.
 
     #5574: played and not tested come from one set: *played* the techniques of the injects the launch ran,
     *not tested* the scenario's techniques (its inline plan, missing, disabled and incompatible ones) minus
     those; the count printed is the length of that list, and the note names the launch.
+
+    #5720: with the simulation's *executions* read at record time, *played* keeps only the techniques of
+    the injects whose execution completed; the others are not tested and listed in ``not_executed`` with
+    their status (``ERROR``, ``TIMEOUT``, ``NOT_STARTED``...).
     """
+    not_executed: list[dict[str, str]] = []
+    failed_injects: list[str] = []
+    if executions is not None:
+        ran, not_executed, failed_injects = _not_executed(launch, executions)
+    else:
+        ran = {t for t in launch["techniques"] or [] if _TECHNIQUE.match(t)}
     incompatible_ids = [str(t).upper() for t in found.get("incompatible_ids") or []]
     scenario = list(
         dict.fromkeys(
@@ -1124,10 +1169,11 @@ def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> di
                 *(found.get("missing_ids") or []),
                 *(found.get("disabled_ids") or []),
                 *incompatible_ids,
+                # #5720: a launched technique that did not execute is not tested, plan or not.
+                *(row["technique"] for row in not_executed),
             ]
         )
     )
-    ran = {t for t in launch["techniques"] or [] if _TECHNIQUE.match(t)}
     ids = [t for t in scenario if _TECHNIQUE.match(t) and t not in ran]
     simulation_id = launch.get("simulation_id")
     of_launch = f" (launch {simulation_id})" if simulation_id else ""
@@ -1157,18 +1203,57 @@ def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> di
     note += f" ({named})" if named else ""
     if incompatible:
         note += f", {incompatible} of them no scoped platform can run"
-    return {
+    if not_executed:
+        failed = ", ".join(f"{row['technique']} ({row['status']})" for row in not_executed[:_NOT_EXECUTED_NAMED])
+        more = len(not_executed) - _NOT_EXECUTED_NAMED
+        note += f"; not executed: {failed}" + (f" and {more} more" if more > 0 else "")
+    out: dict[str, Any] = {
         "note": note + ".",
         "ids": ids,
         # An emulable technique of the plan that this launch did not run: the pass is not the threat's.
-        "conclusive": False if count > incompatible else None,
+        # #5720: so is an emulable launched technique that did not execute.
+        "conclusive": False
+        if count > incompatible or any(r["technique"] not in incompatible_ids for r in not_executed)
+        else None,
         "played": len(ran),
         "total": total,
         "simulation_id": simulation_id,
     }
+    if not_executed:
+        out["not_executed"] = not_executed
+        # The injects that did not execute: their entries leave the played part of the run order.
+        out["not_executed_injects"] = failed_injects
+    return out
 
 
-def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, Any] | None:
+def played_run_order(run_order: list[Any] | None, partial: Mapping[str, Any] | None) -> list[str] | None:
+    """*run_order* without the steps that did not execute (pure, #5720).
+
+    A step naming an inject id or a technique of :func:`partial_validation`'s ``not_executed`` part is
+    dropped (case-insensitive), so the run order lists only what played.
+    """
+    if not isinstance(run_order, list):
+        return None
+    steps = [str(n) for n in run_order]
+    if not partial or not partial.get("not_executed"):
+        return steps
+    gone = {str(i).strip().lower() for i in partial.get("not_executed_injects") or []}
+    gone |= {str(r.get("technique") or "").strip().lower() for r in partial["not_executed"]}
+    gone.discard("")
+    return [s for s in steps if s.strip().lower() not in gone]
+
+
+#: Most not-executed techniques the partial-scenario note names with their status (#5720).
+_NOT_EXECUTED_NAMED = 10
+
+
+def partial_validation(
+    events: list[Any],
+    ref: str | None = None,
+    *,
+    executions: Mapping[str, Mapping[str, Any]] | None = None,
+    executions_unread: bool = False,
+) -> dict[str, Any] | None:
     """What a validation run of the case's scenario leaves untested, when it plays part of the threat (pure, #4817).
 
     ``{note, ids, conclusive, played, total}``: the summary of the untested part (the count, the ids and the
@@ -1185,13 +1270,19 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
 
     #5529: with the played set unknown, *played* is ``None`` and the note reads as unknown coverage (what
     the scenario could play), never a played count: the scenario's playability is not what a launch ran.
+
+    #5720: *executions* are the launch's inject executions read at record time (inject id, lower case, to
+    ``{status, played}``): only completed executions count as played. *executions_unread* says that read
+    failed: the played set is unknown and never the launch-time list.
     """
     found = scenario_of(events)
     if found is None or found.get("techniques_total") is None:
         return None
     launch = launch_of(events, ref)
     if launch is not None and launch["techniques"] is not None:
-        return _launched_partial(found, launch)
+        if executions_unread:
+            return _executions_unread(found, launch)
+        return _launched_partial(found, launch, executions)
     # #5574: a reference that matches no recorded launch never borrows another launch's figures.
     unmatched = launch is None and bool((ref or "").strip()) and launch_of(events) is not None
     if not unmatched and not is_partial(found):
@@ -1210,6 +1301,31 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
         "conclusive": False if unmatched or gap["emulable"] else None,
         "played": None,
         "total": found.get("techniques_total"),
+    }
+
+
+def _executions_unread(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any]:
+    """#5720: the launch's inject statuses could not be read at record time (pure).
+
+    What ran is not known: the note reads "played set unknown" (the #5529 wording), never the launch-time
+    list as played, and the result is never conclusive.
+    """
+    gap = untested(found)
+    simulation_id = launch.get("simulation_id")
+    of_launch = f" of launch {simulation_id}" if simulation_id else ""
+    note = (
+        f"partial scenario: played set unknown (the inject statuses{of_launch} were not read), coverage "
+        f"unknown; the scenario could play {found.get('techniques_playable')} of {found.get('techniques_total')} "
+        "techniques"
+    )
+    note += f"; not playable: {gap['text'] or gap['count']}." if is_partial(found) else "."
+    return {
+        "note": note,
+        "ids": gap["ids"],
+        "conclusive": False,
+        "played": None,
+        "total": found.get("techniques_total"),
+        "simulation_id": simulation_id,
     }
 
 
