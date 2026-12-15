@@ -144,12 +144,16 @@ def case_ids_of(correlation_key: object, payload: object = None) -> list[uuid.UU
     The explicit case links of the payload first (:func:`payload_case_ids`:
     ``ctem_case_ids``, then ``ctem_case_id``; #5627: they won over
     ``payload.case_id`` nowhere before, so a card naming both led to the wrong
-    case); then ``payload.case_id`` when it is a UUID; then a ``ctem:`` key with
-    at least one segment between the prefix and a last ``:`` segment that is a
-    UUID, inside the gate catalog or not (``ctem:evidence:<case id>``, #2876).
+    case); then ``payload.case_id`` when it is a UUID (#5680: on a PIR desk draft
+    card naming no explicit link it is the OpenCTI standing case, never a CTEM
+    case, so it is not read: :func:`no_case_block` then says "No CTEM case");
+    then a ``ctem:`` key with at least one segment between the prefix and a last
+    ``:`` segment that is a UUID, inside the gate catalog or not
+    (``ctem:evidence:<case id>``, #2876).
     """
     out = payload_case_ids(payload)
-    if isinstance(payload, dict) and payload.get("case_id"):
+    opencti_case_only = not out and draft_id_of(correlation_key) is not None
+    if isinstance(payload, dict) and payload.get("case_id") and not opencti_case_only:
         found = _uuid(payload.get("case_id"))
         if found is not None and found not in out:
             out.append(found)
