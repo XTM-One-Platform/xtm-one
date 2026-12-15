@@ -21885,6 +21885,7 @@
   "Evidence coverage": "Cobertura de evidencias",
   "Surface change": "Cambio de superficie",
   "Inventory freshness": "Actualidad del inventario",
+  "EDR sensor": "Sensor EDR",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, one {vínculo directo} other {vínculos directos}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, one {a través de un grupo de activos} other {a través de grupos de activos}}",
   "≥ {threshold}": "≥ {threshold}",
@@ -24929,6 +24930,8 @@
   "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Una fuente citó estos hosts en su evidencia, pero ningún registro de inventario los respalda: son puntos ciegos hasta que una fuente de inventario los reporte.",
   "Device with no name": "Dispositivo sin nombre",
-  "This answer needs the value typed in the text field: type it, then send again.": "Esta respuesta necesita el valor escrito en el campo de texto: escríbalo y vuelva a enviar.",
-  "Your answer was not recorded. Try again.": "Su respuesta no se ha registrado. Inténtelo de nuevo."
+  "Sensor coverage": "Cobertura de sensores",
+  "Last check-in": "Última señal de presencia",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no ha enviado actividad desde el {date}.",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no envía actividad."
 }
