@@ -24916,9 +24916,7 @@
   "events your trigger paths recorded": "événements des chemins de déclenchement",
   "A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.": "Un signal est un événement qu’un chemin de déclenchement a enregistré depuis une source. Un constat revu peut enregistrer un nouveau signal : signaux et constats ne s’additionnent donc pas. L’écart compare aux 30 jours précédents.",
   "Findings, 30 days": "Constats, 30 jours",
-  "{count, plural, =0 {open findings, none new} one {open findings, {new} new} other {open findings, {new} new}}": "{count, plural, =0 {constats ouverts, aucun nouveau} one {constats ouverts, {new} nouveau} other {constats ouverts, {new} nouveaux}}",
   "{count, plural, =0 {open findings, none new} one {open findings, # new} other {open findings, # new}}": "{count, plural, =0 {constats ouverts, aucun nouveau} one {constats ouverts, # nouveau} other {constats ouverts, # nouveaux}}",
-  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.": "Un constat est un élément qu’une source a lu, une vulnérabilité ou un secret exposé, compté une fois quel que soit le nombre de relectures. La valeur compte les constats ouverts vus en 30 jours, comme le tableau des sources ; les barres et l’écart comptent les constats vus pour la première fois chaque jour.",
   "New findings per day by kind": "Nouveaux constats par jour et par type",
   "{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}": "{count, plural, =0 {Aucun nouveau constat} one {# nouveau constat} other {# nouveaux constats}}",
   "The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.": "Les constats que vos sources ont lus pour la première fois chaque jour des 30 derniers jours (UTC), empilés par type.",
@@ -24951,13 +24949,6 @@
   "Accountable person or group; does not route cases.": "Personne ou groupe redevable ; n'oriente pas les cas.",
   "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Personne ou groupe redevable ; n'oriente pas les cas. Laissé vide, chaque ligne garde le sien.",
   "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Choisissez un utilisateur ou un groupe de votre annuaire, ou saisissez un nom. Affiché sur l'actif et lu par les agents CTEM ; jamais utilisé pour attribuer un cas.",
-  "Worker restarting": "Worker qui redémarre",
-  "Assignment queue waiting": "File des assignations en attente",
-  "Oldest wait (seconds)": "Attente la plus longue (secondes)",
-  "Queued runs": "Exécutions en file",
-  "Restarts in the last hour": "Redémarrages de la dernière heure",
-  "Stops without shutdown": "Arrêts sans extinction",
-  "Memory used at the last stop (%)": "Mémoire utilisée au dernier arrêt (%)",
-  "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.": "Lisez les événements du conteneur du worker : donnez à un worker OOMKilled une limite mémoire plus haute, ou baissez WORKER_MEMORY_SOFT_LIMIT_PERCENT pour qu’il cesse plus tôt de prendre du travail.",
-  "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.": "Vérifiez que les workers tournent et ne redémarrent pas, puis ajoutez des workers ou augmentez MAX_CONCURRENT_RUNS s’ils sont seulement occupés."
+  "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {ouverts, aucun vu pour la première fois} other {ouverts, {first} vus pour la première fois, dont {closed} fermés}}",
+  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "Un constat est un élément qu’une source a lu, une vulnérabilité ou un secret exposé, compté une fois quel que soit le nombre de relectures. La valeur compte les constats ouverts vus en 30 jours, comme le tableau des sources. Les barres comptent les constats vus pour la première fois chaque jour, ouverts ou fermés depuis, et la ligne sous la valeur indique combien sont fermés."
 }
