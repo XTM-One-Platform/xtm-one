@@ -24940,5 +24940,7 @@
   "No CTEM case": "No CTEM case",
   "Open the PIR": "Open the PIR",
   "Open the draft": "Open the draft",
-  "Case details are loading. Reload to see them.": "Case details are loading. Reload to see them."
+  "Case details are loading. Reload to see them.": "Case details are loading. Reload to see them.",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "Seen again by a passive lookup with nothing new since its case was resolved",
+  "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period": "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period"
 }
