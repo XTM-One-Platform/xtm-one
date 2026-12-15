@@ -704,26 +704,37 @@ async def findings_by_day(
 ) -> list[dict[str, Any]]:
     """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
 
-    One aggregate, no finding row: rows ``{day, kind, provider, count}``, ``day`` the ISO UTC midnight. Every state
-    counts (a finding first seen then fixed was still new that day). Read through ``ix_exposure_findings_org_last_seen``:
-    a finding first seen since *since* was last seen since then too.
+    One aggregate, no finding row: rows ``{day, kind, provider, count, closed}``, ``day`` the ISO UTC midnight. Every
+    state counts in ``count`` (a finding first seen then fixed was still new that day); ``closed`` counts those of
+    them no longer open (#5698), so the Overview's findings tile reconciles the findings first seen with its open
+    value (:func:`intake_counts`) instead of drawing their count as a delta of it. Read through
+    ``ix_exposure_findings_org_last_seen``: a finding first seen since *since* was last seen since then too.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
     day = func.date_trunc("day", func.timezone("UTC", F.first_seen_at))
+    closed = func.count().filter(F.state != "open")
     rows = (
         await db.execute(
-            select(day, F.kind, F.source_provider, func.count())
+            select(day, F.kind, F.source_provider, func.count(), closed)
             .where(F.organization_id == organization_id, F.last_seen_at >= since, F.first_seen_at >= since)
             .group_by(day, F.kind, F.source_provider)
         )
     ).all()
     out = []
-    for at, kind, provider, number in rows:
+    for at, kind, provider, number, gone in rows:
         if at is None:
             continue
         stamp = at.replace(tzinfo=UTC) if at.tzinfo is None else at
-        out.append({"day": stamp.isoformat(), "kind": kind, "provider": provider, "count": int(number or 0)})
+        out.append(
+            {
+                "day": stamp.isoformat(),
+                "kind": kind,
+                "provider": provider,
+                "count": int(number or 0),
+                "closed": int(gone or 0),
+            }
+        )
     return out
 
 

@@ -994,6 +994,8 @@ export interface ExposureFindingRow {
   external_id?: string | null;
   /** #5596: its page in OpenCRQ when a findings destination pushed it there (the finding page only). */
   opencrq?: { url: string } | null;
+  /** Its page in OpenAEV when OpenAEV holds the same CVE finding on the same asset, read as the viewer. */
+  openaev?: { url: string } | null;
 }
 
 /** The page of one finding (#5596): `/ctem/findings/:id`. */
@@ -1404,12 +1406,16 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
   });
 }
 
-/** One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider. */
+/**
+ * One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider;
+ * `closed` of them no longer open (#5698).
+ */
 export interface ExposureFindingDayRow {
   day: string;
   kind: string;
   provider: string;
   count: number;
+  closed?: number;
 }
 
 /** The findings first seen each UTC day since `since`, counts only (#5598, the signals configuration Overview). */

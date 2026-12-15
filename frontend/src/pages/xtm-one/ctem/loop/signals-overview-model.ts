@@ -147,10 +147,15 @@ export type FindingDayRow = { date: string } & Record<OverviewFindingKind, numbe
 
 /**
  * The findings first seen per day by kind over the last `days` days (#5598), the same days as {@link signalsByDay},
- * from the rows of `/exposure-findings/by-day`; `previous` sums the `days` days before, for the tile's delta. A row of
- * a kind outside the five counts under Exposure, never dropped.
+ * from the rows of `/exposure-findings/by-day`; `previous` sums the `days` days before. A row of a kind outside the
+ * five counts under Exposure, never dropped. `closed` counts the findings first seen in the window and no longer open
+ * (#5698), for the findings tile's context: first seen and closed reconcile with its open value.
  */
-export function findingsByDay(rows: readonly ExposureFindingDayRow[], now: number, days = 30): { days: FindingDayRow[]; current: number; previous: number } {
+export function findingsByDay(
+  rows: readonly ExposureFindingDayRow[],
+  now: number,
+  days = 30,
+): { days: FindingDayRow[]; current: number; previous: number; closed: number } {
   const first = utcDayStart(now, days - 1);
   const out: FindingDayRow[] = [];
   const index = new Map<string, FindingDayRow>();
@@ -163,6 +168,7 @@ export function findingsByDay(rows: readonly ExposureFindingDayRow[], now: numbe
   const previousStart = first - days * DAY_MS;
   let current = 0;
   let previous = 0;
+  let closed = 0;
   for (const r of rows) {
     const day = r.day ? Date.parse(r.day) : Number.NaN;
     if (Number.isNaN(day)) continue;
@@ -171,11 +177,12 @@ export function findingsByDay(rows: readonly ExposureFindingDayRow[], now: numbe
       const kind = (OVERVIEW_FINDING_KINDS as readonly string[]).includes(r.kind) ? (r.kind as OverviewFindingKind) : "exposure";
       row[kind] += r.count;
       current += r.count;
+      closed += r.closed ?? 0;
     } else if (day >= previousStart && day < first) {
       previous += r.count;
     }
   }
-  return { days: out, current, previous };
+  return { days: out, current, previous, closed };
 }
 
 /** The total of each day of the findings chart, for the findings tile's sparkline. */

@@ -738,8 +738,12 @@ async def _signal_recheck(
     *,
     held: bool,
     source: bool,
+    versions: list[str] | None = None,
 ) -> None:
     """#5083: the signal side of an inventory run, on its own tracked pass (:data:`SIGNAL_RECHECK_NAME`).
+
+    #5700: *versions*, the products an endpoint read reported with a running version: the signals of any
+    source parked ``version_not_verified`` on one of them are decided again (:func:`_recheck_version_unverified`).
 
     Its outcome goes to ``result["signal_recheck"]`` and to the pass outcomes, never to the inventory's
     ``warning`` or counters: a recheck backlog or failure never turns an inventory sync orange. What it
@@ -769,6 +773,9 @@ async def _signal_recheck(
             outcome["source"] = unmatched
             if unmatched.get("error") or recheck_truncated(unmatched):
                 result["source_recheck_pending"] = True
+        if versions:
+            # #5700: a running version an endpoint read wrote can prove a CVE signal of any source parked for want of it.
+            outcome["versions"] = await _recheck_version_unverified(db, versions)
         remaining = sum(
             int(part.get("remaining") or 0)
             for part in (outcome.get("held"), outcome.get("source"))
@@ -780,7 +787,7 @@ async def _signal_recheck(
                 outcome["remaining"] = remaining
         errors = [
             str(part.get("error"))
-            for part in (outcome.get("held"), outcome.get("source"))
+            for part in (outcome.get("held"), outcome.get("source"), outcome.get("versions"))
             if isinstance(part, dict) and part.get("error")
         ]
         if outcome.get("left_out_error"):
@@ -789,8 +796,23 @@ async def _signal_recheck(
             outcome["error"] = "; ".join(errors)[:500]
         return outcome
 
-    settings = {"batch": RECHECK_SYNC_BATCH, "max_rounds": RECHECK_MAX_ROUNDS, "held": held, "source": source}
+    settings = {
+        "batch": RECHECK_SYNC_BATCH,
+        "max_rounds": RECHECK_MAX_ROUNDS,
+        "held": held,
+        "source": source,
+        "versions": len(versions or ()),
+    }
     result["signal_recheck"] = await ctem_pass_runs.track(SIGNAL_RECHECK_NAME, settings, _work())
+
+
+def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
+    """#5700: the products an endpoint read wrote with a running version, ``[]`` when it wrote none (pure)."""
+    from app.services.ctem_scope_gate_store import versioned_products
+
+    if getattr(plan, "error", None) or not result.get("software_changed"):
+        return []
+    return versioned_products(getattr(plan, "software", None))
 
 
 def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
@@ -869,6 +891,54 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
                 db, organization_id=primary.id, source=source, since=since
             ),
         )
+    return counts
+
+
+async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> dict[str, Any]:
+    """#5700: decide again the ``version_not_verified`` signals naming *products*; never fails the sync.
+
+    The batches of :func:`_recheck_source_unmatched`: each in its own savepoint, halved on a statement
+    timeout down to :data:`RECHECK_MIN_BATCH`, at most :data:`RECHECK_MAX_ROUNDS` per run (idempotent: a
+    signal decided again moves past *since*; what the cap leaves is taken by the next read of those versions).
+    """
+    from app.core.utils import is_statement_timeout
+    from app.services import ctem_scope_gate_store
+    from app.services.organizations import get_primary
+
+    if not products:
+        return {}
+    await db.flush()
+    try:
+        async with db.begin_nested():
+            primary = await get_primary(db)
+    except Exception as exc:
+        if _cut(exc):
+            raise  # #4329
+        logger.warning("CTEM version_not_verified signals not decided again after the sync", exc_info=True)
+        return {"error": format_exception_message(exc)[:300]}
+    if primary is None:
+        return {}
+    since = datetime.now(UTC)
+    counts: dict[str, Any] = {}
+    batch = RECHECK_SYNC_BATCH
+    for _ in range(RECHECK_MAX_ROUNDS):
+        try:
+            async with db.begin_nested():
+                decided = await ctem_scope_gate_store.recheck_version_unverified(
+                    db, organization_id=primary.id, products=products, since=since, batch=batch
+                )
+        except Exception as exc:
+            if _cut(exc):
+                raise  # #4329
+            if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
+                batch = max(RECHECK_MIN_BATCH, batch // 2)
+                continue
+            logger.warning("CTEM version_not_verified signals not decided again after the sync", exc_info=True)
+            return {**counts, "error": format_exception_message(exc)[:300]}
+        for state, count in decided.items():
+            counts[state] = counts.get(state, 0) + count
+        if sum(decided.values()) < batch:
+            break
     return counts
 
 
@@ -972,9 +1042,11 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # #3509: a provider failure keeps the recheck owed by an earlier write for the next run.
             result["source_recheck_pending"] = True
             source_due = False
-        if held_due or source_due or _left_out_due(sync, plan):
+        # #5700: the products this endpoint read wrote with a running version (only when its software changed).
+        versions = version_recheck_products(plan, result)
+        if held_due or source_due or versions or _left_out_due(sync, plan):
             # #5083: the signal side of the run, on its own tracked pass, never on the inventory's status.
-            await _signal_recheck(db, sync, plan, result, previous, held=held_due, source=source_due)
+            await _signal_recheck(db, sync, plan, result, previous, held=held_due, source=source_due, versions=versions)
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:

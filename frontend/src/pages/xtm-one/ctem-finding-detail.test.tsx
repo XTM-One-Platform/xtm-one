@@ -75,25 +75,38 @@ describe("CtemFindingDetail", () => {
     expect(screen.queryByTestId("entity-page-header-actions")).toBeNull();
   });
 
-  it("links the OpenCRQ page of a pushed finding in a new tab (#5596)", () => {
+  it("links the OpenCRQ page of a pushed finding with the icon-only counterpart pivot, in a new tab", () => {
     const url = "https://ocrq.example.com/tenant-1/findings/ev-9/overview";
     state.data = { ...FINDING, opencrq: { url } };
     renderPage();
     const link = screen.getByTestId("ctem-finding-open-in-opencrq");
     expect(link.getAttribute("href")).toBe(url);
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.textContent).toContain("Open in OpenCRQ");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    // Sam, 15 Dec 2026: the normal counterpart icon, never a text button.
+    expect(link.getAttribute("aria-label")).toBe("Open in OpenCRQ");
+    expect(link.textContent).toBe("");
+    expect(screen.queryByTestId("ctem-finding-open-in-openaev")).toBeNull();
   });
 
-  it("draws the OpenCRQ pivot as a header button, not an inline link (UX round 1 on #5656, B1)", () => {
-    state.data = { ...FINDING, opencrq: { url: "https://ocrq.example.com/t/findings/ev-9/overview" } };
+  it("draws one icon per product that holds the finding, OpenCRQ then OpenAEV, on the title line", () => {
+    state.data = {
+      ...FINDING,
+      opencrq: { url: "https://ocrq.example.com/t/findings/ev-9/overview" },
+      openaev: { url: "https://aev.example.com/admin/findings/aev-1" },
+    };
     renderPage();
-    const link = screen.getByTestId("ctem-finding-open-in-opencrq");
-    expect(link.tagName).toBe("A");
-    expect(link.getAttribute("data-appearance")).toBe("button");
-    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    // UX round 2: the button sits in the title-line box that centres it on the title (lab: centre 134 = title centre).
-    expect(link.parentElement?.getAttribute("data-testid")).toBe("ctem-finding-header-actions-line");
+    const line = screen.getByTestId("ctem-finding-header-actions-line");
+    const links = within(line).getAllByRole("link");
+    expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(["Open in OpenCRQ", "Open in OpenAEV"]);
+    expect(links[1].getAttribute("href")).toBe("https://aev.example.com/admin/findings/aev-1");
+  });
+
+  it("shows the OpenAEV icon alone when only OpenAEV holds the finding", () => {
+    state.data = { ...FINDING, openaev: { url: "https://aev.example.com/admin/findings/aev-1" } };
+    renderPage();
+    expect(screen.queryByTestId("ctem-finding-open-in-opencrq")).toBeNull();
+    expect(screen.getByTestId("ctem-finding-open-in-openaev").getAttribute("target")).toBe("_blank");
   });
 
   it("says the finding is gone when the read fails", () => {
