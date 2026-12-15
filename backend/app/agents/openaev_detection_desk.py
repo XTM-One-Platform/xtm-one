@@ -54,6 +54,7 @@ from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
 from app.agents.retest_end_of_run import (
     RETEST_END_OF_RUN_RULE,
+    RETEST_EXCLUDED_STEP_RULE,
     RETEST_RETIRED_INJECT_RULE,
     SIMULATION_FINISHED_RETEST_SETTLE_RULE,
 )
@@ -196,6 +197,9 @@ EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
 EXECUTION_FAILURE_FIXED = "fixed"
 EXECUTION_FAILURE_ACCEPT = "accept"
+#: The injector-wide accept (#5646): every inject of the injector leaves the case's re-run, not only the
+#: failed ones. ``accept`` alone excludes the failed steps (the fault's ``failed_inject_ids``).
+EXECUTION_FAILURE_ACCEPT_INJECTOR = "accept_injector"
 #: The third option (#4591): the repair goes to the owner of the implant or EDR integration and the
 #: card keeps waiting (``keeps_waiting``), the re-run gate parked, until the answer is fixed. It is the
 #: recommendation at filing: the fault was just seen, so it is never fixed yet.
@@ -221,6 +225,19 @@ CASELESS_DEPLOY_RULE = (
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
     "the card a person answers."
 )
+#: #5649: a change is checked applicable before its gate, so nobody approves a change the platform
+#: refuses; a refused change never becomes a card, at any autonomy level.
+APPLICABILITY_RULE = (
+    "Before a production change on a rule is proposed or deployed, have the "
+    f"{RULE_DEPLOYER} check it applicable with the rule tool's validate true (for Defender, "
+    "create_defender_detection_rule or update_defender_detection_rule): an Applicable answer goes "
+    "through the gate as written; an Error answer is never offered to a person and never filed as a "
+    "decision, a gap card or an option: redraft the change within the limits it names (fewer dynamic "
+    "properties, the missing column projected, an alert-only rule instead of a response action) and "
+    "check it again, or, when no response action can apply (a process kill, a file action whose only "
+    "target is a signed system binary), propose the gap without response_action and note the reason "
+    "on its item, one note, never a second card on the same change."
+)
 #: #5530: the decision key of a production change on one detection rule (``ctem_cases``
 #: ``PRODUCTION_CHANGE_RULE_PREFIX``): one decision per rule, whatever the techniques and cases.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
@@ -242,7 +259,8 @@ NO_RESPONSE_CHANGE_RULE = (
     f"The {RULE_DEPLOYER} adds the action, reads it back and returns the rollback (remove the action); "
     "note the rollback on the decision and create one re-test item per gap it lists. No member holds the "
     "rule's platform, or no rule id is known: propose the gap without rule_id, and its card is the one a "
-    "person answers."
+    "person answers. The response action proposed is one the platform can apply: checked as below "
+    "before the proposal, never a process kill and never a file action on a signed system binary."
 )
 
 _TARGETS = ["xtm_one", "dev"]
@@ -318,6 +336,7 @@ _GAP_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "inject": {"type": "string", "description": "The inject name and id."},
+                    "inject_id": {"type": "string", "description": "The OpenAEV id of the inject that failed."},
                     "injector": {
                         "type": "string",
                         "description": "The injector id, else the inject contract id: the key of its item.",
@@ -586,7 +605,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} Any other such gap is needs_human with an ask card: a "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {APPLICABILITY_RULE} Any other such gap is needs_human with an ask card: a "
             "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -609,10 +628,18 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
             "or EDR integration; this card stays open and the case's re-run stays parked until the answer "
             f"is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once the repair is "
-            "done: the case re-runs as planned) and "
-            f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes this injector's injects, and the controls "
-            "they measure stay unmeasured for this case's validation), carrying each inject name, its "
-            "status and the execution trace message, and the injector's name as OpenAEV shows it in the "
+            "done: the case re-runs as planned), "
+            f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes the failed steps only, and the controls "
+            "they measure stay unmeasured for this case's validation; its effect states how many enabled "
+            "injects of the case scenario it removes, and 'nothing left to run' when that is all of them) and "
+            f"{EXECUTION_FAILURE_ACCEPT_INJECTOR} (the re-run excludes every inject of this injector; its effect "
+            "states how many), carrying each inject name, its "
+            "status and the execution trace message, the ids of the failed injects in the payload as "
+            "failed_inject_ids and the ids of the scenario's enabled injects on this injector as "
+            "injector_inject_ids (the platform excludes exactly those on the case's re-run gate), the ids of "
+            "the case scenario's enabled injects as scenario_inject_ids (the platform counts on the card what "
+            "each accept removes and what is left), and the "
+            "injector's name as OpenAEV shows it in the "
             "payload as injector_name (the platform names the injector in words on the card, never by id). "
             "The fault was just seen, so it is not repaired: "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
@@ -688,6 +715,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + RETEST_RETIRED_INJECT_RULE
             + " The launch approval card states it for every inject it names: replaced on the day and "
             "the successor proposed instead, or the recorded reason a step is disabled. "
+            + RETEST_EXCLUDED_STEP_RULE
+            + " "
             + RETEST_END_OF_RUN_RULE
             + " Answer with the run JSON."
         ),
@@ -718,7 +747,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
             "a person answers (done, accept_unmet, declined). "
             f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
-            "the response action on the rule (read back, rollback: remove the action), note the rollback on "
+            "the response action on the rule (read back, rollback: remove the action; when the integration "
+            "refuses it, note the reason on the item and record the gap without the action, never a new card "
+            "for the same change, #5649), note the rollback on "
             "the item, then for each entry of its payload changes record the answer on its case with "
             "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
             f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "
@@ -727,8 +758,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
-            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed on "
-            f"{EXECUTION_FAILURE_ACCEPT}. "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed to "
+            f"the failed steps on {EXECUTION_FAILURE_ACCEPT} and to the whole injector on "
+            f"{EXECUTION_FAILURE_ACCEPT_INJECTOR}, or closed when nothing is left to run. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}; a remediation "
             f"({REMEDIATION_PREFIX}) declined moves its gap from {OPEN_GAPS} to {ABANDONED_GAPS} with the reason "
             f"and the date (remove_json on its key, append_json keep_last {ABANDONED_KEEP_LAST}). {OPEN_GAPS_RULE} "
