@@ -484,6 +484,9 @@ def _full_item_text(
     lines.append(timestamps)
     if it.get("read_only"):
         lines.append("  - company-managed, read-only for this agent")
+    elif it.get("peer_read_only"):
+        # Read through the fleet member tier only (#5605): a write answers not found.
+        lines.append("  - read-only for this agent (fleet peer): write to its owner agent instead")
     payload = it.get("payload") or {}
     lines.append("")
     if payload:
@@ -2424,9 +2427,9 @@ def build_work_item_tools(
             name="update_work_item",
             description=(
                 "Update a work item's status, priority, owner, dates, text or files. "
-                "To FINISH it, call complete_work_item (or status done/cancelled); "
-                "the title is a stable label, never a status. `note` adds a "
-                "platform-stamped note on top; `description` replaces the text."
+                "To finish: complete_work_item or status done/cancelled; the title is "
+                "never a status. `note` adds a stamped note on top; `description` "
+                "replaces the text. Fleet members write only their own items."
             ),
             input_schema={
                 "type": "object",
@@ -2592,7 +2595,7 @@ def build_work_item_tools(
                 "and its last 8,000 (the brief), the offset of the rest named; "
                 "offset and max_chars read any window (at most 40,000) of the "
                 "description, or of the result with field='result', with the "
-                "status block alone. Call it on an item before working on it."
+                "status block alone. Read it before working on it."
             ),
             input_schema={
                 "type": "object",

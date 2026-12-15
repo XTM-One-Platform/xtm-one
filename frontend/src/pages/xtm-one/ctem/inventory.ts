@@ -57,6 +57,8 @@ const PRODUCT_SOURCE_NAMES: Record<string, string> = {
   wiz: IMPORT_SOURCE_NAMES.wiz,
   crowdstrike: IMPORT_SOURCE_NAMES.crowdstrike,
   cloudflare: INTEGRATION_PROVIDER_NAMES.cloudflare,
+  // The code-security findings source (#5596, UX round 1 on #5602, B3): never the raw key "aikido".
+  aikido: INTEGRATION_PROVIDER_NAMES.aikido,
 };
 
 /** The prefix of a source an agent wrote (`agent:<name>`), as the backend's AGENT_SOURCE_PREFIX. */

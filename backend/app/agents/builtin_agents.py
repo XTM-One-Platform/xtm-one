@@ -3913,7 +3913,9 @@ CTEM_ARTEFACT_BY_VALUE_RULE = (
     "delegation brief, never a pointer to an earlier task, run or draft ('the KQL from task X', "
     "'the comment you drafted'): the delegate cannot read them. When neither holds the text, "
     "say so on the case and file the decision again with the artefact; never apply a text the "
-    "person did not see."
+    "person did not see. The drafts in its payload `folded_artefacts` are other cards' changes, never "
+    "approved by this answer unless it names them: the platform asks again the ones it did not decide "
+    "(#5611); never apply them or call them handled."
 )
 
 
@@ -4355,8 +4357,15 @@ CTEM_F1_ASSIGNMENTS.append(
             "A reminder you armed is due: the timer.due event below carries its correlation_key "
             "(`ctem-loop-reminder:CASE_ID`) and its payload. Read the case with "
             "get_ctem_case and its open gates. When a gate still waits on a person, remind that person "
-            "once on the gate's decision item (one note naming the decision and the SLA), and arm the "
-            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. "
+            "once, through whoever owns the gate's decision item (#5605). Read that item with "
+            "get_work_item: when you own it (no read-only line), add one note on it naming the decision "
+            "and the SLA. When another fleet member owns it (get_work_item says read-only for this agent "
+            "(fleet peer)), never write on it: file one create_work_item for that member (owner_agent_id "
+            "= the item's owner agent, correlation_key `ctem:f1:reminder:CASE_ID:DECISION_ITEM_ID`, "
+            "dedupe true, dedupe_by key, naming the decision item and the SLA), then add one note on the "
+            "case's own work item keyed `ctem:f1:case:` followed by the case id, naming the member "
+            "reminded and the decision item. Then arm the next reminder only if the case's SLA has not "
+            "passed, always as `ctem-loop-reminder:CASE_ID`. "
             "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
             "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "
             "else the case's next step as the case and its last notes state it (a launched validation: "
