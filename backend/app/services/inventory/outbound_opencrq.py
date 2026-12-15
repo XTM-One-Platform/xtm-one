@@ -29,7 +29,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -510,6 +510,30 @@ async def _resolve_pushed(
     return out, None
 
 
+async def _withdraw_assets(
+    call: Callable[[str, str, dict[str, Any]], Awaitable[tuple[Any, Any]]],
+    gone: Sequence[str],
+    out: dict[str, str],
+    plan: OutboundPlan,
+) -> str:
+    """Withdraw *gone* in slices of :data:`PUSH_BATCH` (#5577: OpenCRQ caps ``sourceAssetIds`` at 200).
+
+    Each slice's ids leave *out* once its call succeeds and count in ``plan.withdrawn``; the first failed
+    slice stops the withdrawal and its error is answered, so *out* keeps only the ids still to withdraw.
+    """
+    for start in range(0, len(gone), PUSH_BATCH):
+        batch = list(gone[start : start + PUSH_BATCH])
+        _, err = await call(
+            WITHDRAW_PROCEDURE, "withdraw pushed supporting assets", {"origin": "xtm_one", "sourceAssetIds": batch}
+        )
+        if err:
+            return str(err)
+        for asset_id in batch:
+            out.pop(asset_id, None)
+        plan.withdrawn += len(batch)
+    return ""
+
+
 async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
     """Every record of the organization grouped by its merged asset (a record not yet merged is its own asset)."""
     from app.services.inventory import asset_records as records
@@ -577,6 +601,7 @@ async def run_opencrq_assets_outbound(
 
     out = dict(ids)
     errors: list[str] = []
+    pushed = True
     bodies = list(plan.bodies.values())
     for start in range(0, len(bodies), PUSH_BATCH):
         result, err = await _trpc(
@@ -590,28 +615,18 @@ async def run_opencrq_assets_outbound(
         )
         if err:
             errors.append(str(err))
+            pushed = False
             break
         for source_id, (supporting_id, _outcome) in push_answers(result).items():
             out[source_id] = supporting_id
-    gone = [asset_id for asset_id, _ in plan.delete]
-    if gone and not errors:
-        _, err = await _trpc(
-            base_url,
-            headers,
-            WITHDRAW_PROCEDURE,
-            "withdraw pushed supporting assets",
-            input={"origin": "xtm_one", "sourceAssetIds": gone},
-            mutation=True,
-            tenant_id=tenant or "",
-        )
+    if pushed:
+        err = await _withdraw_assets(call, [asset_id for asset_id, _ in plan.delete], out, plan)
         if err:
-            errors.append(str(err))
-        else:
-            for asset_id in gone:
-                out.pop(asset_id, None)
+            errors.append(err)
     if errors:
         plan.error = "; ".join(errors)[:500]
-    if evidence_ids and not errors and serves_evidence:
+    # #5577: a failed asset withdrawal no longer skips the evidence withdrawal; only a failed push does.
+    if evidence_ids and pushed and serves_evidence:
         # #5082: evidence an inventory sync pushed before the findings push was its own sync (the migration moves
         # these keys to the findings sync; any left here is withdrawn), never another source's report.
         ev_plan = evidence.EvidencePlan(withdraw=list(evidence_ids))
