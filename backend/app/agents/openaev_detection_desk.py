@@ -185,11 +185,12 @@ NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", 
 #: The inject statuses of an execution that failed (#3987): out of the coverage like every
 #: not executed pair, and also a fault someone must fix, so each one reaches an owner.
 EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
-#: Work-item key prefix of the one execution-failure item per injector and case (#3987, #5197),
-#: followed by the injector id, a colon and the case id (the simulation id when the simulation
-#: validates no case): a failure that recurs on the same case adds to the same item, a fault of the
-#: same injector on another case is its own item with its own card and case link. Items filed before
-#: #5197 carry the injector id alone; ``injector_of`` reads both shapes.
+#: Work-item key prefix of the one execution-failure item per injector and asset (#3987, #5197, #5558).
+#: The desk files it followed by the injector id, a colon and the case id (the simulation id when
+#: the simulation validates no case); a payload naming the asset is keyed
+#: ``<injector>:asset:<asset id>`` by the platform, so the same injector failing on the same asset
+#: for another case joins the one item (its ``case_ids``). Items filed before carry the injector id
+#: alone or the injector and the case; ``injector_of`` reads every shape.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
 #: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
@@ -323,6 +324,10 @@ _GAP_SCHEMA: dict[str, Any] = {
                     },
                     "status": {"type": "string", "enum": list(EXECUTION_FAILURE_STATUSES)},
                     "trace": {"type": "string", "description": "The execution trace message OpenAEV recorded."},
+                    "asset_id": {
+                        "type": "string",
+                        "description": "The OpenAEV id of the asset the inject failed on: with the injector, the key of its item.",
+                    },
                 },
                 "required": ["inject", "injector", "status", "trace"],
             },
@@ -595,8 +600,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"is recorded in {OPEN_GAPS}: {OPEN_GAPS_RULE} An inject whose execution failed is a fault to "
             "fix, never a gap and never a coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
-            f"injector and case, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id, a colon and "
-            "the CTEM case id the simulation validates (the simulation id when it validates no case) "
+            f"injector and asset, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id, a colon and "
+            "the CTEM case id the simulation validates (the simulation id when it validates no case), with "
+            "the asset the inject failed on in its payload as asset_id (the platform keys the item by "
+            "injector and asset) "
             "(create_work_item dedupe true, dedupe_by key), owned by you, needs_human with an ask card "
             "whose options are "
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
@@ -610,11 +617,14 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "The fault was just seen, so it is not repaired: "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
             f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). "
-            "A failure already filed on the same case (the answer says deduplicated) gets a note naming "
-            "this simulation, the inject, its status and its trace, never a second item. A fault of the "
-            "same injector on another case is never a note on the first case's item: it is its own item "
-            "under its own key, with its own card and its own case link, so each case's re-run waits on "
-            "its own answer. When the simulation validates a "
+            "A failure already filed on the same asset (the answer says deduplicated) gets a note naming "
+            "this simulation, the inject, its status and its trace, never a second item. The same "
+            "injector failing on the same asset for another case is the same fault: the platform joins "
+            "that case to the open item (its payload lists every case hit in case_ids, the answer's "
+            "execution_failure_link names the case joined) and parks that case's re-run gate behind it, "
+            "so one answer releases the re-run of every case. The case's re-run gate (ctem:validation: "
+            "followed by the case id) is the only re-run decision: never file a needs_human re-run card of "
+            "your own for a case; add a note on that gate instead. When the simulation validates a "
             "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
             "the platform links it to the case: the create answer's execution_failure_link says which "
             "link was made. When a re-run gate of the case waits, the gate waits on this item and the "

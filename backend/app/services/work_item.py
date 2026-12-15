@@ -1945,24 +1945,25 @@ async def _same_case_legacy_fault(
     title: str | None,
     workspace_id: uuid.UUID | None,
 ) -> uuid.UUID | None:
-    """An open execution-failure item of the former injector-only key about the same case, for ``dedupe`` (#5197).
+    """An open execution-failure item of a former key about the same case, for ``dedupe`` (#5197, #5558).
 
-    An item filed before the key carried the case is still the one a recurring
-    fault of that case notes; a fault of another case is never folded into it.
+    An item filed before the key carried the case (the injector alone), or before it
+    carried the asset (injector and case), is still the one a recurring fault of
+    that case notes; a fault of another case is never folded into it.
     """
-    from app.services.ctem_execution_failure_link import legacy_key, same_case
+    from app.services.ctem_execution_failure_link import former_keys, same_case
 
-    former = legacy_key(correlation_key)
-    if former is None:
+    keys = former_keys(correlation_key, payload)
+    if not keys:
         return None
     uid = safe_uuid(user_id) if user_id else None
     readable, _ = await _workspace_tiers(db, user_id)
     scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
     rows = (
         await db.execute(
-            select(WorkItem.id, WorkItem.title, WorkItem.payload)
+            select(WorkItem.id, WorkItem.title, WorkItem.payload, WorkItem.correlation_key)
             .where(
-                WorkItem.correlation_key == former,
+                WorkItem.correlation_key.in_(keys),
                 WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                 WorkItem.action_mode.is_(None),
                 scope,
@@ -1976,7 +1977,7 @@ async def _same_case_legacy_fault(
         (
             row[0]
             for row in rows
-            if same_case(correlation_key, payload, former, row[2])
+            if same_case(correlation_key, payload, row[3], row[2])
             and (wanted is None or normalize_title(row[1]) == wanted)
         ),
         None,
@@ -2433,8 +2434,8 @@ async def create_work_item(
     )
     from app.services.ctem_execution_failure_link import scoped_key
 
-    # An injector fault is keyed by its case too (#5197): a fault of the same injector on
-    # another case is its own item, never a note on the first case's.
+    # An injector fault is keyed by its asset (#5558), else its case (#5197): the same injector
+    # failing on the same asset for another case joins the one fault item.
     key = scoped_key(normalize_correlation_key(correlation_key), payload)
     dedupe_mode = normalize_dedupe_by(dedupe_by)
     match_title = None if dedupe_mode == "key" else title
@@ -2547,9 +2548,17 @@ async def create_work_item(
                     if existing is not None:
                         break
             if existing is not None:
+                from app.services.ctem_execution_failure_link import join_case
+
+                # One injector fault on one asset, one card (#5558): another case it hits joins it,
+                # its re-run gate parked behind it.
+                joined = await join_case(db, existing, payload=payload, now=now)
+                if joined is not None:
+                    await db.commit()
                 found = await get_work_item(str(existing), user_id=user_id)
                 if found is not None:
-                    return {**found, "deduplicated": True, "dedupe_by": dedupe_mode}
+                    extra = {"execution_failure_link": joined} if joined is not None else {}
+                    return {**found, "deduplicated": True, "dedupe_by": dedupe_mode, **extra}
         if blockers:
             await _check_blockers(db, user_id, blockers, writer)
             status = "blocked"
