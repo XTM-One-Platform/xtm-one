@@ -48,7 +48,10 @@ const CLASS_CHARACTERS = /^[a-z@[][a-zA-Z0-9:_\-/[\]().%,#&.*+~<>=?!]*$/;
  * scheme, never ends in sentence punctuation and balances its parentheses.
  */
 export function plausibleClass(token) {
-  if (token.length < 2 || token.length > 90) return false;
+  // 160, not less: an arbitrary value is one token, and the snackbar viewport's
+  // `top-[calc(...)]` is 111 characters; refused, it was never safelisted and
+  // every toast fell to the bottom edge of the window (#5534).
+  if (token.length < 2 || token.length > 160) return false;
   if (!token.includes("-") && !token.includes(":")) return false;
   if (!CLASS_CHARACTERS.test(token)) return false;
   if (token.includes("://") || /[.,;:]$/.test(token)) return false;

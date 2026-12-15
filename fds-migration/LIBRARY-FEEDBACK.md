@@ -1088,6 +1088,24 @@ holds the ratio.
 
 ---
 
+### F50 — the `SnackbarViewport` placement of 1.17.0 covers the page's top-right action · minor
+
+Found in the UX review of xtm-one #5553 (round 2, 2026-12-14, advisory A2).
+Since design system 1.17.0 the viewport sits 24 px under the header, on the
+page title row. While a toast shows (4 to 5 s) it covers the page's top-right
+action: on /connections/variables at 1728 the toast spans x 1304-1704, y 92-132
+and "New Variable" sits at x 1563-1704, y 92-128; the same at 1080. With a
+dialog open at 1080 it also covers the dialog's Close button. Escape and
+Cancel stay reachable, and the toast leaves by itself, so nothing is blocked.
+
+It is not a product choice: every XTM One page renders the same
+`SnackbarViewport` (`frontend/src/components/ui/toast.tsx`), and the product
+does not override the library's placement. The ask: a placement that clears
+the page header row (an offset token for the title row, or a bottom-right
+default), and toasts kept out of an open dialog's header.
+
+---
+
 ### F41 — product design rules that were stricter than the library · minor
 
 XTM One's own review standards had grown rules the library does not carry.
