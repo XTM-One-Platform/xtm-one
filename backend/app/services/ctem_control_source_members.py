@@ -160,13 +160,18 @@ async def _bearers(db: AsyncSession) -> list[str]:
     import uuid
 
     from app.models.integration import Integration
+    from app.services import exposure_findings
     from app.services.ctem_signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
     from app.services.inventory.connectors.microsoft import mde_token
 
     out: list[str] = []
     connected = await platform_connected_ids(db, (PROVIDER,))
+    # #4642: an integration whose intake is off is never read.
+    intake = await exposure_findings.intake_states(db)
     for integration_id in sorted(connected.get(PROVIDER) or set()):
+        if not intake.get(str(integration_id).lower(), True):
+            continue
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None:
             continue
