@@ -2692,6 +2692,14 @@ async def record_validation(
             ],
             "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_DETAIL_MAX) or None,
         }
+        # #5720: the launched techniques that did not execute, with their execution status.
+        not_executed = [
+            {"technique": str(r["technique"]).upper()[:40], "status": str(r.get("status") or "").upper()[:40]}
+            for r in partial_scenario.get("not_executed") or []
+            if isinstance(r, dict) and _TECHNIQUE_ID.match(str(r.get("technique") or "").upper())
+        ]
+        if not_executed:
+            entry["partial_scenario"]["not_executed"] = not_executed[:200]
     versions = running_version_rows(running_versions)
     if versions:
         entry["running_versions"] = versions
