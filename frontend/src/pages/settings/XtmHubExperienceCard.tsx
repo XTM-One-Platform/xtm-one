@@ -189,96 +189,6 @@ export function XtmHubExperienceCard() {
         </>
       )}
       {state !== "not_connected" && openLink}
-    </>
-  );
-
-  return (
-    <>
-      <ExperienceCard
-        id="xtm-hub"
-        data-testid="experience-xtm-hub-card"
-        icon={<Icon name="network" size={24} aria-hidden />}
-        overline={t_i18n("Filigran Experience")}
-        title={t_i18n("XTM Hub")}
-        busy={!registration || checking}
-        footer={footer}
-      >
-        {!registration || checking ? (
-          <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
-            <Spinner size="sm" tone="inherit" />
-            {t_i18n("Checking the XTM Hub connection...")}
-          </div>
-        ) : (
-          <>
-            {state === "not_connected" ? (
-              <>
-                <ExperienceHeadline>{t_i18n("Extend and scale your XTM One experience")}</ExperienceHeadline>
-                <p className="content-base text-default-secondary">
-                  {t_i18n(
-                    "XTM Hub is a central forum to access resources, share tradecraft, and optimize the use of Filigran's products, fostering collaboration and empowering the community.",
-                  )}
-                </p>
-                <ExperienceDetailList>
-                  <ExperienceDetailRow label={t_i18n("Connection status")} divider={false}>
-                    <ToneBadge tone="neutral">{t_i18n("Not connected")}</ToneBadge>
-                  </ExperienceDetailRow>
-                </ExperienceDetailList>
-                {platformIdChanged && (
-                  <Alert
-                    severity="warning"
-                    title={t_i18n("This platform's identifier changed since it was registered. Register it again to keep it on the XTM Hub.")}
-                  />
-                )}
-                <ExperienceFeatureGrid>
-                  <ExperienceFeatureTile icon={<Icon name="rocket" size={16} aria-hidden />} label={t_i18n("XTM Platform free trial")} />
-                  <ExperienceFeatureTile icon={<Icon name="layout-grid" size={16} aria-hidden />} label={t_i18n("Pre-built content")} />
-                  <ExperienceFeatureTile icon={<Icon name="map" size={16} aria-hidden />} label={t_i18n("XTM Platform Roadmap")} />
-                  <ExperienceFeatureTile icon={<Icon name="graduation-cap" size={16} aria-hidden />} label={t_i18n("Academy")} />
-                </ExperienceFeatureGrid>
-              </>
-            ) : (
-              <>
-                <ExperienceHeadline>
-                  {t_i18n("Experience valuable threat management resources in the XTM Hub")}
-                </ExperienceHeadline>
-                <ExperienceDetailList>
-                  <ExperienceDetailRow label={t_i18n("Connection status")}>
-                    <ToneBadge tone={state === "connected" ? "green" : "red"}>
-                      {state === "connected" ? t_i18n("Connected") : t_i18n("Connectivity lost")}
-                    </ToneBadge>
-                  </ExperienceDetailRow>
-                  {state === "connected" && (
-                    <ExperienceDetailRow label={t_i18n("Connection date")}>
-                      {registration.registered_at && <ValueChip>{formatDate(registration.registered_at)}</ValueChip>}
-                    </ExperienceDetailRow>
-                  )}
-                  <ExperienceDetailRow label={t_i18n("Last check")}>
-                    {registration.last_check_at && <ValueChip>{formatDateTime(registration.last_check_at)}</ValueChip>}
-                  </ExperienceDetailRow>
-                  {state === "connected" && (
-                    <ExperienceDetailRow label={t_i18n("Connected by")}>
-                      <ValueChip>{registration.connected_by_name ?? t_i18n("Not applicable")}</ValueChip>
-                    </ExperienceDetailRow>
-                  )}
-                  {showOrganization && (
-                    <ExperienceDetailRow label={t_i18n("Workspace")} divider={false}>
-                      {organizationName && <ValueChip>{organizationName}</ValueChip>}
-                    </ExperienceDetailRow>
-                  )}
-                </ExperienceDetailList>
-              </>
-            )}
-            {reasons.length > 0 && (
-              <Alert
-                id={REASONS_ID}
-                severity="warning"
-                title={t_i18n("Connect and Disconnect are unavailable until the XTM Hub can be reached.")}
-                description={reasonText}
-              />
-            )}
-          </>
-        )}
-      </ExperienceCard>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -293,5 +203,93 @@ export function XtmHubExperienceCard() {
         onConfirm={disconnectFlow.disconnect}
       />
     </>
+  );
+
+  return (
+    <ExperienceCard
+      id="xtm-hub"
+      data-testid="experience-xtm-hub-card"
+      icon={<Icon name="network" size={24} aria-hidden />}
+      overline={t_i18n("Filigran Experience")}
+      title={t_i18n("XTM Hub")}
+      busy={!registration || checking}
+      footer={footer}
+    >
+      {!registration || checking ? (
+        <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
+          <Spinner size="sm" tone="inherit" />
+          {t_i18n("Checking the XTM Hub connection...")}
+        </div>
+      ) : (
+        <>
+          {state === "not_connected" ? (
+            <>
+              <ExperienceHeadline>{t_i18n("Extend and scale your XTM One experience")}</ExperienceHeadline>
+              <p className="content-base text-default-secondary">
+                {t_i18n(
+                  "XTM Hub is a central forum to access resources, share tradecraft, and optimize the use of Filigran's products, fostering collaboration and empowering the community.",
+                )}
+              </p>
+              <ExperienceDetailList>
+                <ExperienceDetailRow label={t_i18n("Connection status")} divider={false}>
+                  <ToneBadge tone="neutral">{t_i18n("Not connected")}</ToneBadge>
+                </ExperienceDetailRow>
+              </ExperienceDetailList>
+              {platformIdChanged && (
+                <Alert
+                  severity="warning"
+                  title={t_i18n("This platform's identifier changed since it was registered. Register it again to keep it on the XTM Hub.")}
+                />
+              )}
+              <ExperienceFeatureGrid>
+                <ExperienceFeatureTile icon={<Icon name="rocket" size={16} aria-hidden />} label={t_i18n("XTM Platform free trial")} />
+                <ExperienceFeatureTile icon={<Icon name="layout-grid" size={16} aria-hidden />} label={t_i18n("Pre-built content")} />
+                <ExperienceFeatureTile icon={<Icon name="map" size={16} aria-hidden />} label={t_i18n("XTM Platform Roadmap")} />
+                <ExperienceFeatureTile icon={<Icon name="graduation-cap" size={16} aria-hidden />} label={t_i18n("Academy")} />
+              </ExperienceFeatureGrid>
+            </>
+          ) : (
+            <>
+              <ExperienceHeadline>
+                {t_i18n("Experience valuable threat management resources in the XTM Hub")}
+              </ExperienceHeadline>
+              <ExperienceDetailList>
+                <ExperienceDetailRow label={t_i18n("Connection status")}>
+                  <ToneBadge tone={state === "connected" ? "green" : "red"}>
+                    {state === "connected" ? t_i18n("Connected") : t_i18n("Connectivity lost")}
+                  </ToneBadge>
+                </ExperienceDetailRow>
+                {state === "connected" && (
+                  <ExperienceDetailRow label={t_i18n("Connection date")}>
+                    {registration.registered_at && <ValueChip>{formatDate(registration.registered_at)}</ValueChip>}
+                  </ExperienceDetailRow>
+                )}
+                <ExperienceDetailRow label={t_i18n("Last check")}>
+                  {registration.last_check_at && <ValueChip>{formatDateTime(registration.last_check_at)}</ValueChip>}
+                </ExperienceDetailRow>
+                {state === "connected" && (
+                  <ExperienceDetailRow label={t_i18n("Connected by")}>
+                    <ValueChip>{registration.connected_by_name ?? t_i18n("Not applicable")}</ValueChip>
+                  </ExperienceDetailRow>
+                )}
+                {showOrganization && (
+                  <ExperienceDetailRow label={t_i18n("Workspace")} divider={false}>
+                    {organizationName && <ValueChip>{organizationName}</ValueChip>}
+                  </ExperienceDetailRow>
+                )}
+              </ExperienceDetailList>
+            </>
+          )}
+          {reasons.length > 0 && (
+            <Alert
+              id={REASONS_ID}
+              severity="warning"
+              title={t_i18n("Connect and Disconnect are unavailable until the XTM Hub can be reached.")}
+              description={reasonText}
+            />
+          )}
+        </>
+      )}
+    </ExperienceCard>
   );
 }
