@@ -56,7 +56,7 @@ async function waitForReady(): Promise<void> {
   throw new Error(
     `The deployment never became ready at ${SELF.origin}/api/health/ready (last: ${last}). ` +
       'Start one with: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d ' +
-      'minio postgres redis scripted-llm platform worker',
+      'rustfs postgres redis scripted-llm platform worker',
   );
 }
 

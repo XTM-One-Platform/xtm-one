@@ -146,7 +146,7 @@ predates the "-e2e" project. Find the owner:
 
   $CONTAINER_CLI inspect <container-name> --format '{{index .Config.Labels "com.docker.compose.project"}}'
 
-then drop the stale container (this does not remove named volumes; postgres/minio data stays):
+then drop the stale container (this does not remove named volumes; postgres/rustfs data stays):
 
   $CONTAINER_CLI rm -f <container-name>
 EOF
@@ -346,7 +346,7 @@ if [[ $RUN_FRONTEND -eq 1 ]]; then
 fi
 
 if [[ $RUN_MIGRATIONS -eq 1 || $RUN_INTEGRATION -eq 1 ]]; then
-  echo "==> Start backend dependency services (postgres, redis, minio) via $CONTAINER_CLI (project: ${DEV_COMPOSE_PROJECT_NAME:-derived from the checkout directory})"
+  echo "==> Start backend dependency services (postgres, redis, rustfs) via $CONTAINER_CLI (project: ${DEV_COMPOSE_PROJECT_NAME:-derived from the checkout directory})"
   # The dev override pins no container name: start its services in the
   # project the dev stack uses in this checkout, so the run reuses the dev
   # stack running there (and its host ports). The subshell
@@ -358,11 +358,11 @@ if [[ $RUN_MIGRATIONS -eq 1 || $RUN_INTEGRATION -eq 1 ]]; then
     else
       unset COMPOSE_PROJECT_NAME
     fi
-    compose_up docker-compose.yml:docker-compose.dev.yml postgres redis minio
+    compose_up docker-compose.yml:docker-compose.dev.yml postgres redis rustfs
   ) || exit 1
 
   # The host ports the dev services publish: DEV_POSTGRES_PORT, DEV_REDIS_PORT
-  # and DEV_SILO_PORT in .env move them off their defaults.
+  # and DEV_S3_PORT in .env move them off their defaults.
   dev_host_port() {
     local address
     # shellcheck disable=SC2030,SC2031
@@ -378,7 +378,7 @@ if [[ $RUN_MIGRATIONS -eq 1 || $RUN_INTEGRATION -eq 1 ]]; then
   }
   DEV_POSTGRES_HOST_PORT="$(dev_host_port postgres 5432)"
   DEV_REDIS_HOST_PORT="$(dev_host_port redis 6379)"
-  DEV_SILO_HOST_PORT="$(dev_host_port minio 9000)"
+  DEV_S3_HOST_PORT="$(dev_host_port rustfs 9000)"
 fi
 
 if [[ $RUN_MIGRATIONS -eq 1 ]]; then
@@ -418,7 +418,7 @@ if [[ $RUN_INTEGRATION -eq 1 ]]; then
     cd "$ROOT/backend"
     DATABASE_URL="postgresql+asyncpg://copilot:copilot_dev@localhost:$DEV_POSTGRES_HOST_PORT/copilot" \
     REDIS_URL="redis://localhost:$DEV_REDIS_HOST_PORT" \
-    S3_ENDPOINT="localhost:$DEV_SILO_HOST_PORT" \
+    S3_ENDPOINT="localhost:$DEV_S3_HOST_PORT" \
     S3_ACCESS_KEY="copilot" \
     S3_SECRET_KEY="copilot_dev_secret" \
     S3_USE_SSL="false" \
@@ -489,7 +489,7 @@ if [[ $RUN_E2E -eq 1 ]]; then
   # ADMIN_EMAIL / ADMIN_PASSWORD are already exported above, so compose picks
   # them up without an assignment prefix — which, in front of a function call,
   # would leak into the rest of the script instead of scoping to the call.
-  compose_up docker-compose.yml minio postgres redis platform
+  compose_up docker-compose.yml rustfs postgres redis platform
 
   echo "==> E2E: wait for readiness"
   for i in $(seq 1 40); do

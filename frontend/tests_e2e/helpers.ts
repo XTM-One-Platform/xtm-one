@@ -295,7 +295,7 @@ async function probeScriptedServer(): Promise<string> {
 const UNREACHABLE =
   `the scripted model is not answering at ${SCRIPTED_LLM}. Start the e2e stack: ` +
   '`docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d ' +
-  'minio postgres redis scripted-llm platform worker`.';
+  'rustfs postgres redis scripted-llm platform worker`.';
 
 let scriptedState: { ready: boolean; why: string } | null = null;
 

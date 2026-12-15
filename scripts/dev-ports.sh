@@ -88,8 +88,8 @@ setting_for() {
     platform-proxy:8100) echo DEV_PLATFORM_PORT ;;
     postgres:5432) echo DEV_POSTGRES_PORT ;;
     redis:6379) echo DEV_REDIS_PORT ;;
-    minio:9000) echo DEV_SILO_PORT ;;
-    minio:9001) echo DEV_SILO_CONSOLE_PORT ;;
+    rustfs:9000) echo DEV_S3_PORT ;;
+    rustfs:9001) echo DEV_S3_CONSOLE_PORT ;;
     redisinsight:5540) echo DEV_REDISINSIGHT_PORT ;;
   esac
 }

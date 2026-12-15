@@ -14,7 +14,7 @@ So there is one stack, started the way the end-to-end suite starts it:
 
 ```
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml \
-  up -d minio postgres redis platform worker
+  up -d rustfs postgres redis platform worker
 ```
 
 with the A2A settings exported in that shell; `docker compose` interpolates

@@ -17,7 +17,7 @@ git clone https://github.com/XTM-One-Platform/xtm-one.git && cd xtm-one
 # Copy environment file
 cp .env.sample .env
 
-# Run the full stack: PostgreSQL + pgvector, Redis, Silo, platform, worker, frontend
+# Run the full stack: PostgreSQL + pgvector, Redis, RustFS, platform, worker, frontend
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
@@ -32,8 +32,8 @@ The frontend is at http://localhost:3100 and the platform API at http://localhos
 - Every `.env` setting reaches the platform and the worker. `REDIS_URL` and `S3_ENDPOINT` are the stack's own services and override `.env` (a Redis password set there is not used); `OPENSANDBOX_DOMAIN`, `BASE_URL` and `FRONTEND_URL` default to the stack's own addresses.
 - Every checkout, git worktrees included, is a compose project of its own, with its own database, Redis and bucket. To run two checkouts at once, give the second one free host ports in its `.env` (see [Host ports](#host-ports)).
 - Where bind mounts deliver no file change events (`podman machine`, or a Windows checkout under Docker Desktop), set `WATCHFILES_FORCE_POLLING=true` and `CHOKIDAR_USEPOLLING=true` in `.env`.
-- Open a database shell with `docker compose -f docker-compose.yml -f docker-compose.dev.yml exec postgres psql -U copilot`. PostgreSQL, Redis and Silo also listen on the host for the tests.
-- Every port is published on `127.0.0.1` only. To reach the stack from another device (a phone, a second laptop), set `DEV_BIND_ADDRESS=0.0.0.0` in `.env`: PostgreSQL, Redis, Silo and the admin account then answer the network with their dev credentials.
+- Open a database shell with `docker compose -f docker-compose.yml -f docker-compose.dev.yml exec postgres psql -U copilot`. PostgreSQL, Redis and RustFS also listen on the host for the tests.
+- Every port is published on `127.0.0.1` only. To reach the stack from another device (a phone, a second laptop), set `DEV_BIND_ADDRESS=0.0.0.0` in `.env`: PostgreSQL, Redis, RustFS and the admin account then answer the network with their dev credentials.
 
 ### Host ports
 
@@ -45,8 +45,8 @@ Each host port the stack publishes is set by a `.env` variable:
 | `DEV_PLATFORM_PORT` | `8100` | Platform API (`BASE_URL` follows it) |
 | `DEV_POSTGRES_PORT` | `5432` | PostgreSQL |
 | `DEV_REDIS_PORT` | `6380` | Redis |
-| `DEV_SILO_PORT` | `9002` | Silo S3 API |
-| `DEV_SILO_CONSOLE_PORT` | `9003` | Silo console |
+| `DEV_S3_PORT` | `9002` | RustFS S3 API |
+| `DEV_S3_CONSOLE_PORT` | `9003` | RustFS console (`/rustfs/console/`) |
 | `DEV_REDISINSIGHT_PORT` | `5540` | RedisInsight (`tools` profile) |
 
 A second checkout running beside the first, for example a git worktree, takes another set in its own `.env`:
@@ -56,12 +56,14 @@ DEV_FRONTEND_PORT=3110
 DEV_PLATFORM_PORT=8110
 DEV_POSTGRES_PORT=5442
 DEV_REDIS_PORT=6390
-DEV_SILO_PORT=9012
-DEV_SILO_CONSOLE_PORT=9013
+DEV_S3_PORT=9012
+DEV_S3_CONSOLE_PORT=9013
 DEV_REDISINSIGHT_PORT=5550
 ```
 
 Its frontend is then at http://localhost:3110. Tests run from the host against that stack take the matching `DATABASE_URL`, `REDIS_URL` and `S3_ENDPOINT`; `scripts/ci-local.sh` reads them from the running stack.
+
+`DEV_S3_PORT` and `DEV_S3_CONSOLE_PORT` replace `DEV_SILO_PORT` and `DEV_SILO_CONSOLE_PORT`; the former names are read when the new ones are not set. The dev stack runs RustFS on a new `rustfs-dev` volume: the files of the former `minio-dev` volume (written by Silo) are not carried over. The former storage container keeps its ports and its volume: remove it with `make down ARGS=--remove-orphans` (or `docker compose -f docker-compose.yml -f docker-compose.dev.yml down --remove-orphans`) before the first `make up` or `make start` with these files. Then `docker volume rm <project>_minio-dev` removes the former volume once you no longer need its files: it fails while a container uses it. The dev database references those files: run `make reset` (it deletes the dev database, Redis and bucket) if missing attachments or template assets get in the way.
 
 ### Optional profiles
 
@@ -149,7 +151,7 @@ CI runs every backend suite under [pytest-xdist](https://pytest-xdist.readthedoc
 - **A test reading the backend's own source** (a tripwire over every module under `app/`) reads it through `tests/app_sources.py`, which parses the tree once per process instead of once per suite.
 - **A module that owns a fixed resource stays on one process.** `tests/test_bootstrap.py` starts one backend on port 8099; it is marked `pytest.mark.xdist_group(...)` so that all its tests run in the same worker. The group only applies under `--dist loadgroup`, which CI and `scripts/ci-local.sh` pass: add it to a local `-n` run (`uv run python -m pytest -m integration -n auto --dist loadgroup`).
 
-The integration suite needs PostgreSQL, Redis and Silo, and a database role allowed to create databases: `./scripts/ci-local.sh --only integration` starts them and runs it the way CI does.
+The integration suite needs PostgreSQL, Redis and RustFS, and a database role allowed to create databases: `./scripts/ci-local.sh --only integration` starts them and runs it the way CI does.
 
 `scripts/ci-local.sh` runs one at a time per clone: a run started while another is in progress, from any checkout or worktree, prints `Another local CI run is in progress` and waits for it to finish, since runs share the machine and the database on port 5432. `CI_LOCAL_NO_LOCK=1` skips the wait; `CONTRIBUTING.md` describes the queue.
 

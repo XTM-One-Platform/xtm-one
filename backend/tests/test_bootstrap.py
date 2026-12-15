@@ -17,7 +17,7 @@ Usage:
 Requires:
     - PostgreSQL 17 + pgvector running (defaults to the docker-compose.dev.yml stack)
     - Redis running (defaults to the docker-compose.dev.yml stack)
-    - Silo (S3 object storage) running (defaults to the docker-compose.dev.yml stack)
+    - RustFS (S3 object storage) running (defaults to the docker-compose.dev.yml stack)
 """
 
 import os

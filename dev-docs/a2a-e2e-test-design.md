@@ -10,7 +10,7 @@ hand because each is one line of setup and one assertion.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml \
-  up -d minio postgres redis scripted-llm platform worker
+  up -d rustfs postgres redis scripted-llm platform worker
 cd frontend && E2E_BASE_URL=http://localhost:4000 yarn test:e2e --project=a2a
 ```
 

@@ -220,7 +220,7 @@ Lint (`ruff check`, including its enabled `flake8-bandit` security rules)
 and frontend type-checking/lint (`tsc --noEmit`, `oxlint`) MUST pass in CI
 and are blocking, not advisory. Backend changes MUST be covered by tests
 that run in CI (unit tests by default; the `integration` pytest marker for
-behavior touching real Postgres/Redis/MinIO) — tests are the norm here, not
+behavior touching real Postgres/Redis/RustFS) — tests are the norm here, not
 an optional nice-to-have, even though generic task templates may mark them
 optional for lighter-weight or frontend-only work. Database migrations MUST
 be covered by the migration CI job's idempotent-re-run and
@@ -408,7 +408,7 @@ does.
 | Testing | pytest (`asyncio_mode=auto`) + Playwright |
 | Linting | Ruff (backend), oxlint (frontend) |
 | Packaging | Docker unified image (port 4000), Compose / `k8s/` |
-| Object storage | MinIO (S3-compatible) |
+| Object storage | RustFS (S3-compatible) |
 | Package manager | Yarn (Corepack) |
 
 ## Development Workflow

@@ -1,7 +1,7 @@
 # What an end-to-end run needs the stack to be, and nothing a deployment does.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.e2e.yml \
-#     up -d minio postgres redis scripted-llm platform worker
+#     up -d rustfs postgres redis scripted-llm platform worker
 #
 # A separate file because a bare-name entry in the shipped descriptor is
 # resolved from the operator's own `.env`, so a stray value there would reach a

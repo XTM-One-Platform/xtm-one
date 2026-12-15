@@ -1,6 +1,6 @@
 # The relay end-to-end topology, run by apps/relay/e2e/run.sh:
 #
-#   default ("saas")    minio, postgres, redis, platform, relay-net
+#   default ("saas")    rustfs, postgres, redis, platform, relay-net
 #   onprem (internal)   onprem-splunk, relay-net
 #
 # The platform has no route to the on-prem network, exactly as at a customer:
