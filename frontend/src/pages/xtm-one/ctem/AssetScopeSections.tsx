@@ -10,13 +10,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { type CtemCaseSummary, type CtemCasesScope, readEveryScopedCase, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
+import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import type { DataTableState } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
-import { FindingDetailDialog } from "./FindingDetailDialog";
 import { findingSoftwareColumn } from "./finding-software";
 import { findingStateColumn, findingStateFilter } from "./finding-state";
 import { findingCaption, findingValue } from "./finding-value";
@@ -136,8 +136,6 @@ export function ScopedFindingsSection({
 }) {
   const { t_i18n } = useFormatter();
   const [page, setPage] = useState<TablePage>(FIRST_PAGE);
-  // #5293: a click on the whole row opens the finding with every field it carries.
-  const [opened, setOpened] = useState<AssetFinding | null>(null);
   const query = { q: page.search, sort: page.sort, order: page.order, state: page.states, kind: page.kinds, severity: page.severities };
   const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
   const counts = findings.data?.counts;
@@ -236,7 +234,7 @@ export function ScopedFindingsSection({
         rows={findings.data?.items ?? []}
         columns={columns}
         rowKey={(f) => f.id}
-        onRowClick={setOpened}
+        rowHref={(f) => findingPath(f.id)}
         server={{ total: findings.data?.total ?? 0 }}
         onStateChange={(state) => setPage(pageOf(state))}
         defaultPageSize={PAGE_SIZE}
@@ -257,7 +255,6 @@ export function ScopedFindingsSection({
         noResultsLabel={t_i18n("No finding matches these filters")}
         rowTestId="ctem-asset-finding-row"
       />
-      <FindingDetailDialog finding={opened} onClose={() => setOpened(null)} />
     </AssetSection>
   );
 }

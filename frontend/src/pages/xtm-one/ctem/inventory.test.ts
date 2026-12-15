@@ -92,6 +92,8 @@ describe("sourceLabel", () => {
     expect(sourceLabel(tEn, "csv")).toBe("CSV import");
     expect(sourceLabel(tEn, "opencti")).toBe("OpenCTI");
     expect(sourceLabel(tEn, "custom_feed")).toBe("custom_feed");
+    // #5596 (UX round 1 on #5602, B3): the Aikido findings source reads with its product name, never the raw key.
+    expect(sourceLabel(tEn, "aikido")).toBe("Aikido Security");
   });
 
   // UX round 1 on #4314, B1: a sync source outside the inventory names reads with its product name, never its key.

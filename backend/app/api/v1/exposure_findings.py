@@ -560,3 +560,19 @@ async def restore_exposure_source(
     )
     await db.commit()
     return distribution.destination_view(row)
+
+
+# Declared last: a static path above (``/intake``, ``/destinations``) is never read as a finding id.
+@router.get("/{finding_id}")
+async def get_exposure_finding(
+    finding_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """One finding for its page (#5596): every field of the row, the inventory asset it sits on (``asset_id``,
+    ``asset_name``) and every case its signals joined (``cases``). Read by every CTEM right, organization-scoped."""
+    primary = await get_primary(db)
+    found = await findings.get_finding(db, primary.id, finding_id) if primary is not None else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return found
