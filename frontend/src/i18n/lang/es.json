@@ -24903,20 +24903,7 @@
   "Last refresh failed: sign in to {modules} once, then regenerate.": "La última actualización falló: inicie sesión una vez en {modules} y vuelva a generar.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: a su cuenta le falta un permiso en {modules}. Pida ayuda a un administrador. Se muestra la evaluación anterior.",
   "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "La última actualización no pudo evaluar esta etapa: inicie sesión una vez en {modules} y vuelva a generar. Se muestra la evaluación anterior.",
-  "Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none.": "Eventos registrados en una ruta de activación en los últimos 30 días desde esta fuente, como en el Resumen. Un hallazgo visto de nuevo puede registrar varias señales; un hallazgo que ninguna ruta toma no registra ninguna.",
-  "When this source last recorded a signal. A dash: none in the last 30 days.": "Cuándo registró esta fuente su última señal. Un guion: ninguna en los últimos 30 días.",
-  "Open findings this source read in the last 30 days, each counted once however often it is read again.": "Hallazgos abiertos que esta fuente leyó en los últimos 30 días, cada uno contado una vez aunque se lea de nuevo.",
-  "When this source last read an open finding. A dash: none in the last 30 days.": "Cuándo leyó esta fuente su último hallazgo abierto. Un guion: ninguno en los últimos 30 días.",
-  "When the findings reader of this source last ran, found something or not. A dash: the source has no findings reader of its own.": "Cuándo se ejecutó por última vez el lector de hallazgos de esta fuente, encontrara algo o no. Un guion: la fuente no tiene lector de hallazgos propio.",
-  "Signals or findings": "Señales o hallazgos",
-  "events your trigger paths recorded": "eventos que registraron sus rutas de activación",
-  "A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.": "Una señal es un evento que una ruta de activación registró desde una fuente. Un hallazgo visto de nuevo puede registrar una nueva señal, por lo que señales y hallazgos no se suman. La variación compara con los 30 días anteriores.",
-  "Findings, 30 days": "Hallazgos, 30 días",
-  "{count, plural, =0 {open findings, none new} one {open findings, # new} other {open findings, # new}}": "{count, plural, =0 {hallazgos abiertos, ninguno nuevo} one {hallazgos abiertos, # nuevo} other {hallazgos abiertos, # nuevos}}",
-  "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.": "Un hallazgo es un elemento que una fuente leyó, una vulnerabilidad o un secreto filtrado, contado una vez aunque se lea de nuevo. El valor cuenta los hallazgos abiertos vistos en 30 días, como la tabla de fuentes; las barras y la variación cuentan los hallazgos vistos por primera vez cada día.",
-  "New findings per day by kind": "Nuevos hallazgos por día y tipo",
-  "{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}": "{count, plural, =0 {Ningún hallazgo nuevo} one {# hallazgo nuevo} other {# hallazgos nuevos}}",
-  "The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.": "Los hallazgos que sus fuentes leyeron por primera vez cada día de los últimos 30 días (UTC), apilados por tipo.",
-  "No new finding in the last 30 days.": "Ningún hallazgo nuevo en los últimos 30 días.",
-  "No source read an open finding in 30 days": "Ninguna fuente leyó un hallazgo abierto en 30 días"
+  "CTEM source signals not resolved": "Señales de un origen CTEM no resueltas",
+  "Unresolved signals": "Señales no resueltas",
+  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce."
 }
