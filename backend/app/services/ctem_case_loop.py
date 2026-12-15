@@ -408,6 +408,10 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return _with_product_fixes(
             CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
         )
+    control = control_fix_of(signal)
+    if control is not None:
+        # #5584: a decayed control is one case per control, or per the fleet-wide fix that restores it.
+        return control
     asset = (signal.subject_ref or "").strip()
     if path == "control_decay" and str(evidence.get("state") or "") == NEVER_MEASURED and asset:
         # #3202: a first measurement is one action for every never-measured asset of a group.
@@ -415,6 +419,10 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     if decay and asset:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
+    if kind in NO_VERSION_REMEDIATIONS and asset and subject.startswith(f"{asset}:"):
+        # #5584: a control or coverage case is titled on its subject, never on the reason the source
+        # appended to the label ("<device>: the version is unknown"): no version text on these cases.
+        subject = asset
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
 
@@ -465,6 +473,103 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     if (stix_type not in OPENCTI_THREAT_TYPES and not hunt and not hits) or not internal:
         return ""
     return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
+
+
+#: #5584: the remediation kinds that never carry a version, in their title or anywhere else.
+NO_VERSION_REMEDIATIONS: frozenset[str] = frozenset({"restore_control", "restore_coverage"})
+#: #5584: the key of a control case: one decayed control (a configuration check, a control id), every device a member.
+CONTROL_KEY_PREFIX = "restore_control:control/"
+#: #5584: the key of a control case keyed on the one fleet-wide fix that restores it (a policy, a profile).
+CONTROL_FIX_KEY_PREFIX = "restore_control:fix/"
+#: #5584: the key of an OpenCRQ decayed-evidence case (expired, attested only) per risk scenario and state.
+CONTROL_SCENARIO_PREFIX = "restore_control:scenario/"
+#: #5584: the evidence keys a signal names its control or check under, first found wins.
+_CONTROL_ID_KEYS: tuple[str, ...] = ("control_id", "check_id", "configuration_id", "scid", "control", "check")
+#: #5584: the evidence keys a signal names the fleet-wide fix of its control under, first found wins.
+_CONTROL_FIX_KEYS: tuple[str, ...] = ("fleet_fix", "control_fix", "recommended_fix", "fix", "policy")
+#: #5584: the readable name of the control, when the evidence carries one.
+_CONTROL_NAME_KEYS: tuple[str, ...] = ("control_name", "check_name", "configuration_name")
+#: #5584: a Defender configuration assessment id (``scid-5091``) written anywhere in the evidence text.
+_SCID = re.compile(r"\bscid-\d+\b", re.IGNORECASE)
+#: #5584: the title of an OpenCRQ decayed-evidence case per scenario, by evidence state.
+_CONTROL_SCENARIO_TITLES: dict[str, str] = {
+    "attested_only": "Measure the attested controls of {scenario}",
+    "expired": "Re-test the controls of {scenario}",
+}
+
+
+def signal_control(evidence: Any) -> str:
+    """The control or check a ``control_decay`` evidence names, ``""`` when none (#5584, pure).
+
+    A plain short value under :data:`_CONTROL_ID_KEYS`, else the first Defender configuration id
+    (``scid-NNNN``) written in one of its text values (an agent's side finding names it in prose).
+    """
+    if not isinstance(evidence, dict):
+        return ""
+    for name in _CONTROL_ID_KEYS:
+        value = _plain_fix(evidence.get(name)) if isinstance(evidence.get(name), str) else ""
+        if value:
+            return value
+    for value in evidence.values():
+        found = _SCID.search(value) if isinstance(value, str) else None
+        if found:
+            return found.group(0).lower()
+    return ""
+
+
+def control_fix_of(signal: Any) -> CaseFix | None:
+    """The case of a decayed control across devices (#5584, pure); ``None`` for any other signal.
+
+    A ``control_decay`` signal in any state but ``never_measured`` (the #3202 roll-up keeps those):
+    keyed on the fleet-wide fix its evidence names (one policy, one profile), else on the control or
+    check it reports, else, for an OpenCRQ evidence state, on its risk scenario and state. Every
+    device lands on that one case as a member; the title names the fix, control or scenario, never a
+    device. A signal naming none of them keeps its per-asset case.
+    """
+    if getattr(signal, "trigger_path", None) != "control_decay":
+        return None
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    state = str(evidence.get("state") or "")
+    if state == NEVER_MEASURED:
+        return None
+    for name in _CONTROL_FIX_KEYS:
+        fix = _plain_fix(evidence.get(name))
+        if fix:
+            return CaseFix(
+                key=_bounded_key(f"{CONTROL_FIX_KEY_PREFIX}{_norm(fix)}"),
+                kind="restore_control",
+                title=f"Restore the control: {fix}"[:COLUMN_MAX],
+            )
+    control = signal_control(evidence)
+    if control:
+        label = next((v for n in _CONTROL_NAME_KEYS if (v := _plain_fix(evidence.get(n)))), "")
+        shown = f"{label} ({control})" if label and _fold(control) not in _fold(label) else label or control
+        return CaseFix(
+            key=_bounded_key(f"{CONTROL_KEY_PREFIX}{_norm(control)}"),
+            kind="restore_control",
+            title=f"Restore the control {shown}"[:COLUMN_MAX],
+        )
+    scenario = " ".join(str(evidence.get("risk_scenario") or "").split())[:_GROUP_MAX]
+    template = _CONTROL_SCENARIO_TITLES.get(state)
+    if scenario and template:
+        return CaseFix(
+            key=_bounded_key(f"{CONTROL_SCENARIO_PREFIX}{state}/{_norm(scenario)}"),
+            kind="restore_control",
+            title=template.format(scenario=scenario)[:COLUMN_MAX],
+        )
+    return None
+
+
+def is_device_control_case(case: Any) -> bool:
+    """Whether *case* is a control case keyed on a device alone (``restore_control:asset/`` keys only, #5584)."""
+    keys = list(getattr(case, "keys", None) or [])
+    return (
+        getattr(case, "remediation_kind", None) == "restore_control"
+        and bool(keys)
+        and all(str(k).startswith(PER_ASSET_CONTROL_PREFIX) for k in keys)
+        and not is_first_measurement_case(case)
+    )
 
 
 def first_measurement_group(signal: Any) -> str:
@@ -5553,7 +5658,101 @@ async def merge_open_duplicates(
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)
+        # #5584: an open per-device control case joins the case of its control or fleet-wide fix.
+        left = [c for c in cases if c.id not in gone]
+        controls = await _device_control_case_reads(db, [c for c in left if is_device_control_case(c)])
+        for survivor, others, fix in device_control_folds(left, controls):
+            if _past_deadline(deadline):
+                return merged
+            rekey = is_device_control_case(survivor)
+            if not await _fold_keeping_urgency(
+                db, organization_id, vertical, survivor, others, CONTROL_MERGE_REASON, now
+            ):
+                continue
+            gone.update(c.id for c in others)
+            if rekey:
+                # No open case of the control: the oldest per-device case becomes it, its device keys kept.
+                survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
+                old = survivor.title or ""
+                survivor.title = fix.title
+                from app.services.ctem_decision_retitle import refresh_open_decisions
+
+                await refresh_open_decisions(db, survivor.id, old, fix.title)
+            merged += len(others)
+            logger.info(
+                "CTEM case %s took %s per-device control case(s) of its control (#5584)", survivor.id, len(others)
+            )
+            if events is not None:
+                events.verticals.add(vertical)
+                events.frame(survivor, "merge", now)
     return merged
+
+
+#: Why the sweep folded a per-device control case into the case of its control or fix (#5584).
+CONTROL_MERGE_REASON = "per-device control case of the same control (#5584)"
+
+
+async def _device_control_case_reads(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, CaseFix]:
+    """``{case id: fix}``: the one control fix every signal of a per-device control case names (#5584).
+
+    Absent when a signal names none (:func:`control_fix_of`) or two signals name different ones.
+    """
+    if not cases:
+        return {}
+    from types import SimpleNamespace
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.case_id, CtemSignal.trigger_path, CtemSignal.evidence).where(
+                CtemSignal.case_id.in_([c.id for c in cases])
+            )
+        )
+    ).all()
+    fixes: dict[uuid.UUID, list[CaseFix | None]] = {}
+    for case_id, path, evidence in rows:
+        fixes.setdefault(case_id, []).append(control_fix_of(SimpleNamespace(trigger_path=path, evidence=evidence)))
+    out: dict[uuid.UUID, CaseFix] = {}
+    for case_id, named in fixes.items():
+        if named[0] is not None and len({f.key if f is not None else None for f in named}) == 1:
+            out[case_id] = named[0]
+    return out
+
+
+def device_control_folds(cases: list[Any], controls: dict[Any, CaseFix]) -> list[tuple[Any, list[Any], CaseFix]]:
+    """``(survivor, [per-device control cases], fix)`` the sweep folds (#5584, pure).
+
+    A per-device control case (:func:`is_device_control_case`) whose signals name one control or fix
+    (*controls*) joins the open case keyed on it (the oldest when several hold it). With none, two or
+    more per-device cases of one control fold into the oldest, which the caller re-keys and retitles.
+    """
+
+    def age(case: Any) -> tuple[datetime, str]:
+        created = rules.as_utc(getattr(case, "created_at", None)) or datetime.max.replace(tzinfo=UTC)
+        return created, str(case.id)
+
+    ordered = sorted(cases, key=age)
+    prefixes = (CONTROL_KEY_PREFIX, CONTROL_FIX_KEY_PREFIX, CONTROL_SCENARIO_PREFIX)
+    by_key: dict[str, Any] = {}
+    for case in ordered:
+        for key in case.keys or []:
+            if str(key).startswith(prefixes):
+                by_key.setdefault(key, case)
+    groups: dict[str, list[Any]] = {}
+    fix_of_key: dict[str, CaseFix] = {}
+    for case in ordered:
+        fix = controls.get(case.id)
+        if fix is None or not is_device_control_case(case):
+            continue
+        groups.setdefault(fix.key, []).append(case)
+        fix_of_key.setdefault(fix.key, fix)
+    folds: list[tuple[Any, list[Any], CaseFix]] = []
+    for key, devices in groups.items():
+        target = by_key.get(key)
+        if target is not None:
+            folds.append((target, devices, fix_of_key[key]))
+        elif len(devices) > 1:
+            folds.append((devices[0], devices[1:], fix_of_key[key]))
+    return folds
 
 
 #: Why the sweep folded a per-device patch case into the patch case of its CVE (#5409).
