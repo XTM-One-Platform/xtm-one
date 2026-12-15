@@ -5,7 +5,10 @@
  * the flow of #4686 slice 3c). Top to bottom, full width: a banner only when something needs an administrator's action,
  * five number tiles (sources, trigger paths fed, signals and findings of 30 days, destinations on), the signals per
  * day by lens over 30 days, then the five busiest sources and trigger paths. Plain counts, never N/N. With no source
- * added yet it is the first-run state: one action, "Add your first source".
+ * added yet it is the first-run state: one action, "Add your first source". #5598: signals and findings side by side,
+ * each defined on screen (a signal is an event a trigger path recorded, a finding an item a source read, counted once):
+ * the chart shows the findings first seen per day by kind on its Findings view, Top sources ranks either, and the
+ * findings figures are the Sources table's, so the tile, Top sources and the table add up.
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -13,6 +16,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { RankedBars } from "@/components/ui/charts/ranked-bars";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,6 +25,7 @@ import {
   useCtemSignalPaths,
   useEveryCtemAddedSource,
   useExposureDestinations,
+  useExposureFindingsByDay,
   type CtemAddedSource,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
@@ -34,8 +39,12 @@ import { Tile } from "../NumberTilesCard";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { configurationHref, signalPathHref, signalSourceHref } from "./signals-configuration";
 import {
+  OVERVIEW_FINDING_KINDS,
   OVERVIEW_LENSES,
   dayTotals,
+  findingDayTotals,
+  findingsByDay,
+  findingsBySource,
   findingsKept,
   needsAction,
   nothingNeedsAction,
@@ -45,10 +54,11 @@ import {
   sourceStateCounts,
   topEntries,
   utcDayStart,
+  type FindingDayRow,
   type TopEntry,
 } from "./signals-overview-model";
 import { SIGNALS_TABLE_URL_KEY, signalsHref } from "./signals-route";
-import { providerDisplayName } from "./signals-sources-model";
+import { FINDING_KIND_LABEL, providerDisplayName } from "./signals-sources-model";
 
 /** The window of the dashboard, in days. */
 const WINDOW_DAYS = 30;
@@ -60,6 +70,18 @@ const TICK = { fill: "var(--text-default-secondary)", fontSize: 11 };
 const LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
 /** One fill per lens: the first three colours of the contrast-checked chart palette. */
 const LENS_FILL = { inside: EVALUATION_CHART_COLORS[0], outside: EVALUATION_CHART_COLORS[1], world: EVALUATION_CHART_COLORS[2] } as const;
+/** One fill per kind of finding, from the same palette (#5598). */
+const KIND_FILL = {
+  vulnerability: EVALUATION_CHART_COLORS[0],
+  code_flaw: EVALUATION_CHART_COLORS[1],
+  secret: EVALUATION_CHART_COLORS[2],
+  misconfiguration: EVALUATION_CHART_COLORS[3],
+  exposure: EVALUATION_CHART_COLORS[4],
+} as const;
+
+/** What the chart and Top sources count (#5598). @i18n-keys */
+const MEASURE_LABEL = { signals: "Signals", findings: "Findings" } as const;
+type Measure = keyof typeof MEASURE_LABEL;
 
 function ActionRow({ icon, tone, text, to, testId }: { icon: IconName; tone: string; text: string; to: string; testId: string }) {
   const { t_i18n } = useFormatter();
@@ -76,12 +98,44 @@ function ActionRow({ icon, tone, text, to, testId }: { icon: IconName; tone: str
   );
 }
 
-function TopList({ title, entries, total, viewAll, empty, testId }: { title: string; entries: TopEntry[]; total: number; viewAll: string; empty: string; testId: string }) {
+function MeasureSwitch({ value, onChange, testId }: { value: Measure; onChange: (m: Measure) => void; testId: string }) {
+  const { t_i18n } = useFormatter();
+  return (
+    <SegmentedFilter
+      options={(Object.keys(MEASURE_LABEL) as Measure[]).map((key) => ({ key, label: t_i18n(MEASURE_LABEL[key]) }))}
+      value={value}
+      onChange={onChange}
+      selection="radio"
+      size="sm"
+      ariaLabel={t_i18n("Signals or findings")}
+      testId={testId}
+    />
+  );
+}
+
+function TopList({
+  title,
+  entries,
+  total,
+  viewAll,
+  empty,
+  testId,
+  measure,
+}: {
+  title: string;
+  entries: TopEntry[];
+  total: number;
+  viewAll: string;
+  empty: string;
+  testId: string;
+  measure?: { value: Measure; onChange: (m: Measure) => void };
+}) {
   const { t_i18n, intl } = useFormatter();
   return (
     <Card className="min-w-0" data-testid={testId}>
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
         <CardTitle className="min-w-0">{title}</CardTitle>
+        {measure && <MeasureSwitch value={measure.value} onChange={measure.onChange} testId={`${testId}-measure`} />}
         <Link to={viewAll} className="shrink-0 rounded-sm content-compact text-accent hover:underline" data-testid={`${testId}-view-all`}>
           {t_i18n("View all")}
         </Link>
@@ -95,6 +149,53 @@ function TopList({ title, entries, total, viewAll, empty, testId }: { title: str
         />
       </CardContent>
     </Card>
+  );
+}
+
+/** The findings first seen per day, stacked by kind (#5598): the same axes and stacking as the signals chart. */
+function FindingsChart({ loading, days, total }: { loading: boolean; days: FindingDayRow[]; total: number }) {
+  const { t_i18n, intl } = useFormatter();
+  const n = (v: number) => formatCount(intl.locale, v);
+  if (loading) return <Skeleton className="h-[260px] w-full" />;
+  if (total === 0) {
+    return <p className="flex h-[120px] items-center justify-center content-base text-default-secondary">{t_i18n("No new finding in the last 30 days.")}</p>;
+  }
+  const shown = OVERVIEW_FINDING_KINDS.filter((kind) => days.some((d) => d[kind] > 0));
+  return (
+    <div className="space-y-2" data-testid="ctem-signals-overview-findings-chart">
+      <div className="h-[260px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={days} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border-elevation-subtle)" opacity={0.4} />
+            <XAxis
+              dataKey="date"
+              tickFormatter={(v) => intl.formatDate(`${String(v)}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" })}
+              tick={TICK}
+              stroke="var(--border-elevation-subtle)"
+              minTickGap={12}
+            />
+            <YAxis allowDecimals={false} tickFormatter={(v) => n(Number(v))} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
+            <Tooltip
+              {...CHART_TOOLTIP_PROPS}
+              labelFormatter={(v) => intl.formatDate(`${String(v)}T00:00:00Z`, { day: "numeric", month: "long", timeZone: "UTC" })}
+              formatter={(value, key) => [n(Number(value)), t_i18n(FINDING_KIND_LABEL[key as keyof typeof FINDING_KIND_LABEL] ?? String(key))]}
+              cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
+            />
+            {shown.map((kind) => (
+              <Bar key={kind} dataKey={kind} stackId="kind" fill={KIND_FILL[kind]} isAnimationActive={false} />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 content-caption text-default-secondary" data-testid="ctem-signals-overview-findings-chart-legend">
+        {shown.map((kind) => (
+          <li key={kind} className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full" style={{ background: KIND_FILL[kind] }} aria-hidden />
+            {t_i18n(FINDING_KIND_LABEL[kind])}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -115,6 +216,8 @@ export function SignalsOverviewTab() {
   // Every CTEM right reads the overview (#5130); only an administrator adds a source.
   const { configure: isAdmin } = useCtemRights();
   const [adding, setAdding] = useState(false);
+  const [chartMeasure, setChartMeasure] = useState<Measure>("signals");
+  const [topMeasure, setTopMeasure] = useState<Measure>("signals");
   const now = useNow();
   // From the start of a UTC day, so the query key holds for the day; two windows, for the delta.
   const since = new Date(utcDayStart(now, 2 * WINDOW_DAYS - 1)).toISOString();
@@ -124,9 +227,11 @@ export function SignalsOverviewTab() {
   const destinations = useExposureDestinations();
   const byDay = useCtemSignalCounts(["recorded_day", "lens"], since);
   const bySource = useCtemSignalCounts(["source"], windowStart);
+  const findingDays = useExposureFindingsByDay(since);
   const n = (v: number) => formatCount(intl.locale, v);
 
   const day = useMemo(() => signalsByDay(byDay.data?.rows ?? [], now, WINDOW_DAYS), [byDay.data, now]);
+  const findingDay = useMemo(() => findingsByDay(findingDays.data?.rows ?? [], now, WINDOW_DAYS), [findingDays.data, now]);
 
   if (paths.isLoading || sources.isLoading) {
     return <Skeleton className="h-48 w-full" data-testid="ctem-signals-overview-loading" />;
@@ -167,7 +272,8 @@ export function SignalsOverviewTab() {
   const actions = needsAction(pathList, states.error, failing);
   const spark = dayTotals(day.days);
 
-  const providerCounts = signalsBySource(bySource.data?.rows ?? []);
+  const kept = findingsKept(added);
+  const providerCounts = topMeasure === "signals" ? signalsBySource(bySource.data?.rows ?? []) : findingsBySource(added);
   const topSources = topEntries(
     [...providerCounts].map(([provider, count]) => ({ key: provider, label: providerDisplayName(provider), count, href: sourceTarget(provider, added, windowStart) })),
     TOP,
@@ -256,16 +362,20 @@ export function SignalsOverviewTab() {
             id="overview-signals"
             title={t_i18n("Signals, 30 days")}
             value={n(day.current)}
-            context={t_i18n("{count, plural, =0 {none in the 30 days before} one {# in the 30 days before} other {# in the 30 days before}}", { count: day.previous })}
+            context={t_i18n("events your trigger paths recorded")}
+            hint={t_i18n("A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.")}
             delta={day.current - day.previous}
             spark={spark}
             href={signalsHref({ recordedSince: windowStart })}
           />
           <Tile
             id="overview-findings"
-            title={t_i18n("Findings kept, 30 days")}
-            value={n(findingsKept(added))}
-            context={t_i18n("open findings seen by your sources")}
+            title={t_i18n("Findings, 30 days")}
+            value={n(kept)}
+            context={t_i18n("{count, plural, =0 {open findings, none new} one {open findings, # new} other {open findings, # new}}", { count: findingDay.current })}
+            hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table; the bars and the delta count the findings first seen each day.")}
+            delta={findingDay.current - findingDay.previous}
+            spark={findingDayTotals(findingDay.days)}
             href={configurationHref("sources", "?src_sort=findings%3Adesc")}
           />
           <Tile
@@ -285,16 +395,31 @@ export function SignalsOverviewTab() {
       </Card>
 
       <Card className="w-full" data-testid="ctem-signals-overview-chart-card">
-        <CardHeader>
-          <CardTitle>{t_i18n("Signals per day by lens")}</CardTitle>
-          <p className="content-base text-default-secondary">
-            {t_i18n("{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}", { count: day.current })}
-            {" · "}
-            {t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")}
-          </p>
+        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+          <span className="min-w-0 space-y-1.5">
+            <CardTitle>{chartMeasure === "signals" ? t_i18n("Signals per day by lens") : t_i18n("New findings per day by kind")}</CardTitle>
+            <p className="content-base text-default-secondary">
+              {chartMeasure === "signals" ? (
+                <>
+                  {t_i18n("{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}", { count: day.current })}
+                  {" · "}
+                  {t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")}
+                </>
+              ) : (
+                <>
+                  {t_i18n("{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}", { count: findingDay.current })}
+                  {" · "}
+                  {t_i18n("The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.")}
+                </>
+              )}
+            </p>
+          </span>
+          <MeasureSwitch value={chartMeasure} onChange={setChartMeasure} testId="ctem-signals-overview-chart-measure" />
         </CardHeader>
         <CardContent>
-        {byDay.isLoading ? (
+        {chartMeasure === "findings" ? (
+          <FindingsChart loading={findingDays.isLoading} days={findingDay.days} total={findingDay.current} />
+        ) : byDay.isLoading ? (
           <Skeleton className="h-[260px] w-full" />
         ) : day.current === 0 ? (
           <p className="flex h-[120px] items-center justify-center content-base text-default-secondary">{t_i18n("No signal in the last 30 days.")}</p>
@@ -342,9 +467,10 @@ export function SignalsOverviewTab() {
           title={t_i18n("Top sources, 30 days")}
           entries={topSources}
           total={[...providerCounts.values()].reduce((a, b) => a + b, 0)}
-          viewAll={configurationHref("sources")}
-          empty={t_i18n("No source recorded a signal in 30 days")}
+          viewAll={configurationHref("sources", topMeasure === "signals" ? "?src_sort=signals%3Adesc" : "?src_sort=findings%3Adesc")}
+          empty={topMeasure === "signals" ? t_i18n("No source recorded a signal in 30 days") : t_i18n("No source read an open finding in 30 days")}
           testId="ctem-signals-overview-top-sources"
+          measure={{ value: topMeasure, onChange: setTopMeasure }}
         />
         <TopList
           title={t_i18n("Top trigger paths, 30 days")}

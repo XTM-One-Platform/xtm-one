@@ -707,6 +707,12 @@ async def list_ctem_added_sources(
     if primary is None:
         # No organization context (optional, #5020): no source was added yet.
         return {"total": 0, "offset": offset, "limit": limit, "sources": []}
+    # #5598: each row's signals, with the visibility of the signals list (a caller who reads no signal sees none).
+    try:
+        reader = await ctem_access.signal_reader(db, user)
+        with_signals = True
+    except PermissionError:
+        reader, with_signals = None, False
     return await added.list_sources(
         db,
         primary.id,
@@ -719,6 +725,8 @@ async def list_ctem_added_sources(
         sort=sort,
         offset=offset,
         limit=limit,
+        signals_reader=reader,
+        with_signals=with_signals,
     )
 
 

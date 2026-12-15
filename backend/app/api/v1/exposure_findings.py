@@ -102,6 +102,22 @@ async def list_exposure_findings(
     return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
 
 
+@router.get("/by-day")
+async def count_exposure_findings_by_day(
+    since: datetime = Query(..., description="The first UTC day counted"),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """The findings first seen each UTC day since *since*, by kind and provider (#5598), counts only.
+
+    The signals configuration Overview draws it beside the signals per day; every CTEM right reads it (#5130).
+    """
+    primary = await get_primary(db)
+    if primary is None:
+        return {"rows": []}
+    return {"rows": await findings.findings_by_day(db, primary.id, since=since)}
+
+
 @router.get("/by-source")
 async def list_source_findings(
     provider: str = Query(..., min_length=1, max_length=40, description="The source's provider"),

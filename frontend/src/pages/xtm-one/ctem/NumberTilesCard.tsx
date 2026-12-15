@@ -13,6 +13,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
 import { Card, CardContent } from "@/components/ui/card";
+import { Tip } from "@/components/ui/tooltip";
 import { CTEM_OPEN_CASE_STATES, useCtemCases, useCtemCasesOverview } from "@/hooks/api/useCtemCasesApi";
 import { useCtemSignalCounts } from "@/hooks/api/useCtemSignalsApi";
 import { useNow } from "@/hooks/useTick";
@@ -44,9 +45,12 @@ export function Tile({
   segments,
   spark,
   href,
+  hint,
 }: {
   id: string;
   title: string;
+  /** What the figure counts, on hover of the title (#5598: the signals and findings tiles define themselves). */
+  hint?: string;
   value: string;
   context: string;
   delta?: number | null;
@@ -65,7 +69,15 @@ export function Tile({
       data-testid={`ctem-number-tile-${id}`}
     >
       <div className="flex items-center gap-2">
-        <span className="truncate content-compact text-default-secondary">{title}</span>
+        {hint ? (
+          <Tip content={hint}>
+            <span className="truncate content-compact text-default-secondary underline decoration-dotted underline-offset-2" data-testid={`ctem-number-tile-${id}-hint`}>
+              {title}
+            </span>
+          </Tip>
+        ) : (
+          <span className="truncate content-compact text-default-secondary">{title}</span>
+        )}
         {delta != null && (
           <span
             className={cn(

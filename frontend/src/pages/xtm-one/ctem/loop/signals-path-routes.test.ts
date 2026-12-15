@@ -107,7 +107,8 @@ describe("what feeds a path", () => {
       path("blind_spot", [{ provider: "opencrq", kind: "sync", event: "e", bound: true, count_30d: 4, integrations: [integration("q1", "Lab sample OpenCRQ"), integration("q2", "Unused", false)] }]),
       [],
     );
-    expect(feeds.map((f) => [f.name, f.builtIn, f.findings_30d])).toEqual([["Lab sample OpenCRQ", false, 4]]);
+    // #5598: the path's own count is a count of signals, never read as findings.
+    expect(feeds.map((f) => [f.name, f.builtIn, f.signals_30d, f.findings_30d])).toEqual([["Lab sample OpenCRQ", false, 4, 0]]);
     expect(integrationFeeds(feeds)).toHaveLength(1);
   });
 
