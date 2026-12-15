@@ -754,6 +754,10 @@ export interface DestinationRun {
   volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
+  /** #5592: a run a worker restart cut, when; the counts above stay the last run that finished. */
+  interrupted_at?: string | null;
+  /** #5592: when the run cut by a restart, or a failed run, is tried again. */
+  retry_at?: string | null;
   purged_providers: string[];
   /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
   history?: DestinationRunPoint[];
@@ -788,6 +792,8 @@ export interface DestinationModuleView {
   destination: DestinationRun | null;
   /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
   run_status?: "queued" | "running" | null;
+  /** #5592: a queued run waits behind the run of this destination (its platform name), null when none runs. */
+  waiting_for?: string | null;
 }
 
 /** How often the cards are read again while a destination run is queued or running (#5058). */
@@ -980,6 +986,39 @@ export interface ExposureFindingRow {
   software?: string | null;
   cwes?: string[] | null;
   identity_keys?: string[] | null;
+  /** #5596: the inventory asset it sits on, else null (never the source's raw key). */
+  asset_id?: string | null;
+  asset_name?: string | null;
+  /** #5596: every case its signals joined (the finding page); `case` is the first of them. */
+  cases?: { id: string; title: string; state: string }[];
+  external_id?: string | null;
+}
+
+/** The page of one finding (#5596): `/ctem/findings/:id`. */
+export function findingPath(id: string): string {
+  return `/ctem/findings/${encodeURIComponent(id)}`;
+}
+
+/** One finding for its page (`GET /exposure-findings/{id}`, #5596): the row, its asset and every case. */
+export function useExposureFinding(id: string | undefined) {
+  return useQuery<ExposureFindingRow>({
+    queryKey: ["exposure-findings", "one", id],
+    queryFn: () => api.get(`/exposure-findings/${encodeURIComponent(id ?? "")}`),
+    enabled: !!id,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** The findings of one case (`GET /ctem-cases/{id}/findings`, #5596), open first. */
+export function useCaseFindings(caseId: string | undefined) {
+  return useQuery<{ findings: ExposureFindingRow[]; total: number }>({
+    queryKey: ["exposure-findings", "case", caseId],
+    queryFn: () => api.get(`/ctem-cases/${encodeURIComponent(caseId ?? "")}/findings`),
+    enabled: !!caseId,
+    retry: false,
+    throwOnError: false,
+  });
 }
 
 /** The query of one source's Findings table: its filter, its server sort and its page. */

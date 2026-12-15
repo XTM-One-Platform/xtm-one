@@ -2,7 +2,7 @@
 // the table's page size, each row opening its asset; the members its source names that the inventory lacks are said.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -132,26 +132,16 @@ describe("CtemAssetGroupDetail", () => {
     expect(order[1]!.compareDocumentPosition(order[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("opens the finding with its software in a dialog on a click on the whole row (#5293)", () => {
+  it("links each finding row to the finding's own page (#5596)", () => {
     state.unresolved = 0;
     state.missing = false;
     state.findings = 2;
     state.cases = 0;
     renderPage();
-    fireEvent.click(screen.getAllByTestId("ctem-asset-finding-row")[0]);
-    const dialog = screen.getByTestId("ctem-finding-detail-dialog");
-    expect(within(dialog).getByRole("heading", { name: "CVE-2026-0000" })).toBeTruthy();
-    expect(within(dialog).getByTestId("ctem-finding-detail-product").textContent).toContain("Google Chrome");
-    expect(within(dialog).getByTestId("ctem-finding-detail-installed").textContent).toContain("151.0.0.0");
-    expect(within(dialog).getByRole("link", { name: "CVE-2026-0000" }).getAttribute("href")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-0000");
-    expect(within(dialog).getByRole("link", { name: "srv-1" }).getAttribute("href")).toBe("/ctem/inventory/assets/a-1");
-    // Fields the row does not carry are left out, never drawn empty.
-    expect(within(dialog).queryByTestId("ctem-finding-detail-cvss")).toBeNull();
-    expect(within(dialog).queryByTestId("ctem-finding-detail-case")).toBeNull();
-    // A group heading never repeats a fact's label (UX r1 B3 on #5299).
-    expect(within(dialog).queryByRole("heading", { name: "Asset" })).toBeNull();
-    expect(within(dialog).queryByRole("heading", { name: "Source" })).toBeNull();
-    expect(within(dialog).getByRole("region", { name: "Location" })).toBeTruthy();
+    const firstRow = screen.getAllByTestId("ctem-asset-finding-row")[0];
+    const link = within(firstRow).getAllByRole("link")[0];
+    expect(link.getAttribute("href")).toMatch(/^\/ctem\/findings\//);
+    expect(screen.queryByTestId("ctem-finding-detail-dialog")).toBeNull();
   });
 
   it("draws one line, never an empty table, when the group has no open case and no finding (#5204)", () => {

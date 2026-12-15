@@ -76,8 +76,12 @@ def plan_opencti_findings_only(
     filters: Mapping[str, Any],
     *,
     partial: bool = False,
+    wanted: set[str] | None = None,
 ) -> OutboundPlan:
     """The OpenCTI plan of a findings push (pure): Vulnerability + ``has`` or Note, and the finding's System.
+
+    #5592: a paged run passes one *wanted* set to every page (*partial*), then plans the withdrawals of a whole
+    read with no finding and *partial* false; the Systems a page kept are added to *wanted* so that pass keeps them.
 
     The System of a finding is the one System of its merged asset (the inventory push's canonical name and
     standard id, so both pushes land on one entity), or one named by the finding's asset key when no XTM One
@@ -107,7 +111,9 @@ def plan_opencti_findings_only(
         selected.setdefault(cti._fold(system.name), system.name)
     plan = OutboundPlan(platform="opencti")
     # Every finding takes the asset-key path of #5062 (a System of its own) when no merged asset names it.
-    cti.plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial, inventory=frozenset())
+    cti.plan_opencti_findings(
+        plan, findings, selected, current, ids, filters, partial=partial, inventory=frozenset(), wanted=wanted
+    )
     # The System of each matched finding: created minimal by this push when it holds no key for it yet.
     aliases = {s.name: s.aliases for s in systems.values()}
     wanted_systems = {parent for _key, parent, _f in plan.findings if parent.startswith(cti.SYSTEM_PREFIX)}
@@ -130,6 +136,9 @@ def plan_opencti_findings_only(
     # asset (the inventory's standard id) is only forgotten by this push; a System named by a finding's asset
     # key alone (no XTM One asset) is still deleted once no finding sits on it.
     kept = {f"{cti.FINDING_SYSTEM_PREFIX}{p.removeprefix(cti.SYSTEM_PREFIX)}" for p in wanted_systems}
+    if wanted is not None:
+        wanted.update(kept)
+        kept = {k for k in wanted if k.startswith(cti.FINDING_SYSTEM_PREFIX)}
     owned_names = set(by_name)
     drop: list[tuple[str, str]] = []
     for key, object_id in plan.finding_systems_delete:
@@ -168,40 +177,86 @@ async def _run_opencti(
         return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
     filters = dict(getattr(sync, "filters", None) or {})
     organization_id = await _organization_id(db)
-    findings: list[dict[str, Any]] = []
-    waiting = 0
-    scope_skips: dict[str, int] = {}
-    assets: dict[str, list[dict[str, Any]]] = {}
-    if organization_id is not None:
-        assets = await _xtm_one_assets(db, organization_id)
-        if cti.pushes_findings(filters):
-            from app.services.exposure_distribution import gate_filter, keep_finding
-
-            # #5533: every open finding is read (only the time budget cuts a read, and a cut read withdraws
-            # nothing); #4645 purge by source; #5136 asset scope (all / on inventory assets / opened a case).
-            read, waiting = await cti._open_vulnerabilities(db, organization_id, filters)
-            findings, scope_skips = await gate_filter(
-                db, organization_id, [f for f in read if keep_finding(f, filters)], filters, assets=assets
-            )
-    plan = plan_opencti_findings_only(findings, assets, current, ids, filters, partial=bool(waiting))
-    plan.findings_waiting = waiting
-    if scope_skips:
-        plan.findings_in_scope += sum(scope_skips.values())
-        merged = dict(plan.findings_skipped)
-        for reason, count in scope_skips.items():
-            merged[reason] = merged.get(reason, 0) + count
-        plan.findings_skipped = dict(sorted(merged.items()))
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)
     cti._to_stix_ids(ids, current)
-    if not apply:
-        return plan, ids
-    settings_row = await get_platform_settings(db)
-    connector, err = await cti._register(gql, cti.connector_id(str(settings_row.id)))
-    if err:
-        plan.error = f"OpenCTI: {err}"[:500]
-        return plan, ids
-    return plan, await cti._apply(gql, plan, ids, connector=connector, current=current)
+    connector = ""
+    if apply:
+        settings_row = await get_platform_settings(db)
+        connector, err = await cti._register(gql, cti.connector_id(str(settings_row.id)))
+        if err:
+            return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+    total = OutboundPlan(platform="opencti")
+    if organization_id is None or not cti.pushes_findings(filters):
+        return total, ids
+    from app.services.exposure_distribution import encode_cursor, gate_filter, keep_finding, resume_cursor
+
+    assets = await _xtm_one_assets(db, organization_id)
+    # #5533: every open finding is read (only the time budget cuts a read, and a cut read withdraws nothing);
+    # #4645 purge by source; #5136 asset scope (all / on inventory assets / opened a case). #5592: one page at a
+    # time, planned and sent before the next is read, from where a run cut by its budget stopped.
+    pager = cti.finding_pages(db, organization_id, filters, start=resume_cursor(sync))
+    wanted: set[str] = set()
+    writing = apply
+    async for page in pager.pages_iter():
+        kept, scope_skips = await gate_filter(
+            db, organization_id, [f for f in page if keep_finding(f, filters)], filters, assets=assets
+        )
+        part = plan_opencti_findings_only(kept, assets, current, ids, filters, partial=True, wanted=wanted)
+        part.findings_in_scope += sum(scope_skips.values())
+        for reason, count in scope_skips.items():
+            part.findings_skipped[reason] = part.findings_skipped.get(reason, 0) + count
+        if writing:
+            ids = await cti._apply(gql, part, ids, connector=connector, current=current)
+            # A run that could not reach OpenCTI at all (no bundle sent) stops writing; a lost bundle does not.
+            writing = not (part.error and not part.bundles_total)
+        _add_page(total, part)
+        del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
+    total.findings_matched = len([k for k in wanted if not k.startswith(cti.FINDING_SYSTEM_PREFIX)])
+    total.findings_waiting = pager.waiting
+    total.findings_cursor = encode_cursor(pager.cursor)
+    total.findings_partial = not pager.whole
+    if pager.whole:
+        # Only a whole read from the first finding withdraws: what no page wanted is fixed, gone or filtered out.
+        withdraw = plan_opencti_findings_only([], assets, current, ids, filters, partial=False, wanted=wanted)
+        if writing:
+            ids = await cti._apply(gql, withdraw, ids, connector=connector, current=current)
+        _add_page(total, withdraw, withdrawals=True)
+    return total, ids
+
+
+#: The findings a paged OpenCTI run keeps as the sample of its summary (#5592).
+SAMPLE = 20
+
+
+def _add_page(total: OutboundPlan, part: OutboundPlan, *, withdrawals: bool = False) -> None:
+    """Fold one page's plan (or the withdrawal pass) into the run's: counters summed, a sample kept (#5592)."""
+    total.markings = part.markings or total.markings
+    total.findings_planned += len(part.findings)
+    total.findings.extend(part.findings[: max(0, SAMPLE - len(total.findings))])
+    total.finding_systems.extend(part.finding_systems[: max(0, SAMPLE - len(total.finding_systems))])
+    if withdrawals:
+        total.findings_delete = list(part.findings_delete)
+        total.finding_systems_delete = list(part.finding_systems_delete)
+        total.released = list(part.released)
+    else:
+        total.findings_in_scope += part.findings_in_scope
+        for reason, count in part.findings_skipped.items():
+            total.findings_skipped[reason] = total.findings_skipped.get(reason, 0) + count
+        total.findings_skipped = dict(sorted(total.findings_skipped.items()))
+    total.bundles_total += part.bundles_total
+    total.bundles_failed += part.bundles_failed
+    total.bundle_errors.extend(part.bundle_errors[: max(0, 5 - len(total.bundle_errors))])
+    total.findings_failed += part.findings_failed
+    total.findings_delete_failed += part.findings_delete_failed
+    total.push_objects += part.push_objects
+    total.push_bytes += part.push_bytes
+    for group, counts in (part.push_volume or {}).items():
+        into = total.push_volume.setdefault(group, {})
+        for name, count in counts.items():
+            into[name] = into.get(name, 0) + count
+    if part.error and not total.error:
+        total.error, total.error_kind = part.error, part.error_kind
 
 
 # --------------------------------------------------------------------------- OpenCRQ
@@ -238,25 +293,32 @@ async def _run_opencrq(
     evidence_ids = {k: v for k, v in ids.items() if k.startswith(crq.EVIDENCE_PREFIX)}
     assets = await ocrq_out._xtm_one_assets(db, organization_id) if organization_id else {}
     run_filters = filters if crq.enabled(filters) else {**filters, "finding_kinds": ["none"]}
-    # The assets of the findings this push sends, each upserted with its identity only (never withdrawn).
-    findings, _waiting = await crq.read_findings(db, organization_id, run_filters) if organization_id else ([], 0)
     index = crq.asset_key_index(assets)
-    needed = sorted({a for f in findings if (a := crq.match_asset(f, index)[0])})
-    bodies = [b for a in needed if (b := minimal_asset_body(a, assets.get(a) or [])) is not None]
-    errors: list[str] = []
-    if apply and bodies:
-        for start in range(0, len(bodies), ocrq_out.PUSH_BATCH):
-            result, err = await call(
-                ocrq_out.PUSH_PROCEDURE,
-                "push finding assets",
-                ocrq_out.push_input(bodies[start : start + ocrq_out.PUSH_BATCH]),
-            )
-            if err:
-                errors.append(str(err))
-                break
-            for source_id, (supporting_id, _outcome) in ocrq_out.push_answers(result).items():
-                asset_ids[source_id] = supporting_id
-    pushed = {a: asset_ids.get(a, "") for a in needed}
+    # The assets of the findings this push sends, each upserted with its identity only (never withdrawn), page by
+    # page before that page's evidence (#5592): the run never reads the whole set to collect them first.
+    pushed: dict[str, str] = {}
+
+    async def prepare(page: Sequence[Mapping[str, Any]]) -> str | None:
+        needed = sorted({a for f in page if (a := crq.match_asset(f, index)[0]) and a not in pushed})
+        bodies = [b for a in needed if (b := minimal_asset_body(a, assets.get(a) or [])) is not None]
+        failure: str | None = None
+        if apply and bodies:
+            for begin in range(0, len(bodies), ocrq_out.PUSH_BATCH):
+                result, err = await call(
+                    ocrq_out.PUSH_PROCEDURE,
+                    "push finding assets",
+                    ocrq_out.push_input(bodies[begin : begin + ocrq_out.PUSH_BATCH]),
+                )
+                if err:
+                    failure = str(err)
+                    break
+                for source_id, (supporting_id, _outcome) in ocrq_out.push_answers(result).items():
+                    asset_ids[source_id] = supporting_id
+        pushed.update({a: asset_ids.get(a, "") for a in needed})
+        return failure
+
+    from app.services.exposure_distribution import resume_cursor
+
     ev_plan, evidence_ids = await crq.run_evidence(
         db,
         organization_id=organization_id,
@@ -266,11 +328,13 @@ async def _run_opencrq(
         previous=evidence_ids,
         trpc=call,
         serves=True,
-        apply=apply and not errors,
+        apply=apply,
         inputs=evidence_inputs,
+        start=resume_cursor(sync),
+        prepare=prepare,
     )
-    if errors:
-        ev_plan.error = "; ".join(errors)[:ERROR_CAP]
+    if ev_plan.error:
+        ev_plan.error = ev_plan.error[:ERROR_CAP]
     plan.evidence = ev_plan.summary()
     plan.error = ev_plan.error
     out = {**{f"{OPENCRQ_ASSET_PREFIX}{a}": s for a, s in asset_ids.items() if s}, **evidence_ids}
@@ -297,8 +361,10 @@ async def _run_openaev(
     current = await org_context.current_version(db)
     plan = OutboundPlan(platform="openaev")
     # #4647 already sends a finding with its asset identity only (the target shape): no AI target is written.
+    from app.services.exposure_distribution import resume_cursor
+
     aev_plan, finding_ids = await _run_openaev_findings(
-        db, current, filters, finding_ids, base_url, headers, apply=apply
+        db, current, filters, finding_ids, base_url, headers, apply=apply, start=resume_cursor(sync)
     )
     plan.evidence = aev_plan.summary()
     return plan, finding_ids if apply else ids

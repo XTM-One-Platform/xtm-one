@@ -3399,7 +3399,9 @@ async def triage(
     ``dismiss`` moves a signal that opened no case to ``discarded`` with the
     actor's name; ``restore`` decides a dismissed one again; ``recheck`` runs the
     gate again on the others (a dismissed one stays dismissed). A signal that
-    opened a case is skipped: the case step owns it. A signal the gate confirms
+    opened a case is skipped: the case step owns it, an open or a closed case alike
+    (#5600: a closed case already decided its members; a closed coverage roll-up
+    sets aside its cause's waiting signals itself). A signal the gate confirms
     opens its case at the next sweep, never one per signal here.
     """
     if action not in TRIAGE_ACTIONS:

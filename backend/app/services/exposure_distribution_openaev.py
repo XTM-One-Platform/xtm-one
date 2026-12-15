@@ -173,13 +173,17 @@ class FindingPlan:
     error: str = ""
     #: The findings the card's filters selected (#5062), before the asset match.
     in_scope: int = 0
+    #: #5592: a paged run keeps a sample in ``push`` and counts every finding it planned here.
+    planned: int = 0
+    #: #5592: where a read cut by its time budget stopped; the next run resumes there ("" for a whole read).
+    cursor: str = ""
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
 
     @property
     def count(self) -> int:
-        return sum(len(v) for v in self.push.values())
+        return self.planned or sum(len(v) for v in self.push.values())
 
     def summary(self) -> dict[str, Any]:
         rows = [(s, a, b) for s, items in self.push.items() for _, a, b in items]
@@ -191,6 +195,7 @@ class FindingPlan:
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
             "waiting": self.waiting,
+            "cursor": self.cursor,
             "in_scope": self.in_scope,
             "sample": sample,
             "error": self.error,
@@ -203,16 +208,18 @@ def plan_findings(
     previous: Mapping[str, str],
     *,
     complete: bool = True,
+    wanted: set[str] | None = None,
+    index: Mapping[str, str] | None = None,
 ) -> FindingPlan:
     """The findings to push and to withdraw (pure).
 
     *assets* is ``{XTM One asset id: its rows}``; *previous* the finding keys this sync pushed before.
     A finding named by no single asset, on an asset with no identity key OpenAEV matches on, or with no
-    CVE is skipped and counted.
+    CVE is skipped and counted. A paged run (#5592) passes one *wanted* set and one asset *index* across pages.
     """
     plan = FindingPlan(complete=complete)
-    index = shared.asset_key_index(assets)
-    wanted: set[str] = set()
+    index = shared.asset_key_index(assets) if index is None else index
+    wanted = set() if wanted is None else wanted
     for finding in findings:
         asset_id, reason = shared.match_asset(finding, index)
         if not asset_id:
@@ -257,12 +264,16 @@ async def run_findings(
     previous: Mapping[str, str],
     call: Call,
     apply: bool,
+    start: Any = None,
 ) -> tuple[FindingPlan, dict[str, str]]:
     """Check the capability, plan and, with *apply*, push and withdraw; ``(plan, finding ids after)``.
 
     *call* is bound to the sync owner's OpenAEV connection and tenant, so the push runs as that user.
     An OpenAEV that does not serve the routes answers the :data:`NOT_SUPPORTED` state, keeps *previous*
     whole and counts no error: the next cycle checks again.
+
+    #5592: the findings are read one page at a time from *start* (the cursor a run cut by its read budget left),
+    each page planned and pushed before the next is read; only a whole read from the first finding withdraws.
     """
     out = dict(previous)
     served, unreadable = await read_capability(call)
@@ -272,43 +283,38 @@ async def run_findings(
         return FindingPlan(state=NOT_SUPPORTED), out
     if organization_id is None:
         return FindingPlan(), out
-    from app.services.exposure_distribution import gate_filter
+    from app.services.exposure_distribution import encode_cursor, gate_filter
 
-    findings, waiting = await shared.read_findings(db, organization_id, filters)
-    # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
-    kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
-    plan = plan_findings(kept, assets, previous, complete=not waiting)
-    plan.waiting = waiting
-    plan.in_scope = len(findings)
-    for reason, count in scope_skips.items():
-        plan.skipped[reason] = plan.skipped.get(reason, 0) + count
-    if not apply:
-        return plan, out
+    pager = shared.finding_pages(db, organization_id, filters, start=start)
+    index = shared.asset_key_index(assets)
+    wanted: set[str] = set()
+    plan = FindingPlan()
     errors: list[str] = []
-    for source, items in plan.push.items():
-        for start in range(0, len(items), PUSH_BATCH):
-            batch = items[start : start + PUSH_BATCH]
-            status, data, err = await call(
-                "post",
-                INGEST_PATH,
-                "push external findings",
-                {"source": source, "origin": ORIGIN, "findings": [b for _, _, b in batch]},
-            )
-            if status in _UNSERVED:
-                # The flag said yes but the route is not there (a proxy, a partial rollout): not supported.
+    async for page in pager.pages_iter():
+        # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
+        kept, scope_skips = await gate_filter(db, organization_id, page, filters, assets=assets)
+        part = plan_findings(kept, assets, previous, complete=False, wanted=wanted, index=index)
+        plan.in_scope += len(page)
+        plan.planned += sum(len(v) for v in part.push.values())
+        for reason, count in [*part.skipped.items(), *scope_skips.items()]:
+            plan.skipped[reason] = plan.skipped.get(reason, 0) + count
+        for source, items in part.push.items():  # the sample the card shows
+            room = 20 - sum(len(v) for v in plan.push.values())
+            if room > 0:
+                plan.push.setdefault(source, []).extend(items[:room])
+        if apply and not errors:
+            if not await _push_page(call, part, plan, out, errors):
                 plan.state = NOT_SUPPORTED
                 return plan, dict(previous)
-            if err:
-                errors.append(str(err))
-                break
-            recorded = {str(r.get("external_id") or "") for r in _results(data) if r.get("outcome") != "rejected"}
-            for key, asset_id, body in batch:
-                if body["external_id"] in recorded:
-                    out[key] = asset_id
-                else:
-                    plan.skip("rejected")
-        if errors:
-            break
+            await _mark_used(db, organization_id, page, out)
+        del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
+    plan.waiting = pager.waiting
+    plan.cursor = encode_cursor(pager.cursor)
+    plan.complete = pager.whole
+    if plan.complete:
+        plan.withdraw = [k for k in previous if k not in wanted]
+    if not apply:
+        return plan, out
     if plan.withdraw and plan.complete and not errors:
         by_source: dict[str, list[str]] = {}
         for key in plan.withdraw:
@@ -330,9 +336,34 @@ async def run_findings(
                     out.pop(finding_key(source, external_id), None)
             if errors:
                 break
-    await _mark_used(db, organization_id, findings, out)
     plan.error = "; ".join(errors)[:500]
     return plan, out
+
+
+async def _push_page(call: Call, part: FindingPlan, plan: FindingPlan, out: dict[str, str], errors: list[str]) -> bool:
+    """Push one page's findings by source in batches of :data:`PUSH_BATCH`; ``False`` when the route is not served."""
+    for source, items in part.push.items():
+        for begin in range(0, len(items), PUSH_BATCH):
+            batch = items[begin : begin + PUSH_BATCH]
+            status, data, err = await call(
+                "post",
+                INGEST_PATH,
+                "push external findings",
+                {"source": source, "origin": ORIGIN, "findings": [b for _, _, b in batch]},
+            )
+            if status in _UNSERVED:
+                # The flag said yes but the route is not there (a proxy, a partial rollout): not supported.
+                return False
+            if err:
+                errors.append(str(err))
+                return True
+            recorded = {str(r.get("external_id") or "") for r in _results(data) if r.get("outcome") != "rejected"}
+            for key, asset_id, body in batch:
+                if body["external_id"] in recorded:
+                    out[key] = asset_id
+                else:
+                    plan.skip("rejected")
+    return True
 
 
 async def _mark_used(
