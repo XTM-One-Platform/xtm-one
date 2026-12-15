@@ -86,9 +86,11 @@ it. It is **not** the card of `Settings > Platform`: that one,
 `XtmHubRegistrationCard`, stays as it was (Registered / Unregister / Check now,
 token-paste fallback, Forget locally, a Hub URL field), so with the flag on the
 two cards show the same registration, designed differently, until the flag is
-removed. Both run the same legacy Hub window flow (`useXtmHubLegacyFlow`). The
-card is **XTM One only**, like the page, and the flag also decides where the
-links to it lead.
+removed. The legacy card runs the legacy Hub popup flow
+(`useXtmHubLegacyFlow`); the new card's Connect runs the Hub tab handshake
+(`useXtmHubConnect`, below) and its Disconnect still runs that popup, until it
+goes through the Hub too (#4431). The card is **XTM One only**, like the page,
+and the flag also decides where the links to it lead.
 
 `XtmHubExperienceCard`, what it shows and does:
 
@@ -111,7 +113,21 @@ links to it lead.
   a trial that lost its registration can only open the Hub, and Connect after
   the Hub forgot a custom Hub targets the default one: set a custom Hub on
   `Settings > Platform`). The platform-token paste is on `Settings > Platform`
-  only.
+  only. **Connect** (Not connected and Connectivity lost) runs
+  `startXtmHubHandshake` through `useXtmHubConnect`: the Hub's register page
+  opens in the named tab `xtm-hub-registration` (a tab, no popup features) from
+  the click, the card shows "Waiting for the XTM Hub window..." with a Cancel
+  button, and the answer is read only from that tab. A `register` answer sends
+  the token to `POST /xtm-hub/registration` with the target Hub (the stored one,
+  else the default one, through the registration rule: https, or http on this
+  machine; an address it refuses locks Connect and Disconnect) and the card
+  turns Connected with no reload. A blocked tab, a tab seen closed or silent
+  (which can also be an SSO page severing the opener), a Hub that did not answer
+  within ten minutes and an answer that is not a register one are each told in a
+  toast, and no token is sent for the last; a cancel on the Hub, the Cancel
+  button and leaving the page are silent. One handshake runs at a time, and the
+  buttons are locked while one waits or the token is being registered.
+  **Disconnect** still opens the legacy popup.
 - **Unreachable Hub**: Connect and Disconnect stay visible but are disabled,
   with the reason shown, while the backend (`hub_reachable` of `GET
   /xtm-hub/registration/status`) or the browser (`useXtmHubBrowserReachable`,

@@ -1,13 +1,14 @@
 // The XTM Hub card of Filigran Experience (#3599): the three connection
 // states and their rows, the actions each allows, the trial lock, the
-// reachability lock (backend and browser), the check made once per visit and
-// the legacy Hub window the actions still open.
+// reachability lock (backend and browser), the check made once per visit, the
+// Hub tab handshake Connect runs (#3601) and the legacy Hub window Disconnect
+// still opens.
 
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { IntlProvider } from "react-intl";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { ToastProvider } from "@/components/ui/toast";
 import { testQueryClient } from "@/testing/providers";
@@ -63,6 +64,7 @@ const hub = vi.hoisted(() => ({
   check: { isPending: false, isFetching: false, error: null as Error | null },
   browser: "reachable" as "pending" | "reachable" | "unreachable" | "unknown",
   xtmLicense: null as { valid: boolean; license_type: string | null } | null,
+  registerPending: false,
 }));
 const refetchStatus = vi.fn();
 const registerMutate = vi.fn();
@@ -78,7 +80,7 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
     refetch: refetchStatus,
   }),
   useXtmHubCheckOnLoad: () => ({ ...hub.check }),
-  useRegisterXtmHub: () => ({ mutate: registerMutate, isPending: false }),
+  useRegisterXtmHub: () => ({ mutate: registerMutate, isPending: hub.registerPending }),
   useForgetXtmHubRegistration: () => ({ mutate: forgetMutate, isPending: false }),
 }));
 vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => hub.browser }));
@@ -122,6 +124,7 @@ beforeEach(() => {
   hub.check = { isPending: false, isFetching: false, error: null };
   hub.browser = "reachable";
   hub.xtmLicense = null;
+  hub.registerPending = false;
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -350,17 +353,30 @@ describe("XtmHubExperienceCard check", () => {
   });
 });
 
-describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
-  function openPopup() {
-    const popup = { closed: false, close: vi.fn() } as unknown as Window;
-    return vi.spyOn(window, "open").mockReturnValue(popup);
+describe("XtmHubExperienceCard Connect runs the Hub tab handshake", () => {
+  const TOKEN = "11111111-1111-4111-8111-111111111111";
+  function openTab() {
+    const tab = { closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    return { tab, open };
   }
+  const stateOf = (open: ReturnType<typeof openTab>["open"]) =>
+    new URL(String(open.mock.calls[0][0])).searchParams.get("state") ?? "";
+  const answer = (tab: unknown, data: unknown) =>
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data, origin: HUB, source: tab as MessageEventSource }));
+    });
 
-  it("Connect opens the Hub's register page for this platform and waits for its answer", () => {
-    const open = openPopup();
-    renderCard(lost);
+  it.each([
+    ["Not connected", base],
+    ["Connectivity lost", lost],
+  ])("Connect (%s) opens the Hub's register page in the named tab and waits for its answer", (_name, registration) => {
+    const { open } = openTab();
+    renderCard(registration);
 
     fireEvent.click(button("Connect to XTM Hub")!);
+    // A tab opened by name, with no popup features.
+    expect(open).toHaveBeenCalledWith(expect.any(String), "xtm-hub-registration");
     const url = new URL(String(open.mock.calls[0][0]));
     expect(url.origin + url.pathname).toBe(`${HUB}/redirect/register-xtmone`);
     expect(url.searchParams.get("platform_id")).toBe("platform-1");
@@ -368,26 +384,64 @@ describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
     expect(button("Connect to XTM Hub")).toBeNull();
   });
 
-  it("Disconnect opens the Hub's unregister page", () => {
-    const open = openPopup();
-    renderCard(connected);
+  it("hands the token of the Hub's answer to the registration", async () => {
+    const { tab, open } = openTab();
+    renderCard(base);
+    fireEvent.click(button("Connect to XTM Hub")!);
 
-    fireEvent.click(button("Disconnect from XTM Hub")!);
-    const url = new URL(String(open.mock.calls[0][0]));
-    expect(url.origin + url.pathname).toBe(`${HUB}/redirect/unregister-xtmone`);
-    expect(forgetMutate).not.toHaveBeenCalled();
+    answer(tab, { action: "register", token: TOKEN, state: stateOf(open) });
+    await act(async () => {});
+    expect(registerMutate).toHaveBeenCalledTimes(1);
+    expect(registerMutate.mock.calls[0][0]).toEqual({ hub_url: HUB, token: TOKEN });
+    expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
+  });
+
+  it("tells a blocked Hub tab and shows Connect again", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderCard(base);
+
+    fireEvent.click(button("Connect to XTM Hub")!);
+    await act(async () => {});
+    expect(screen.getByText("XTM Hub registration failed")).toBeInTheDocument();
+    expect(screen.getByText("The browser blocked the XTM Hub window. Allow pop-ups for this site and try again.")).toBeInTheDocument();
+    expect(button("Connect to XTM Hub")).toBeEnabled();
   });
 
   it("Connect targets the default Hub when no Hub is stored (after a registration the Hub did not know)", () => {
-    const open = openPopup();
+    const { open } = openTab();
     renderCard({ ...base, default_hub_url: "https://default-hub.example.com" });
 
     fireEvent.click(button("Connect to XTM Hub")!);
     expect(String(open.mock.calls[0][0])).toMatch(/^https:\/\/default-hub\.example\.com\/redirect\/register-xtmone\?/);
   });
 
+  it("can stop waiting for the Hub tab", async () => {
+    const { tab } = openTab();
+    renderCard(base);
+    fireEvent.click(button("Connect to XTM Hub")!);
+
+    fireEvent.click(within(screen.getByTestId("experience-xtm-hub-card")).getByText("Cancel"));
+    expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+    await act(async () => {});
+    expect(screen.queryByText("XTM Hub registration failed")).toBeNull();
+    expect(tab.close).not.toHaveBeenCalled();
+  });
+
+  it("locks Connect while the token is being registered", () => {
+    hub.registerPending = true;
+    renderCard(base);
+    expect(button("Connect to XTM Hub")).toBeDisabled();
+  });
+
+  it("locks Disconnect while the token is being registered", () => {
+    hub.registerPending = true;
+    renderCard(connected);
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+  });
+
   it("renders, with its actions held back and no hint, when the stored Hub address is not a web address", () => {
-    const open = openPopup();
+    const open = vi.spyOn(window, "open");
     renderCard({ ...base, hub_url: "not a url" });
 
     expect(screen.getByTestId("experience-xtm-hub-card")).toBeInTheDocument();
@@ -400,6 +454,19 @@ describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
     expect(button("Disconnect from XTM Hub")).toBeDisabled();
   });
 
+  it("holds Connect and Disconnect back for a stored address the registration rule refuses (http beyond this machine)", () => {
+    const open = vi.spyOn(window, "open");
+    renderCard({ ...base, hub_url: "http://hub.example.com" });
+
+    expect(button("Connect to XTM Hub")).toBeDisabled();
+    fireEvent.click(button("Connect to XTM Hub")!);
+    expect(open).not.toHaveBeenCalled();
+    cleanup();
+
+    renderCard({ ...connected, hub_url: "http://hub.example.com" });
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+  });
+
   it("never blames the browser when the stored Hub address is not a web address, whatever the probe read", () => {
     hub.browser = "unreachable";
     renderCard({ ...connected, hub_url: "not a url" });
@@ -407,14 +474,36 @@ describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
     expect(button("Disconnect from XTM Hub")).toBeDisabled();
     expect(screen.queryByText("Your browser cannot reach the XTM Hub.")).toBeNull();
   });
+});
 
-  it("can stop waiting for the window", () => {
-    openPopup();
-    renderCard(base);
-    fireEvent.click(button("Connect to XTM Hub")!);
+describe("XtmHubExperienceCard Disconnect still runs the legacy Hub window", () => {
+  function openPopup() {
+    const popup = { closed: false, close: vi.fn() } as unknown as Window;
+    return vi.spyOn(window, "open").mockReturnValue(popup);
+  }
+
+  it("Disconnect opens the Hub's unregister page in a popup", () => {
+    const open = openPopup();
+    renderCard(connected);
+
+    fireEvent.click(button("Disconnect from XTM Hub")!);
+    const url = new URL(String(open.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe(`${HUB}/redirect/unregister-xtmone`);
+    expect(open.mock.calls[0][1]).toBe("xtm-hub-registration");
+    expect(open.mock.calls[0][2]).toBe("popup,width=980,height=820");
+    expect(forgetMutate).not.toHaveBeenCalled();
+    expect(screen.getByText("Waiting for the XTM Hub window...")).toBeInTheDocument();
+  });
+
+  it("can stop waiting for the popup", () => {
+    const open = openPopup();
+    renderCard(connected);
+    fireEvent.click(button("Disconnect from XTM Hub")!);
+    const popup = open.mock.results[0].value as Window;
 
     fireEvent.click(within(screen.getByTestId("experience-xtm-hub-card")).getByText("Cancel"));
+    expect(popup.close).toHaveBeenCalled();
     expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
-    expect(button("Connect to XTM Hub")).toBeEnabled();
+    expect(button("Disconnect from XTM Hub")).toBeEnabled();
   });
 });

@@ -2,8 +2,10 @@
 
 /**
  * The legacy XTM Hub registration flow, shared by the two cards that run it:
- * Settings > Platform (`XtmHubRegistrationCard`) and Filigran Experience
- * (`XtmHubExperienceCard`), until the handshake of #3600 replaces it.
+ * Settings > Platform (`XtmHubRegistrationCard`) and, for Disconnect only,
+ * Filigran Experience (`XtmHubExperienceCard`: its Connect runs the Hub tab
+ * handshake, `useXtmHubConnect`). It goes with the legacy card (#4434) and
+ * once Disconnect goes through the Hub (#4431).
  *
  * The Hub page `/redirect/register-xtmone` (or `unregister-xtmone`) is opened
  * in a popup - never `noopener`, or it could not post back - and posts its
