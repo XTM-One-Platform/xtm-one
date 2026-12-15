@@ -36,7 +36,11 @@ from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_D
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, RETEST_RETIRED_INJECT_RULE
+from app.agents.retest_end_of_run import (
+    RETEST_END_OF_RUN_RULE,
+    RETEST_EXCLUDED_STEP_RULE,
+    RETEST_RETIRED_INJECT_RULE,
+)
 from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
@@ -3266,7 +3270,9 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "the case id) names the case, the platform parks the gate behind it with no card of its own, so the "
     "person answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
     "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
-    "whose payload names excluded_injectors re-runs without the injects of those injectors."
+    "whose payload names excluded_inject_ids re-runs without those injects (an accept excludes the "
+    "failed steps only, #5646), and one whose payload names excluded_injectors without the injects of "
+    "those injectors."
 )
 #: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
 #: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
@@ -3297,7 +3303,7 @@ CTEM_RETEST_GATE_BLOCK_RULE = (
     + "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
     "Before ending, block this re-test item on the decision with update_work_item (status blocked, "
     "blocked_on its id): never leave it to go back to the queue while the gate waits; the answer "
-    "releases it. " + RETEST_END_OF_RUN_RULE
+    "releases it. " + RETEST_EXCLUDED_STEP_RULE + " " + RETEST_END_OF_RUN_RULE
 )
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
@@ -3965,9 +3971,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "matches its state before the gate, naming any the launch restored (#5482). "
             "An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
-            "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
-            "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
-            "injectors, and says so on the case; "
+            "a validation gate whose payload names excluded_inject_ids or excluded_injectors (an "
+            "execution failure accepted, #4334, #5646) launches with inject_ids set to the scenario's "
+            "injects minus the excluded injects and those of the excluded injectors, and says so on the case; "
             "an inject refused for its platform is reported on the case, never retargeted. "
             + CTEM_ONE_OFF_ATOMIC_RULE
             + " Write the "
