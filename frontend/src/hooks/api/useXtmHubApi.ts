@@ -29,14 +29,25 @@ export function useXtmHubRegistrationStatus() {
   });
 }
 
-function useRegistrationMutation<TVariables>(mutationFn: (variables: TVariables) => Promise<XtmHubRegistration>) {
+/** What a caller tells of the outcome at the mutation level: it runs even when the caller is gone by then, unlike a `mutate()` callback. */
+interface RegistrationMutationCallbacks {
+  onSuccess?: () => void;
+  onError?: (error: Error) => void;
+}
+
+function useRegistrationMutation<TVariables>(
+  mutationFn: (variables: TVariables) => Promise<XtmHubRegistration>,
+  callbacks?: RegistrationMutationCallbacks,
+) {
   const qc = useQueryClient();
   return useMutation<XtmHubRegistration, Error, TVariables>({
     mutationFn,
     onSuccess: (registration) => {
       qc.setQueryData(REGISTRATION_KEY, registration);
       qc.invalidateQueries({ queryKey: STATUS_KEY });
+      callbacks?.onSuccess?.();
     },
+    onError: callbacks?.onError,
   });
 }
 
@@ -88,7 +99,11 @@ export function useXtmHubCheckOnLoad() {
   });
 }
 
-/** Forget the registration locally. */
-export function useForgetXtmHubRegistration() {
-  return useRegistrationMutation((_: void) => api.delete("/xtm-hub/registration"));
+/**
+ * Forget the registration locally (`DELETE /xtm-hub/registration`, idempotent). The Filigran Experience card
+ * calls it only after the Hub's `unregister` message (`useXtmHubDisconnect`); Settings > Platform calls it
+ * for Forget locally and after the Hub's unregister popup.
+ */
+export function useForgetXtmHubRegistration(callbacks?: RegistrationMutationCallbacks) {
+  return useRegistrationMutation((_: void) => api.delete("/xtm-hub/registration"), callbacks);
 }
