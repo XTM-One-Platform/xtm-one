@@ -225,20 +225,24 @@ CASELESS_DEPLOY_RULE = (
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
     "the card a person answers."
 )
+#: #5649: a change is checked applicable before its gate, so nobody approves a change the platform
+#: refuses; a refused change never becomes a card, at any autonomy level.
+APPLICABILITY_RULE = (
+    "Before a production change on a rule is proposed or deployed, have the "
+    f"{RULE_DEPLOYER} check it applicable with the rule tool's validate true (for Defender, "
+    "create_defender_detection_rule or update_defender_detection_rule): an Applicable answer goes "
+    "through the gate as written; an Error answer is never offered to a person and never filed as a "
+    "decision, a gap card or an option: redraft the change within the limits it names (fewer dynamic "
+    "properties, the missing column projected, an alert-only rule instead of a response action) and "
+    "check it again, or, when no response action can apply (a process kill, a file action whose only "
+    "target is a signed system binary), propose the gap without response_action and note the reason "
+    "on its item, one note, never a second card on the same change."
+)
 #: #5530: the decision key of a production change on one detection rule (``ctem_cases``
 #: ``PRODUCTION_CHANGE_RULE_PREFIX``): one decision per rule, whatever the techniques and cases.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: The option of that decision: the response action is applied through the gate, then re-tested.
 GAP_APPLY = "apply"
-#: #5659: a collector miss is never a person's card. One sentence of the simulation-finished prompt.
-PRODUCT_DEFECT_RULE = (
-    "A matching_defect or broken_collector gap (the collector scored the inject missed) is never a person's "
-    "card: read the detection from the security platform directly (the alert carrying the inject's run key, on "
-    "the device, in the inject's time window) and propose it with evidence naming that alert and the "
-    "collector's score of the simulation (e.g. 'edr alert 42; collector 1/4'): the case records it detected "
-    "with that source and one product defect event, no item; no such alert found, propose it as no_rule or no_log instead. Gaps of one asset sharing a root cause "
-    "and a remediation are one card: write the remediation once, word for word, for each of them."
-)
 #: A no_response gap (#5530, 14 Dec 2026): the detection fired, the fix is one bounded change on the
 #: existing rule. The loop proposes it itself under ctem.production_change; a person is asked only at
 #: that gate, once per rule, never a per-technique card asking for a prevention or response action.
@@ -255,7 +259,8 @@ NO_RESPONSE_CHANGE_RULE = (
     f"The {RULE_DEPLOYER} adds the action, reads it back and returns the rollback (remove the action); "
     "note the rollback on the decision and create one re-test item per gap it lists. No member holds the "
     "rule's platform, or no rule id is known: propose the gap without rule_id, and its card is the one a "
-    "person answers."
+    "person answers. The response action proposed is one the platform can apply: checked as below "
+    "before the proposal, never a process kill and never a file action on a signed system binary."
 )
 
 _TARGETS = ["xtm_one", "dev"]
@@ -600,8 +605,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {PRODUCT_DEFECT_RULE} Any other such gap is "
-            "needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {APPLICABILITY_RULE} Any other such gap is needs_human with an ask card: a "
+            "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
             f"{CONFIGURATION_PREFIX} followed by the platform type (dedupe on that key, so a later "
@@ -742,7 +747,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
             "a person answers (done, accept_unmet, declined). "
             f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
-            "the response action on the rule (read back, rollback: remove the action), note the rollback on "
+            "the response action on the rule (read back, rollback: remove the action; when the integration "
+            "refuses it, note the reason on the item and record the gap without the action, never a new card "
+            "for the same change, #5649), note the rollback on "
             "the item, then for each entry of its payload changes record the answer on its case with "
             "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
             f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "

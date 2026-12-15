@@ -1081,9 +1081,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await ctem_ticketing.person_ticket_links(db, [rendered])
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
-        # #5659: the collector misses (product defects) and the detection figure counting direct reads.
-        rendered["product_defects"] = view_of.product_defects_of(events)
-        rendered["detection_coverage"] = view_of.detection_coverage_of(events)
         # The controls accepted as unmet (#4384): a later simulation's gap on them asks nobody.
         rendered["accepted_controls"] = view_of.accepted_controls_of(events)
         from app.services import ctem_case_assets as case_assets
@@ -2491,6 +2488,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by_person=by_person,
                     preconditions=preconditions,
                     steps=plan,
+                    # #5645: the priority the case shows; a case with no loop severity is ticketed at it.
+                    shown_priority=str((shown[2] or {}).get("priority") or ""),
                     **_move_args(moving, adopting),
                     **_relink_args(relink_key, recreate),
                 )
@@ -2805,12 +2804,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk); a later ``propose`` whose every missing control is accepted files no decision item.
         #5530: a ``no_response`` gap naming the existing detection rule and the response action to
         add is a production change on that rule (:func:`_propose_rule_change`), never a person's fix.
-        #5659: a ``matching_defect`` or ``broken_collector`` gap is the collector's miss, never a person's
-        card: with ``evidence`` naming the alert the desk read from the security platform directly (and
-        ``collector N/M``, the collector's score of the simulation) the inject is recorded detected with that
-        source and the miss as one product defect event of the case (:func:`_record_product_defect`);
-        without it the proposal is refused (reclassify no_rule / no_log).
-        A gap whose remediation another open gap of the case shares joins that gap's one decision item.
         """
         from app.core.database import async_session
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
@@ -2835,14 +2828,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         incoherent = _incoherent_cause(root_cause, controls) if action == "propose" else ""
         if incoherent:
             return incoherent
-        if action == "propose" and root_cause in view_of.PRODUCT_DEFECT_CAUSES and not str(evidence or "").strip():
-            return (
-                f"root_cause {root_cause} says the detection fired and the collector missed it: a product defect, "
-                "never a person's card. Read the detection from the security platform directly (the alert "
-                "carrying the inject's run key, on the device, in the inject's time window) and pass evidence "
-                "naming it (platform and alert id). No such alert: propose the gap again as no_rule or no_log. "
-                "Nothing was written."
-            )
         if action == "propose" and not str(decision_key or "").strip():
             return "decision_key is the correlation key of the gap's decision item (your gap key)."
         if action == "answer" and not str(outcome or "").strip():
@@ -2947,8 +2932,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if copy_of:
                     # #4377: the copy is named on the gap, never a validation result of the case.
                     detail["copy_of_scenario"] = copy_of
-                if root_cause in view_of.PRODUCT_DEFECT_CAUSES:
-                    return await _record_product_defect(db, case, root_cause, remediation, detail, str(evidence))
                 if case.state in CLOSED_STATES:
                     # #4377: the case decided already: the gap goes to its history, no new person card.
                     detail["closed_case_state"] = case.state
@@ -3012,15 +2995,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
                 db.add(event)
                 await db.flush()
+                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
                 before = next((g for g in known if g.get("key") == gap_key), None)
-                # #5659: a later simulation that restates no remediation keeps the fix the gap was filed with.
-                item_key = _desk_gap_item_key(
-                    str(decision_key).strip(),
-                    gap_key,
-                    str(case.id),
-                    remediation=str(remediation or "").strip() or str((before or {}).get("remediation") or ""),
-                    asset=asset,
-                )
                 try:
                     filed = await _file_desk_gap(case, item_key, root_cause, remediation, detail, recommendation)
                 except ValueError as exc:
@@ -3351,100 +3327,20 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             "nothing was written. Pass the technique and root_cause of another gap if the person answered that one."
         )
 
-    def _desk_gap_item_key(
-        decision_key: str,
-        gap_key: str,
-        case_id: str,
-        *,
-        remediation: str = "",
-        asset: str = "",
-    ) -> str:
+    def _desk_gap_item_key(decision_key: str, gap_key: str, case_id: str) -> str:
         """The correlation key of a gap's decision item (#4380), scoped to its case (#5206).
 
         A desk key (``openaev:detection-desk:gap:``, not the per-platform configuration key) is
         rewritten to the case and the gap's identity, whatever ids the caller appended, so every
         simulation of the same gap on the same case dedupes on one item, and another case with the
         same asset, technique and root cause files its own; any other key is the caller's own, kept.
-        #5659: with a remediation the item is the fix (``<asset>:fix-<fingerprint>:<root cause>``), so the
-        techniques of one asset sharing a root cause and a remediation are one card.
         """
         from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
-        from app.services.ctem_detection_gap_merge import case_gap_item_key, fix_fingerprint
+        from app.services.ctem_detection_gap_merge import case_gap_item_key
 
         if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
-            fix = fix_fingerprint(remediation) if asset and str(remediation or "").strip() else ""
-            if fix:
-                root = gap_key.rsplit(":", 1)[-1]
-                return case_gap_item_key(case_id, f"{asset}:{fix}:{root}")
             return case_gap_item_key(case_id, gap_key)
         return decision_key[:200]
-
-    def _fix_of_key(decision_key: str) -> str | None:
-        """The fix fingerprint a gap item key carries (#5659), ``None`` for a per-technique key. Pure."""
-        parts = str(decision_key or "").split(":")
-        return next((p for p in parts if p.startswith("fix-")), None)
-
-    async def _record_product_defect(
-        db: AsyncSession,
-        case: Any,
-        root_cause: str,
-        remediation: str,
-        detail: dict[str, Any],
-        evidence_text: str,
-    ) -> str:
-        """A collector miss proven by a direct read (#5659): detected with its source, one product defect event.
-
-        The inject is recorded detected (``direct_detection``, its source named) and the miss is one
-        ``product_defect`` event per root cause and simulation, each inject adding its technique to it:
-        no decision item, no person card, and the case's detection figure counts the direct read.
-        """
-        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
-
-        now = datetime.now(UTC)
-        score, source = view_of.parse_collector_score(evidence_text)
-        simulation = detail.get("simulation_id")
-        evidence = {**detail, "root_cause": root_cause, "detected_by": source[:300]}
-        if score is not None:
-            evidence["collector_detected"], evidence["injects_total"] = score
-        db.add(
-            CtemCaseEventRow(
-                case_id=case.id,
-                actor=agent_id,
-                kind=view_of.DIRECT_DETECTION_KIND,
-                at=now,
-                from_value=str(detail.get("inject_id") or "")[:200] or None,
-                to_value="detected",
-                reason=f"Detected, read from {source} (the collector did not attribute it)."[:1000],
-                evidence=json.dumps(evidence, ensure_ascii=False),
-            )
-        )
-        defect_key = view_of.product_defect_key(root_cause, simulation)
-        db.add(
-            CtemCaseEventRow(
-                case_id=case.id,
-                actor=agent_id,
-                kind=view_of.PRODUCT_DEFECT_KIND,
-                at=now,
-                from_value=defect_key,
-                to_value=root_cause,
-                reason=str(remediation or "").strip()[:1000] or None,
-                evidence=json.dumps(evidence, ensure_ascii=False),
-            )
-        )
-        await db.commit()
-        return _dump(
-            {
-                "case_id": str(case.id),
-                "recorded": "product_defect",
-                "product_defect": defect_key,
-                "detected": True,
-                "detected_by": source,
-                "decision_item_id": None,
-                "note": "The detection fired and the collector missed it: recorded detected with its source and as a "
-                "product defect on the case. File no decision item for it.",
-            }
-        )
 
     async def _note_desk_gap(filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None) -> bool:
         """A note on the gap's open decision item naming this simulation (#4380); whether it was written.
@@ -3454,31 +3350,21 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.company_managed_writes import agent_writer
         from app.services.work_item import update_work_item
 
-        technique = f", technique {detail['technique']}" if detail.get("technique") else ""
         lines = [
             f"Seen again by simulation {detail.get('simulation_id') or 'unknown'}, "
-            f"inject {detail.get('inject_id')}, asset {detail.get('asset_id')}{technique}."
+            f"inject {detail.get('inject_id')}, asset {detail.get('asset_id')}."
         ]
         if detail.get("evidence"):
             lines.append(f"Evidence: {detail['evidence']}")
         rule = detail.get("rule_draft")
         if rule and rule != (before or {}).get("rule_draft"):
             lines.append(f"Drafted rule refreshed ({detail.get('rule_language') or 'rule'}):\n{rule}")
-        payload = dict(filed.get("payload") or {}) if isinstance(filed.get("payload"), dict) else None
-        if payload is not None:
-            # #5659: a gap of the same fix adds its technique and inject to the one card.
-            for name, value in (("techniques", detail.get("technique")), ("injects", detail.get("inject_id"))):
-                listed = [str(v) for v in (payload.get(name) or []) if v]
-                if value and str(value) not in listed:
-                    listed.append(str(value))
-                payload[name] = listed
         try:
             await update_work_item(
                 str(filed.get("id")),
                 user_id=str(scope),
                 note="\n".join(lines),
                 stamp_note=True,
-                payload=payload,
                 writer=agent_writer(is_company_managed=False, agent_id=agent_id),
             )
         except Exception:
@@ -3728,6 +3614,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         fix = {
             "no_rule": "Deploy the drafted detection rule?",
             "no_log": "Repair the missing log source?",
+            "broken_collector": "Repair the broken collector?",
             "no_response": "Add a prevention or response action to the existing detection?",
         }.get(root_cause, "Fix this detection gap?")
         options = [{"key": "done", "label": "Done", "effect": "The fix is made; the desk re-tests the gap."}]
@@ -3774,10 +3661,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "asset_id": detail.get("asset_id"),
                 "technique": detail.get("technique"),
                 "inject_id": detail.get("inject_id"),
-                # #5659: one card per fix: its techniques and injects, read by the merge and the case read.
-                "fix": _fix_of_key(decision_key),
-                "techniques": [t for t in [detail.get("technique")] if t],
-                "injects": [i for i in [detail.get("inject_id")] if i],
             },
             needs_human=True,
             ask=ask,
