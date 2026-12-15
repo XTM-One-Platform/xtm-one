@@ -24909,7 +24909,7 @@
   "When this source last read an open finding. A dash: none in the last 30 days.": "Quand cette source a lu son dernier constat ouvert. Un tiret : aucun ces 30 derniers jours.",
   "When the findings reader of this source last ran, found something or not. A dash: the source has no findings reader of its own.": "Quand le lecteur de constats de cette source a tourné pour la dernière fois, qu’il ait trouvé quelque chose ou non. Un tiret : la source n’a pas de lecteur de constats propre.",
   "Signals or findings": "Signaux ou constats",
-  "events your trigger paths recorded": "événements enregistrés par vos chemins de déclenchement",
+  "events your trigger paths recorded": "événements des chemins de déclenchement",
   "A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.": "Un signal est un événement qu’un chemin de déclenchement a enregistré depuis une source. Un constat revu peut enregistrer un nouveau signal : signaux et constats ne s’additionnent donc pas. L’écart compare aux 30 jours précédents.",
   "Findings, 30 days": "Constats, 30 jours",
   "{count, plural, =0 {open findings, none new} one {open findings, {new} new} other {open findings, {new} new}}": "{count, plural, =0 {constats ouverts, aucun nouveau} one {constats ouverts, {new} nouveau} other {constats ouverts, {new} nouveaux}}",
