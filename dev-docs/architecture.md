@@ -16,7 +16,7 @@ The system is designed to be:
 
 ## 2. High-Level Architecture
 
-The platform is containerized via Docker Compose: the platform, the worker (scaled with `--scale worker=N`), a two-replica `worker-preview` pool for Video Studio scene previews, PostgreSQL, Redis and Silo, plus an optional OpenSandbox server (`opensandbox` profile). A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
+The platform is containerized via Docker Compose: the platform, the worker (scaled with `--scale worker=N`), a two-replica `worker-preview` pool that also draws Video Studio scene previews, PostgreSQL, Redis and Silo, plus an optional OpenSandbox server (`opensandbox` profile). A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
 
 ```mermaid
 graph TD
@@ -88,7 +88,7 @@ graph TD
 | **Platform** | Python 3.14, FastAPI + React 19, Vite 8, Tailwind CSS 4 | Unified container: REST API, SSE streams (chat, activity), the runner and relay WebSockets, authentication (JWT + OIDC + SAML), LLM proxy, MCP agent endpoint, agentic loop execution, the autonomous scheduler, and static serving of the built frontend (FastAPI catch-all) and Office Add-in. Listens on port 4000. |
 | **Autonomous Scheduler** | Python (in-process asyncio task) | Ticks every 60s in the platform process, at most once per window across all uvicorn workers and replicas (Redis lock). Dispatches scheduled assignments, flows, evaluations and work items, polls integration events, refreshes OAuth tokens, syncs knowledge bases and skills, runs timers, retention and maintenance. See [Section 8.4](#84-autonomous-scheduler). |
 | **Worker** | Python, SAQ | Separate container running SAQ jobs (document processing, organization imports, worksets, push notifications, workspace indexing, ROI backfill), the durable orchestration reconciler that drives assignment dispatch, evaluation runs, sub-agent tasks and video renders, and the heavy background loops (CTEM passes, organization syncs). See [Section 8](#8-background-processing--execution-model). |
-| **Worker preview** | Python, SAQ | A second worker pool (two replicas) that renders only Video Studio scene previews. |
+| **Worker preview** | Python, SAQ | A second pool of the same worker (two replicas): it runs everything the worker runs, but draws only Video Studio scene previews, never a whole render. |
 | **XTM One Desktop / Runner** | Rust (Tauri), `apps/runner` | Native client hosting the web app, and a runner daemon that connects out to `/api/v1/runners` and pulls commands for the `computer_use` tools (shell, files, screenshots, browser, input) and GPU training jobs. |
 | **XTM One Relay** | Rust, `apps/relay` | Egress proxy inside a customer network: connects out to `/api/v1/relays/connect` and pulls the HTTP requests routed to its relay group (integrations, MCP servers, flow HTTP steps). Fails closed. See [relays.md](relays.md). |
 | **PostgreSQL** | PostgreSQL 17 + pgvector | Primary persistent store. Relational data (Users, Agents, Assignments, orchestration executions) and vector embeddings (Agent Memory, Knowledge Base chunks). |
@@ -147,7 +147,7 @@ The automation engine. An assignment defines **when** an agent acts and **what**
 
 ### 3.4 Entity Visibility (Three-Tier Model)
 
-Entity visibility follows three tiers: **own + group-shared + company-managed**.
+Entity visibility follows three tiers: **own + shared + company-managed**.
 
 | Tier | Column | Visibility | Permissions |
 |------|--------|------------|-------------|
@@ -378,7 +378,7 @@ The platform supports multiple LLM providers simultaneously through a custom rou
 | Azure OpenAI | OpenAI SDK | Enterprise Azure |
 | AWS Bedrock | Boto3 | Anthropic/other on AWS |
 | LiteLLM | OpenAI-compatible | Universal proxy |
-| Filigran AI Gateway | OpenAI-compatible | Authenticated with a signed XTM JWT per request instead of a static key |
+| Filigran AI Gateway | OpenAI-compatible | Authenticated by default with a signed XTM JWT per request; a static token when the credential carries one |
 | MeraGPT, OVHcloud AI Endpoints, Abliteration | OpenAI-compatible | Hosted model services, each with its own console |
 | Custom OpenAI | OpenAI-compatible | vLLM, TGI, LocalAI, any OpenAI-compatible endpoint |
 
@@ -497,7 +497,7 @@ The worker container (`saq app.worker.settings`) runs three things in one proces
 | Job | Enqueued | Purpose |
 |-----|----------|---------|
 | `process_document_job` | Via `enqueue_document_processing()` | Parse -> chunk -> embed documents for knowledge bases |
-| `organization_import_job` | `organization_import_jobs.start` | Import the organization context from a platform, end to end |
+| `organization_import_job` | `inventory/import_jobs.start` | Import the organization context from a platform, end to end |
 | `workset_auto_pass_job` | Workset processing, on a transient provider failure | Run the summary pass for one embedded workset document |
 | `workset_cluster_job` | When a workset is sealed and fully processed | Cluster the workset's near-duplicates |
 | `send_notification_push_job` | `mobile_push.queue_push` | Push one notification to the person's linked phones |
@@ -507,7 +507,7 @@ The worker container (`saq app.worker.settings`) runs three things in one proces
 - **The orchestration reconciler** (`orchestration_reconciler.py`) - a background asyncio task started in the worker's `startup()` hook. It is the single drive loop for the durable FSM engine (see 8.3).
 - **Background loops** (`services/background_role.py`) - the CTEM background passes and the scheduled organization syncs, which read whole inventories and must not share an event loop with HTTP requests. The worker holds them through a Redis heartbeat; while no worker holds them, the platform process runs them instead.
 
-A second worker pool, `worker-preview` (two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0`), renders only Video Studio scene previews, never a whole video.
+A second pool of the same worker, `worker-preview` (two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0`), runs everything the worker runs, but draws only Video Studio scene previews, never a whole render.
 
 Concurrency and job timeout are configurable (`WORKER_CONCURRENCY`, default 20; `WORKER_JOB_TIMEOUT`, default 600s).
 
@@ -554,10 +554,10 @@ Each job has a 600-second timeout. If the worker is not running, documents remai
 
 ### 8.3 Assignment Execution - Durable Orchestration FSM
 
-Assignment runs, evaluation runs (+ episode callbacks), and sub-agent tasks execute through a **durable orchestration engine** documented in detail in [dev-docs/FSM/](FSM/README.md). In short:
+Assignment runs, evaluation runs (+ episode callbacks), sub-agent tasks, flow runs, scheduled work items, Video Studio renders and storage and sandbox housekeeping execute through a **durable orchestration engine** documented in detail in [dev-docs/FSM/](FSM/README.md). In short:
 
 - One table - `orchestration_executions` - is the single source of truth for scheduling (`run_at`, which also implements assignment delays), in-flight ownership (`lease_owner` / `lease_expires_at`), hard timeouts (`deadline_at`), and retries (`attempt_count` / `max_attempts`). There are no Redis `delayed_run:*` keys.
-- Producers (cron scheduler, manual trigger, webhooks, evaluation API) create an execution via `orchestration_engine.create_execution(...)` and commit - nothing executes in the web process.
+- Producers (cron scheduler, manual trigger, webhooks, evaluation API, flow runner, scheduled work-item runner, Video Studio, storage purge and report) create an execution via `orchestration_engine.create_execution(...)` and commit - nothing executes in the web process.
 - The **reconciler** (`orchestration_reconciler.py`, running in the worker) sweeps deadlines, reclaims expired leases, claims due executions with `FOR UPDATE SKIP LOCKED`, and runs each via its adapter under a heartbeated lease, then drives the transactional outbox for resume events (e.g. HITL responses).
 - Crash recovery is intrinsic: a dead worker's leases expire and executions are reclaimed (re-run) or dead-lettered automatically.
 
@@ -879,7 +879,7 @@ The system is designed for Docker Compose deployment.
 | **redis** | `redis:8-alpine` | Default | 6379 |
 | **platform** | Root `Dockerfile` (Python 3.14 + built frontend) | `start-uvicorn.sh 4000` (uvicorn `app.main:application`) | 4000 |
 | **worker** | `Dockerfile.worker` (Python 3.14) | `saq app.worker.settings` | — |
-| **worker-preview** | `Dockerfile.worker`, two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0` | `saq app.worker.settings` | — |
+| **worker-preview** | `Dockerfile.worker`, two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0`: the worker's jobs, scene previews, no whole render | `saq app.worker.settings` | — |
 | **opensandbox** (profile `opensandbox`) | `opensandbox/server` | Default | — |
 
 ### Health Checks
