@@ -5137,9 +5137,17 @@ def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) 
 
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
-#: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
-#: them, or a reopen.
-FACT_EVENT_KINDS: tuple[str, ...] = ("validation", "signal", "issue_added", "issue_reopened", "retargeted")
+#: member reopened, a fix target moved, another case merged in (#5636: a fold brings its members, and
+#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one). A
+#: person's cancel or answer of a decision holds until one of them, or a reopen.
+FACT_EVENT_KINDS: tuple[str, ...] = (
+    "validation",
+    "signal",
+    "issue_added",
+    "issue_reopened",
+    "retargeted",
+    "merge",
+)
 
 
 def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
@@ -5161,7 +5169,7 @@ async def held_decision(
 
     ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
     again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
-    signal or member, or a reopen.
+    signal or member, another case merged in (#5636), or a reopen.
 
     A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
