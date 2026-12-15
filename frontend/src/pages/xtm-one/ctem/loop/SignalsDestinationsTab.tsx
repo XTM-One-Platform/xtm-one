@@ -580,6 +580,17 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               />
             </div>
             <SkippedBar skipped={skipped} />
+            {run.interrupted_at && (
+              // #5592: a run a restart cut keeps the counts of the last run that finished; one line says when, and the retry.
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-interrupted">
+                {run.retry_at
+                  ? t_i18n("Interrupted at {time} by a restart, retried at {retry}.", {
+                      time: intl.formatTime(run.interrupted_at, { timeStyle: "short" }),
+                      retry: intl.formatTime(run.retry_at, { timeStyle: "short" }),
+                    })
+                  : t_i18n("Interrupted at {time} by a restart.", { time: intl.formatTime(run.interrupted_at, { timeStyle: "short" }) })}
+              </p>
+            )}
             {run.partial && (run.waiting ?? 0) > 0 && (
               // #5533 (Sam, 14 Dec 2026): a run cut by its time budget says what waits in one plain sentence, never a chip.
               // UX r1 B1/B2 on #5536: the count is compact with its exact value on hover; a block stored before #5533 (no count) says nothing.
@@ -627,7 +638,11 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             ))}
             {state === "on" && runStatus && (
               <span className="content-caption text-default-secondary" role="status" data-testid="ctem-destination-run-status">
-                {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}
+                {runStatus === "running"
+                  ? t_i18n("Sync running...")
+                  : view?.waiting_for
+                    ? t_i18n("Sync queued: waiting for the {module} run to finish.", { module: view.waiting_for })
+                    : t_i18n("Sync queued: it starts within a minute.")}
               </span>
             )}
             {run.error && (

@@ -754,6 +754,10 @@ export interface DestinationRun {
   volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
+  /** #5592: a run a worker restart cut, when; the counts above stay the last run that finished. */
+  interrupted_at?: string | null;
+  /** #5592: when the run cut by a restart, or a failed run, is tried again. */
+  retry_at?: string | null;
   purged_providers: string[];
   /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
   history?: DestinationRunPoint[];
@@ -788,6 +792,8 @@ export interface DestinationModuleView {
   destination: DestinationRun | null;
   /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
   run_status?: "queued" | "running" | null;
+  /** #5592: a queued run waits behind the run of this destination (its platform name), null when none runs. */
+  waiting_for?: string | null;
 }
 
 /** How often the cards are read again while a destination run is queued or running (#5058). */
