@@ -42,7 +42,7 @@ function Group({ title, testId, wide, children }: { title: string; testId: strin
   );
 }
 
-export const findingLinkClass =
+const findingLinkClass =
   "font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus rounded-sm";
 
 /** The asset a finding sits on as people read it: the inventory asset's name, else the source's own key. */
@@ -51,7 +51,7 @@ export function findingAssetName(f: Pick<FindingDetailFields, "asset_name" | "as
 }
 
 /** Every case a finding joined: `cases` when the read carries it, else the one `case` of a table row. */
-export function findingCases(f: Pick<FindingDetailFields, "case" | "cases">): { id: string; title: string; state: string }[] {
+function findingCases(f: Pick<FindingDetailFields, "case" | "cases">): { id: string; title: string; state: string }[] {
   if (f.cases && f.cases.length > 0) return f.cases;
   return f.case ? [f.case] : [];
 }

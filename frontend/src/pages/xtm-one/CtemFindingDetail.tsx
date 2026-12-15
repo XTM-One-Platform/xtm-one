@@ -37,8 +37,8 @@ export default function CtemFindingDetail() {
         title="Finding not found"
         description="This finding is gone: its source no longer reports it, or it was never read here."
         actionLabel="Back"
-        onAction={() => navigate(-1)}
-        backTo={-1}
+        onAction={() => navigate(FINDINGS_HOME)}
+        backTo={FINDINGS_HOME}
         backLabel="Back"
       />
     );
