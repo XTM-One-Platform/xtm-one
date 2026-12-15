@@ -24910,5 +24910,7 @@
   "Unresolved signals": "未解決のシグナル",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "このソースで絞り込んだ CTEM > シグナル を開き、シグナルが解決されない理由を確認してください。ソースのアセットを取り込まないアセット同期か、インベントリが認識しない ID でアセットを指定するソースが原因です。",
   "Finding not found": "検出事項が見つかりません",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。"
+  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
+  "Seen again by a passive lookup with nothing new since its case was resolved": "パッシブ検索で再検出されましたが、ケースの解決以降に新しい事実はありません",
+  "Becomes a case on a new port, an active read showing it open, or a sighting past the quiet period": "新しいポート、開いていることを示すアクティブな読み取り、または静観期間後の検出でケースになります"
 }
