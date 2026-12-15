@@ -96,8 +96,8 @@ def test_two_gap_cards_of_one_case_have_distinct_titles() -> None:
 
 
 def test_the_boot_repair_runs_again_for_5558() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5611"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":5611")
+    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
+    assert fold.UPGRADE_MARKER_KEY.endswith(":5611-5558-3")
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

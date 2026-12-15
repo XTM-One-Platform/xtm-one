@@ -1081,6 +1081,13 @@ export interface CtemAddedSource {
   state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
   /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
   kinds: string[];
+  /**
+   * #5598: the signals it delivered recorded in the last 30 days (the Overview's window and definition), absent from
+   * an older API; 0 when the caller reads no signal.
+   */
+  signals_30d?: number;
+  /** #5598: its newest signal's last sighting, null when none in 30 days. */
+  last_signal_at?: string | null;
   /** Its open findings seen in the last 30 days. */
   findings_30d: number;
   /** Its last sighting, null when none in 30 days. */
@@ -1390,6 +1397,25 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
     queryFn: () => api.get(`/ctem-signals/counts?${query}`),
     retry: ctemCasesRetry,
     refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
+  });
+}
+
+/** One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider. */
+export interface ExposureFindingDayRow {
+  day: string;
+  kind: string;
+  provider: string;
+  count: number;
+}
+
+/** The findings first seen each UTC day since `since`, counts only (#5598, the signals configuration Overview). */
+export function useExposureFindingsByDay(since: string) {
+  return useQuery<{ rows: ExposureFindingDayRow[] }>({
+    queryKey: ["exposure-findings", "by-day", since],
+    queryFn: () => api.get(`/exposure-findings/by-day?since=${encodeURIComponent(since)}`),
+    retry: false,
     placeholderData: keepPreviousData,
     throwOnError: false,
   });

@@ -84,7 +84,7 @@ def test_the_defender_sync_source_is_on_path_1_on_by_default_and_bound_when_conn
     (source,) = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "defender"]
     assert (source.kind, source.default_on) == ("sync", True)
     assert sources.sync_pairs({"defender": {"i-1"}, "github": {"i-2"}}) == {("defender", "sync")}
-    assert ctem_signals.provider_name("defender") == "Microsoft Defender for Endpoint"
+    assert ctem_signals.provider_name("defender") == "Microsoft Defender XDR"
 
 
 class _Resp:

@@ -19,6 +19,13 @@ describe("validationProviderKey", () => {
     expect(validationProviderKey("aikido_security")).toBe("aikido");
   });
 
+  it("reads a vendor or product form under its integration (#5629)", () => {
+    for (const form of ["microsoft_defender_tvm", "ms-defender", "mde", "mdatp", "microsoft defender vulnerability management"]) {
+      expect(validationProviderKey(form), form).toBe("defender");
+      expect(validationProviderName(form), form).toBe("Microsoft Defender XDR");
+    }
+  });
+
   it("answers null for a key the catalog does not know, never an inherited name", () => {
     expect(validationProviderKey("acme_scanner")).toBeNull();
     expect(validationProviderKey("constructor")).toBeNull();

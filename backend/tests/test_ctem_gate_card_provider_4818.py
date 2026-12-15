@@ -4,7 +4,7 @@
 
 ``_complete_case_ask`` adds the version match and its exposure proof to a gate
 card; the proof names the validation's provider. A provider key is written in
-the reader's words (``microsoft_defender`` reads "Microsoft Defender", an
+the reader's words (``microsoft_defender`` reads "Microsoft Defender XDR", an
 unknown ``some_tool`` reads "Some Tool"), and an internal name left in a
 platform line is cleaned with a warning by ``keep_composed_ask_readable``,
 never refused by ``ctem_card_quality.refuse_low_quality``: the agent did not
@@ -88,9 +88,10 @@ async def _file_gate(monkeypatch: pytest.MonkeyPatch, provider: str) -> tuple[di
 @pytest.mark.parametrize(
     ("key", "name"),
     [
-        ("microsoft_defender", "Microsoft Defender"),
+        ("microsoft_defender", "Microsoft Defender XDR"),
+        ("microsoft_defender_tvm", "Microsoft Defender XDR"),
         ("openaev", "OpenAEV"),
-        ("defender", "Microsoft Defender for Endpoint"),
+        ("defender", "Microsoft Defender XDR"),
         ("some_tool", "Some Tool"),
         ("some-tool", "Some Tool"),
         ("Acme Scanner", "Acme Scanner"),
@@ -106,7 +107,7 @@ async def test_a_gate_card_proven_by_microsoft_defender_is_written(monkeypatch: 
     """Acceptance: the mobilize card of a case proven by Microsoft Defender is written, its line in words."""
     readable, warnings = await _file_gate(monkeypatch, "microsoft_defender")
     assert warnings == []
-    assert "conclusive exposure validation by Microsoft Defender on 10 Dec 2026" in readable["context"]
+    assert "conclusive exposure validation by Microsoft Defender XDR on 10 Dec 2026" in readable["context"]
     assert "microsoft_defender" not in readable["context"]
 
 
