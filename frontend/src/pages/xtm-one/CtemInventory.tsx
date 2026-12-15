@@ -178,6 +178,26 @@ function AssetsTab({ add }: { add: AddRequest }) {
       hideable: true,
       hideBelow: "6xl",
     },
+    // The asset owner and the device user (#5583 UX r2 B3): informational, off by default, each with its facet.
+    // Plain text: the row is one link to the asset page, which links each name to its identity.
+    {
+      key: "asset_owner",
+      header: "Asset owner",
+      cell: (a) => <span className="block truncate">{a.asset_owner ?? ""}</span>,
+      csv: (a) => a.asset_owner ?? "",
+      hideable: true,
+      defaultHidden: true,
+      hideBelow: "6xl",
+    },
+    {
+      key: "device_user",
+      header: "Device user",
+      cell: (a) => <span className="block truncate">{a.device_user ?? ""}</span>,
+      csv: (a) => a.device_user ?? "",
+      hideable: true,
+      defaultHidden: true,
+      hideBelow: "6xl",
+    },
     {
       key: "os",
       header: "OS",

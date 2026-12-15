@@ -296,7 +296,7 @@ export function useCaseActionDialogs({
           {(dialog === "assign" || dialog === "accept") && (
             <SettingsField
               id="bulk-owner"
-              label={t_i18n("Owner")}
+              label={t_i18n("CTEM owner")}
               helper={t_i18n("A team leads each case through its first active manager, else its first active member, who must see at least one issue of each case.")}
               required
             >

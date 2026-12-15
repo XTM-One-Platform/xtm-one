@@ -330,8 +330,8 @@ export function UnresolvedOwnersCard() {
   return (
     <SettingsCard
       data-testid="ctem-inventory.unresolved-owners"
-      title={t_i18n("Suggested owners to map")}
-      description={t_i18n("Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.")}
+      title={t_i18n("Suggested CTEM owners to map")}
+      description={t_i18n("CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.")}
     >
       <DataTable
         rows={rows}

@@ -39,7 +39,7 @@ import { useFormatter } from "@/i18n";
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS, parseTypeValue, typeOptions, typeValue } from "@/lib/asset-taxonomy";
 import { ENVIRONMENT_LABELS, EXPOSURE_LABELS } from "@/lib/organization-import-filters";
 import type { GroupMembershipRule } from "@/lib/organization-profile";
-import { NO_OWNER, OwnerSelect, assetPickerOwners, fallbackLabel, ownerChoice, ownerValue } from "./AssetOwner";
+import { AssetOwnerInput, NO_OWNER, OwnerSelect, assetPickerOwners, fallbackLabel, ownerChoice, ownerValue } from "./AssetOwner";
 import { fieldEditable, membershipRuleOf, nameProblem, newAssetGroupRow, newAssetRow, ownerSubjects, rowPatches, type InventorySection, type RowRef } from "./inventory-entries";
 
 /** What the dialog does: create a row, change one (by id), or change the selected rows. */
@@ -80,7 +80,8 @@ const listOf = (value: string | undefined): string[] => {
 };
 
 function draftOf(section: InventorySection, row: RowValues | undefined, bulk: boolean): Draft {
-  if (bulk) return { criticality: KEEP, internet_facing: KEEP, environment: KEEP, group: KEEP };
+  // The asset owner of a bulk form starts empty, which keeps each row's own (#5583 UX r2 B2).
+  if (bulk) return { criticality: KEEP, internet_facing: KEEP, environment: KEEP, group: KEEP, asset_owner: "" };
   if (section === "asset_groups") {
     const g = row ?? (newAssetGroupRow({}) as unknown as RowValues);
     const rule = (g.membership_rule ?? {}) as Partial<GroupMembershipRule>;
@@ -103,6 +104,7 @@ function draftOf(section: InventorySection, row: RowValues | undefined, bulk: bo
     environment: text(a.environment) || NONE,
     internet_facing: text(a.internet_facing) || "unknown",
     group: text(a.group) || NONE,
+    asset_owner: text(a.asset_owner),
   };
 }
 
@@ -119,6 +121,11 @@ function patchOf(section: InventorySection, draft: Draft, bulk: boolean): RowPat
   // The membership rule of a group (#1773): one value, set whole from its three fields.
   if (section === "asset_groups" && !bulk) out.membership_rule = membershipRuleOf(listOf(draft.rule_tags), listOf(draft.rule_categories), draft.rule_name_contains ?? "");
   if (section === "assets_exposure" && draft.type && !bulk) Object.assign(out, parseTypeValue(draft.type));
+  // The asset owner (#5583 UX r2 B2), a local field a sync never sends: an empty bulk value keeps each row's own.
+  if (section === "assets_exposure" && draft.asset_owner !== undefined) {
+    const assetOwner = draft.asset_owner.trim();
+    if (assetOwner || !bulk) out.asset_owner = assetOwner;
+  }
   return out;
 }
 
@@ -333,9 +340,8 @@ function EntryForm({
     if (mode.kind === "add") {
       const value = isGroup ? newAssetGroupRow(patch as never) : newAssetRow(patch as never);
       // The strings of the new row, and a group's membership rule (#1773); never the legacy free-text owner (#5205).
-      // The asset owner text is left out too (#5583): the dialog never edits it, so an empty value never clears it.
       const body = Object.fromEntries(
-        Object.entries(value).filter(([key, v]) => key !== "owner" && key !== "asset_owner" && (typeof v === "string" || key === "membership_rule")),
+        Object.entries(value).filter(([key, v]) => key !== "owner" && (typeof v === "string" || key === "membership_rule")),
       ) as RowPatch;
       // The owner picked is set once the row exists; the row is added either way, a refused owner is said in a toast.
       const added = (subject: string | null | undefined) => {
@@ -514,6 +520,20 @@ function EntryForm({
               disabled={rowOwner.unavailable}
               className="w-full"
             />
+          </SettingsField>
+        )}
+        {!isGroup && (
+          <SettingsField
+            id="entry-asset_owner"
+            label={t_i18n("Asset owner")}
+            helper={
+              bulk
+                ? t_i18n("Accountable person or group; does not route cases. Left empty, each row keeps its own.")
+                : t_i18n("Accountable person or group; does not route cases.")
+            }
+            info={t_i18n("Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.")}
+          >
+            <AssetOwnerInput value={draft.asset_owner ?? ""} onChange={set("asset_owner")} placeholder={bulk ? t_i18n("Keep as is") : undefined} />
           </SettingsField>
         )}
         {!isGroup && (

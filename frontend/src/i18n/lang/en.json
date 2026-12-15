@@ -24354,7 +24354,6 @@
   "Use the inherited owner ({owner}, from {group})": "Use the inherited owner ({owner}, from {group})",
   "Use the default case owner ({owner})": "Use the default case owner ({owner})",
   "Owner set on the asset removed": "Owner set on the asset removed",
-  "Suggested owners to map": "Suggested owners to map",
   "No suggested owner matches these filters.": "No suggested owner matches these filters.",
   "Nothing was changed": "Nothing was changed",
   "No suggested owner to map.": "No suggested owner to map.",
@@ -24362,7 +24361,6 @@
   "Asset or group": "Asset or group",
   "Suggested owner": "Suggested owner",
   "Former owner field": "Former owner field",
-  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.",
   "Suggested by {source}": "Suggested by {source}",
   "Set owner": "Set owner",
   "Deleted asset": "Deleted asset",
@@ -24904,5 +24902,13 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "Last refresh failed: sign in to {modules} once, then regenerate.",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment."
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.",
+  "Suggested CTEM owners to map": "Suggested CTEM owners to map",
+  "CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.": "CTEM owners a source suggested that match no account email and no team name. Pick the team or person each one stands for: it becomes the CTEM owner of its assets and asset groups, and the suggestion leaves the list.",
+  "Who receives the cases and tickets of this asset.": "Who receives the cases and tickets of this asset.",
+  "Who is accountable for this asset. Information only: it does not route cases.": "Who is accountable for this asset. Information only: it does not route cases.",
+  "Who uses this device, as Intune or Defender reports it. Information only.": "Who uses this device, as Intune or Defender reports it. Information only.",
+  "Accountable person or group; does not route cases.": "Accountable person or group; does not route cases.",
+  "Accountable person or group; does not route cases. Left empty, each row keeps its own.": "Accountable person or group; does not route cases. Left empty, each row keeps its own.",
+  "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case."
 }

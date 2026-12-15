@@ -222,7 +222,7 @@ function pageQuery(params: Record<string, string | number | readonly string[] | 
 }
 
 /** The asset fields the list filters on, the source of a record and the asset group by id (`GET /assets/facets`). */
-export type AssetFilterKey = "category" | "subcategory" | "criticality" | "internet_facing" | "source" | "group";
+export type AssetFilterKey = "category" | "subcategory" | "criticality" | "internet_facing" | "source" | "group" | "asset_owner" | "device_user";
 
 /** One facet value with the assets it holds; a subcategory names its category, a group its name (`label`). */
 export interface AssetFacetValue {

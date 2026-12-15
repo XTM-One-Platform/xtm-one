@@ -713,7 +713,7 @@ export function OrganizationExposureCards({
             aria-label={t_i18n("Decision owner")}
             aria-invalid={issue ? true : undefined}
             aria-describedby={issue ? errorId : undefined}
-            placeholder={t_i18n("Owner")}
+            placeholder={t_i18n("Decision owner")}
             value={value.owner}
             onChange={(e) => patchRisk(index, { owner: e.target.value })}
           />,

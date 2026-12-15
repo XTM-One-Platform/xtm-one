@@ -17,6 +17,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Tip } from "@/components/ui/tooltip";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -67,7 +68,7 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
     <div className="min-w-0 space-y-2" data-testid="ctem-asset-owner">
       <div className="flex min-w-0 items-start justify-between gap-2">
         <span id={labelId} className="min-w-0">
-          <Fact icon="user" label={t_i18n("CTEM owner")} values={values} />
+          <Fact icon="user" label={t_i18n("CTEM owner")} values={values} info={t_i18n(PEOPLE_INFO.ctem_owner)} />
         </span>
         {isAdmin && !editing && (
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-describedby={labelId} disabled={read.isLoading}>
@@ -89,6 +90,13 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
 }
 
 type IconName = ComponentProps<typeof Icon>["name"];
+
+/** What each of the three people of an asset is for (#5583 UX r2 B1), the "i" beside its label. @i18n-keys */
+export const PEOPLE_INFO = {
+  ctem_owner: "Who receives the cases and tickets of this asset.",
+  asset_owner: "Who is accountable for this asset. Information only: it does not route cases.",
+  device_user: "Who uses this device, as Intune or Defender reports it. Information only.",
+} as const;
 
 /** One section of the asset page: a raised card, its title and actions on one row, its body or one empty line. */
 export function AssetSection({
@@ -131,15 +139,22 @@ export function AssetSection({
   );
 }
 
-/** One fact of an overview card (asset or software page): its mark, its label above, its value (several values on their own lines). */
-export function Fact({ icon, mark, label, values, hint }: { icon?: IconName; mark?: ReactNode; label: string; values: ReactNode[]; hint?: string }) {
+/**
+ * One fact of an overview card (asset or software page): its mark, its label above, its value (several values on their
+ * own lines). `info` explains what the fact is for in an "i" beside its label (#5583 UX r2 B1: the three people of an
+ * asset each say who they are).
+ */
+export function Fact({ icon, mark, label, values, hint, info }: { icon?: IconName; mark?: ReactNode; label: string; values: ReactNode[]; hint?: string; info?: string }) {
   const body = (
     <div className="flex min-w-0 items-start gap-2" data-testid="ctem-asset-fact">
       <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center text-default-secondary">
         {mark ?? (icon ? <Icon name={icon} size={16} aria-hidden /> : null)}
       </span>
       <div className="min-w-0">
-        <div className="content-caption text-default-secondary">{label}</div>
+        <div className="flex min-w-0 items-center gap-1 content-caption text-default-secondary">
+          <span className="truncate">{label}</span>
+          {info && <InfoTip content={info} label={label} />}
+        </div>
         {values.map((value, i) => (
           <div key={i} className="truncate content-compact font-medium">
             {value}
@@ -229,7 +244,7 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
   ] as const) {
     const person = asset.people?.[name] ?? (fieldText(fields, name) ? { name: fieldText(fields, name), identity: null } : undefined);
     const values = personValue(person, t_i18n);
-    if (values.length) facts.push(<Fact key={name} icon="user" label={t_i18n(label)} values={values} hint={origin(name)} />);
+    if (values.length) facts.push(<Fact key={name} icon="user" label={t_i18n(label)} values={values} hint={origin(name)} info={t_i18n(PEOPLE_INFO[name])} />);
   }
   const group = fieldText(fields, "group");
   if (group) facts.push(<Fact key="group" icon="custom/asset-groups" label={t_i18n("Asset group")} values={[group]} hint={origin("group")} />);
