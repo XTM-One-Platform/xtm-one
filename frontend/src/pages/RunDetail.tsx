@@ -95,7 +95,7 @@ import { answerProse, summaryPreview } from "@/pages/chat/answerMarkers";
 import RouteNotFound from "@/pages/RouteNotFound";
 import type { ChatMessageAttachment } from "@/types";
 import { cn, formatDateTime, formatCompactNumber, formatDurationShort, pluralize, attachmentTypeLabel } from "@/lib/utils";
-import { runErrorIsNeutral, runErrorText, runReasonIsSummary } from "@/lib/run-error-text";
+import { runErrorIsNeutral, runErrorText, runHasNeutralReason, runReasonIsSummary } from "@/lib/run-error-text";
 import { assignmentRunTracesPath } from "@/lib/trace-links";
 import { primeChatDraft } from "@/lib/chat-launch";
 import { ICON_MAP, INTEGRATION_PROVIDER_NAMES, runStatusConfig, TRIGGER_LABELS, REFETCH_INTERVAL_SLOW, DELEGATION_TOOL_NAMES, COPY_FEEDBACK_DELAY, HITL_CONTINUATION_MESSAGE } from "@/lib/constants";
@@ -1336,8 +1336,9 @@ export default function RunDetail() {
           </CardContent>
         </Card>
       )}
-      {/* A cancelled or skipped run reads neutral, its reason localised or in words (#5708). */}
-      {run.error && runErrorIsNeutral(run) && !runInterrupted && (
+      {/* A cancelled or skipped run reads neutral, its reason localised or in words,
+          a skipped run with a summary and no error included (#5708). */}
+      {runHasNeutralReason(run) && !runInterrupted && (
         <RunCancelledCard run={run} />
       )}
       {run.error && !runErrorIsNeutral(run) && (

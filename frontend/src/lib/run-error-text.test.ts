@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import fr from "@/i18n/lang/fr.json";
-import { runErrorIsNeutral, runErrorText, runReasonCode, runReasonIsSummary } from "@/lib/run-error-text";
+import { runErrorIsNeutral, runErrorText, runHasNeutralReason, runReasonCode, runReasonIsSummary } from "@/lib/run-error-text";
 
 // A minimal ICU-free stand-in for t_i18n over the fr catalog: enough for one {actor}.
 const t_fr = (id: string, values?: Record<string, string | number>) =>
@@ -61,5 +61,21 @@ describe("runReasonCode", () => {
     expect(runReasonCode({ status: "skipped", error: "stall_gone", result_summary: null })).toBeNull();
     expect(runReasonIsSummary({ status: "skipped", error: "stall_gone", result_summary: null })).toBe(false);
     expect(runReasonCode({ status: "failed", error: "Timeout", result_summary: "x" })).toBeNull();
+  });
+});
+
+describe("runHasNeutralReason", () => {
+  it("shows the reason card for a skipped run with a summary and no error", () => {
+    const duplicate = { status: "skipped", error: null, result_summary: "Skipped: duplicate event, already handled." };
+    expect(runHasNeutralReason(duplicate)).toBe(true);
+    expect(runReasonCode(duplicate)).toBeNull();
+    expect(runHasNeutralReason(STALL_SKIP)).toBe(true);
+    expect(runHasNeutralReason({ status: "cancelled", error: "Cancelled by Admin" })).toBe(true);
+  });
+
+  it("is false without a reason or for a failure", () => {
+    expect(runHasNeutralReason({ status: "skipped", error: null, result_summary: "  " })).toBe(false);
+    expect(runHasNeutralReason({ status: "cancelled", error: null })).toBe(false);
+    expect(runHasNeutralReason({ status: "failed", error: "Timeout" })).toBe(false);
   });
 });

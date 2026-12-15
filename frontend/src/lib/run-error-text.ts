@@ -79,3 +79,12 @@ export function runReasonCode(run: RunReason): string | null {
 export function runReasonIsSummary(run: RunReason): boolean {
   return skippedSummary(run) !== null;
 }
+
+/**
+ * True when the run page shows the neutral reason card: a cancelled,
+ * skipped or interrupted run with a reason to read, its `error` or, for a
+ * skipped run, its summary alone (a duplicate event skip writes no `error`).
+ */
+export function runHasNeutralReason(run: RunReason): boolean {
+  return runErrorIsNeutral(run) && (Boolean(run.error?.trim()) || runReasonIsSummary(run));
+}
