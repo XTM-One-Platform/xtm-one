@@ -27,6 +27,11 @@ _QUERY = (
     'DeviceProcessEvents | where InitiatingProcessFileName =~ "node.exe" and FileName in~ '
     '("cmd.exe","powershell.exe") | project Timestamp, DeviceId, ReportId'
 )
+# A query projecting every column the entity mapping tests map (#5649 checks they are projected).
+_WIDE_QUERY = (
+    "DeviceEvents | project Timestamp, DeviceId, ReportId, DeviceName, AccountObjectId, AccountUpn, "
+    "RecipientEmailAddress"
+)
 _STORED_RULE: dict[str, Any] = {
     "id": "72",
     "displayName": "Node spawns a shell",
@@ -161,7 +166,7 @@ async def test_create_maps_each_asset_kind_and_field(monkeypatch):
         executor,
         "create_defender_detection_rule",
         display_name="x",
-        query=_QUERY,
+        query=_WIDE_QUERY,
         alert_title="x",
         impacted_assets=[
             {"type": "device", "identifier": "DeviceName", "field": "nameColumn"},
@@ -226,7 +231,11 @@ async def test_update_sends_entity_mappings_and_drops_the_removed_property(monke
         **_STORED_RULE["detectionAction"]["alertTemplate"],
         "impactedAssets": [{"@odata.type": "#microsoft.graph.security.impactedDeviceAsset", "identifier": "x"}],
     }
-    stored = {**_STORED_RULE, "detectionAction": {"alertTemplate": legacy_template, "responseActions": []}}
+    stored = {
+        **_STORED_RULE,
+        "queryCondition": {"queryText": _WIDE_QUERY},
+        "detectionAction": {"alertTemplate": legacy_template, "responseActions": []},
+    }
     graph = _Graph((200, stored), (200, {}))
     executor = _executor(monkeypatch, graph)
 

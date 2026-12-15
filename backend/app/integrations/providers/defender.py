@@ -481,6 +481,158 @@ def _impacted_assets(assets: list[dict[str, Any]] | None) -> tuple[dict[str, Any
     return mappings, None
 
 
+# Limits Defender applies to a custom detection rule (#5649): a change that breaks one is refused
+# by Graph, or saved but never actionable, so the rule tools check them before any write.
+_MAX_DYNAMIC_PROPERTIES = 3
+_DYNAMIC_PROPERTY = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# A response action's ``identifier`` value to the query column it reads.
+_IDENTIFIER_COLUMNS = {
+    "sha1": "SHA1",
+    "sha256": "SHA256",
+    "initiatingprocesssha1": "InitiatingProcessSHA1",
+    "initiatingprocesssha256": "InitiatingProcessSHA256",
+}
+# The file a file action targets, by identifier: the column naming that file in the query.
+_FILE_NAME_COLUMNS = {
+    "sha1": "FileName",
+    "sha256": "FileName",
+    "initiatingprocesssha1": "InitiatingProcessFileName",
+    "initiatingprocesssha256": "InitiatingProcessFileName",
+}
+# Signed operating-system binaries and interpreters: a file action on them (quarantine, block) is
+# never a remediation, it disables the system tool every hit runs through.
+_SYSTEM_BINARIES = frozenset(
+    {
+        "powershell.exe",
+        "pwsh.exe",
+        "powershell_ise.exe",
+        "cmd.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+        "msiexec.exe",
+        "wmic.exe",
+        "conhost.exe",
+        "explorer.exe",
+        "svchost.exe",
+        "bash",
+        "sh",
+        "zsh",
+        "python",
+        "python3",
+        "osascript",
+    }
+)
+
+
+def _projected_columns(query: str) -> set[str] | None:
+    """The columns the query outputs, lower-cased, or None when its last ``project`` cannot tell.
+
+    Only a plain ``project`` stage names the output; a query without one (or ending in a
+    ``summarize``, ``extend`` or ``project-away``) is not checked, never refused.
+    """
+    stages = [s.strip() for s in re.split(r"\|", query or "")]
+    for stage in reversed(stages):
+        head = stage.split(None, 1)[0].lower() if stage else ""
+        if head == "project":
+            columns: set[str] = set()
+            for part in re.split(r",(?![^()]*\))", stage.split(None, 1)[1] if " " in stage else ""):
+                name = part.split("=", 1)[0].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                    columns.add(name.lower())
+                else:
+                    return None
+            return columns
+        if head in {"where", "order", "sort", "top", "take", "limit"}:
+            continue
+        return None
+    return None
+
+
+def _file_names_matched(query: str, column: str) -> set[str] | None:
+    """The file names the query restricts ``column`` to (==, =~, in, in~), or None when it does not."""
+    names: set[str] = set()
+    for match in re.finditer(
+        rf"\b{column}\s*(?:==|=~|in~|in)\s*(\([^)]*\)|\"[^\"]*\"|'[^']*')", query or "", flags=re.IGNORECASE
+    ):
+        names.update(v.lower() for v in re.findall(r"[\"']([^\"']+)[\"']", match.group(1)))
+    return names or None
+
+
+def _detection_rule_problems(
+    query: str, title: str, description: str, mappings: dict[str, Any], actions: list[dict[str, Any]]
+) -> list[str]:
+    """Why Defender cannot apply this rule as given (#5649); empty when nothing is found against it."""
+    problems: list[str] = []
+    dynamic = {m.lower() for m in _DYNAMIC_PROPERTY.findall(f"{title or ''} {description or ''}")}
+    if len(dynamic) > _MAX_DYNAMIC_PROPERTIES:
+        problems.append(
+            f"the alert title and description use {len(dynamic)} distinct dynamic properties "
+            f"({', '.join(sorted(dynamic))}); Defender allows at most {_MAX_DYNAMIC_PROPERTIES}"
+        )
+    columns = _projected_columns(query)
+    if columns is not None:
+        for list_name, entries in (mappings or {}).items():
+            for entry in entries if isinstance(entries, list) else []:
+                for field, column in (entry or {}).items():
+                    if str(field).startswith("@") or not column:
+                        continue
+                    if str(column).lower() not in columns:
+                        problems.append(
+                            f"the {list_name} entity maps {field} to column {column}, which the query does not project"
+                        )
+    for action in actions or []:
+        kind = str((action or {}).get("@odata.type") or "").rsplit(".", 1)[-1]
+        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
+            problems.append(
+                f"{kind}: Defender custom detections have no process kill action; "
+                "use stopAndQuarantineFile on a file hash, isolateDevice, or keep the rule alert-only"
+            )
+            continue
+        identifiers = [i.strip() for i in str((action or {}).get("identifier") or "").split(",") if i.strip()]
+        for identifier in identifiers:
+            column = _IDENTIFIER_COLUMNS.get(identifier.lower(), identifier[:1].upper() + identifier[1:])
+            if columns is not None and column.lower() not in columns:
+                problems.append(
+                    f"{kind or 'response action'} needs the column {column} in the query output "
+                    f"(identifier {identifier}), which the query does not project"
+                )
+            name_column = _FILE_NAME_COLUMNS.get(identifier.lower())
+            names = _file_names_matched(query, name_column) if name_column else None
+            if names and names <= _SYSTEM_BINARIES:
+                problems.append(
+                    f"{kind or 'response action'} would target only {', '.join(sorted(names))}, "
+                    "a signed operating-system binary: a file action on it is never a remediation"
+                )
+    return problems
+
+
+# The limits, as both rule tools state them to the model (#5649).
+_RULE_LIMITS = (
+    "Defender refuses or cannot act on: more than 3 distinct {{Column}} dynamic properties across "
+    "alert_title and description; an entity (device, user, mailbox) or a response action identifier "
+    "(e.g. SHA1 for stopAndQuarantineFile) whose column the query does not project; a file action "
+    "whose only target is a signed system binary (powershell.exe, cmd.exe); any process kill (none "
+    "exists). Such a rule is refused, nothing written: pass validate true to check a change before "
+    "its approval."
+)
+_VALIDATE_PROPERTY: dict[str, Any] = {
+    "type": "boolean",
+    "default": False,
+    "description": "Check the Defender limits only, write nothing",
+}
+
+
+def _not_applicable(problems: list[str]) -> str:
+    return (
+        "Error: Defender cannot apply this detection rule as given: "
+        + "; ".join(problems)
+        + ". Nothing was written: change the rule (or drop the response action) and check it again."
+    )
+
+
 def _fmt_impacted_assets(template: dict[str, Any]) -> str:
     """The entity mappings of an alert template, plus legacy impacted assets."""
     parts: list[str] = []
@@ -2330,14 +2482,24 @@ def build_tools(
         impacted_assets: list[dict[str, Any]] | None = None,
         recommended_actions: str = "",
         response_actions: list[dict[str, Any]] | None = None,
+        validate: bool = False,
     ) -> str:
-        """Create a scheduled custom detection rule from a KQL hunting query."""
+        """Create a scheduled custom detection rule from a KQL hunting query.
+
+        The Defender limits are checked first (#5649): a rule Defender cannot apply is refused with
+        nothing written. ``validate`` checks only, so a change is known applicable before its gate.
+        """
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
         impacted, problem = _impacted_assets(impacted_assets)
         if problem:
             return problem
+        problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
+        if problems:
+            return _not_applicable(problems)
+        if validate:
+            return "Applicable: Defender accepts this detection rule as given (checked, nothing written)."
         payload: dict[str, Any] = {
             "displayName": display_name,
             "isEnabled": enabled,
@@ -2402,8 +2564,14 @@ def build_tools(
         impacted_assets: list[dict[str, Any]] | None = None,
         recommended_actions: str | None = None,
         response_actions: list[dict[str, Any]] | None = None,
+        validate: bool = False,
     ) -> str:
-        """Change the given fields of a custom detection rule, the others kept."""
+        """Change the given fields of a custom detection rule, the others kept.
+
+        A change to the query, the alert text, the entities or the response actions is checked
+        against the Defender limits on the rule as it would be stored (#5649); ``validate`` checks
+        only and writes nothing.
+        """
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
@@ -2433,7 +2601,12 @@ def build_tools(
             if problem:
                 return problem
             template_changes["entityMappings"] = impacted
-        if template_changes or response_actions is not None:
+        checked = (
+            query is not None
+            or response_actions is not None
+            or bool({"title", "description", "entityMappings"} & template_changes.keys())
+        )
+        if template_changes or response_actions is not None or checked:
             # A PATCH replaces a complex property whole: read the stored
             # detection action and change only the fields given.
             current, err = await _detection_request(
@@ -2441,16 +2614,30 @@ def build_tools(
             )
             if err or current is None:
                 return err or "Error: no response."
-            action = dict(current.json().get("detectionAction") or {})
+            stored = current.json()
+            action = dict(stored.get("detectionAction") or {})
             template = {**(action.get("alertTemplate") or {}), **template_changes}
             # Removed from the Graph resource on 2026-10-01: never sent back.
             template.pop("impactedAssets", None)
             action["alertTemplate"] = template
             if response_actions is not None:
                 action["responseActions"] = list(response_actions)
-            payload["detectionAction"] = action
+            if checked:
+                problems = _detection_rule_problems(
+                    query if query is not None else (stored.get("queryCondition") or {}).get("queryText", ""),
+                    str(template.get("title") or ""),
+                    str(template.get("description") or ""),
+                    template.get("entityMappings") or {},
+                    list(action.get("responseActions") or []),
+                )
+                if problems:
+                    return _not_applicable(problems)
+            if template_changes or response_actions is not None:
+                payload["detectionAction"] = action
         if not payload:
             return "Error: give at least one field to change."
+        if validate:
+            return f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written)."
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload
         )
@@ -4259,7 +4446,7 @@ def build_tools(
             description=(
                 "Create a Defender XDR custom detection rule that runs a tested KQL "
                 "hunting query on a schedule and raises alerts. Needs "
-                "CustomDetection.ReadWrite.All. Returns the rule id."
+                "CustomDetection.ReadWrite.All. Returns the rule id. " + _RULE_LIMITS
             ),
             input_schema={
                 "type": "object",
@@ -4319,6 +4506,7 @@ def build_tools(
                         "items": {"type": "object"},
                         "description": "Graph responseAction objects, each with its @odata.type",
                     },
+                    "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["display_name", "query", "alert_title"],
             },
@@ -4329,7 +4517,7 @@ def build_tools(
             name="update_defender_detection_rule",
             description=(
                 "Change the given fields of a Defender XDR custom detection rule "
-                "(name, enabled, query, period, alert fields); the others are kept."
+                "(name, enabled, query, period, alert fields); the others are kept. " + _RULE_LIMITS
             ),
             input_schema={
                 "type": "object",
@@ -4362,6 +4550,7 @@ def build_tools(
                     },
                     "recommended_actions": {"type": "string"},
                     "response_actions": {"type": "array", "items": {"type": "object"}},
+                    "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["rule_id"],
             },
