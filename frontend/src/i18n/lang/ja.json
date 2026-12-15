@@ -21885,6 +21885,7 @@
   "Evidence coverage": "証跡のカバレッジ",
   "Surface change": "攻撃対象領域の変化",
   "Inventory freshness": "インベントリの鮮度",
+  "EDR sensor": "EDR センサー",
   "{count, plural, one {direct link} other {direct links}}": "{count, plural, other {件の直接リンク}}",
   "{count, plural, one {through an asset group} other {through asset groups}}": "{count, plural, other {件が資産グループ経由}}",
   "≥ {threshold}": "{threshold}以上",
@@ -24910,5 +24911,9 @@
   "Unresolved signals": "未解決のシグナル",
   "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "このソースで絞り込んだ CTEM > シグナル を開き、シグナルが解決されない理由を確認してください。ソースのアセットを取り込まないアセット同期か、インベントリが認識しない ID でアセットを指定するソースが原因です。",
   "Finding not found": "検出事項が見つかりません",
-  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。"
+  "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
+  "Sensor coverage": "センサーのカバレッジ",
+  "Last check-in": "最終チェックイン",
+  "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
+  "The EDR still sees this device check in, but its sensor sends no activity.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーはアクティビティを送信していません。"
 }
