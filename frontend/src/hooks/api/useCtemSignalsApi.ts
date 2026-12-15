@@ -994,6 +994,8 @@ export interface ExposureFindingRow {
   external_id?: string | null;
   /** #5596: its page in OpenCRQ when a findings destination pushed it there (the finding page only). */
   opencrq?: { url: string } | null;
+  /** Its page in OpenAEV when OpenAEV holds the same CVE finding on the same asset, read as the viewer. */
+  openaev?: { url: string } | null;
 }
 
 /** The page of one finding (#5596): `/ctem/findings/:id`. */

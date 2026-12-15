@@ -586,8 +586,11 @@ async def get_exposure_finding(
     user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
     """One finding for its page (#5596): every field of the row, the inventory asset it sits on (``asset_id``,
-    ``asset_name``), every case its signals joined (``cases``) and, when a destination pushed it to OpenCRQ, its
-    page there (``opencrq``: ``{url}`` or ``None``). Read by every CTEM right, organization-scoped."""
+    ``asset_name``), every case its signals joined (``cases``), when a destination pushed it to OpenCRQ its page
+    there (``opencrq``: ``{url}`` or ``None``) and, when OpenAEV holds the same CVE finding on the same asset, its
+    page there read as the viewer (``openaev``: ``{url}`` or ``None``). Read by every CTEM right,
+    organization-scoped."""
+    from app.services.exposure_finding_openaev_link import openaev_finding_url
     from app.services.exposure_finding_opencrq_link import opencrq_finding_url
 
     primary = await get_primary(db)
@@ -595,4 +598,9 @@ async def get_exposure_finding(
     if found is None:
         raise HTTPException(status_code=404, detail="Finding not found")
     url = await opencrq_finding_url(db, found)
-    return {**found, "opencrq": {"url": url} if url else None}
+    aev_url = await openaev_finding_url(db, found, str(user.id)) if user is not None else None
+    return {
+        **found,
+        "opencrq": {"url": url} if url else None,
+        "openaev": {"url": aev_url} if aev_url else None,
+    }

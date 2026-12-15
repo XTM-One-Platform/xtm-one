@@ -68,17 +68,12 @@ export default function CtemFindingDetail() {
         description={findingCaption(data) || t_i18n(findingKindOneLabel(data.kind))}
         badges={<FindingStateChip finding={data} />}
         actions={
-          data.opencrq?.url ? (
-            /* UX round 2 on #5656: the 24 px button centred on the 32 px title line (the sibling headers' action row). */
-            <span className="flex min-h-8 items-center" data-testid="ctem-finding-header-actions-line">
-              <ModulePivotLink
-                module="opencrq"
-                baseUrl={null}
-                id={null}
-                href={data.opencrq.url}
-                appearance="button"
-                testId="ctem-finding-open-in-opencrq"
-              />
+          data.opencrq?.url || data.openaev?.url ? (
+            /* The same finding in the other products: the icon-only "Open in <Module>" pivot every counterpart of
+               XTM One uses (a case row, a signal, a CVE), one per product that holds it, centred on the 32 px title line. */
+            <span className="flex min-h-8 items-center gap-1" data-testid="ctem-finding-header-actions-line">
+              <ModulePivotLink module="opencrq" baseUrl={null} id={null} href={data.opencrq?.url} iconOnly testId="ctem-finding-open-in-opencrq" />
+              <ModulePivotLink module="openaev" baseUrl={null} id={null} href={data.openaev?.url} iconOnly testId="ctem-finding-open-in-openaev" />
             </span>
           ) : undefined
         }
