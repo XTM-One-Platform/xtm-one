@@ -866,6 +866,12 @@ async def update_case(
             case.accepted_until = None
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
+            if state == "resolved" and case.resolution_kind in (rules.NOT_RELEVANT, rules.DISMISSED):
+                from app.services.ctem_case_loop import settle_waiting_of_closed_cause
+
+                # #5600: a coverage roll-up closed with no action takes its cause's waiting blind spots
+                # with it, else the next case-opening pass opens the cause's case again.
+                await settle_waiting_of_closed_cause(db, case, now=now)
         if reopening:
             # A person's or an agent's reopen is a reopen for the loop (#4231): ``ctem_case.reopened``
             # is raised after the caller's commit, its id stamped with this reopen, so the owner's

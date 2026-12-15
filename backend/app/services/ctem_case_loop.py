@@ -202,6 +202,12 @@ COVERAGE_MERGE_REASON = "blind spots rolled up per cause (#5587)"
 COVERAGE_MERGE_BATCH = 500
 #: Why a coverage member closed: the merged XTM One inventory holds what the source missed (#5587).
 COVERED_BY_INVENTORY = "the XTM One inventory holds the OS version from another source"
+#: #5600: who settles a waiting coverage signal on the decision record (never a person's name).
+COVERAGE_SETTLED_BY = "the platform"
+#: #5600: the gate states of a blind-spot signal still waiting for a case (no case id yet).
+WAITING_SIGNAL_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist")
+#: #5600: why the waiting blind spots of a cause closed not relevant were set aside with it.
+COVERAGE_CAUSE_CLOSED = "its coverage case was closed with no action"
 
 
 @dataclass
@@ -4265,6 +4271,17 @@ async def close_covered(
     if not covered_asset_ids:
         return 0
     now = now or datetime.now(UTC)
+    # #5600: a covered device's blind spot that opened no case yet (the opening budget, the per-pass
+    # cap) is set aside too, else the next case-opening pass opens the cause's case again.
+    await settle_waiting_coverage(
+        db,
+        organization_id=organization_id,
+        provider=provider,
+        state=state,
+        asset_ids=covered_asset_ids,
+        reason=COVERED_BY_INVENTORY,
+        now=now,
+    )
     signals = (
         (
             await db.execute(
@@ -4337,6 +4354,76 @@ async def close_covered(
                 events.verticals.add(case.vertical)
                 events.frame(case, "issue_closed", now)
     return closed
+
+
+async def settle_waiting_coverage(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    state: str,
+    reason: str,
+    asset_ids: set[str] | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Set aside the blind-spot signals of one cause still waiting for a case (#5600); how many.
+
+    A waiting signal (a gate state, no case id) of the ``(provider, state)`` cause is moved to
+    ``discarded`` with a dismissal record by the platform and *reason*, so no case-opening pass
+    opens its case again; a restore decides it again. With *asset_ids*, only the signals whose
+    measured assets are all among them. A signal already in a case is the case's to close. The
+    caller commits.
+    """
+    from app.services.ctem_scope_gate_store import dismissal_record
+
+    now = now or datetime.now(UTC)
+    rows = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.trigger_path == "blind_spot",
+                    CtemSignal.dedupe_key.like(f"blind_spot:{provider}:asset:%:{state}:%"),
+                    CtemSignal.case_id.is_(None),
+                    CtemSignal.state.in_(WAITING_SIGNAL_STATES),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    settled = 0
+    for signal in rows:
+        if asset_ids is not None:
+            assets = _first_measured_asset_ids(signal)
+            if not assets or not set(assets) <= asset_ids:
+                continue
+        record = dismissal_record(signal, by=COVERAGE_SETTLED_BY, at=now)
+        record["reason"] = f"dismissed by {COVERAGE_SETTLED_BY}: {reason}"[:300]
+        signal.decision = record
+        signal.state = "discarded"
+        signal.updated_at = now
+        settled += 1
+    return settled
+
+
+async def settle_waiting_of_closed_cause(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
+    """#5600: a coverage roll-up closed with no action sets aside its cause's waiting blind spots; how many.
+
+    Any other case is left as is (0), a stand-in without keys included.
+    """
+    cause = _cause_of_key(getattr(case, "keys", None) or [])
+    if cause is None:
+        return 0
+    return await settle_waiting_coverage(
+        db,
+        organization_id=case.organization_id,
+        provider=cause[0],
+        state=cause[1],
+        reason=COVERAGE_CAUSE_CLOSED,
+        now=now,
+    )
 
 
 async def merge_coverage_cases(
