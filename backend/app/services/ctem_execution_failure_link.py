@@ -30,8 +30,10 @@ The platform links them where the items are written, whichever comes first:
   other (``execution_failure_item_ids``, ``ctem_validation_gate_id``) and its
   description says so in one line.
 - :func:`release_on_answer`: the fault answered ``fixed`` or ``accept`` gives
-  the gate its card back; ``accept`` also records the injector in the gate's
-  ``excluded_injectors`` and says on the card that the re-run excludes it.
+  the gate its card back; ``accept`` records the failed steps in the gate's
+  ``excluded_inject_ids`` (#5646), ``accept_injector`` the whole injector in
+  ``excluded_injectors``; the card says how many injects leave the re-run, and a
+  gate with nothing left to run is closed, never offered.
 - :func:`restore_parked`: the backstop of the dependency sweep: a parked gate
   whose faults were all finished another way (done, cancelled) gets its card
   back instead of reopening to its owner with no card.
@@ -65,6 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_ACCEPT,
+    EXECUTION_FAILURE_ACCEPT_INJECTOR,
     EXECUTION_FAILURE_FIXED,
     EXECUTION_FAILURE_PREFIX,
     EXECUTION_FAILURE_ROUTE,
@@ -86,6 +89,20 @@ GATE_ID_KEY = "ctem_validation_gate_id"
 FAILURE_IDS_KEY = "execution_failure_item_ids"
 #: The payload key of a re-run gate naming the injectors whose failure was accepted.
 EXCLUDED_INJECTORS_KEY = "excluded_injectors"
+#: The payload key of a re-run gate naming the injects whose failure was accepted (#5646): the failed
+#: steps alone, so the injector's other steps stay in the re-run.
+EXCLUDED_INJECTS_KEY = "excluded_inject_ids"
+#: The payload keys of an execution-failure item naming the injects that failed and the scenario's enabled
+#: injects on its injector (#5646): what ``accept`` and ``accept_injector`` exclude.
+FAILED_INJECTS_KEY = "failed_inject_ids"
+INJECTOR_INJECTS_KEY = "injector_inject_ids"
+#: The payload key of a re-run gate approving its injects (mirrors ctem_validation_scenario, #5431).
+APPROVED_INJECTS_KEY = "approved_inject_ids"
+#: The payload key of an execution-failure item naming the case scenario's enabled injects (#5646): what an
+#: accept option counts against to say how many injects it removes and how many are left.
+SCENARIO_INJECTS_KEY = "scenario_inject_ids"
+#: The result of a re-run gate whose every inject was excluded (#5646): nothing is left to run.
+NOTHING_LEFT_LEAD = "Nothing left to run"
 #: The payload key of a fault filed while no re-run gate of its case waits (#4682): the next one will.
 NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
 #: The payload key of an execution-failure item listing every case it hits (#5558).
@@ -98,7 +115,13 @@ GATE_IDS_KEY = "ctem_validation_gate_ids"
 ASSET_SCOPE = "asset:"
 _ASSET_CHARS = 200
 #: The answers to an execution fault that release the re-run gate.
-RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
+RELEASING_ANSWERS: tuple[str, ...] = (
+    EXECUTION_FAILURE_FIXED,
+    EXECUTION_FAILURE_ACCEPT,
+    EXECUTION_FAILURE_ACCEPT_INJECTOR,
+)
+#: The answers that narrow the re-run (#5646): the failed steps, or the whole injector.
+ACCEPT_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_ACCEPT, EXECUTION_FAILURE_ACCEPT_INJECTOR)
 #: The correlation key prefix of the repair item a ``route`` answer files (#5447), followed by the fault id.
 REPAIR_KEY_PREFIX = "openaev:detection-desk:execution-repair:"
 #: The payload key of a fault naming its repair item, and of the repair naming its fault.
@@ -592,30 +615,150 @@ async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
     return [g for g in rows.scalars().all() if failure_id in [str(b) for b in g.blocked_on or []]]
 
 
+def _ids(value: object) -> list[str]:
+    """The non-empty string ids of a payload list, in order, deduplicated. Pure."""
+    if not isinstance(value, list | tuple):
+        return []
+    return list(dict.fromkeys(str(v).strip() for v in value if isinstance(v, str) and v.strip()))
+
+
+def _injects_word(count: int) -> str:
+    return f"{count} inject" if count == 1 else f"{count} injects"
+
+
+def accept_exclusion(failure: Any, answer: str) -> tuple[list[str], bool]:
+    """(inject ids an accept answer excludes, whether the whole injector leaves the re-run) (#5646). Pure.
+
+    ``accept`` excludes the failed steps the fault names (``failed_inject_ids``);
+    ``accept_injector`` excludes the injector's enabled injects (``injector_inject_ids``)
+    and the injector itself. A fault filed before #5646 names no failed step: its
+    ``accept`` keeps the injector-wide exclusion it always had.
+    """
+    payload = failure.payload if isinstance(getattr(failure, "payload", None), Mapping) else {}
+    failed = _ids(payload.get(FAILED_INJECTS_KEY))
+    if answer == EXECUTION_FAILURE_ACCEPT and failed:
+        return failed, False
+    return list(dict.fromkeys([*_ids(payload.get(INJECTOR_INJECTS_KEY)), *failed])), True
+
+
+def exclusion_counts(scope: Sequence[str], excluded: Sequence[str]) -> tuple[int, int] | None:
+    """(injects removed, injects left) of a re-run *scope* after *excluded*, else ``None`` (#5646). Pure.
+
+    ``None`` when the scope is unknown (no approved or enabled inject list).
+    """
+    if not scope:
+        return None
+    gone = set(excluded)
+    removed = sum(1 for i in scope if i in gone)
+    return removed, len(scope) - removed
+
+
+def accept_effect(removed: int, left: int | None, *, whole_injector: bool) -> str:
+    """The effect an accept option states on the fault card (#5646). Pure."""
+    what = "every inject of this injector" if whole_injector else "the failed steps only"
+    lead = f"The re-run excludes {what}: {_injects_word(removed)} removed"
+    if left is None:
+        return f"{lead}; the controls they measure stay unmeasured for this case's validation."
+    if left <= 0:
+        return f"{lead}, {NOTHING_LEFT_LEAD.lower()}: the case's re-run is closed, not offered."
+    return f"{lead}, {left} left to run; the controls they measure stay unmeasured for this case's validation."
+
+
+def accept_effects_at_create(correlation_key: object, ask: Any, payload: object) -> Any:
+    """*ask* of a new execution fault with each accept option's effect counting what it removes (#5646). Pure.
+
+    Counts against the scenario's enabled injects (``scenario_inject_ids``) when the
+    payload names them. An option the payload gives nothing to count keeps its effect;
+    any other item is returned as given.
+    """
+    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(ask, Mapping):
+        return ask
+    data = payload if isinstance(payload, Mapping) else {}
+    scope = _ids(data.get(SCENARIO_INJECTS_KEY))
+    fault = type("_Fault", (), {"payload": data})()
+    options: list[object] = []
+    changed = False
+    for option in ask.get("options") or []:
+        key = str(option.get("key") or "").strip().casefold() if isinstance(option, Mapping) else ""
+        if key not in ACCEPT_ANSWERS:
+            options.append(option)
+            continue
+        excluded, whole = accept_exclusion(fault, key)
+        if not excluded:
+            options.append(option)
+            continue
+        counts = exclusion_counts(scope, excluded)
+        removed, left = counts if counts else (len(excluded), None)
+        options.append({**option, "effect": accept_effect(removed, left, whole_injector=whole)})
+        changed = True
+    return {**ask, "options": options} if changed else ask
+
+
+def _close_empty(gate: Any, line: str, now: datetime) -> None:
+    """Close a re-run gate whose every inject was excluded: no card offers an empty re-run (#5646)."""
+    gate.needs_human = None
+    gate.status = "cancelled"
+    gate.blocked_on = None
+    gate.blocked_reason = None
+    gate.ask = None
+    gate.result = line
+    gate.last_activity_at = now
+    if hasattr(gate, "completed_at"):
+        gate.completed_at = now
+    _prepend(gate, line)
+
+
 async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> int:
     """Release the re-run gates parked behind *failure* when it is answered fixed or accepted; how many.
 
-    ``accept``: the gate's ``excluded_injectors`` gains the injector and its card
-    says the re-run excludes it. A gate that still waits on another fault keeps
-    waiting, that fault removed from nothing. The caller commits.
+    ``accept`` (#5646): the gate's ``excluded_inject_ids`` gains the failed steps the
+    fault names, the injector's other steps stay in the re-run; ``accept_injector``
+    (and ``accept`` on a fault naming no failed step) also adds the injector to
+    ``excluded_injectors``. The card says how many injects leave the re-run and how
+    many are left; a gate with nothing left to run is closed, never offered. A gate
+    that still waits on another fault keeps waiting. The caller commits.
     """
     answer = str(option or "").strip().casefold()
     if answer not in RELEASING_ANSWERS or not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
         return 0
     failure_id = str(failure.id)
     injector = injector_of(failure.correlation_key)
+    name = injector_label(failure)
+    fault_payload = failure.payload if isinstance(failure.payload, Mapping) else {}
     released = 0
     for gate in await _parked_on(db, failure_id):
-        if answer == EXECUTION_FAILURE_ACCEPT and injector:
-            excluded = _merged((gate.payload or {}).get(EXCLUDED_INJECTORS_KEY), [injector])
-            gate.payload = {**(gate.payload or {}), EXCLUDED_INJECTORS_KEY: excluded}
-            line = (
-                f"Re-run narrowed: the failure of injector {injector} was accepted on {failure_id}; "
-                f"the re-run excludes its injects ({', '.join(excluded)})."
-            )
+        stored = gate.payload or {}
+        empty = False
+        if answer in ACCEPT_ANSWERS:
+            injects, whole = accept_exclusion(failure, answer)
+            excluded = _merged(stored.get(EXCLUDED_INJECTS_KEY), injects)
+            update: dict[str, Any] = {EXCLUDED_INJECTS_KEY: excluded} if excluded else {}
+            if whole and injector:
+                update[EXCLUDED_INJECTORS_KEY] = _merged(stored.get(EXCLUDED_INJECTORS_KEY), [injector])
+            gate.payload = {**stored, **update}
+            scope = _ids(stored.get(APPROVED_INJECTS_KEY)) or _ids(fault_payload.get(SCENARIO_INJECTS_KEY))
+            counts = exclusion_counts(scope, excluded)
+            what = f"every inject of {name}" if whole else "the failed steps only"
+            if counts is None:
+                removed_part = f" ({_injects_word(len(excluded))} removed)" if excluded else ""
+                line = (
+                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{what}{removed_part}."
+                )
+            else:
+                removed, left = counts
+                empty = left <= 0
+                tail = f"{NOTHING_LEFT_LEAD.lower()}" if empty else f"{left} left to run"
+                line = (
+                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{what}: {_injects_word(removed)} removed, {tail}."
+                )
         else:
             line = f"The execution fault {failure_id} was answered fixed: the re-run can run."
         remaining = [str(b) for b in gate.blocked_on or [] if str(b) != failure_id]
+        if empty:
+            _close_empty(gate, f"{NOTHING_LEFT_LEAD}: {line}", now)
+            continue
         if remaining:
             gate.blocked_on = remaining
             gate.blocked_reason = parked_reason(remaining)
@@ -1373,28 +1516,39 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 
 __all__ = [
+    "ACCEPT_ANSWERS",
+    "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
     "CASE_IDS_KEY",
     "EXCLUDED_INJECTORS_KEY",
+    "EXCLUDED_INJECTS_KEY",
+    "FAILED_INJECTS_KEY",
     "FAILURE_IDS_KEY",
     "GATE_IDS_KEY",
     "GATE_ID_KEY",
+    "INJECTOR_INJECTS_KEY",
     "INJECTOR_NAME_KEY",
     "MERGED_FAULTS_KEY",
     "NEXT_VALIDATION_KEY",
+    "NOTHING_LEFT_LEAD",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
     "REPAIRED",
     "REPAIR_ITEM_KEY",
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
+    "SCENARIO_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
     "WAITS_REPAIR_LEAD",
     "CreateLink",
+    "accept_effect",
+    "accept_effects_at_create",
+    "accept_exclusion",
     "asset_of",
     "end_repair_on_answer",
+    "exclusion_counts",
     "failure_case",
     "failure_cases",
     "fault_group",

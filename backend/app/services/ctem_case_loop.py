@@ -1882,6 +1882,11 @@ async def open_from_signal(
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
+    elif not created and case.remediation_kind == "patch":
+        # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
+        from app.services.ctem_patch_case_title import retitle_patch_case
+
+        await retitle_patch_case(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -6181,6 +6186,10 @@ async def merge_open_duplicates(
                 survivor.keys = [key, *rest]
                 survivor.title = f"Patch {cve}"[:COLUMN_MAX]
                 note_rekeyed_cves(db, survivor, [cve], kev, now)
+                # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
+                from app.services.ctem_patch_case_title import retitle_patch_case
+
+                await retitle_patch_case(db, survivor)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
