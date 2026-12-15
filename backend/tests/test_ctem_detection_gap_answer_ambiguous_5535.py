@@ -67,7 +67,7 @@ async def test_an_answer_without_root_cause_on_two_gaps_is_refused_with_the_cand
 ) -> None:
     case_env = validated
     await _propose(case_env, "no_response")
-    await _propose(case_env, "matching_defect")
+    await _propose(case_env, "no_log")
     declined = json.loads(await _answer(case_env, "declined", technique=TECHNIQUE, root_cause="no_response"))
     assert declined["gap"]["key"] == "host-1:T1555.003:no_response"
     before = _answers(case_env)
@@ -75,16 +75,16 @@ async def test_an_answer_without_root_cause_on_two_gaps_is_refused_with_the_cand
 
     refused = await _answer(case_env, "accept_unmet")
     assert "matches 2 detection gaps" in refused and "Nothing was written" in refused
-    assert "host-1:T1555.003:no_response" in refused and "host-1:T1555.003:matching_defect" in refused
+    assert "host-1:T1555.003:no_response" in refused and "host-1:T1555.003:no_log" in refused
     assert "answered declined" in refused and "unanswered" in refused
     # The technique alone does not tell them apart either.
     assert "matches 2" in await _answer(case_env, "accept_unmet", technique=TECHNIQUE)
     assert _answers(case_env) == before
 
-    landed = json.loads(await _answer(case_env, "accept_unmet", technique=TECHNIQUE, root_cause="matching_defect"))
-    assert landed["gap"]["key"] == "host-1:T1555.003:matching_defect"
+    landed = json.loads(await _answer(case_env, "accept_unmet", technique=TECHNIQUE, root_cause="no_log"))
+    assert landed["gap"]["key"] == "host-1:T1555.003:no_log"
     assert landed["gap"]["answer"]["outcome"] == "accept_unmet"
-    assert _answers(case_env) == [*before, ("host-1:T1555.003:matching_defect", "answered:accept_unmet")]
+    assert _answers(case_env) == [*before, ("host-1:T1555.003:no_log", "answered:accept_unmet")]
 
 
 async def test_the_same_outcome_on_an_answered_gap_is_refused(
