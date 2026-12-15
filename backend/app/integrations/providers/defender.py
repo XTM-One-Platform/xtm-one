@@ -625,6 +625,125 @@ _VALIDATE_PROPERTY: dict[str, Any] = {
 }
 
 
+# The response action types a custom detection rule takes, by short type name, with the
+# identifiers each one accepts (Graph beta responseAction and its derived types, #5661).
+_GRAPH_SECURITY_NS = "microsoft.graph.security."
+_DEVICE_IDENTIFIERS = frozenset({"deviceid"})
+_FILE_IDENTIFIERS = frozenset({"sha1", "initiatingprocesssha1", "sha256", "initiatingprocesssha256"})
+_EMAIL_IDENTIFIERS = frozenset({"networkmessageid", "recipientemailaddress"})
+_SID_IDENTIFIERS = frozenset({"accountsid", "initiatingprocessaccountsid", "requestaccountsid", "onpremsid"})
+_RESPONSE_ACTION_IDENTIFIERS: dict[str, frozenset[str]] = {
+    "stopAndQuarantineFileResponseAction": frozenset({"deviceid", "sha1", "initiatingprocesssha1"}),
+    "allowFileResponseAction": _FILE_IDENTIFIERS,
+    "blockFileResponseAction": _FILE_IDENTIFIERS,
+    "isolateDeviceResponseAction": _DEVICE_IDENTIFIERS,
+    "restrictAppExecutionResponseAction": _DEVICE_IDENTIFIERS,
+    "runAntivirusScanResponseAction": _DEVICE_IDENTIFIERS,
+    "collectInvestigationPackageResponseAction": _DEVICE_IDENTIFIERS,
+    "initiateInvestigationResponseAction": _DEVICE_IDENTIFIERS,
+    "disableUserResponseAction": _SID_IDENTIFIERS,
+    "forceUserPasswordResetResponseAction": _SID_IDENTIFIERS,
+    "markUserAsCompromisedResponseAction": frozenset(
+        {"accountobjectid", "initiatingprocessaccountobjectid", "serviceprincipalid", "recipientobjectid"}
+    ),
+    "hardDeleteResponseAction": _EMAIL_IDENTIFIERS,
+    "softDeleteResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToInboxResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToDeletedItemsResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToJunkResponseAction": _EMAIL_IDENTIFIERS,
+}
+# Detail fields a response action may carry beside its identifier, shown on read.
+_RESPONSE_ACTION_DETAILS = ("deviceGroupIds", "deviceGroupNames", "isolationType")
+
+
+def _action_type(action: Any) -> str:
+    """The short type of a response action (restrictAppExecutionResponseAction), or ''."""
+    raw = str((action or {}).get("@odata.type") or "") if isinstance(action, dict) else ""
+    return raw.lstrip("#").rsplit(".", 1)[-1]
+
+
+def _action_identifiers(action: Any) -> list[str]:
+    raw = (action or {}).get("identifier") if isinstance(action, dict) else None
+    return [i.strip() for i in str(raw or "").split(",") if i.strip()]
+
+
+def _response_action_problems(actions: list[Any]) -> list[str]:
+    """Why these response action items cannot be sent as given (#5661); empty when each is well formed.
+
+    Each item needs a known ``#microsoft.graph.security.*ResponseAction`` @odata.type and an
+    identifier that type takes; Graph may accept anything else and store something different.
+    A process kill is left to the Defender limits, which name the alternatives.
+    """
+    problems: list[str] = []
+    known = {name.lower(): name for name in _RESPONSE_ACTION_IDENTIFIERS}
+    for position, action in enumerate(actions or [], start=1):
+        if not isinstance(action, dict):
+            problems.append(f"response action {position} is not an object")
+            continue
+        raw = str(action.get("@odata.type") or "").strip()
+        if not raw:
+            problems.append(
+                f"response action {position} has no @odata.type "
+                "(e.g. #microsoft.graph.security.isolateDeviceResponseAction)"
+            )
+            continue
+        kind = _action_type(action)
+        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
+            continue
+        name = known.get(kind.lower())
+        if not raw.lstrip("#").startswith(_GRAPH_SECURITY_NS) or name is None:
+            problems.append(
+                f"response action {position} has the unknown type {raw}; known types: "
+                + ", ".join(sorted(_RESPONSE_ACTION_IDENTIFIERS))
+            )
+            continue
+        allowed = _RESPONSE_ACTION_IDENTIFIERS[name]
+        identifiers = _action_identifiers(action)
+        wrong = [i for i in identifiers if i.lower() not in allowed]
+        if not identifiers or wrong:
+            problems.append(
+                f"{name} needs an identifier among {', '.join(sorted(allowed))}"
+                + (f", not {', '.join(wrong)}" if wrong else " (none given)")
+            )
+    return problems
+
+
+def _action_key(action: Any) -> tuple[str, tuple[str, ...]]:
+    """What identifies a response action when sent and stored are compared: type and identifiers."""
+    return _action_type(action).lower(), tuple(sorted(i.lower() for i in _action_identifiers(action)))
+
+
+def _fmt_response_action(action: Any) -> str:
+    """``restrictAppExecutionResponseAction (identifier=deviceId)``, with group ids or isolation when present."""
+    if not isinstance(action, dict):
+        return str(action)
+    fields = [f"identifier={action.get('identifier') or '?'}"]
+    for key in _RESPONSE_ACTION_DETAILS:
+        value = action.get(key)
+        if value:
+            fields.append(f"{key}={','.join(map(str, value)) if isinstance(value, list) else value}")
+    return f"{_action_type(action) or 'untypedResponseAction'} ({', '.join(fields)})"
+
+
+def _fmt_response_actions(actions: list[Any]) -> str:
+    return "; ".join(_fmt_response_action(a) for a in actions) if actions else "none"
+
+
+def _response_actions_mismatch(sent: list[Any], stored: list[Any]) -> str | None:
+    """An error naming what was sent and what Defender stored, or None when they match (#5661)."""
+    if sorted(map(_action_key, sent or [])) == sorted(map(_action_key, stored or [])):
+        return None
+    stored_keys = [_action_key(a) for a in stored or []]
+    missing = [a for a in sent or [] if _action_key(a) not in stored_keys]
+    lines = f" Missing from the stored rule: {_fmt_response_actions(missing)}." if missing else ""
+    return (
+        "Error: Defender did not store the response actions as sent."
+        f" Sent: {_fmt_response_actions(list(sent or []))}."
+        f" Stored: {_fmt_response_actions(list(stored or []))}.{lines}"
+        " The change is not applied: check the action types and identifiers before writing again."
+    )
+
+
 def _not_applicable(problems: list[str]) -> str:
     return (
         "Error: Defender cannot apply this detection rule as given: "
@@ -650,7 +769,8 @@ def _fmt_impacted_assets(template: dict[str, Any]) -> str:
 
 def _fmt_detection_rule(rule: dict[str, Any]) -> str:
     """One detection rule as the list and get tools show it."""
-    template = (rule.get("detectionAction") or {}).get("alertTemplate") or {}
+    action = rule.get("detectionAction") or {}
+    template = action.get("alertTemplate") or {}
     schedule = rule.get("schedule") or {}
     run = rule.get("lastRunDetails") or {}
     techniques = ", ".join(template.get("mitreTechniques") or []) or "none"
@@ -659,8 +779,16 @@ def _fmt_detection_rule(rule: dict[str, Any]) -> str:
         f"    Enabled: {rule.get('isEnabled', '?')} | Period: {schedule.get('period', '?')} | "
         f"Severity: {template.get('severity', '?')} | Category: {template.get('category', '?')}\n"
         f"    Alert title: {template.get('title', '?')} | MITRE: {techniques}\n"
+        f"    Response actions: {_fmt_action_count(action.get('responseActions') or [])}\n"
         f"    Last run: {_dt(run.get('lastRunDateTime'))} {run.get('status') or ''}".rstrip()
     )
+
+
+def _fmt_action_count(actions: list[Any]) -> str:
+    """``2 (isolateDeviceResponseAction, restrictAppExecutionResponseAction)`` or ``0``."""
+    if not actions:
+        return "0"
+    return f"{len(actions)} ({', '.join(_action_type(a) or 'untyped' for a in actions)})"
 
 
 def _outcome_unknown(err: str) -> bool:
@@ -2434,7 +2562,7 @@ def build_tools(
             f"Description: {_trunc(template.get('description'), 800) or 'none'}",
             f"Recommended actions: {_trunc(template.get('recommendedActions'), 800) or 'none'}",
             f"Impacted assets: {assets or 'none'}",
-            f"Response actions: {len(actions)}",
+            f"Response action details: {_fmt_response_actions(actions)}",
             f"Query:\n{query}",
         ]
         return "\n".join(lines)
@@ -2495,6 +2623,9 @@ def build_tools(
         impacted, problem = _impacted_assets(impacted_assets)
         if problem:
             return problem
+        malformed = _response_action_problems(list(response_actions or []))
+        if malformed:
+            return _not_applicable(malformed)
         problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
         if problems:
             return _not_applicable(problems)
@@ -2543,6 +2674,10 @@ def build_tools(
         if err or resp is None:
             return err or "Error: no response."
         created = resp.json()
+        if response_actions:
+            mismatch = await _read_back_response_actions(str(created.get("id") or ""), list(response_actions))
+            if mismatch:
+                return f"{mismatch} The rule itself was created (id: {created.get('id', '?')}): {display_name}."
         return (
             f"Custom detection rule created (id: {created.get('id', '?')}): "
             f"{display_name}, period {period}, severity {severity.lower()}, "
@@ -2575,6 +2710,9 @@ def build_tools(
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
+        malformed = _response_action_problems(list(response_actions or []))
+        if malformed:
+            return _not_applicable(malformed)
         url = f"{_DETECTION_RULES_URL}/{_url_encode(rule_id, safe='')}"
         payload: dict[str, Any] = {}
         if display_name is not None:
@@ -2645,8 +2783,37 @@ def build_tools(
             return err
         changed = ", ".join(sorted([*payload.keys() - {"detectionAction"}, *template_changes]))
         if response_actions is not None:
+            mismatch = await _read_back_response_actions(rule_id, list(response_actions))
+            if mismatch:
+                return mismatch
             changed = ", ".join(filter(None, [changed, "responseActions"]))
+            return (
+                f"Custom detection rule {rule_id} updated: {changed}. "
+                f"Stored response actions: {_fmt_response_actions(list(response_actions))}."
+            )
         return f"Custom detection rule {rule_id} updated: {changed}."
+
+    async def _read_back_response_actions(rule_id: str, sent: list[dict[str, Any]]) -> str | None:
+        """Read the rule after a write and compare its stored response actions with ``sent`` (#5661).
+
+        Graph may answer the write with success and store fewer or other actions; the tools then
+        answer an error naming what was sent and what is stored, never success.
+        """
+        if not rule_id:
+            return "Error: the write answered no rule id, so the stored response actions could not be read back."
+        resp, err = await _detection_request(
+            "get",
+            f"{_DETECTION_RULES_URL}/{_url_encode(rule_id, safe='')}",
+            f"read back custom detection rule {rule_id}",
+            write=False,
+        )
+        if err or resp is None:
+            return (
+                f"Error: the write was accepted but the rule could not be read back ({err or 'no response'}); "
+                f"the response actions are not confirmed. Sent: {_fmt_response_actions(sent)}."
+            )
+        stored = list(((resp.json() or {}).get("detectionAction") or {}).get("responseActions") or [])
+        return _response_actions_mismatch(sent, stored)
 
     async def delete_defender_detection_rule(rule_id: str) -> str:
         """Delete a custom detection rule."""
