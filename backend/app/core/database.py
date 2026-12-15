@@ -491,6 +491,29 @@ def intake_session() -> AsyncSession:
     return session
 
 
+#: The one-off maintenance engine (#5703): an upgrade repair runs its long scans on connections of its
+#: own, opened and closed per session (no pool), never on the pool the worker's jobs and runs wait on.
+_maintenance_sessionmaker: Any = None
+
+
+def maintenance_session() -> AsyncSession:
+    """A session on the maintenance engine (no pool), created on first use."""
+    global _maintenance_sessionmaker
+    if _maintenance_sessionmaker is None:
+        from sqlalchemy.pool import NullPool
+
+        maintenance_engine = create_async_engine(
+            settings.database_url,
+            json_serializer=json_serializer,
+            json_deserializer=json_deserializer,
+            poolclass=NullPool,
+            connect_args=ENGINE_CONNECT_ARGS,
+        )
+        _maintenance_sessionmaker = async_sessionmaker(maintenance_engine, class_=AsyncSession, expire_on_commit=False)
+    session: AsyncSession = _maintenance_sessionmaker()
+    return session
+
+
 class StatementScopedSession:
     """*session*, handing its connection back to the pool after every statement.
 

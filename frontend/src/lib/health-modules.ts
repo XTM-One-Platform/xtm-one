@@ -61,6 +61,7 @@ export const HEALTH_CHECK_TITLES = {
   "opencti.queue_depth": "OpenCTI queue backlog",
   "opencti.search_disk": "OpenCTI search disk filling up",
   "opencti.search_engine": "OpenCTI search engine unhealthy",
+  "xtm_one.assignment_dispatch_lag": "Assignment queue waiting",
   "xtm_one.certificate_expiry": "Certificate expiring",
   "xtm_one.ctem_source_unresolved": "CTEM source signals not resolved",
   "xtm_one.default_model": "No default model",
@@ -83,6 +84,7 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.trace_backlog": "Trace backlog",
   "xtm_one.version_behind": "Version behind",
   "xtm_one.worker_absent": "Worker absent",
+  "xtm_one.worker_restarts": "Worker restarting",
 } as const;
 
 /**
@@ -112,6 +114,7 @@ const HEALTH_EVIDENCE_LABELS = {
   in_scope: "In scope",
   ingestion_lag_seconds: "Ingestion lag (seconds)",
   installed: "Installed version",
+  memory_used_percent: "Memory used at the last stop (%)",
   items: "Items",
   job: "Job",
   judged_runs_read: "Rated runs read",
@@ -129,6 +132,7 @@ const HEALTH_EVIDENCE_LABELS = {
   newer: "Newer version",
   oauth_status: "OAuth status",
   offline: "Offline",
+  oldest_age_seconds: "Oldest wait (seconds)",
   overdue_since: "Overdue since",
   owner_active: "Owner active",
   period: "Period",
@@ -142,9 +146,11 @@ const HEALTH_EVIDENCE_LABELS = {
   provider: "Provider",
   pushed: "Findings pushed",
   queue_messages: "Queued messages",
+  queued: "Queued runs",
   rate: "Rate",
   ratings: "Ratings",
   rejected: "Findings rejected",
+  restarts: "Restarts in the last hour",
   running: "Running",
   runs: "Runs",
   schedule_resumed_at: "Last re-enabled",
@@ -161,6 +167,7 @@ const HEALTH_EVIDENCE_LABELS = {
   total: "Total",
   traces: "Traces",
   type: "Type",
+  unclean_stops: "Stops without shutdown",
   unresolved: "Unresolved signals",
   updated_at: "Updated",
   used: "Runs used",
@@ -217,6 +224,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "opencti.queue_depth": "Add OpenCTI workers or slow the connectors that fill the queue.",
   "opencti.search_disk": "Free or add disk on the search engine nodes, or set retention rules in OpenCTI.",
   "opencti.search_engine": "Check the Elasticsearch or OpenSearch cluster health: unassigned shards or a lost node.",
+  "xtm_one.assignment_dispatch_lag": "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.",
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
   "xtm_one.ctem_source_unresolved":
     "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
@@ -240,6 +248,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.trace_backlog": "Check the trace store: traces are queued until it accepts them again.",
   "xtm_one.version_behind": "Upgrade XTM One to the latest release; its release notes list what changed.",
   "xtm_one.worker_absent": "Start the worker deployment, or read its logs for why it stopped.",
+  "xtm_one.worker_restarts": "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.",
 } as const;
 
 /**

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 from contextlib import suppress
@@ -19,6 +20,9 @@ logger = logging.getLogger(__name__)
 # SAQ's name prefix of a job's abort key (``saq.job.ABORT_ID_PREFIX``), which
 # the queue puts under ``REDIS_KEY_PREFIX``.
 _SAQ_ABORT_ID_PREFIX = "saq:abort:"
+
+#: #5703: seconds a worker slot waits before it asks again while memory admission is paused.
+ADMISSION_PAUSE_SECONDS = 5.0
 
 _queue: Queue | None = None
 
@@ -100,6 +104,18 @@ def _teardown_safe_queue_cls() -> type:
 
             def job_key_from_id(self, job_id: str) -> str:
                 return super().job_key_from_id(job_id.removeprefix(self._key_prefix))
+
+            async def dequeue(self, *args: Any, **kwargs: Any) -> Any:
+                # #5703: above its memory soft limit the worker takes no new job: the job stays queued
+                # (nothing dropped) and the slot asks again after a short pause, so a worker near its
+                # container limit is never OOMKilled by one more job.
+                from app.services import worker_memory
+
+                if not worker_memory.admits():
+                    timeout = args[0] if args else kwargs.get("timeout", 0)
+                    await asyncio.sleep(min(float(timeout or ADMISSION_PAUSE_SECONDS), ADMISSION_PAUSE_SECONDS))
+                    return None
+                return await super().dequeue(*args, **kwargs)
 
             async def connect(self) -> None:
                 # A legitimate reconnect (e.g. SAQ's health-check path does

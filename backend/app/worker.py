@@ -190,6 +190,11 @@ def stop_asked(signal_name: str) -> None:
     worker_shutdown.note_shutdown(worker_shutdown.STOP, signal_name)
 
 
+#: #5703: the task that refreshes this worker's running mark, and how often.
+_memory_mark_task: asyncio.Task[None] | None = None
+_MEMORY_MARK_SECONDS = 30.0
+
+
 def _ensure_document_processing_semaphore() -> asyncio.Semaphore:
     """Build the document-processing semaphore on first use.
 
@@ -356,6 +361,15 @@ async def startup(ctx: dict) -> None:
     # event loop so it binds to the right one (see module-level comment).
     _ensure_document_processing_semaphore()
 
+    # #5703: the imports the CTEM signal inbox prepare reached lazily, paid here before any job or run
+    # shares the loop, never in its hot path.
+    try:
+        from app.services.inventory.opencrq_primary_assets import preload as preload_opencrq
+
+        preload_opencrq()
+    except Exception:
+        logger.warning("OpenCRQ primary asset imports not preloaded", exc_info=True)
+
     # Before the reconciler starts runs that put the platform name in prompts.
     global _branding_task
     await _prime_branding()
@@ -390,6 +404,15 @@ async def startup(ctx: dict) -> None:
 
     if _build_seen_task is None or _build_seen_task.done():
         _build_seen_task = asyncio.create_task(keep_running_build_seen(), name="platform-build-seen")
+
+    # #5703: this start recorded (an unclean previous stop of this host's container counted), and the
+    # running mark kept with the memory share in use, for the worker restarts health check.
+    global _memory_mark_task
+    from app.services import worker_memory
+
+    await worker_memory.note_start()
+    if _memory_mark_task is None or _memory_mark_task.done():
+        _memory_mark_task = asyncio.create_task(_keep_memory_mark(), name="worker-memory-mark")
 
     worker = ctx.get("worker")
     if worker is not None and not isinstance(worker.job_task_contexts, _JobTaskContextGuard):
@@ -455,9 +478,25 @@ async def startup(ctx: dict) -> None:
     freeze_startup_heap()
 
 
+async def _keep_memory_mark() -> None:
+    """#5703: refresh this worker's running mark every :data:`_MEMORY_MARK_SECONDS`."""
+    from app.services import worker_memory
+
+    while True:
+        await asyncio.sleep(_MEMORY_MARK_SECONDS)
+        await worker_memory.note_running()
+
+
 async def shutdown(ctx: dict) -> None:
     """Worker shutdown hook – stop the reconciler, release Redis, log stop."""
-    global _reconciler_task, _background_work_task
+    global _reconciler_task, _background_work_task, _memory_mark_task
+    # #5703: a stop that runs this hook is a clean one; the next start of this host does not count it.
+    if _memory_mark_task is not None and not _memory_mark_task.done():
+        _memory_mark_task.cancel()
+    _memory_mark_task = None
+    from app.services import worker_memory
+
+    await worker_memory.note_clean_stop()
     # #4191: hand the background work back to the web processes first (the heartbeat cleared).
     if _background_work_task is not None and not _background_work_task.done():
         _background_work_task.cancel()

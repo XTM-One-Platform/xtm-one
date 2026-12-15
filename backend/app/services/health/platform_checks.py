@@ -40,6 +40,8 @@ Check                              Severity    Category       Fails when
 ``xtm_one.certificate_expiry``     warning     security       the TLS certificate of the public URL expires within 21 days or is refused, read daily
 ``xtm_one.ticketing_target``       warning     configuration  the CTEM ticketing project is missing or the integration may not create in it, read hourly
 ``xtm_one.ctem_source_unresolved`` warning     availability   half or more of one source's CTEM signals of 24 h (5 at least) resolve to no asset (#5579)
+``xtm_one.worker_restarts``        warning     availability   more than 3 worker starts in an hour, or one after a stop without shutdown (OOMKilled) (#5703)
+``xtm_one.assignment_dispatch_lag`` warning    capacity       the oldest queued assignment run waits more than 10 minutes (#5703)
 =================================  ==========  =============  ==============================================
 
 The per-subject checks answer one result per subject (an integration, a server, a
@@ -667,6 +669,65 @@ async def worker_absent(db: AsyncSession, now: datetime) -> list[CheckResult]:
     ]
 
 
+#: Worker starts in the last hour past this count, or one start after an unclean stop, raise a warning (#5703).
+WORKER_RESTARTS_PER_HOUR = 3
+
+
+async def worker_restarts(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """The worker restarts in a loop, or stopped without its shutdown step (OOMKilled): its runs restart (#5703)."""
+    from app.services import worker_memory
+
+    read = await worker_memory.restarts_since(3600)
+    if read is None:  # Redis down is the dependency check's finding
+        return []
+    starts, unclean, highest = read
+    values: dict[str, Any] = {"restarts": starts, "unclean_stops": unclean}
+    if highest is not None:
+        values["memory_used_percent"] = round(highest * 100)
+    return [
+        _result(
+            "xtm_one.worker_restarts",
+            "warning",
+            "availability",
+            starts > WORKER_RESTARTS_PER_HOUR or unclean > 0,
+            evidence={"values": values, "threshold": WORKER_RESTARTS_PER_HOUR, "source": worker_memory.RESTARTS_KEY},
+            recommendation=(
+                "Read the worker's container events: an OOMKilled worker needs a higher memory limit, or a lower "
+                "WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner."
+            ),
+        )
+    ]
+
+
+#: The oldest queued assignment delivery past this many seconds raises a warning (#5703).
+DISPATCH_LAG_WARNING_SECONDS = 600
+
+
+async def assignment_dispatch_lag(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """Queued assignment runs wait past the threshold: workers do not take them in time (#5703)."""
+    from app.services.assignment_dispatch import read_dispatch_stats
+
+    stats = await read_dispatch_stats(db)
+    oldest = int(stats.get("oldest_age_seconds") or 0)
+    return [
+        _result(
+            "xtm_one.assignment_dispatch_lag",
+            "warning",
+            "capacity",
+            oldest > DISPATCH_LAG_WARNING_SECONDS,
+            evidence={
+                "values": {"oldest_age_seconds": oldest, "queued": int(stats.get("queued") or 0)},
+                "threshold": DISPATCH_LAG_WARNING_SECONDS,
+                "source": "assignment dispatch",
+            },
+            recommendation=(
+                "Check that the workers run and are not restarting (the worker restarts finding), then raise the "
+                "worker count or MAX_CONCURRENT_RUNS if they are only busy."
+            ),
+        )
+    ]
+
+
 async def maintenance_stalled(db: AsyncSession, now: datetime) -> list[CheckResult]:
     """The hourly maintenance has not completed in two intervals: files, purges and retention pile up."""
     from app.services import wall_clock_schedule
@@ -977,6 +1038,8 @@ for _check_id, _run in (
     ("xtm_one.dependency_unreachable", dependency_unreachable),
     ("xtm_one.trace_backlog", trace_backlog),
     ("xtm_one.worker_absent", worker_absent),
+    ("xtm_one.worker_restarts", worker_restarts),
+    ("xtm_one.assignment_dispatch_lag", assignment_dispatch_lag),
     ("xtm_one.provider_error_rate", provider_error_rate),
     ("xtm_one.maintenance_stalled", maintenance_stalled),
     ("xtm_one.distribution_destination", distribution_destination),

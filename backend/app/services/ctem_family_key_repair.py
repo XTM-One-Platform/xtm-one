@@ -66,6 +66,11 @@ UPGRADE_REPAIR_VERSION = "5677"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-family-key-repair"
+#: #5703: the Redis key that records a boot repair was ATTEMPTED for this version, kept for
+#: :data:`UPGRADE_RETRY_SECONDS`: a worker restarted in that window (an OOMKilled loop) never starts
+#: the scan again; a failed attempt is retried after the window, not at every start.
+UPGRADE_ATTEMPT_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}:attempt"
+UPGRADE_RETRY_SECONDS = 6 * 3600
 
 
 def corrected_key(row: CtemSignal) -> str | None:
@@ -235,6 +240,22 @@ async def _mark_upgrade_done() -> None:
         logger.warning("CTEM family key repair: marker not written (%s)", format_exception_message(exc))
 
 
+async def _claim_attempt() -> bool:
+    """Record this attempt; False when one was recorded within :data:`UPGRADE_RETRY_SECONDS`.
+
+    An unreadable Redis answers True: the advisory lock still keeps one replica at a time.
+    """
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        taken = await client.set(UPGRADE_ATTEMPT_KEY, datetime.now(UTC).isoformat(), nx=True, ex=UPGRADE_RETRY_SECONDS)
+        return bool(taken)
+    except Exception as exc:
+        logger.warning("CTEM family key repair: attempt not recorded (%s)", format_exception_message(exc))
+        return True
+
+
 async def run_upgrade_repair() -> dict[str, int]:
     """#4367: merge the split family signals of every organization once per repair version, at boot.
 
@@ -242,13 +263,25 @@ async def run_upgrade_repair() -> dict[str, int]:
     :data:`UPGRADE_REPAIR_VERSION` is skipped. The repair is idempotent, so a marker Redis could not
     read only costs a scan that finds nothing. Signals in a case, in ``case_opened`` or dismissed by a
     person are never merged away (:func:`_movable`). Never raises; answers the summed counts.
+
+    #5703: it runs on the maintenance engine (``maintenance_session``, no pool), never on the pool the
+    worker's jobs and runs wait on, so a pool timeout no longer fails it; and an attempt is recorded
+    (:func:`_claim_attempt`): a worker restarted while it is recorded skips it instead of starting the
+    whole scan again at every start.
     """
-    from app.core.database import async_session
+    from app.core.database import maintenance_session as async_session
     from app.models.organization import Organization
 
     totals: dict[str, int] = {"organizations": 0, "groups": 0, "merged": 0, "renamed": 0, "kept_held": 0}
     try:
         if await _upgrade_done():
+            return totals
+        if not await _claim_attempt():
+            logger.info(
+                "CTEM family key repair %s: attempted within the last %d s, not started again at this start",
+                UPGRADE_REPAIR_VERSION,
+                UPGRADE_RETRY_SECONDS,
+            )
             return totals
         async with async_session() as lock_db:
             taken = await lock_db.scalar(

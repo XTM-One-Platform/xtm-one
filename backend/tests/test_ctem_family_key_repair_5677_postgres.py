@@ -121,9 +121,13 @@ async def test_the_boot_repair_merges_them_and_a_failed_organization_leaves_the_
         async def _mark() -> None:
             marked.append(True)
 
-        monkeypatch.setattr(database, "async_session", sessions)
+        async def _attempt() -> bool:
+            return True
+
+        monkeypatch.setattr(database, "maintenance_session", sessions)
         monkeypatch.setattr(repair, "repair_split_family_keys", _repair)
         monkeypatch.setattr(repair, "_upgrade_done", _not_done)
+        monkeypatch.setattr(repair, "_claim_attempt", _attempt)
         monkeypatch.setattr(repair, "_mark_upgrade_done", _mark)
 
         totals = await repair.run_upgrade_repair()
