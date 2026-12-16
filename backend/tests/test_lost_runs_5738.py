@@ -173,8 +173,10 @@ class _Db:
     def __init__(self, runs: list[Any], names: dict[Any, str] | None = None) -> None:
         self._runs = runs
         self._names = names or {}
+        self.statements: list[Any] = []
 
-    async def execute(self, *_a: Any, **_k: Any) -> Any:
+    async def execute(self, statement: Any, *_a: Any, **_k: Any) -> Any:
+        self.statements.append(statement)
         runs = self._runs
         names = list(self._names.items())
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: runs), all=lambda: names)
@@ -201,6 +203,20 @@ async def test_a_lost_run_is_listed_with_its_assignment_trigger_key_and_payload(
             "trigger_payload": payload,
         }
     ]
+
+
+async def test_requeued_runs_are_left_out_before_the_read_limit() -> None:
+    """A re-queued run never takes a slot of the READ_LIMIT window (review on #5825)."""
+    from sqlalchemy.dialects import postgresql
+
+    db = _Db([])
+    await lost_runs.lost_runs(db, now=NOW)
+    pg = postgresql.dialect()  # type: ignore[no-untyped-call]
+    compiled = db.statements[0].compile(dialect=pg)
+    where, _, tail = str(compiled).partition("ORDER BY")
+    key_param = next(name for name, value in compiled.params.items() if value == lost_runs.REQUEUED_AS_KEY)
+    assert f"{key_param})s) IS NULL" in where or f"{key_param}) IS NULL" in where
+    assert "LIMIT" in tail
 
 
 async def test_a_large_payload_is_cut_in_the_listing() -> None:

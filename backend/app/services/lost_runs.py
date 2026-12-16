@@ -33,6 +33,8 @@ READ_LIMIT = 500
 LOST_SAMPLES = 20
 #: Characters of a trigger payload kept in the listing.
 PAYLOAD_CHARS = 2000
+#: ``trigger_context`` key a run queued again carries (the id of the new run).
+REQUEUED_AS_KEY = "requeued_as"
 
 
 def _reference(run: Any) -> str | None:
@@ -89,6 +91,10 @@ async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, A
                         AssignmentRun.stop_reason == EXPIRED_NOT_STARTED_STOP_REASON,
                         AssignmentRun.trigger_context[LOST_TO_RESTARTS_KEY].isnot(None),
                     ),
+                    # Re-queued runs are left out in SQL, before the READ_LIMIT cut: after an incident the
+                    # #4347 and #3378 replays re-queue most of them, and they must not crowd out the runs
+                    # still lost (review on #5825).
+                    AssignmentRun.trigger_context[REQUEUED_AS_KEY].is_(None),
                     AssignmentRun.completed_at >= now - timedelta(seconds=LOOKBACK_SECONDS),
                 )
                 .order_by(AssignmentRun.completed_at.asc())
