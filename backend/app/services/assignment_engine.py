@@ -6259,6 +6259,12 @@ async def execute_assignment_run(
                 organization_ids=organization_ids_of(run.trigger_payload),
             )
             rendered_prompt += _organization_block
+            # The inventory line is the inventory group's context, whatever the organization context (#5929).
+            from app.services.organization.injection import inventory_context_for
+
+            _inventory_context = await inventory_context_for(db, agent=agent)
+            if _inventory_context:
+                _organization_summary = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
 
             # The fleet's autonomy level and which of its declared gates wait
             # at that level (#9769 S1b); the gates that name tools are also

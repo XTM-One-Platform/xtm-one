@@ -190,8 +190,6 @@ class AssignmentResponse(BaseModel):
     wait_policy: dict | None = None
     # Organization summary in the run's system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     timeout_seconds: int = 300
     dry_run: bool = False
     ignore_self_triggered_events: bool = False
@@ -414,8 +412,6 @@ class CreateAssignmentRequest(BaseModel):
     wait_policy: dict | None = None
     # Organization summary in the run's system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     timeout_seconds: int = 300
     dry_run: bool = False
     ignore_self_triggered_events: bool = False
@@ -558,8 +554,6 @@ class UpdateAssignmentRequest(BaseModel):
     wait_policy: dict | None = None
     # Organization summary in the run's system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     timeout_seconds: int | None = None
     dry_run: bool | None = None
     ignore_self_triggered_events: bool | None = None

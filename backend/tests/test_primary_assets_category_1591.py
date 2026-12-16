@@ -27,7 +27,7 @@ def test_the_category_reads_the_profile_key_of_its_name() -> None:
 def test_the_old_name_answers_nothing() -> None:
     old = "crown" + "_jewels"
     assert cats.get(old) is None, "#1844: no alias (Sam, 24 Nov 2026)"
-    assert cats.normalize_categories([old, "pirs", "primary_assets"]) == ["pirs", "primary_assets"]
+    assert old not in cats.available_names()
     assert cats.get("tech_stack") is None, "#1495: no tech_stack alias (Sam, 24 Nov 2026)"
 
 

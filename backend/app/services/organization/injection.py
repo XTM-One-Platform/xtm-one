@@ -28,11 +28,11 @@ answers the block to put at the top of the system prompt, or ``""``.
 
 The block is "basic + categories": the identity (name, sector, regions,
 size, risk appetite; :data:`SUMMARY_MAX_CHARS`, enforced, never grows with
-a list) and the CATEGORY INDEX (one line per category of
-``organization_context_categories`` with its size and the call that reads
-it), then one inventory line (sizes and the query functions, #2443). No
-category is preloaded: ``organization_context_categories`` (platform, agent,
-assignment) is stored and ignored for one release. A fleet run keeps
+a list) and the CATEGORY INDEX (one line per category ``get_organization``
+reads, with its size and the call that reads it). Nothing is preloaded and
+nothing else rides on it (#5929): the inventory line belongs to the
+inventory group (:func:`inventory_context_for`), whatever the organization
+context mode. A fleet run keeps
 its own fuller block (``organization_context.fleet_run_context``); the
 assignment engine then leaves this one out so the profile appears once.
 
@@ -119,21 +119,6 @@ def tools_enabled_for(*, agent: object = None, assignment: object = None) -> boo
         agent_mode=getattr(agent, "organization_context_mode", None),
         assignment_mode=getattr(assignment, "organization_context_mode", None),
     )
-
-
-async def platform_categories(db: AsyncSession) -> list[str]:
-    """The stored platform selection (Settings > Organization), kept and no longer preloaded (#2443)."""
-    from app.models.platform_settings import PlatformSettings
-    from app.services.organization.categories import normalize_categories
-
-    value = (
-        await db.execute(
-            select(PlatformSettings.organization_context_categories)
-            .order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return normalize_categories(value)
 
 
 async def effective_for(db: AsyncSession, *, agent: object = None, assignment: object = None) -> bool:
@@ -375,7 +360,7 @@ async def assignment_run_organization_context(
     Resolved off: neither. Resolved on: a run of a fleet member keeps the
     fuller ``fleet_run_context`` block (today's behaviour) and gets no
     basic block, so the profile appears once; any other run gets the basic
-    block and its preloaded categories.
+    block.
     """
     from app.services.organization.profile import fleet_run_context
 
@@ -407,11 +392,10 @@ async def organization_summary_for(
 ) -> str:
     """The block a turn's system prompt starts with, or ``""`` (resolved off, no profile, unreadable).
 
-    The basic block (identity + category index), then one inventory line
-    (sizes and the query functions, :func:`render_inventory_line`). No list
-    is preloaded any more (#2443): ``organization_context_categories`` is
-    stored and ignored for one release. A failed read never fails the turn:
-    the profile is context, and ``get_organization`` stays available.
+    The basic block (identity + category index) alone (#5929): the inventory
+    line is the inventory group's (:func:`inventory_context_for`). A failed read
+    never fails the turn: the profile is context, and ``get_organization`` stays
+    available.
     """
     try:
         if not await effective_for(db, agent=agent, assignment=assignment):
@@ -421,19 +405,38 @@ async def organization_summary_for(
         row = await current_version(db)
         if row is None:
             return ""
-        basic = render_summary(
+        return render_summary(
             row,
             tracked_count=len(await _tracked(db)),
             ctem_work=await ctem_work_for(db, agent),
             asset_counts=await agent_list_counts(db, row.organization_id),
         )
-        # The inventory line names the tile's functions: only an agent bound to it gets it (#5222).
-        if not holds_inventory_tile(agent):
-            return basic
-        inventory = render_inventory_line(await _inventory_sizes(db, row))
-        return basic + (f"\n{inventory}" if inventory else "")
     except Exception as exc:  # context, never a reason to fail a turn
         from app.core.utils import format_exception_message
 
         logger.warning("Organization summary unreadable: %s", format_exception_message(exc))
+        return ""
+
+
+async def inventory_context_for(db: AsyncSession, *, agent: object = None) -> str:
+    """The inventory line of an agent bound to the inventory group, or ``""`` (#5929).
+
+    The line names the group's functions (:func:`render_inventory_line`), so only
+    an agent that holds them gets it (#5222); it is the group's context, never part
+    of the organization context block, and the organization context mode neither
+    adds nor removes it. A failed read never fails the turn.
+    """
+    if not holds_inventory_tile(agent):
+        return ""
+    try:
+        from app.services.organization.profile import current_version
+
+        row = await current_version(db)
+        if row is None:
+            return ""
+        return render_inventory_line(await _inventory_sizes(db, row))
+    except Exception as exc:  # context, never a reason to fail a turn
+        from app.core.utils import format_exception_message
+
+        logger.warning("Inventory line unreadable: %s", format_exception_message(exc))
         return ""
