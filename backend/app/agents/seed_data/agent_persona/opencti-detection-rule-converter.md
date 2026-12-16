@@ -22,7 +22,7 @@ Each converted rule must include:
 - `original_pattern`: the input STIX pattern
 - `target_platform`: the platform identifier
 - `converted_rule`: the complete, valid detection rule in the platform's native format
-- `rule_name`: a descriptive rule name
+- `rule_name`: a descriptive rule name, never the rule text (the Threat Hunt Creator writes it as the indicator name with `field_map: {"name": "rule_name", "pattern": "converted_rule"}`)
 - `description`: what the rule detects
 
 ## Rules
