@@ -127,7 +127,7 @@ dependencies = [
   "matplotlib==3.10.9",
   "numpy==2.4.6",
   "pandas==3.0.3",
-  "scipy==1.17.1",  # also the evaluation metrics: pairing JSON list entries
+  "scipy==1.18.1",  # also the evaluation metrics: pairing JSON list entries
   "tabulate==0.10.0",
   # Wheel tags, requirements and versions of the sandbox workspace's package
   # installs (services/sandbox_workspace/packages.py), depended on by name.
