@@ -6715,6 +6715,17 @@ export interface WorkItemAsk {
   links?: WorkItemAskLink[];
 }
 
+/** One drafted rule a decision approves, shown as an artifact on its card (#5742; `decision_artifacts.artifact_of`). */
+export interface DecisionArtifact {
+  /** The folded card's key; empty for the decision's own draft. */
+  key: string;
+  title: string;
+  technique?: string | null;
+  /** The rule language as the draft names it (kql, spl, sigma...). */
+  language?: string | null;
+  code: string;
+}
+
 /** One source of a decision card, shown as a button under the question (#834). */
 interface WorkItemAskLink {
   label: string;
@@ -6796,6 +6807,8 @@ export interface WorkItem {
   ask?: WorkItemAsk | null;
   /** Set when the item needs a person and its ask is missing or incomplete (#834). */
   card_fallback?: WorkItemCardFallback | null;
+  /** The drafted rules its decision approves, shown as artifacts on the card (#5742); empty when none. */
+  decision_artifacts?: DecisionArtifact[];
   /** The CTEM case the item is about, when the reader may read it (#2370); only on the single-item read. */
   ctem_case?: WorkItemCtemCase | null;
   /** Every CTEM case the item serves, in order (#5627); only on the single-item read. */

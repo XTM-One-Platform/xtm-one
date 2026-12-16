@@ -24962,5 +24962,8 @@
   "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}",
   "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.",
   "{seconds} s": "{seconds} s",
-  "{hours} h {minutes} min": "{hours} h {minutes} min"
+  "{hours} h {minutes} min": "{hours} h {minutes} min",
+  "Drafted rule": "Drafted rule",
+  "Drafted rules": "Drafted rules",
+  "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}": "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}"
 }

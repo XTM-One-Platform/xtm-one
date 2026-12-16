@@ -1,0 +1,117 @@
+"""A decision card shows each drafted rule it approves as an artifact, its context a reference (#5742).
+
+The card used to read a drafted rule only as text inside its context (``Folded draft <key>:`` and
+``Drafted text:`` lines); the artifact list is read from what the item already keeps, so an item
+written before #5742 shows its artifacts with no migration.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from app.services import decision_artifacts as artifacts
+from app.services import work_item_case_decision_fold as fold
+from app.services.decision_ask import FULL_CONTEXT_FIELD
+from app.services.work_item import _decision_artifacts
+
+NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+KQL = 'DeviceProcessEvents\n| where FileName =~ "nmap.exe"\n|   project Timestamp, DeviceName'
+
+
+def test_a_production_change_shows_its_own_rule_as_one_artifact() -> None:
+    payload = {"technique": "T1046", "rule_draft": KQL, "rule_language": "kql"}
+    [own] = artifacts.decision_artifacts(payload, title="Production change: T1046")
+    assert own == {"key": "", "title": "Production change: T1046", "technique": "T1046", "language": "kql", "code": KQL}
+
+
+def test_two_folded_drafts_give_two_artifacts_and_a_briefing_none() -> None:
+    payload = {
+        "folded_artefacts": [
+            {
+                "key": "gap:a:T1046:no_rule",
+                "title": "Gap T1046",
+                "technique": "T1046",
+                "text": f"Drafted rule (kql):\n{KQL}",
+            },
+            {
+                "key": "gap:a:T1059:no_rule",
+                "title": "Gap T1059",
+                "technique": "T1059",
+                "rule_draft": "title: x",
+                "rule_language": "sigma",
+            },
+            {"key": "sla", "title": "SLA briefing", "text": "The SLA is 7 days."},
+        ]
+    }
+    shown = artifacts.decision_artifacts(payload)
+    assert [(a["key"], a["language"], a["technique"]) for a in shown] == [
+        ("gap:a:T1046:no_rule", "kql", "T1046"),
+        ("gap:a:T1059:no_rule", "sigma", "T1059"),
+    ]
+    # The indentation of the rule is kept byte for byte.
+    assert shown[0]["code"] == KQL
+
+
+def test_a_rule_kept_twice_shows_once_and_a_desk_card_reads_its_description() -> None:
+    payload = {"rule_draft": KQL, "folded_artefacts": [{"key": "k", "rule_draft": KQL}]}
+    assert len(artifacts.decision_artifacts(payload)) == 1
+    desk = artifacts.decision_artifacts(
+        {"technique": "T1046"},
+        title="Gap",
+        description=f"Root cause: no_rule.\n\nAdd a rule.\n\nDrafted rule (spl):\n{KQL}",
+    )
+    assert [(a["language"], a["code"]) for a in desk] == [("spl", KQL)]
+    assert artifacts.decision_artifacts({"ctem_case_id": "x"}, description="No rule here.") == []
+    assert artifacts.decision_artifacts(None) == []
+
+
+def test_the_work_item_read_carries_the_artifacts_of_a_waiting_item_only() -> None:
+    waiting = SimpleNamespace(
+        needs_human=True, payload={"rule_draft": KQL, "rule_language": "kql"}, title="Deploy", description=""
+    )
+    assert [a["code"] for a in _decision_artifacts(waiting)] == [KQL]
+    assert (
+        _decision_artifacts(SimpleNamespace(needs_human=False, payload={"rule_draft": KQL}, title="x", description=""))
+        == []
+    )
+
+
+def test_the_folded_context_names_the_rule_in_one_line_never_repeats_it() -> None:
+    decision = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload={},
+        description="brief",
+        title="Production change",
+        status="blocked",
+        last_activity_at=None,
+        ask={"question": "Deploy?", "context": "The case's rule change.", "options": []},
+    )
+    fold.note_folded_card(
+        decision,
+        key="openaev:detection-desk:gap:a:T1046:no_rule",
+        payload={"technique": "T1046", "root_cause": "no_rule", "rule_draft": KQL, "rule_language": "kql"},
+        title="Gap T1046",
+        description="brief",
+        now=NOW,
+    )
+    full = decision.ask[FULL_CONTEXT_FIELD]
+    assert "nmap.exe" not in full
+    assert (
+        "Drafted text of openaev:detection-desk:gap:a:T1046:no_rule (kql T1046): shown as an artifact on this card."
+        in full
+    )
+    [shown] = artifacts.decision_artifacts(decision.payload)
+    assert shown["code"] == KQL
+
+
+def test_a_refiled_card_refers_to_its_artifact_and_keeps_a_plain_note_as_text() -> None:
+    decision = SimpleNamespace(id=uuid.uuid4(), title="Remediation")
+    ask = fold._refiled_ask(
+        {"key": "k", "technique": "T1046", "rule_draft": KQL, "rule_language": "kql"}, decision, "answered [A]"
+    )
+    whole = f"{ask['context']}\n{ask.get(FULL_CONTEXT_FIELD) or ''}"
+    assert "nmap.exe" not in whole and "shown as an artifact on this card" in ask["context"]
+    plain = fold._refiled_ask({"key": "k", "technique": "T1046", "text": "Block the port."}, decision, "answered [A]")
+    assert "Block the port." in f"{plain['context']}\n{plain.get(FULL_CONTEXT_FIELD) or ''}"
