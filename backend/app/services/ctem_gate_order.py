@@ -139,6 +139,15 @@ _ANNOUNCED_PERSON_WAIT = re.compile(
 )
 
 
+def announces_person_wait(note: object) -> bool:
+    """Whether a case note says its next step waits on a person (#5873). Pure.
+
+    The caller reads the case's open decision keys only for such a note, so a plain
+    note costs no read.
+    """
+    return isinstance(note, str) and bool(_ANNOUNCED_PERSON_WAIT.search(note))
+
+
 def announced_wait_refusal(note: object, case_id: str, open_keys: set[str]) -> str | None:
     """Why an agent's case note announcing a person's decision is refused, else ``None`` (#5873). Pure.
 
@@ -147,7 +156,7 @@ def announced_wait_refusal(note: object, case_id: str, open_keys: set[str]) -> s
     ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`), so the run
     files the card or fails visibly, never ends on the prose alone.
     """
-    if not isinstance(note, str) or not _ANNOUNCED_PERSON_WAIT.search(note):
+    if not announces_person_wait(note):
         return None
     if any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
         return None

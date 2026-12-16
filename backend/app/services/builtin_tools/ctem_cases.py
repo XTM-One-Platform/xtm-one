@@ -1475,11 +1475,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
-                if note:
-                    from app.services import ctem_gate_order
+                from app.services import ctem_gate_order
 
+                if note and ctem_gate_order.announces_person_wait(note):
                     # A note that announces a person's decision comes with its card (#5873): the run
-                    # files it or the write fails visibly, never ends on the prose alone.
+                    # files it or the write fails visibly, never ends on the prose alone. A plain
+                    # note reads no decision key.
                     refusal = ctem_gate_order.announced_wait_refusal(
                         note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
                     )
