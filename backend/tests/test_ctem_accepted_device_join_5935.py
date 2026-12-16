@@ -230,6 +230,46 @@ async def test_another_device_joins_as_before(world: dict[str, Any]) -> None:
     assert joined is world["open"] and signal.case_id == world["open"].id
 
 
+def _held_signal(cve: str) -> CtemSignal:
+    signal = _signal(cve)
+    signal.state = "watchlist"
+    signal.decision = {"outcome": "watchlist", "state": "watchlist", "reason_code": "score_below_policy"}
+    return signal
+
+
+@pytest.fixture
+def covering(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    async def cover(*_a: object, **_k: object) -> CtemCase:
+        return cast("CtemCase", world["open"])
+
+    async def no_scores(*_a: object, **_k: object) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(loop, "covering_case", cover)
+    monkeypatch.setattr(loop, "case_scores", no_scores)
+    return world
+
+
+@pytest.mark.asyncio
+async def test_a_held_signal_of_the_accepted_device_joins_no_covering_case(covering: dict[str, Any]) -> None:
+    case = _accepted_case(ACCEPTED_UNTIL)
+    session = _Session([case])
+    keys_before = list(covering["open"].keys)
+    signal = _held_signal(CVE_A)
+    assert await loop.join_held_signal(_db(session), signal, now=NOW) is None
+    _held_on(session, signal, case, covering)
+    assert covering["open"].keys == keys_before
+
+
+@pytest.mark.asyncio
+async def test_a_held_signal_joins_the_covering_case_once_the_acceptance_ended(covering: dict[str, Any]) -> None:
+    session = _Session([_accepted_case(NOW - timedelta(days=1))])
+    signal = _held_signal(CVE_A)
+    joined = await loop.join_held_signal(_db(session), signal, now=NOW)
+    assert joined is covering["open"]
+    assert (signal.decision or {})["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+
+
 # ── the rule, pure ──────────────────────────────────────────────────────
 
 
