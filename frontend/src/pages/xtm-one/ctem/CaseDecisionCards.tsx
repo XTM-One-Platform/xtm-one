@@ -137,7 +137,7 @@ export function CaseRelatedIntelligence({ cards }: { cards: readonly CtemCaseDec
   if (list.length === 0) return null;
   const open = (id: string) => (openDecision ? openDecision(id) : navigate(workItemPath(id)));
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-label={t_i18n("Related intelligence")} data-testid="ctem-case-related-intelligence">
+    <section className="mt-4 flex min-w-0 flex-col gap-2 border-t border-elevation-subtle-soft pt-4" aria-label={t_i18n("Related intelligence")} data-testid="ctem-case-related-intelligence">
       <span className="font-medium">{t_i18n("Related intelligence")}</span>
       <span className="text-default-secondary">{t_i18n("Intelligence drafts linked to this case. They are not decisions of the case.")}</span>
       <ul className="flex min-w-0 flex-col gap-2">
