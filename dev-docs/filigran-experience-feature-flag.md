@@ -48,7 +48,7 @@ restart, and the resolved id list reaches the frontend through
 In Copilot or dev mode the entry and the route are gone whatever the flag says.
 
 With the flag on, administrators get the entry, which opens a page with two
-sections, **Enterprise Edition** (#3595) and **XTM Hub** (#3596).
+sections, **Enterprise Edition** (#3595) and **XTM Hub** (#3596, #3599).
 
 The Enterprise Edition section holds `EnterpriseEditionCard`, a design-system
 `Hero` in the design of the OpenCTI and OpenAEV Filigran Experience page. It
@@ -80,16 +80,58 @@ answers alone). What XTM One does not serve (the reason a stored
 license was refused) is not shown. Copilot mode has no editions: the page is
 XTM One's and the card renders nothing without an edition.
 
-The XTM Hub section holds the platform's registration
-card, `XtmHubRegistrationCard`, added unchanged next to the one on
-`Settings > Platform`, which stays (token-paste fallback included, no data
-migration: an existing registration is read as before), with a short
-explanation and an `Open XTM Hub` link. The card is **XTM One only**, like the
-page, and the flag only decides where the links to it lead.
+The XTM Hub section holds `XtmHubExperienceCard`,
+the platform's XTM Hub connection as OpenCTI's Filigran Experience card draws
+it. It is **not** the card of `Settings > Platform`: that one,
+`XtmHubRegistrationCard`, stays as it was (Registered / Unregister / Check now,
+token-paste fallback, Forget locally, a Hub URL field), so with the flag on the
+two cards show the same registration, designed differently, until the flag is
+removed. Both run the same legacy Hub window flow (`useXtmHubLegacyFlow`). The
+card is **XTM One only**, like the page, and the flag also decides where the
+links to it lead.
+
+`XtmHubExperienceCard`, what it shows and does:
+
+- **States**: Connected (connection date, last check, who connected, workspace),
+  Connectivity lost (last check, last known workspace) and Not connected (the
+  pitch, the status, the four feature tiles; a platform id change is Not
+  connected with its explanation). `connected_by_name` is empty for the
+  deployer's automatic registration and reads "Not applicable". The workspace
+  row (the Hub organization) keeps its place with an empty value until the Hub
+  has named it, never a placeholder, and is not drawn when Not connected.
+- **Check on load**: the card asks the Hub once per visit (`POST
+  /xtm-hub/registration/check`, no Check now button), registered or not (the
+  backend forgets its cached reachability with it), waits for the answer, and
+  keeps the last known data with an error toast when the check fails. It is a
+  query (`useXtmHubCheckOnLoad`), not a mutation fired from an effect: under
+  `React.StrictMode` a remounted mutation observer never receives its result.
+- **Actions**: Disconnect while Connected; Connect to XTM Hub when Connectivity
+  lost or Not connected; the Open XTM Hub link always. A valid trial licence
+  gets neither Connect nor Disconnect (the platform is the XTM Hub trial's own;
+  a trial that lost its registration can only open the Hub, and Connect after
+  the Hub forgot a custom Hub targets the default one: set a custom Hub on
+  `Settings > Platform`). The platform-token paste is on `Settings > Platform`
+  only.
+- **Unreachable Hub**: Connect and Disconnect stay visible but are disabled,
+  with the reason shown, while the backend (`hub_reachable` of `GET
+  /xtm-hub/registration/status`) or the browser (`useXtmHubBrowserReachable`,
+  a `HEAD` to `<hub origin>/health`) cannot reach the Hub, and while either
+  answer is still pending (disabled, no reason yet). An answer that cannot tell
+  (Copilot mode, a probe the page's policy blocked) never locks.
+- **Content-Security-Policy**: the browser probe is a `connect-src` request, so
+  with `CONTENT_SECURITY_POLICY_MODE=enforce` the SPA document names the Hub
+  origin, `XTM_HUB_DEFAULT_URL` and nothing read from the database
+  (`services/xtm_hub_connect_origins.py`), through `add_response_sources` from
+  the SPA catch-all in `main.py`. Only this document, only with this flag on
+  and in XTM One mode; `csp.py` is unchanged. Remove that flag condition when
+  the flag goes. The platform is registered with that Hub (the Hub URL typed on
+  the Settings > Platform card is going away); until it does, a registration
+  made with another address is probed from the browser under an enforced
+  policy, blocked, and reads as unknown (no lock).
 
 | Reference to the card | Flag on | Flag off |
 | --------------------- | ------- | -------- |
-| `Settings > Platform` card | Shown (XTM One), next to the page's | Shown (XTM One) |
+| `Settings > Platform` card (`XtmHubRegistrationCard`) | Shown (XTM One), next to the page's other card | Shown (XTM One) |
 | Product switcher, XTM Hub row (administrator, platform not registered) | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
 | ⌘K `XTM Hub` entry (administrator) | `filigranExperience.xtmHub` (`FiligranExperience.commands.ts`) | `settings.xtmHub` (`Settings.commands.ts`) |
 | Home `Connect XTM Hub` pill, administrator | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
@@ -129,7 +171,9 @@ unhealthy states do not read the flag.
 - **XTM Hub card and its links (#3596).** `xtmHubRegistrationPath({ xtmOne,
   filigranExperience })` in `lib/xtm-hub.ts` is the one place that says where
   the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
-  pill's target on top of it.
+  pill's target on top of it. The page's own card reads the registration
+  through `xtmHubConnection()` / `xtmHubActions()` (same module), pure
+  functions that never read the flag.
   Call sites pass the flag and the mode and never branch on the flag themselves;
   the page's card and the pill (`xtmHubPillConnect()`) read
   `useFeatureFlagResolved`, so the Connect pill waits for `/auth/config`
@@ -164,11 +208,13 @@ from `KNOWN_FEATURE_FLAGS` in `frontend/src/lib/utils.ts`; remove the
 page stays XTM One only); in `Sidebar.tsx` and `use-nav-group.ts` set
 `NavFlags.filigranExperience` from the mode alone (`isXtm` / `xtmOne`, as
 `intents`) and drop the flag read, and reword the Filigran Experience row of
-[Mode split](mode-split.md); delete the
+[Mode split](mode-split.md); drop the `FILIGRAN_EXPERIENCE` condition of
+`xtm_hub_connect_origins()` (`services/xtm_hub_connect_origins.py`, keep its
+mode condition); delete the
 `ENABLED_FEATURES` paragraph in `docs/docs/deployment/configuration.md`, the
 `.env.sample` line and this page. The Enterprise Edition card is on the page only; the Settings > Platform
 license card is not touched by the flag, and removing it from there is a separate
-decision. The XTM Hub card is on both pages (#3596). Dropping
+decision. The XTM Hub card is on both pages (#3596, a different card on each, #3599). Dropping
 it from `Settings > Platform` once the flag is gone is a separate decision; if
 taken, make `ParametersSection.tsx` never render it, drop the `filigranExperience`
 argument of `xtmHubRegistrationPath()` and `xtmHubConnectPath()` (keep their
@@ -186,5 +232,9 @@ the docs; `frontend/src/pages/FiligranExperience.test.tsx` and
 license flow, `pages/settings/ParametersLicenseCard.test.tsx` and the license
 cases of `ParametersSection.xtm-hub.test.tsx` the Settings card that stays;
 `frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
+`pages/settings/XtmHubExperienceCard.test.tsx`,
+`pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check under
+`React.StrictMode`, with the real query client),
+`backend/tests/test_xtm_hub_connect_origins.py` (the origin and the flag gate),
 `lib/commands/xtm-hub-commands.test.ts` and
 `pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

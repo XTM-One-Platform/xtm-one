@@ -30,7 +30,7 @@ import type { WorkItemAsk } from "@/types";
 export function flowDecisionView(question: string, ask: WorkItemAsk | null | undefined): DecisionView {
   return {
     question: ask?.question?.trim() || question,
-    context: (ask?.context ?? "").split("\n"),
+    context: ask?.context ?? null,
     // A flow park sends on one click: the work item `confirm` flag (#2150) is not read here.
     options: (ask?.options ?? []).map(({ key, label, effect }) => ({ key, label, effect })),
     recommendation: ask?.recommendation ?? null,

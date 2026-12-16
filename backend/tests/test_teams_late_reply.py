@@ -254,4 +254,7 @@ async def test_a_turn_whose_message_is_still_the_latest_posts_without_a_quote(gr
 async def test_a_send_outside_a_chat_turn_reads_nothing_before_posting(graph):
     sent, _ = graph
     await _send(None)
-    assert [method for method, _, _ in sent] == ["post"]
+    # The post goes first; the only read after it is /me, for the result's
+    # "Sent as" line (#5878).
+    assert sent[0][0] == "post"
+    assert [url for method, url, _ in sent if method == "get"] == [f"{GRAPH}/me"]

@@ -22,6 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
+import type { DecisionArtifact } from "@/types";
 
 /** Where a decision comes from (the `decisions.source_type` column). */
 type DecisionSourceType = "run" | "flow_run" | "work_item";
@@ -53,6 +54,8 @@ export interface WaitingDecision {
   link: string;
   /** False on a fleet read for a decision addressed to someone else: shown read only (#1493). */
   can_answer?: boolean;
+  /** The drafted rules a work item decision approves, shown as artifacts on its card (#5742). */
+  artifacts?: DecisionArtifact[];
 }
 
 export interface WaitingDecisions {
