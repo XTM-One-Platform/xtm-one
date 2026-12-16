@@ -29,12 +29,11 @@ async def test_a_switchover_mid_bootstrap_is_waited_out_and_frees_the_lock(monke
         monkeypatch.setattr(migrations, "engine", db.engine)
 
         with pytest.raises(sa_exc.DBAPIError) as raised:
-            async with migrations.bootstrap_lock():
-                async with db.engine.connect() as work:
-                    await work.execute(text("SELECT 1"))
-                    async with db.engine.connect() as switchover:
-                        await switchover.execute(_TERMINATE_THE_OTHERS)
-                    await work.execute(text("SELECT 1"))
+            async with migrations.bootstrap_lock(), db.engine.connect() as work:
+                await work.execute(text("SELECT 1"))
+                async with db.engine.connect() as switchover:
+                    await switchover.execute(_TERMINATE_THE_OTHERS)
+                await work.execute(text("SELECT 1"))
 
         assert "pg_advisory_unlock" not in str(raised.value)
         assert is_transient_database_error(raised.value)

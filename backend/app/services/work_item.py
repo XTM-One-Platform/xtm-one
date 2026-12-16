@@ -6228,9 +6228,9 @@ async def answer_work_item(
             answer["actor"] = acting_as
         if in_conversation:
             answer["via"] = "chat"
-            for field in ("conversation_id", "conversation_link", "agent"):
-                if in_conversation.get(field):
-                    answer[field] = in_conversation[field]
+            for conversation_field in ("conversation_id", "conversation_link", "agent"):
+                if in_conversation.get(conversation_field):
+                    answer[conversation_field] = in_conversation[conversation_field]
         from app.services.fleet_health_cards import past_due_answer_fields
 
         # A fleet health past_due card's answer carries the due date its option or text names (#4304).
