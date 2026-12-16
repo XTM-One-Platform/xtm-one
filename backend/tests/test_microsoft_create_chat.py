@@ -102,3 +102,114 @@ async def test_create_microsoft_chat_sets_roles_and_topic_for_group_chat(monkeyp
     assert members[0]["user@odata.bind"] == f"{_GRAPH}/users('me-123')"
     assert members[1]["user@odata.bind"] == f"{_GRAPH}/users('alice@example.com')"
     assert members[2]["user@odata.bind"] == f"{_GRAPH}/users('bob@example.com')"
+
+
+# -- reused 1:1 chats and the acting account (#5878) -------------------------
+
+_ME = {"id": "me-123", "displayName": "CEO Office Assistant", "userPrincipalName": "office@example.com"}
+
+
+class _Graph:
+    """A Graph stand-in answering ``/me``, ``POST /chats`` and message posts."""
+
+    def __init__(self, chat: dict[str, Any], status_code: int = 201) -> None:
+        self.chat = chat
+        self.status_code = status_code
+        self.calls: list[tuple[str, str, dict]] = []
+
+    async def __call__(self, _client, method, url, _provider, _op, **kwargs):
+        self.calls.append((method, url, kwargs))
+        if method == "get" and url.endswith("/me"):
+            return _StubResponse(_ME), None
+        if method == "post" and url.endswith("/chats"):
+            response = _StubResponse(self.chat)
+            response.status_code = self.status_code  # type: ignore[attr-defined]
+            return response, None
+        if method == "post" and url.endswith("/messages"):
+            return _StubResponse({"id": "m-1", "createdDateTime": "2026-12-16T10:00:00Z"}), None
+        return _StubResponse({}), None
+
+    def me_reads(self) -> int:
+        return sum(1 for method, url, _ in self.calls if method == "get" and url.endswith("/me"))
+
+
+async def _run(monkeypatch, graph: _Graph, *calls: tuple[str, dict[str, Any]]) -> list[str]:
+    from app.integrations.providers import microsoft as ms
+
+    monkeypatch.setattr(ms._common, "safe_request", graph)
+    executor = CallableToolExecutor()
+    build_tools(token="dummy", executor=executor)
+    out: list[str] = []
+    for index, (name, arguments) in enumerate(calls):
+        result = await executor.execute_tool(ToolCall(id=f"c{index}", name=name, arguments=arguments))
+        assert not result.is_error, result.content
+        out.append(result.content)
+    return out
+
+
+@pytest.mark.asyncio
+async def test_an_existing_one_on_one_chat_is_reported_as_reused(monkeypatch):
+    graph = _Graph({"id": "19:old@unq.gbl.spaces", "createdDateTime": "2026-10-01T08:00:00Z"}, status_code=200)
+
+    (content,) = await _run(
+        monkeypatch, graph, ("create_microsoft_chat", {"members": "alice@example.com", "message": "hello"})
+    )
+
+    assert content.startswith("Existing 1:1 chat reused (created 2026-10-01T08:00:00Z)"), content
+    assert "Chat created" not in content
+    assert "Chat ID: 19:old@unq.gbl.spaces" in content
+    assert "Initial message sent." in content
+    assert content.endswith(" Sent as: CEO Office Assistant (office@example.com).")
+
+
+@pytest.mark.asyncio
+async def test_a_new_one_on_one_chat_is_reported_as_created(monkeypatch):
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    graph = _Graph({"id": "19:new@unq.gbl.spaces", "createdDateTime": now})
+
+    (content,) = await _run(monkeypatch, graph, ("create_microsoft_chat", {"members": "alice@example.com"}))
+
+    assert content.startswith("Chat created. Chat ID: 19:new@unq.gbl.spaces. Type: oneOnOne."), content
+    assert "reused" not in content
+    assert content.endswith(" Sent as: CEO Office Assistant (office@example.com).")
+
+
+@pytest.mark.asyncio
+async def test_a_200_without_a_creation_date_still_reads_as_reused(monkeypatch):
+    graph = _Graph({"id": "19:old@unq.gbl.spaces"}, status_code=200)
+
+    (content,) = await _run(monkeypatch, graph, ("create_microsoft_chat", {"members": "alice@example.com"}))
+
+    assert content.startswith("Existing 1:1 chat reused (created at an unknown date)"), content
+
+
+@pytest.mark.asyncio
+async def test_a_group_chat_keeps_the_created_wording_with_the_acting_account(monkeypatch):
+    graph = _Graph({"id": "19:grp@thread.v2", "createdDateTime": "2026-10-01T08:00:00Z"}, status_code=200)
+
+    (content,) = await _run(
+        monkeypatch, graph, ("create_microsoft_chat", {"members": "alice@example.com, bob@example.com"})
+    )
+
+    assert content.startswith("Chat created. Chat ID: 19:grp@thread.v2. Type: group."), content
+    assert content.endswith(" Sent as: CEO Office Assistant (office@example.com).")
+
+
+@pytest.mark.asyncio
+async def test_a_chat_send_names_the_acting_account_and_reads_me_once_per_session(monkeypatch):
+    graph = _Graph({"id": "19:new@unq.gbl.spaces"})
+    chat = "19:1f2e3d4c5b6a79880716253443526170@thread.v2"
+
+    first, second = await _run(
+        monkeypatch,
+        graph,
+        ("send_microsoft_chat_message", {"chat_id": chat, "message": "one"}),
+        ("create_microsoft_chat", {"members": "alice@example.com"}),
+    )
+
+    assert first.startswith("Chat message sent. Message ID: m-1."), first
+    assert first.endswith(" Sent as: CEO Office Assistant (office@example.com).")
+    assert second.endswith(" Sent as: CEO Office Assistant (office@example.com).")
+    assert graph.me_reads() == 1
