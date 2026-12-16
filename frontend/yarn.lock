@@ -658,31 +658,31 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fontsource/elms-sans@npm:5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource/elms-sans@npm:5.3.0"
-  checksum: 10c0/0ea5c9966e63496e83c9b9c316171654d3d2443a4c4e6669be6545a27b212dba9bafc495a33dfef288ddc72a400be618ffa6723b13be564f8828e1c2d6687ef1
+"@fontsource/elms-sans@npm:5.3.1":
+  version: 5.3.1
+  resolution: "@fontsource/elms-sans@npm:5.3.1"
+  checksum: 10c0/40fba22f8dc3cf4a825b803a4917f13d44b944e176045899adcd263c68c08cf14795cf3351156b7007db7e44822bfcfd64a73c511a9a81d28ad41bb9b65a7b2f
   languageName: node
   linkType: hard
 
-"@fontsource/geologica@npm:5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource/geologica@npm:5.3.0"
-  checksum: 10c0/05e2f55acbba39d358d25d391a6126eb5f7c78da5fdd3493d07943c98978e3c9e43ff6e72527bf4ce6a4fbaa455430b5a5e1121632e3d774ee3a7dd1e6371119
+"@fontsource/geologica@npm:5.3.1":
+  version: 5.3.1
+  resolution: "@fontsource/geologica@npm:5.3.1"
+  checksum: 10c0/577d903497bc965801c8f36fd27cf21ebc33b1129a7c9f23b9d759e72e6fc8a90518d5565c82b8afa20c0fb53b011f90f2f9b79bbc35aea73c2098546c7866ec
   languageName: node
   linkType: hard
 
-"@fontsource/ibm-plex-mono@npm:5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource/ibm-plex-mono@npm:5.3.0"
-  checksum: 10c0/4aaf5a3c9efc7c32de4fa46ff3187ac63720904beab825f331ac01800038899761da23270f09d3fb5cff22f7cdc366904834854e2107229ad60833bba71c223d
+"@fontsource/ibm-plex-mono@npm:5.3.2":
+  version: 5.3.2
+  resolution: "@fontsource/ibm-plex-mono@npm:5.3.2"
+  checksum: 10c0/4989f7b2275237a5312e8e6b694cc8d850eec541d2996bb32d75a922acf1024fd901260159c97050d50bfdc266ad84d503f935aae1e113b0118959b45edbf27a
   languageName: node
   linkType: hard
 
-"@fontsource/ibm-plex-sans@npm:5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource/ibm-plex-sans@npm:5.3.0"
-  checksum: 10c0/8e4c7a849e8167c8de1905282a62ff312a4266e364e3c436fa6d89d650bbb30b3386157ae31af3783e00f85fa64fd7e26bee7ca232db7d22fdc082f6b531edb5
+"@fontsource/ibm-plex-sans@npm:5.3.1":
+  version: 5.3.1
+  resolution: "@fontsource/ibm-plex-sans@npm:5.3.1"
+  checksum: 10c0/23546515731eb1c3dfdbbf30a4b3fd1f816630bfd1f6b396067223245d45e69b39d98604387415ad9f72587021ed04425c77a42d853716393742ed98900d1136
   languageName: node
   linkType: hard
 
@@ -8182,10 +8182,10 @@ __metadata:
   dependencies:
     "@filigran/chatbot": "npm:15.0.1"
     "@filigran/design-system": "npm:1.17.0"
-    "@fontsource/elms-sans": "npm:5.3.0"
-    "@fontsource/geologica": "npm:5.3.0"
-    "@fontsource/ibm-plex-mono": "npm:5.3.0"
-    "@fontsource/ibm-plex-sans": "npm:5.3.0"
+    "@fontsource/elms-sans": "npm:5.3.1"
+    "@fontsource/geologica": "npm:5.3.1"
+    "@fontsource/ibm-plex-mono": "npm:5.3.2"
+    "@fontsource/ibm-plex-sans": "npm:5.3.1"
     "@formatjs/icu-messageformat-parser": "npm:3.5.14"
     "@playwright/test": "npm:1.63.0"
     "@radix-ui/react-dialog": "npm:1.1.23"
