@@ -6803,13 +6803,42 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
     return out
 
 
+async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues: list[str]) -> set[str]:
+    """The member *issues* of *case* whose latest ``issue_closed`` came from a control reconcile (#5987).
+
+    Only those may reopen when a read lists their device again: a member another pass closed (the
+    retired-asset pass of ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset,
+    a person) stays closed even when the source still lists the device. One read, none when *issues*
+    is empty.
+    """
+    if not issues:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemCaseEvent.issue, CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case.id,
+                CtemCaseEvent.kind == "issue_closed",
+                CtemCaseEvent.issue.in_(issues),
+            )
+            .order_by(CtemCaseEvent.at.asc())
+        )
+    ).all()
+    latest: dict[str, str] = {}
+    for issue, reason in rows:
+        latest[str(issue)] = str(reason or "")
+    return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
+
+
 async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
     """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
 
     A member is an asset signal of *case*. One the read no longer lists closes its member issue with the
     read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
     the source's page cap, or one that would close every open member (the control passing: the
-    validation decides that), closes nothing. Each member listed gets the read's facts on its
+    validation decides that), closes nothing. A closed member reopens only when this reconcile closed
+    it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
+    Each member listed gets the read's facts on its
     evidence. Never raises (logged); the caller commits.
     """
     from app.services import ctem_control_source_members as source_members
@@ -6865,6 +6894,15 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
                     reason=reason[:300],
                 )
             )
+        reopenable = await _closed_by_control_reconcile(
+            db,
+            case,
+            [
+                f"{SIGNAL_SOURCE}:{s.id}"
+                for s, m in rows
+                if not m.open and str(s.subject_ref or "").strip().lower() in failing
+            ],
+        )
         for signal, member in rows:
             name = str(signal.subject_ref or "").strip().lower()
             if name not in failing:
@@ -6873,7 +6911,7 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             refreshed = control_device_facts(evidence, details.get(name), now=now)
             if refreshed != evidence:
                 signal.evidence = refreshed
-            if member.open:
+            if member.open or f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
                 continue
             member.open = True
             changed += 1

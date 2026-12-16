@@ -123,9 +123,29 @@ async def test_a_closed_member_the_read_lists_again_reopens() -> None:
     names = ["mac-0.corp", "mac-1.corp"]
     signals, issues = _members(names, closed=("mac-1.corp",))
     db = _Session(signals, issues)
+    issue = f"{loop.SIGNAL_SOURCE}:{signals[1].id}"
+    db.answers.append([(issue, f"{loop.CONTROL_MEMBER_RECOVERED}: an earlier read")])
     changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
     assert changed == 1 and all(m.open for m in issues)
     assert [e.kind for e in db.added] == ["issue_reopened"]
+
+
+async def test_a_member_another_pass_closed_stays_closed_when_the_read_lists_it() -> None:
+    # A retired host Defender still lists: the retired-asset pass closed it, the read never reopens it.
+    names = ["mac-0.corp", "mac-1.corp", "mac-2.corp"]
+    signals, issues = _members(names, closed=("mac-1.corp", "mac-2.corp"))
+    db = _Session(signals, issues)
+    db.answers.append(
+        [
+            (f"{loop.SIGNAL_SOURCE}:{signals[1].id}", f"{loop.CONTROL_MEMBER_RECOVERED}: an earlier read"),
+            (f"{loop.SIGNAL_SOURCE}:{signals[1].id}", "Asset retired: mac-1.corp (tag decommissioned)"),
+            (f"{loop.SIGNAL_SOURCE}:{signals[2].id}", "Asset retired: mac-2.corp (tag archived)"),
+        ]
+    )
+    changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
+    assert changed == 0
+    assert [m.open for m in issues] == [True, False, False]
+    assert db.added == []
 
 
 async def test_a_listed_member_carries_the_device_id_last_seen_and_days_silent() -> None:
