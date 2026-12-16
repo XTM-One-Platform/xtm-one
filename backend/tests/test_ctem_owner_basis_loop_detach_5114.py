@@ -55,19 +55,21 @@ async def test_a_web_application_in_the_endpoints_group_never_inherits_its_owner
     # #5148: the foreign record is excluded from the group it never inherits from (primary assets give no owner).
     org, web, asset, group = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     db = Session(
-        [(web, asset, "web_application", "high")],  # the record, its asset, category and criticality
+        # the record, its asset, category, criticality and name key
+        [(web, asset, "web_application", "high", "ctem.octi.filigran.io")],
         [(group, web)],  # its groups
         [(group, "host"), (group, "mobile_device")],  # what the group's other members are
     )
-    assets, rank, exclude = await owner_of._case_assets(cast("Any", db), org, ["ctem.octi.filigran.io"])
+    assets, rank, exclude, by_name = await owner_of._case_assets(cast("Any", db), org, ["ctem.octi.filigran.io"])
     assert assets == [asset] and rank == {asset: 3} and exclude == {asset: {group}}
+    assert by_name == {"ctem.octi.filigran.io": {asset}}
 
 
 @pytest.mark.asyncio
 async def test_a_host_in_the_endpoints_group_keeps_its_owner() -> None:
     org, host, asset, group = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    db = Session([(host, asset, "host", None)], [(group, host)], [(group, "host")])
-    assets, rank, exclude = await owner_of._case_assets(cast("Any", db), org, ["desktop-qn6l1c3"])
+    db = Session([(host, asset, "host", None, "desktop-qn6l1c3")], [(group, host)], [(group, "host")])
+    assets, rank, exclude, _by_name = await owner_of._case_assets(cast("Any", db), org, ["desktop-qn6l1c3"])
     assert assets == [asset] and rank == {asset: 0} and exclude == {}
 
 

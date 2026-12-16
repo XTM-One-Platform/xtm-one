@@ -41,6 +41,8 @@ SET_TITLE_MAX = 200
 _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: A title this module (or the case opening) wrote: ``Patch CVE-...`` or ``Patch <N> CVEs``.
 _RULE_TITLE = re.compile(r"^Patch (?:CVE-\d{4}-\d{4,}\b|\d+ CVEs\b)", re.IGNORECASE)
+#: A rule title that counts its devices (#5924): recomputed even when the case holds one host.
+_COUNTED = re.compile(r" on \d+ devices$", re.IGNORECASE)
 
 
 def is_rule_title(title: object) -> bool:
@@ -80,13 +82,15 @@ def recomputed_title(case: Any, cves: Iterable[str], devices: Iterable[str]) -> 
     """The new title of *case*, ``None`` when it keeps its own (pure).
 
     Kept: a case that is not a patch case, a title no rule wrote, no CVE known, a title
-    already right, and a one-CVE one-device case (its opening title names them already).
+    already right, and a one-CVE one-device case (its opening title names them already),
+    unless that title counts devices (``on 2 devices`` written over two names of one host, #5924).
+    *devices* are one name per distinct host (:func:`ctem_case_owner.case_hosts`).
     """
     if getattr(case, "remediation_kind", None) != "patch" or not is_rule_title(case.title):
         return None
     ids = list(dict.fromkeys(c.upper() for c in cves if isinstance(c, str)))
     names = list(dict.fromkeys(str(d) for d in devices if d))
-    if len(ids) <= 1 and len(names) <= 1:
+    if len(ids) <= 1 and len(names) <= 1 and not _COUNTED.search(str(case.title).strip()):
         return None
     title = patch_case_title(ids, names, getattr(case, "product_label", None))
     return title if title and title != case.title else None
@@ -99,9 +103,12 @@ def _case_key_cves(case: Any) -> list[str]:
 
 
 async def _case_reads(db: AsyncSession, case: Any) -> tuple[list[str], list[str]]:
-    """The CVEs and the device names the signals of *case* name, with its key CVEs."""
+    """The CVEs and one name per distinct host the signals of *case* name, with its key CVEs.
+
+    #5924: names of one canonical inventory asset (``host-a``, ``host-a.corp.example``) are one device.
+    """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem_case_owner import case_hosts, case_signal_asset_names
     from app.services.ctem_scope_gate import case_cve_ids
 
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
@@ -110,7 +117,8 @@ async def _case_reads(db: AsyncSession, case: Any) -> tuple[list[str], list[str]
     for signal in signals:
         cves.extend(case_cve_ids(signal.subject_ref, signal.subject_label, signal.evidence))
         devices.extend(case_signal_asset_names(signal))
-    return list(dict.fromkeys(c.upper() for c in cves)), list(dict.fromkeys(devices))
+    hosts = await case_hosts(db, getattr(case, "organization_id", None), list(dict.fromkeys(devices)))
+    return list(dict.fromkeys(c.upper() for c in cves)), hosts
 
 
 async def retitle_patch_case(db: AsyncSession, case: Any) -> bool:
