@@ -44,7 +44,7 @@ import { formatListSlots } from "@/lib/format-list";
 import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
 import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
-import type { CaseAutomation, CaseLoopWait, CaseWork } from "./case-workers";
+import { caseDecisionAnchor, type CaseAutomation, type CaseLoopWait, type CaseWork } from "./case-workers";
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { caseCatchUpAsked, caseCatchUpHint, caseCatchUpLabel } from "./case-catch-up";
 
@@ -443,6 +443,33 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
           )}
         </LoopRow>
       )}
+      {wait.kind === "decisions" && (
+        <LoopRow testId="ctem-case-work-decisions">
+          <span className="flex min-w-0 flex-col">
+            <span className="content-compact text-default-secondary">{t_i18n("Waits for a decision")}</span>
+            {/* The oldest waiting card by name, as the gate row names its decision (UX round 1 on #5834, B4). */}
+            <span className="font-medium content-base">
+              {wait.count > 1
+                ? t_i18n("Waiting for: {decision} and {more, plural, other {# more}}", { decision: wait.title || t_i18n("A decision"), more: wait.count - 1 })
+                : t_i18n("Waiting for: {decision}", { decision: wait.title || t_i18n("A decision") })}
+            </span>
+          </span>
+          {wait.workItemId && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              data-testid="ctem-case-work-decisions-answer"
+              onClick={() => {
+                if (!focusGateDecision(caseDecisionAnchor(wait.workItemId!))) openWorkItem(wait.workItemId!);
+              }}
+            >
+              <Icon name="arrow-down" size={16} aria-hidden />
+              {t_i18n("Answer on this page")}
+            </Button>
+          )}
+        </LoopRow>
+      )}
       {last && (
         <LoopRow testId="ctem-case-work-last-run">
           <span className="flex min-w-0 flex-wrap items-center gap-2 content-compact text-default-secondary">
@@ -490,7 +517,7 @@ function WorkedBy({
         ? queued
           ? t_i18n("Queued since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
           : t_i18n("Running since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
-        : wait.kind === "gate"
+        : wait.kind === "gate" || wait.kind === "decisions"
           ? t_i18n("Waits for a person")
           : wait.kind === "catch_up"
             ? caseCatchUpLabel(wait.reading, t_i18n)
@@ -532,7 +559,9 @@ function WorkedBy({
             </span>
           </span>
         </div>
-        {work.kind === "on" && (wait.kind === "gate" || work.last) && <LoopState wait={wait} last={work.last} unknownAgent={unknownAgent} />}
+        {work.kind === "on" && (wait.kind === "gate" || wait.kind === "decisions" || work.last) && (
+          <LoopState wait={wait} last={work.last} unknownAgent={unknownAgent} />
+        )}
       </CardContent>
     </Card>
   );
