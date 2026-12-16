@@ -124,7 +124,7 @@ dependencies = [
   "resvg-py==0.3.2",
 
   # Code interpreter (sandboxed Python execution in chat)
-  "matplotlib==3.10.9",
+  "matplotlib==3.11.2",
   "numpy==2.4.6",
   "pandas==3.0.3",
   "scipy==1.17.1",  # also the evaluation metrics: pairing JSON list entries
