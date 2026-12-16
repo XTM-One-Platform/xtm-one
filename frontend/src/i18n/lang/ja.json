@@ -24983,6 +24983,6 @@
   "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "検出事項は、ソースが読み取った項目 (脆弱性や漏えいしたシークレットなど) で、再読み取りの回数にかかわらず 1 件として数えます。値は 30 日間に確認された未解決の検出事項 (ソース表と同じ) です。棒グラフは各日に初めて確認された検出事項を、その後の解決の有無にかかわらず数え、値の下の行はそのうち解決済みの件数を示します。",
   "{seconds} s": "{seconds} 秒",
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
-  "Drafted rule": "作成されたルール",
+  "Drafted rule": "作成済みルール",
   "Drafted rules": "作成済みルール"
 }
