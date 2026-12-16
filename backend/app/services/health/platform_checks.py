@@ -692,8 +692,8 @@ async def worker_restarts(db: AsyncSession, now: datetime) -> list[CheckResult]:
             starts > WORKER_RESTARTS_PER_HOUR or unclean > 0,
             evidence={"values": values, "threshold": WORKER_RESTARTS_PER_HOUR, "source": worker_memory.RESTARTS_KEY},
             recommendation=(
-                "Read the worker's container events: an OOMKilled worker needs a higher memory limit, or a lower "
-                "WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner."
+                "Read the worker's container events: an OOMKilled worker needs a higher memory limit or a lower "
+                "WORKER_CONCURRENCY."
             ),
         )
     ]

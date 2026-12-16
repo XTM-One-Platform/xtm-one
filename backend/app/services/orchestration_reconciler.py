@@ -1206,11 +1206,10 @@ async def _run_cycle(worker_id: str) -> None:
         # this cycle. Outbox/periodic work doesn't consume execution slots, so it
         # still runs below.
         available = 0 if draining or not claims_here(adapter) else _available_slots_for(adapter, adapters)
-        # #5703: above its memory soft limit this worker claims nothing new (the work stays queued for a
-        # worker with room), and in the minutes after its start it claims a few at a time, so the runs a
-        # killed worker left are not all resumed at once into the peak that killed it.
+        # #5703: in the minutes after its start the worker claims a few at a time, so the runs a killed worker
+        # left are not all resumed at once. #5738: memory never stops a claim; the worker never pauses.
         if available > 0:
-            available = worker_memory.ramp_limit(available) if worker_memory.admits() else 0
+            available = worker_memory.ramp_limit(available)
         kept_states = _kept_states(adapter)
         if kept_states and available > 0:
             # The slots of the work in flight on a worker asked to stop are kept for it.

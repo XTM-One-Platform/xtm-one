@@ -1,32 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Memory admission control of the worker process (#5703).
+"""Memory visibility, claim ramp and restart records of the worker process (#5703, #5738).
 
-The worker took every job and every run its slots allowed, whatever its memory: at its 2 GiB
-container limit the kernel killed it (OOMKilled), every run in flight was resumed by the next
-worker at once, and the same peak killed it again about every five minutes while the assignment
-queue starved.
+THE WORKER NEVER STOPS CLAIMING (#5738). Protect memory with container limits, concurrency and
+leaks fixed, never by a pause. #5703 added an admission pause above 70 % of the limit with a
+resume below 60 %: a CPython worker rarely gives its freed heap back to the OS, so an idle worker
+stayed above the resume line and claimed nothing for hours (production, 16 Dec 2026: every
+assignment of the instance stopped, runs expired before start). No code path may return zero
+claims because of memory; ``tests/test_worker_never_pauses_5738.py`` holds that invariant.
 
-This module lets the worker stop taking new work before the limit, without refusing any:
+What this module does:
 
 * :func:`limit_bytes` reads the container's memory limit from the cgroup (v2 ``memory.max``,
-  v1 ``memory.limit_in_bytes``); ``None`` when no limit is set or readable (a laptop, a VM), and
-  admission then never pauses: the behaviour of a deployment without a limit is unchanged.
+  v1 ``memory.limit_in_bytes``); ``None`` when no limit is set or readable (a laptop, a VM).
 * :func:`used_bytes` reads the cgroup's working set: what it charges (``memory.current`` /
   ``usage_in_bytes``) less its inactive file cache (``inactive_file`` / ``total_inactive_file`` of
   ``memory.stat``), the figure the kubelet uses, since the kernel reclaims that cache before an OOM
   kill; else the process's resident set (``VmRSS``).
-* :func:`admits` says whether the worker may claim new work now: it stops above
-  ``WORKER_MEMORY_SOFT_LIMIT_PERCENT`` of the limit (70 by default) and resumes only below
-  ``WORKER_MEMORY_RESUME_PERCENT`` (60 by default), so it does not flap on the threshold. What
-  already runs keeps running; what is queued waits in the queue, never dropped.
+* :func:`used_share` is the share of the limit in use, written on the running mark: memory is
+  seen, never blocking.
 * :func:`ramp_limit` spreads the claims of the first ``WORKER_CLAIM_RAMP_SECONDS`` after the
   worker started (120 by default): the runs a stopped worker left behind are resumed a few at a
   time instead of all at once, which was the peak that killed the previous worker.
 
-The orchestration reconciler asks :func:`admits` and :func:`ramp_limit` before each claim, and the
-SAQ queue asks :func:`admits` before each dequeue (``app.core.queue``). Each answer is a file read,
-cached for :data:`SAMPLE_SECONDS`, never a network call.
+The orchestration reconciler asks :func:`ramp_limit` before each claim. A memory reading is a file
+read, cached for :data:`SAMPLE_SECONDS`, never a network call.
 
 :func:`note_start` and :func:`note_clean_stop` record the worker's restarts in Redis for the
 Platform Health check ``xtm_one.worker_restarts``: a container restarted in the same pod keeps its
@@ -70,7 +68,6 @@ RESTARTS_KEEP_SECONDS = 24 * 3600
 RUNNING_TTL_SECONDS = 15 * 60
 
 _started_at = time.monotonic()
-_paused = False
 _last_sample: tuple[float, int | None] = (0.0, None)
 
 
@@ -136,24 +133,6 @@ def used_bytes() -> int | None:
     return _rss_bytes()
 
 
-def _percent(name: str, default: int) -> int:
-    try:
-        value = int(getattr(settings, name, default))
-    except (TypeError, ValueError):
-        value = default
-    return max(0, min(100, value))
-
-
-def thresholds() -> tuple[int, int] | None:
-    """``(pause_above, resume_below)`` in bytes, or ``None`` when admission never pauses."""
-    limit = limit_bytes()
-    soft = _percent("worker_memory_soft_limit_percent", 70)
-    if limit is None or soft == 0:
-        return None
-    resume = min(_percent("worker_memory_resume_percent", 60), soft)
-    return limit * soft // 100, limit * resume // 100
-
-
 def _sample() -> int | None:
     global _last_sample
     at, value = _last_sample
@@ -172,41 +151,6 @@ def used_share() -> float | None:
     if not limit or used is None:
         return None
     return used / limit
-
-
-def admits() -> bool:
-    """Whether the worker may claim new work now. Never raises: an unreadable cgroup admits."""
-    global _paused
-    try:
-        bounds = thresholds()
-        if bounds is None:
-            _paused = False
-            return True
-        used = _sample()
-        if used is None:
-            return True
-        pause_above, resume_below = bounds
-        if not _paused and used >= pause_above:
-            _paused = True
-            logger.warning(
-                "Worker memory at %d MiB of a %d MiB pause threshold: no new job or run is claimed until it falls "
-                "below %d MiB; queued work waits, nothing is dropped (#5703)",
-                used >> 20,
-                pause_above >> 20,
-                resume_below >> 20,
-            )
-        elif _paused and used < resume_below:
-            _paused = False
-            logger.info("Worker memory back to %d MiB: claims resume (#5703)", used >> 20)
-        return not _paused
-    except Exception as exc:  # admission must never stop the worker
-        logger.debug("Worker memory admission not read: %s", format_exception_message(exc))
-        return True
-
-
-def paused() -> bool:
-    """Whether admission is paused now (as last decided by :func:`admits`)."""
-    return _paused
 
 
 def ramp_limit(available: int) -> int:
