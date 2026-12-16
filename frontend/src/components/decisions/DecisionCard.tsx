@@ -153,17 +153,38 @@ const RECOMMENDED_MARK = new RegExp(
 /**
  * A context as one Markdown document (#5742), "" when empty. Pure: tests read it.
  *
- * A string is kept as written: no per-line split, trim or blank-line drop, so a fenced code block, a
- * list and indentation reach the renderer whole. Lines given as a list (a tool approval's names) are
- * joined as paragraphs, as before.
+ * A string is kept as written: no trim or blank-line drop, so a fenced code block, a list and
+ * indentation reach the renderer whole. Two plain prose lines stay two paragraphs, as the card showed
+ * them before (an ask's "2 to 4 plain lines"): only outside a fence, and never before a list item, an
+ * indented, quoted, table or heading line. Lines given as a list (a tool approval's names) are joined
+ * as paragraphs, as before.
  */
 export function contextMarkdown(context: string | readonly string[] | null | undefined): string {
   if (context == null) return "";
-  if (typeof context === "string") return context.trim() ? context.replace(/^\s*\n|\s+$/g, "") : "";
+  if (typeof context === "string") return context.trim() ? proseParagraphs(context.replace(/^\s*\n|\s+$/g, "")) : "";
   return context
     .map((line) => line.trim())
     .filter(Boolean)
     .join("\n\n");
+}
+
+const FENCE = /^\s{0,3}(```|~~~)/;
+// A line that continues a Markdown block: a list item, indentation, a quote, a table row, a heading.
+const BLOCK_LINE = /^(\s+\S|\s*([-*+]|\d+[.)])\s|\s*[>|#])/;
+
+function proseParagraphs(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  lines.forEach((line, index) => {
+    out.push(line);
+    if (FENCE.test(line)) inFence = !inFence;
+    const next = lines[index + 1];
+    if (inFence || next === undefined || !line.trim() || !next.trim()) return;
+    if (FENCE.test(next) || BLOCK_LINE.test(line) || BLOCK_LINE.test(next)) return;
+    out.push("");
+  });
+  return out.join("\n");
 }
 
 /**

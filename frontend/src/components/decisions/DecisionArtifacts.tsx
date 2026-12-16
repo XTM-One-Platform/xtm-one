@@ -32,8 +32,8 @@ import type { DecisionArtifact } from "@/types";
 
 const COPY_FEEDBACK_MS = 2000;
 
-/** The file extension of a rule language; `txt` for one not known. Pure: tests read it. */
-export function artifactExtension(language: string | null | undefined): string {
+/** The file extension of a rule language; `txt` for one not known. Pure. */
+function artifactExtension(language: string | null | undefined): string {
   const lang = (language ?? "").trim().toLowerCase();
   const known: Record<string, string> = { kql: "kql", spl: "spl", sigma: "yml", yara: "yar", eql: "eql", esql: "esql", lucene: "txt", sql: "sql" };
   return known[lang] ?? "txt";
@@ -120,7 +120,7 @@ export function DecisionArtifacts({ artifacts, testId = "decision-artifacts" }: 
   return (
     <section className="space-y-2" data-testid={testId} aria-label={t_i18n("Drafted rules")}>
       <h4 className="content-caption font-medium text-default-secondary">
-        {t_i18n("{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}", { count: shown.length })}
+        {t_i18n("Drafted rules")}
       </h4>
       {shown.map((artifact, index) => (
         <ArtifactCard key={`${artifact.key}-${index}`} artifact={artifact} testId={`${testId}-${index}`} />

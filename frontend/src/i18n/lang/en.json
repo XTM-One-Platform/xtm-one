@@ -24964,6 +24964,5 @@
   "{seconds} s": "{seconds} s",
   "{hours} h {minutes} min": "{hours} h {minutes} min",
   "Drafted rule": "Drafted rule",
-  "Drafted rules": "Drafted rules",
-  "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}": "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}"
+  "Drafted rules": "Drafted rules"
 }

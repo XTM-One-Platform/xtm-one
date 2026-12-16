@@ -21,6 +21,9 @@ describe("decision context as one Markdown document", () => {
   it("keeps a string whole and joins a list of lines as paragraphs", () => {
     const text = "Why:\n\n- first\n- second\n\n```kql\nDeviceProcessEvents\n|   project A\n```";
     expect(contextMarkdown(text)).toBe(text);
+    // Two plain prose lines stay two paragraphs, as before; a fence keeps its lines whole.
+    expect(contextMarkdown("one\ntwo")).toBe("one\n\ntwo");
+    expect(contextMarkdown("```\na\nb\n```")).toBe("```\na\nb\n```");
     expect(contextMarkdown(["  a ", "", "b"])).toBe("a\n\nb");
     expect(contextMarkdown("  \n ")).toBe("");
     expect(contextMarkdown(null)).toBe("");
@@ -40,8 +43,10 @@ describe("decision context as one Markdown document", () => {
     renderWithProviders(<DecisionCard view={workItemDecisionView(item, t)} canAnswer onAnswer={vi.fn()} testId="md" />);
     const full = screen.getByTestId("md-full-context");
     expect(full.querySelectorAll("li")).toHaveLength(2);
-    const code = full.querySelector("pre code");
-    expect(code?.textContent).toContain("|   project Timestamp");
+    // The fence is one code block (ChatMarkdown's), its indentation kept.
+    expect(full.querySelectorAll("[data-testid='chat-code-block']")).toHaveLength(1);
+    expect(full.textContent).toContain("|   project Timestamp");
+    expect(full.textContent).toContain("DeviceProcessEvents");
   });
 });
 
@@ -54,7 +59,7 @@ describe("drafted rules as artifacts", () => {
 
   it("shows one artifact per draft with title, technique, language, code, copy and download", async () => {
     const writeText = vi.fn(async () => undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const second: DecisionArtifact = { key: "gap:T1059", title: "Gap T1059", technique: "T1059", language: "sigma", code: "title: x\n  detection: y" };
     renderWithProviders(<DecisionArtifacts artifacts={[RULE, second]} testId="ar" />);
     expect(screen.getByTestId("ar-0-title").textContent).toBe("Production change: T1046");
