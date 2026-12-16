@@ -625,6 +625,22 @@ def _remember_written_trigger_config(_mapper: Any, _connection: Any, target: Ass
         target._stored_trigger_config = deepcopy(target.__dict__["trigger_config"])
 
 
+@event.listens_for(Assignment, "after_insert")
+def _consumer_created(_mapper: Any, _connection: Any, target: Assignment) -> None:
+    """A consumer of answers created enabled: its agent's pending answers are applied at the commit (#5996)."""
+    from app.services.work_item_answer_consumers import on_consumer_write
+
+    on_consumer_write(target, inserted=True)
+
+
+@event.listens_for(Assignment, "after_update")
+def _consumer_changed(_mapper: Any, _connection: Any, target: Assignment) -> None:
+    """A consumer of answers enabled or retriggered: the same replay (#5996)."""
+    from app.services.work_item_answer_consumers import on_consumer_write
+
+    on_consumer_write(target, inserted=False)
+
+
 class AssignmentRun(Base):
     """Execution log for a single assignment run."""
 

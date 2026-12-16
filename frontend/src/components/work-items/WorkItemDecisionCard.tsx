@@ -64,7 +64,7 @@ import {
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
 import { useToast } from "@/components/ui/toast";
-import { WorkItemAskAgent } from "@/components/work-items/WorkItemAskAgent";
+import { WorkItemAskAgent, unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { WorkItemCaseLink, itemCases, linksWithoutCase, noCasePirLink } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
@@ -264,17 +264,12 @@ export function WorkItemDecisionCard({
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
-      // Nothing enabled applies it yet (#3127): never say "sent" for an answer that waits.
-      const unapplied = !keeps && answered?.answer_warning === "no_enabled_consumer";
+      // Only an owner agent that cannot run leaves the answer waiting, named (#3127, #5996); any other
+      // answer is applied by the platform, a run of the owner when nothing else takes it: "sent".
+      const unapplied = keeps ? null : unappliedAnswerToast(t_i18n, answered);
       toast(
         unapplied
-          ? {
-              title: t_i18n("Answer recorded, not applied yet"),
-              description: t_i18n(
-                "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.",
-              ),
-              variant: "warning",
-            }
+          ? unapplied
           : {
               title: keeps ? t_i18n("Answer recorded") : t_i18n("Answer sent"),
               description: keeps

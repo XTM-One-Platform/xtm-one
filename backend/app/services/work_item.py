@@ -5965,13 +5965,8 @@ async def requeue_work_item(
 
 
 MAX_ANSWER_TEXT_CHARS = 4000
-#: Stamped on an item answered while no enabled automation of its owner takes it (#3127).
-UNAPPLIED_ANSWER_NOTE = (
-    "ANSWER NOT APPLIED YET: no enabled automation of the owner agent takes this item; "
-    "it is applied once its fleet or its listener is enabled."
-)
-#: The ``answer_warning`` code ``answer_work_item`` returns with such an answer: the card shows it.
-UNAPPLIED_ANSWER_WARNING = "no_enabled_consumer"
+#: Stamped on an item answered while its owner agent cannot run (#3127, #5996): the reason follows.
+UNAPPLIED_ANSWER_NOTE = "ANSWER NOT APPLIED YET: "
 
 
 class WorkItemNotWaitingError(ValueError):
@@ -6513,18 +6508,27 @@ async def answer_work_item(
                     text=words or None,
                 )
             unapplied = False
+            # Why the answer waits (#5996): the owner agent disabled or its account deactivated, by name.
+            waits: tuple[str, str] | None = None
             if item.status == "open":
-                from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
+                from app.services import work_item_answer_consumers as consumers
 
-                # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
-                # The flag is written either way (#5416): an answer a consumer takes reads unapplied false,
-                # so the fleet health finding never mistakes it for one nothing applied.
-                unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                # Nothing enabled takes it (#3127): flagged, then applied by a run of the owner the platform
+                # starts after the commit (#5996), unless the owner cannot run: its reason is stamped and the
+                # answer is applied once it can. The flag is written either way (#5416).
+                unapplied = not await consumers.has_answer_consumer(db, item, previous_status=previous_status)
                 stamped = dict(item.payload or {})
-                stamped["answer"] = {**(stamped.get("answer") or answer), UNAPPLIED_KEY: unapplied}
-                item.payload = stamped
+                stamped_answer = {**(stamped.get("answer") or answer), consumers.UNAPPLIED_KEY: unapplied}
                 if unapplied:
-                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
+                    waits = await consumers.owner_unavailable(db, item)
+                    if uid is not None:
+                        stamped_answer[consumers.BY_USER_KEY] = str(uid)
+                    if waits is not None:
+                        stamped_answer[consumers.UNAPPLIED_REASON_KEY] = waits[0]
+                stamped["answer"] = stamped_answer
+                item.payload = stamped
+                if waits is not None:
+                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE + consumers.unavailable_owner_text(*waits) + ".", now)
                     # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
                     rest = item.description[len(note) :]
                     item.description = f"{note}\n\n{warn}{rest}"
@@ -6542,9 +6546,14 @@ async def answer_work_item(
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
     await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
     await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
+    if unapplied and waits is None:
+        from app.services.work_item_answer_consumers import apply_unapplied_answers
+
+        # No listener or inbox takes it (#5996): the platform starts a run of the owner for it now.
+        await apply_unapplied_answers(item_ids=[wid])
     view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-    if unapplied and view is not None:
-        view = {**view, "answer_warning": UNAPPLIED_ANSWER_WARNING}
+    if waits is not None and view is not None:
+        view = {**view, "answer_warning": waits[0], "answer_warning_agent": waits[1]}
     return view
 
 

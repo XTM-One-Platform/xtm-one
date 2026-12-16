@@ -32,7 +32,7 @@ No finding means healthy: stop there. Send nothing, write nothing.
 | `past_due` | owner | an open item is past its due date |
 | `decision_past_due` | remind | an open decision (needs_human) is past its due date; its card is the decision and nothing reminds its recipient. Name it in the advisory with a link to its card |
 | `not_picked_up` | owner | an open item no inbox will take: no owner, an owner with no work-item inbox, or inboxes whose correlation prefix or priority leave it out; the fix is an owner whose inbox takes it, a wider inbox, or cancelling it |
-| `answered_decision_unapplied` | owner | a person answered a decision 15 minutes ago or more and nothing applied it: the owner has no enabled automation taking the item (a fleet left disabled, a Gate answered listener off); the fix is enabling the fleet or the listener, which applies each such answer once, or handing the item to an agent whose inbox takes it; never answer it again |
+| `answered_decision_unapplied` | auto | a person answered a decision 2 minutes ago or more and no run is applying it; the safe fix starts a run of the owner agent for each such item (or replays it to a listener or inbox now there), never a second run while one is in flight. An owner that is disabled or whose account is deactivated keeps it waiting: name it to the owner, whose enable applies the answer once; never answer it again |
 | `answered_decision_queued` | owner | a person answered a decision 15 minutes ago or more, the owner had a consumer at answer time and still has one: a run for the item is queued or running, or the owner's inbox takes it next; no automation is missing, never enable or re-answer anything: name the owner's queue (queued runs, worker capacity, inbox concurrency) when it lasts |
 | `ask_inbox_unclaimed` | owner | a person sent Re-check, It's solved or Do it 15 minutes ago or more, the item went back to its owner's inbox and no inbox took it (nothing moved since); the fix is enabling the inbox or widening its correlation prefix or priority, then sending the ask again |
 | `blocked_without_blocker` | owner | a blocked item is not black or white: no owner, only a free-text reason, needs_human without an ask card, or its blocked_on items all cancelled; the fix is a valid blocker (`blocked_on`, `blocked_on_refs`, or `needs_human` with an ask; skill "Fleet design and operations" section 4), or `not_before` for a deferral |
@@ -54,7 +54,7 @@ A finding you can explain and that needs nothing (a member disabled on purpose, 
 
 ## 3. Apply the safe fixes only
 
-Call `get_fleet_health(fleet_id, apply_safe_fixes=true)` once. It releases the orphaned claims through the platform's own claim sweep, which never touches a claim a live run holds; the answer lists what it applied.
+Call `get_fleet_health(fleet_id, apply_safe_fixes=true)` once. It releases the orphaned claims through the platform's own claim sweep, which never touches a claim a live run holds, and applies the answered decisions nothing applied through a run of their owner; the answer lists what it applied.
 
 Never apply an `owner` fix yourself: do not enable or disable agents, pause or delete assignments, edit shared state you do not own, change exposure or cancel items.
 

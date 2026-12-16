@@ -7,6 +7,7 @@ import {
   offersAskTheAgent,
   recommendedOption,
   sentToast,
+  unappliedAnswerToast,
   waitsForDecision,
 } from "@/components/work-items/WorkItemAskAgent";
 import { CLOSE_EFFECTS, REQUEUE_EFFECT, STALE_REASON_LABELS, staleBadgeText, staleReasonText } from "@/lib/work-item-effects";
@@ -78,10 +79,25 @@ describe("an ask on a decision says what it does (#4111, UX #4114 B1 B2)", () =>
     expect(recommendedOption({ ...decision, ask: { ...decision.ask, recommendation: null } } as never)).toBeNull();
   });
 
-  it("never says the agent applies an answer nothing enabled takes yet", () => {
-    const toast = sentToast(identity, { via: "answer", agent: { name: "Loop" }, item: { answer_warning: "no_enabled_consumer" } }, "Mobilize");
-    expect(toast.title).toBe("Answer recorded, not applied yet");
-    expect(toast.variant).toBe("warning");
+  it("never says the agent applies an answer its disabled owner cannot take, and names it (#5996)", () => {
+    const disabled = sentToast(
+      identity,
+      { via: "answer", agent: { name: "Loop" }, item: { answer_warning: "owner_disabled", answer_warning_agent: "Loop" } },
+      "Mobilize",
+    );
+    expect(disabled.title).toBe("Answer recorded, not applied yet");
+    expect(disabled.variant).toBe("warning");
+    expect(disabled.description).toContain("Loop is disabled");
+    const deactivated = unappliedAnswerToast(identity, { answer_warning: "owner_deactivated", answer_warning_agent: "Loop" });
+    expect(deactivated?.description).toContain("The account that owns Loop is deactivated");
+  });
+
+  it("never blames automations that are off: an answer the platform applies is sent (#5996)", () => {
+    expect(unappliedAnswerToast(identity, {})).toBeNull();
+    expect(unappliedAnswerToast(identity, { answer_warning: "no_enabled_consumer" })).toBeNull();
+    const sent = sentToast(identity, { via: "answer", agent: { name: "Loop" }, item: {} }, "Mobilize");
+    expect(sent.variant).toBe("success");
+    expect(sent.description).not.toContain("automations");
   });
 
   it("names the option answered, and keeps Sent for a plain item", () => {
