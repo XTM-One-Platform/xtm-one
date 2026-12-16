@@ -240,9 +240,7 @@ async def _hold_on_device(db: AsyncSession, signal: Any, fix: Any, *, vertical: 
     if matched is None:
         return None
     case, shared = matched
-    await _hold(
-        db, signal, case, now=now, why=f"device accepted as a risk on case {case.id} for the same {shared}"
-    )
+    await _hold(db, signal, case, now=now, why=f"device accepted as a risk on case {case.id} for the same {shared}")
     logger.info("CTEM #5935: signal %s held on accepted case %s (%s)", signal.id, case.id, shared)
     return case
 
