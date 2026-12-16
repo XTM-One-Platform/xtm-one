@@ -50,7 +50,7 @@ dependencies = [
   "bcrypt==5.0.0",
   "authlib==1.9.1",
   "defusedxml==0.7.1",  # untrusted XML parsing (template asset SVG sanitizer)
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "python3-saml==1.16.0",
   # TOTP two-factor authentication (RFC 6238) — authenticator apps such as
   # Google Authenticator, Microsoft Authenticator, KeePassXC (see services/mfa.py).
