@@ -188,6 +188,21 @@ RUNNING_TAIL = 2_000
 BACKGROUND_FIRST_LINES_SECONDS = 1.0
 #: Seconds a stop waits for the helper to end the process group and write the end marker.
 STOP_WAIT_SECONDS = 10.0
+#: Seconds between two copies of a running command's output so far into its workspace run directory (#5847): a
+#: container lost with a restart then still leaves what the command printed until the last copy.
+PARTIAL_STAGE_SECONDS = 30.0
+#: Characters of stdout and of stderr a copy of the output so far keeps (their tails).
+PARTIAL_TAIL = 64 * 1024
+#: File name prefix of the report a running command had written so far, copied beside its output.
+PARTIAL_REPORT_PREFIX = "partial-"
+#: The record of the last copy of a running command's output (when, how far into the run), beside it.
+PARTIAL_META = "partial.json"
+#: What a run directory holds for a run lost with its container (the cause, when the loss was seen).
+LOST_FILE = "lost.json"
+#: Seconds within which a run started after a loss and lost in turn is not started a third time.
+LOSS_WINDOW_SECONDS = 3600.0
+#: Seconds a read of the sandbox server's own account of a restart may take.
+CAUSE_READ_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
@@ -287,6 +302,8 @@ class CommandOutcome:
     #: A polled run's container or run directory is gone (a restart, a rollout): its result is lost, a state
     #: the answer names so the turn runs the check again, never an error (a friction the platform created).
     lost: bool = False
+    #: The lost run had itself been started after a loss of its container: it was not started a third time.
+    repeated_loss: bool = False
 
 
 #: pytest's names for a test file it could not collect: the section header and the short summary line.
@@ -1576,7 +1593,18 @@ def _default_api(user_id: uuid.UUID | None) -> Any:
     async def _pool_state(image_key: str):
         return await sandbox_pool_state(image_key)
 
-    return SimpleNamespace(connect=_connect, create=_create, pool_state=_pool_state)
+    async def _info(sandbox_id: str) -> Any:
+        # The server's own account of a container (state, reason, message): why a lost run's container went.
+        from opensandbox.manager import SandboxManager
+
+        manager = await SandboxManager.create(connection_config=_build_opensandbox_config())
+        try:
+            return await manager.get_sandbox_info(sandbox_id)
+        finally:
+            with contextlib.suppress(Exception):
+                await manager.close()
+
+    return SimpleNamespace(connect=_connect, create=_create, pool_state=_pool_state, info=_info)
 
 
 class ContainerStartingError(Exception):
@@ -1677,12 +1705,15 @@ async def _create_and_remember(workspace: WorkspaceSession, image: str, api: Any
     entry = {"sandbox_id": str(sandbox.id), "started_at": datetime.now(UTC).isoformat()}
 
     def change(state: dict) -> dict:
-        held = ((state.get("commands") or {}).get(image) or {}).get("run")
+        previous = (state.get("commands") or {}).get(image) or {}
+        held = previous.get("run")
         changed = {**state, "commands": {**(state.get("commands") or {}), image: entry}}
         if isinstance(held, dict) and held.get("run_id"):
             # The run the replaced container held went with it: kept, so a later poll of its run_id (from any
-            # call, any worker) reruns it once (poll_run), never answers a bare "lost".
-            changed[LOST_RUNS] = _bounded_links(state.get(LOST_RUNS), str(held["run_id"]), held, _MAX_RERUNS)
+            # call, any worker) reruns it once (poll_run), never answers a bare "lost". Its container id travels
+            # with it, so the rerun can ask the sandbox server why that container went.
+            lost = {"sandbox_id": previous.get("sandbox_id"), **held}
+            changed[LOST_RUNS] = _bounded_links(state.get(LOST_RUNS), str(held["run_id"]), lost, _MAX_RERUNS)
         return changed
 
     await workspace.update_kernel_state(change)
@@ -1809,6 +1840,7 @@ async def run_command(
     background: bool = False,
     _reaped: bool = False,
     _rerun_install: ResolvedCommand | None = None,
+    _rerun_of: str | None = None,
 ) -> CommandOutcome:
     """Run *command* detached in the workspace's container of its image; the outcome, never an exception.
 
@@ -1823,6 +1855,8 @@ async def run_command(
     *_rerun_install* is the install a check runs right after (its install ran first in this container, so
     *command* carries none): it is kept in the run record only, so a rerun after a container restart installs
     the new container first instead of running the check with no dependencies.
+    *_rerun_of* is the run this one replaces after a container restart (:func:`_rerun_lost`): kept in the run
+    record, so a second loss in a row is answered at once instead of starting the check a third time.
     """
     from app.services.quota import (
         QUOTA_EXCEEDED_MESSAGE,
@@ -1866,6 +1900,7 @@ async def run_command(
             background=background,
             _reaped=_reaped,
             _rerun_install=_rerun_install,
+            _rerun_of=_rerun_of,
         )
     finally:
         claim.release()
@@ -1885,6 +1920,7 @@ async def _run_claimed(
     background: bool,
     _reaped: bool,
     _rerun_install: ResolvedCommand | None,
+    _rerun_of: str | None = None,
 ) -> CommandOutcome:
     """The body of :func:`run_command` once its *claim* on the container is held.
 
@@ -1991,7 +2027,7 @@ async def _run_claimed(
                 sandbox_api=api,
                 sleep=sleep,
             )
-            if not polled.lost:
+            if not polled.lost or polled.repeated_loss:
                 return polled
             # Its run went with a container restart (the poll cleared it): the replayed check starts anew, once.
             return await run_command(
@@ -2052,6 +2088,7 @@ async def _run_claimed(
                     sandbox_api=api,
                     sleep=sleep,
                     background=background,
+                    _rerun_of=_rerun_of,
                 )
         cache_key = install_cache_key(command, ws_state.entries)
         stale = ""
@@ -2114,7 +2151,12 @@ async def _run_claimed(
         "cache_note": stale,
         # The read-back leaves out what the reconcile left out: the checkout's build output too (#1639).
         "ignore": [p for p in ignore if p not in IGNORED_PATTERNS],
+        # The container it runs in: a poll that finds it gone asks the sandbox server why (#5847).
+        "sandbox_id": str(getattr(sandbox, "id", "") or ""),
     }
+    if _rerun_of:
+        # Started again after its predecessor went with a container: a loss of this one too is not rerun (#5847).
+        run["rerun_of"] = _rerun_of
     await _remember_run(workspace, command.image, run)
     # Recorded: a sibling call now reads this run and queues behind it; the run itself holds no claim.
     claim.release()
@@ -2283,6 +2325,8 @@ async def poll_run(
     command = _command_from_record(run["command"])
     api = sandbox_api if sandbox_api is not None else _default_api(user_id)
     started = time.monotonic()
+    # The container the run was started in: the server is asked why it went when it is lost (#5847).
+    run = {**run, "sandbox_id": run.get("sandbox_id") or held.get("sandbox_id")}
     rerun = {
         "workspace": workspace,
         "user_id": user_id,
@@ -2388,38 +2432,213 @@ async def poll_run(
 async def _rerun_lost(
     command: ResolvedCommand, run_id: str, why: str, *, record: dict[str, Any] | None = None, **call: Any
 ) -> CommandOutcome:
-    """Run *command* once more after its run *run_id* went with a container restart (*why*), never ``lost``.
+    """Run *command* once more after its run *run_id* went with a container restart (*why*).
 
     The same argv, directory and image start in a new container (its install first when the stored command
-    names one and the container has no dependencies), the answer opening with one line naming the lost run.
-    Once only: the rerun's own outcome is answered as it is (``running`` with its new ``run_id``, or its end).
+    names one and the container has no dependencies), the answer opening with one line naming the lost run, the
+    cause the sandbox server gives for the restart when it gives one, and the output the run had printed until its
+    last copy into the workspace (:func:`_stage_partial`). Once only: the rerun's own outcome is answered as it is
+    (``running`` with its new ``run_id``, or its end).
+
+    A run that was itself started again after a loss, and is lost in turn within :data:`LOSS_WINDOW_SECONDS`,
+    is not started a third time (#5847): the answer is ``lost`` at once, with ``repeated_loss``, its output so far
+    and the cause, instead of one more full wait on a container that dies the same way.
 
     A rerun that did not start (the new container still starting after the restart, the container busy with
     another check, a refused create) keeps the lost run's *record* in :data:`LOST_RUNS`, so the next poll of
     *run_id* tries it again (at most :data:`_MAX_RERUN_ATTEMPTS` times) instead of answering ``lost``: after a
     restart every concurrent check meets a cold create, not only the first one polled.
     """
-    outcome = await run_command(command, **call)
+    workspace = call["workspace"]
+    record = record if isinstance(record, dict) else {}
+    cause = await _loss_cause(call.get("sandbox_api"), str(record.get("sandbox_id") or ""))
+    partial = await _partial_note(workspace, run_id)
+    await _record_loss(workspace, run_id, why=why, cause=cause, record=record)
+    cause_words = f" Cause: {cause}." if cause else " The sandbox server gave no cause for the restart."
+    previous = str(record.get("rerun_of") or "")
+    if previous and _since(record) <= LOSS_WINDOW_SECONDS:
+        await _forget_lost(workspace, run_id)
+        return CommandOutcome(
+            text=(
+                f"{command.label}: lost again. Run {run_id} had been started after run {previous} went with its "
+                f"container, and it was lost the same way ({why}).{cause_words} It was not started a third time: "
+                "a container that dies twice in a row on this check would likely die again. Run it again once the "
+                "sandbox is stable, run a narrower selection, or push and let CI check."
+                + (f"\n{partial}" if partial else "\nNo output of it had been staged before its container went.")
+            ),
+            lost=True,
+            repeated_loss=True,
+            run_id=run_id,
+            run_dir=f"{RUNS_DIR}/{run_id}",
+            command=command,
+        )
+    outcome = await run_command(command, _rerun_of=run_id, **call)
     # A busy answer names the run holding the container, never this check's rerun: it is not linked.
     started = bool(
         outcome.run_id and outcome.run_id != run_id and not (outcome.busy or outcome.refused or outcome.starting)
     )
     if started:
         # A later poll of the lost run_id (a resumed turn that knew only it) is answered by this run.
-        await _remember_rerun(call["workspace"], run_id, str(outcome.run_id))
-    elif isinstance(record, dict) and (outcome.busy or outcome.refused or outcome.starting):
+        await _remember_rerun(workspace, run_id, str(outcome.run_id))
+    elif record and (outcome.busy or outcome.refused or outcome.starting):
         attempts = int(record.get("rerun_attempts") or 0) + 1
         if attempts < _MAX_RERUN_ATTEMPTS:
-            await _remember_lost(call["workspace"], run_id, {**record, "rerun_attempts": attempts})
+            await _remember_lost(workspace, run_id, {**record, "rerun_attempts": attempts})
             outcome.text += (
                 f"\nThe rerun of run {run_id} did not start yet (attempt {attempts} of {_MAX_RERUN_ATTEMPTS - 1}): "
                 f'sandbox_run_command(run_id="{run_id}") tries it again, nothing else to do.'
             )
     outcome.text = (
-        f"(Run {run_id} of {command.label} was lost: {why}. It was started again once in a new container"
-        f"{f', as run {outcome.run_id}' if started else ''}.)\n{outcome.text}"
+        f"(Run {run_id} of {command.label} was lost: {why}.{cause_words} It was started again once in a new container"
+        f"{f', as run {outcome.run_id}' if started else ''}.)\n" + (f"{partial}\n" if partial else "") + outcome.text
     )
     return outcome
+
+
+async def _stage_partial(
+    sandbox: Any,
+    workspace: WorkspaceSession,
+    command: ResolvedCommand,
+    run: dict[str, Any],
+    *,
+    stdout: str | None = None,
+    stderr: str | None = None,
+) -> None:
+    """Copy what the running *run* printed so far (and the report it wrote so far) into its workspace run directory.
+
+    A restart of the container then still leaves that output under ``.xtm/runs/<id>/`` (#5847); no ``run.json``
+    is written, so the run still counts as running. The whole output replaces the copy when the run ends
+    (:func:`_save_run`). Best effort: a failed read or write leaves the previous copy.
+    """
+    from app.services.sandbox_workspace.remote import REMOTE_WORKSPACE
+
+    run_id = str(run.get("run_id") or "")
+    if not run_id:
+        return
+    rdir = remote_run_dir(run_id)
+    try:
+        if stdout is None:
+            stdout = await _read_text(sandbox, f"{rdir}/stdout.txt")
+        if stderr is None:
+            stderr = await _read_text(sandbox, f"{rdir}/stderr.txt")
+        local = f"{RUNS_DIR}/{run_id}"
+        files = [
+            (f"{local}/stdout.txt", stdout[-PARTIAL_TAIL:].encode("utf-8")),
+            (f"{local}/stderr.txt", stderr[-PARTIAL_TAIL:].encode("utf-8")),
+        ]
+        report = ""
+        if command.report != "lines" and command.report_path:
+            with contextlib.suppress(Exception):
+                raw = bytes(await sandbox.files.read_bytes(f"{REMOTE_WORKSPACE}/{command.report_path}"))
+                if raw and len(raw) <= MAX_REPORT_BYTES:
+                    report = f"{PARTIAL_REPORT_PREFIX}{command.report_path.rsplit('/', 1)[-1]}"
+                    files.append((f"{local}/{report}", raw))
+        meta = {"seconds": round(_since(run), 1), "staged_at": datetime.now(UTC).isoformat(), "report": report}
+        files.append((f"{local}/{PARTIAL_META}", json.dumps(meta).encode("utf-8")))
+        await workspace.put_tree(files, operation="run_command")
+    except Exception as exc:
+        logger.info("Output so far of run %s not staged: %s", run_id, format_exception_message(exc))
+
+
+async def _partial_note(workspace: WorkspaceSession, run_id: str) -> str:
+    """The output the lost run *run_id* had printed until its last copy (:func:`_stage_partial`), empty when none."""
+    local = f"{RUNS_DIR}/{run_id}"
+    try:
+        _entry, raw = await workspace.get_bytes(f"{local}/{PARTIAL_META}")
+        meta = json.loads(raw)
+    except Exception:
+        return ""
+    tails = []
+    for name in ("stdout", "stderr"):
+        with contextlib.suppress(Exception):
+            _entry, data = await workspace.get_bytes(f"{local}/{name}.txt")
+            text = data.decode("utf-8", "replace")
+            if text.strip():
+                tails.append(f"{name} until then (tail):\n{text[-RUNNING_TAIL:]}")
+    report = str(meta.get("report") or "")
+    head = (
+        f"Output staged before the container went ({meta.get('seconds')} s into the run, at {meta.get('staged_at')}), "
+        f"kept in {display(local)}/ (stdout.txt, stderr.txt"
+        + (f", {report}: the report written so far" if report else "")
+        + ")."
+    )
+    return "\n".join([head, *tails])
+
+
+async def _loss_cause(api: Any, sandbox_id: str) -> str:
+    """Why the sandbox server says the container *sandbox_id* went, in words; empty when it does not say.
+
+    The server's account (``api.info``: state, reason, message) is read within :data:`CAUSE_READ_SECONDS`;
+    a container it no longer knows at all was removed (a deploy of the sandbox server, a node gone, a reap).
+    """
+    reader = getattr(api, "info", None)
+    if reader is None or not sandbox_id:
+        return ""
+    try:
+        info = await asyncio.wait_for(reader(sandbox_id), timeout=CAUSE_READ_SECONDS)
+    except TimeoutError:
+        return ""
+    except Exception as exc:
+        if "404" in str(exc) or "not found" in str(exc).lower():
+            return (
+                f"the sandbox server no longer knows container {sandbox_id} (removed with a deploy of the sandbox "
+                "server, its node going away, or a reap)"
+            )
+        return ""
+    status = getattr(info, "status", None)
+    return loss_cause_words(
+        str(getattr(status, "state", "") or ""),
+        str(getattr(status, "reason", "") or ""),
+        str(getattr(status, "message", "") or ""),
+    )
+
+
+#: What a container state's reason or message says about why it went, the first match winning.
+_LOSS_CAUSES = (
+    (
+        re.compile(r"\boom|out of memory", re.I),
+        "out of memory (the command used more than the container's memory limit)",
+    ),
+    (
+        re.compile(r"evict|drain|preempt|node ?shutdown|node.*(lost|not ready)|scale ?down", re.I),
+        "node drain or eviction",
+    ),
+    (re.compile(r"expir|idle|ttl|lifetime|timeout|reap", re.I), "idle reap (the container's lifetime ended)"),
+    (re.compile(r"deploy|rollout|upgrade|restart", re.I), "a deploy or restart of the sandbox server"),
+)
+
+
+def loss_cause_words(state: str, reason: str, message: str) -> str:
+    """The cause of a container's end in words from its *state*, *reason* and *message*; empty when they name none."""
+    said = " ".join(part for part in (reason, message) if part)
+    for pattern, words in _LOSS_CAUSES:
+        if pattern.search(said):
+            return f"{words} (sandbox server: {state or 'state unknown'}, {said[:160]})"
+    if said:
+        return f"sandbox server: {state or 'state unknown'}, {said[:160]}"
+    if state and state.upper() not in ("RUNNING", "PENDING"):
+        return f"sandbox server: {state}"
+    return ""
+
+
+async def _record_loss(
+    workspace: WorkspaceSession, run_id: str, *, why: str, cause: str, record: dict[str, Any]
+) -> None:
+    """Write :data:`LOST_FILE` in the lost run's workspace run directory (what was seen, the cause); best effort."""
+    meta = {
+        "run_id": run_id,
+        "check": (record.get("command") or {}).get("check"),
+        "why": why,
+        "cause": cause,
+        "rerun_of": record.get("rerun_of"),
+        "sandbox_id": record.get("sandbox_id"),
+        "seconds": round(_since(record), 1) if record.get("started_at") else None,
+        "lost_at": datetime.now(UTC).isoformat(),
+    }
+    with contextlib.suppress(Exception):
+        await workspace.put_tree(
+            [(f"{RUNS_DIR}/{run_id}/{LOST_FILE}", json.dumps(meta, indent=2).encode("utf-8"))], operation="run_command"
+        )
 
 
 #: Polls of a lost run_id that may try its rerun when the earlier ones could not start it.
@@ -2849,6 +3068,7 @@ async def _wait_and_finish(
     no_install = False
     survivors: list[int] = []
     ended: dict[str, Any] | None = None
+    staged_at = time.monotonic()
     try:
         while True:
             ended = await _ended(sandbox, rdir)
@@ -2860,6 +3080,9 @@ async def _wait_and_finish(
             if time.monotonic() - waited + delay > budget:
                 stdout = await _read_text(sandbox, f"{rdir}/stdout.txt")
                 stderr = await _read_text(sandbox, f"{rdir}/stderr.txt")
+                # Kept in the workspace before the call answers: a restart of the container before the next poll
+                # still leaves this output (#5847).
+                await _stage_partial(sandbox, workspace, command, run, stdout=stdout, stderr=stderr)
                 tail = "\n".join(
                     f"{name} so far (tail):\n{text[-RUNNING_TAIL:]}"
                     for name, text in (("stdout", stdout), ("stderr", stderr))
@@ -2876,6 +3099,9 @@ async def _wait_and_finish(
                     container=status,
                     command=command,
                 )
+            if time.monotonic() - staged_at >= PARTIAL_STAGE_SECONDS:
+                staged_at = time.monotonic()
+                await _stage_partial(sandbox, workspace, command, run)
             await sleep(delay)
             delay = min(delay * 2, POLL_MAX)
 
@@ -3115,7 +3341,14 @@ async def _save_run(
     if failures:
         files.append((f"{run_dir}/{FAILURES_FILE}", failures.encode("utf-8")))
     try:
-        stale = _stale_run_files(await workspace.entries(refresh=True), run_dir)
+        held = await workspace.entries(refresh=True)
+        stale = _stale_run_files(held, run_dir)
+        # The copies of the output so far (_stage_partial) give way to the whole output once it is saved.
+        stale += [
+            path
+            for path in held
+            if path.startswith(f"{run_dir}/{PARTIAL_REPORT_PREFIX}") or path == f"{run_dir}/{PARTIAL_META}"
+        ]
     except Exception:
         stale = []
     try:

@@ -1879,9 +1879,18 @@ def version_not_affected(row: CtemSignal) -> bool:
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.VERSION_NOT_AFFECTED_CODE
 
 
+def asset_not_seen(row: CtemSignal) -> bool:
+    """A signal the gate closed ``asset_not_seen`` (#5777): decided again once its host is seen again.
+
+    The proof holds only for the inventory read at decision time: a re-sighting and :func:`recheck_parked`
+    (an inventory sync saves the profile) decide it again like a parked signal.
+    """
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.ASSET_NOT_SEEN_CODE
+
+
 def re_decided_on_sighting(row: CtemSignal) -> bool:
-    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238)."""
-    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row)
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777)."""
+    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row)
 
 
 async def evaluate(
@@ -2457,6 +2466,7 @@ async def recheck_parked(
     *seen_within_days* > 0 keeps only the signals seen (``last_seen_at``) within that many
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
+    #5777: so is every ``discarded`` ``asset_not_seen`` signal, whose host the sync may have seen again.
     """
     from sqlalchemy import and_, or_
 
@@ -2468,7 +2478,10 @@ async def recheck_parked(
             CtemSignal.state == "to_validate",
             and_(
                 CtemSignal.state == "discarded",
-                CtemSignal.decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+                # #5777: an asset_not_seen discard too: its host may be seen again by the sync that saved the profile.
+                CtemSignal.decision["reason_code"]
+                .as_string()
+                .in_((gate.VERSION_NOT_AFFECTED_CODE, gate.ASSET_NOT_SEEN_CODE)),
             ),
         )
     ]

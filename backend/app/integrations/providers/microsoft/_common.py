@@ -213,6 +213,48 @@ class MicrosoftContext:
         # None is Outlook's native compose style, "none" adds none).
         self.compose_style = compose_style or None
         self.sem = asyncio.Semaphore(_MICROSOFT_CONCURRENCY)
+        # The signed-in account (``id``, ``displayName``, ``userPrincipalName``),
+        # read once from ``/me`` by :meth:`signed_in_user` and kept for the session.
+        self._signed_in: dict[str, str] | None = None
+
+    async def signed_in_user(self, client: Any) -> tuple[dict[str, str] | None, str | None]:
+        """The account the session acts as, read from ``/me`` once per session.
+
+        Returns ``(user, error)``: ``user`` holds ``id``, ``displayName`` and
+        ``userPrincipalName`` (empty strings when Graph leaves one out). A
+        failed read is not kept, so the next call reads again.
+        """
+        if self._signed_in is not None:
+            return self._signed_in, None
+        resp, err = await self.request(
+            client,
+            "get",
+            f"{_BASE_URL}/me",
+            _PROVIDER,
+            "resolve current user",
+            params={"$select": "id,displayName,userPrincipalName"},
+        )
+        if err or resp is None:
+            return None, err or "Error: the signed-in Microsoft account could not be read."
+        try:
+            body = resp.json() or {}
+        except ValueError:
+            return None, "Error: the signed-in Microsoft account could not be read."
+        user = {key: str(body.get(key) or "") for key in ("id", "displayName", "userPrincipalName")}
+        self._signed_in = user
+        return user, None
+
+    async def sent_as_note(self, client: Any) -> str:
+        """`` Sent as: NAME (UPN).`` for a send result, or ``""`` when ``/me`` cannot be read."""
+        user, _ = await self.signed_in_user(client)
+        if not user:
+            return ""
+        name, upn = user["displayName"], user["userPrincipalName"]
+        if name and upn:
+            return f" Sent as: {name} ({upn})."
+        if name or upn:
+            return f" Sent as: {name or upn}."
+        return ""
 
     async def log_account_send(
         self,

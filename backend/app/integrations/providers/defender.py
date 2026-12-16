@@ -807,6 +807,13 @@ def _tactic_key(name: Any) -> str:
 
 
 _ATTACK_TACTICS = {_tactic_key(name): name for name in _ATTACK_TACTIC_NAMES}
+# ATT&CK tactics the catalogue names that Defender still files under an older category (#5897):
+# ATT&CK split Defense Evasion into Stealth (TA0005) and Defense Impairment (TA0112), Defender
+# kept DefenseEvasion. An older catalogue release still says defense-evasion, which maps to itself.
+_CATALOGUE_TACTIC_CATEGORIES = {
+    "stealth": "defenseevasion",
+    "defenseimpairment": "defenseevasion",
+}
 # How long a rule check waits for the ATT&CK catalogue before it goes on without it.
 _CATALOGUE_TIMEOUT_SECONDS = 20.0
 
@@ -881,16 +888,24 @@ async def _techniques_outside(category: str, techniques: list[str]) -> list[tupl
     outside: list[tuple[str, str]] = []
     for tid in techniques:
         tactics = catalogue.get(str(tid).upper().split(".", 1)[0])
-        if tactics and key not in tactics:
-            fits = ", ".join(sorted(_ATTACK_TACTICS[k] for k in tactics if k in _ATTACK_TACTICS)) or "another tactic"
-            outside.append((str(tid), fits))
+        if not tactics:
+            continue
+        categories = {_CATALOGUE_TACTIC_CATEGORIES.get(k, k) for k in tactics}
+        if key in categories:
+            continue
+        fitting = sorted(_ATTACK_TACTICS[k] for k in categories if k in _ATTACK_TACTICS)
+        if fitting:
+            fits = f"the categor{'y' if len(fitting) == 1 else 'ies'} {', '.join(fitting)}"
+        else:
+            fits = f"the ATT&CK tactic {', '.join(sorted(tactics))}, which has no Defender category"
+        outside.append((str(tid), fits))
     return outside
 
 
 def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
     return [
         f"MITRE technique {tid} belongs to {fits}, not to the category {category} "
-        "(Defender refuses it): use one of those categories or drop the technique"
+        "(Defender refuses it): file it under the category that fits or drop the technique"
         for tid, fits in outside
     ]
 
@@ -1205,6 +1220,7 @@ class _ODataFilterSpec:
         *,
         functions: frozenset[str] = frozenset(),
         lambda_properties: frozenset[str] = frozenset(),
+        guid_properties: frozenset[str] = frozenset(),
     ) -> None:
         self.properties = properties
         self.alternative = alternative
@@ -1213,6 +1229,9 @@ class _ODataFilterSpec:
         self.lowered = frozenset(p.lower() for p in properties)
         self.functions = functions
         self.lambda_properties = lambda_properties
+        # Lower-cased Edm.Guid properties: Defender compares them with an
+        # unquoted GUID only, a quoted one is an Edm.String and answers 400.
+        self.guid_properties = guid_properties
 
 
 _ODATA_FILTER_SPECS: dict[str, _ODataFilterSpec] = {
@@ -1238,6 +1257,7 @@ _ODATA_FILTER_SPECS: dict[str, _ODataFilterSpec] = {
         "'DeviceInfo | summarize arg_max(Timestamp, *) by DeviceId | where OSBuild == 19045'.",
         functions=frozenset({"startswith"}),
         lambda_properties=frozenset({"machinetags"}),
+        guid_properties=frozenset({"aaddeviceid"}),
     ),
     "vulnerabilities": _ODataFilterSpec(
         ("id", "name", "description", "cvssV3", "publishedOn", "severity", "updatedOn"),
@@ -1270,9 +1290,16 @@ _ODATA_FILTER_SPECS: dict[str, _ODataFilterSpec] = {
     ),
 }
 
+_GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+_QUOTED_GUID = re.compile(rf"'({_GUID})'")
+_ODATA_COMPARISONS = frozenset({"eq", "ne", "gt", "ge", "lt", "le"})
+
+# A GUID literal (Edm.Guid, written unquoted) comes before `name`: a letter-led
+# GUID such as eac3c9db-... would otherwise read as the name 'eac3c9db' (#5894).
 _ODATA_TOKEN = re.compile(
     r"\s+"
     r"|(?P<string>'(?:[^']|'')*')"
+    rf"|(?P<guid>{_GUID})(?![0-9A-Za-z_\-])"
     r"|(?P<literal>-?[0-9][0-9A-Za-z:.+\-]*)"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*)"
     r"|(?P<punct>[(),:])"
@@ -1331,6 +1358,39 @@ def _odata_filter_error(endpoint: str, expression: str) -> str | None:
         f"Operators: {', '.join(_ODATA_OPERATORS)}; functions: {functions}. "
         f"{spec.alternative}"
     )
+
+
+def _odata_unquote_guids(endpoint: str, expression: str) -> str:
+    """The ``$filter`` with each quoted GUID compared with an Edm.Guid property unquoted.
+
+    ``aadDeviceId eq 'eac3c9db-...'`` is an Edm.String against an Edm.Guid and
+    Defender answers 400 ('incompatible types'); the unquoted form is the valid
+    one, so both forms the caller may write reach Defender as the valid one.
+    """
+    spec = _ODATA_FILTER_SPECS[endpoint]
+    if not spec.guid_properties:
+        return expression
+    tokens = [m for m in _ODATA_TOKEN.finditer(expression) if m.lastgroup]
+
+    def _is_guid_property(index: int) -> bool:
+        return 0 <= index < len(tokens) and (
+            tokens[index].lastgroup == "name" and tokens[index].group().lower() in spec.guid_properties
+        )
+
+    def _is_comparison(index: int) -> bool:
+        return 0 <= index < len(tokens) and tokens[index].group().lower() in _ODATA_COMPARISONS
+
+    spans: list[tuple[int, int, str]] = []
+    for index, token in enumerate(tokens):
+        if token.lastgroup != "string" or not (quoted := _QUOTED_GUID.fullmatch(token.group())):
+            continue
+        before = _is_comparison(index - 1) and _is_guid_property(index - 2)
+        after = _is_comparison(index + 1) and _is_guid_property(index + 2)
+        if before or after:
+            spans.append((token.start(), token.end(), quoted.group(1)))
+    for start, end, guid in reversed(spans):
+        expression = expression[:start] + guid + expression[end:]
+    return expression
 
 
 # One page of the TVM endpoints' documented maximum ($top up to 10,000): a
@@ -3019,6 +3079,7 @@ def build_tools(
         """List onboarded devices (machines) in Defender for Endpoint."""
         if odata_filter and (refusal := _odata_filter_error("machines", odata_filter)):
             return refusal
+        odata_filter = _odata_unquote_guids("machines", odata_filter)
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)

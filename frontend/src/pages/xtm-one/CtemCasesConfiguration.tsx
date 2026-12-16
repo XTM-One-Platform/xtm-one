@@ -39,14 +39,14 @@ import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
 export type CasesConfigurationTab = "exposure" | "validation-risk" | "response";
 
 /** The tabs, in order: Exposure policy is the bare path, Validation & Risk `/validation-risk`, Response `/response` (English labels, translated by DetailTabs). */
-export const CASES_CONFIGURATION_TABS = [
+const CASES_CONFIGURATION_TABS = [
   { key: "exposure", label: "Exposure policy", to: CASES_CONFIGURATION_PATH, testId: "ctem-cases-configuration.tab-exposure" },
   { key: "validation-risk", label: PROFILE_TAB_LABELS.risk, to: CASES_VALIDATION_RISK_PATH, testId: "ctem-cases-configuration.tab-validation-risk" },
   { key: "response", label: "Response", to: CASES_RESPONSE_PATH, testId: "ctem-cases-configuration.tab-response" },
 ] as const satisfies readonly { key: CasesConfigurationTab; label: string; to: string; testId: string }[];
 
 /** The tab a path segment names; an unknown segment reads as the first tab. */
-export function casesConfigurationTabOf(raw: string | null | undefined): CasesConfigurationTab {
+function casesConfigurationTabOf(raw: string | null | undefined): CasesConfigurationTab {
   return raw === "validation-risk" || raw === "response" ? raw : "exposure";
 }
 

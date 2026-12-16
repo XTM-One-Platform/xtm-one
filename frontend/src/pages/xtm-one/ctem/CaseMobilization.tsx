@@ -11,16 +11,21 @@
  * 4. Re-test: the re-test the loop started once the ticket was done.
  *
  * A step with nothing to show is left out; the whole card is left out while no step has anything (#2786).
+ * The open decision cards of the case keyed outside the gate catalog (#5740) sit in the step they block: a PIR desk
+ * card under Fix chosen, a rule's production change or a detection gap under Production change, an execution
+ * fault under Re-test, as tabs when a step holds several (`CaseDecisionCards`).
  */
 import type * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type {
+  CtemCaseDecisionCard,
   CtemCaseDetectionRule,
   CtemCaseEvent,
   CtemCaseGateRecord,
   CtemCaseTicket,
   CtemTicketingTarget,
 } from "@/hooks/api/useCtemCasesApi";
+import { isCaseDecisionCard } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip } from "./case-icons";
 import {
@@ -37,6 +42,7 @@ import {
   type DeployedRule,
 } from "./case-mobilization";
 import { REMEDIATION_GATE, latestGate, remediationOptionLines } from "./case-gates";
+import { CaseDecisionCards, CaseRelatedIntelligence } from "./CaseDecisionCards";
 import { CaseDeployedRules, CaseDraftedRules } from "./CaseDetectionRules";
 import { CaseGateDecision } from "./CaseGateDecision";
 import { CaseRemediationDecision } from "./CaseRemediationDecision";
@@ -121,6 +127,7 @@ export function CaseMobilization({
   gates,
   rules,
   personName,
+  decisions,
 }: {
   caseId: string;
   history: readonly CtemCaseEvent[];
@@ -132,8 +139,16 @@ export function CaseMobilization({
   rules?: readonly CtemCaseDetectionRule[] | null;
   /** The directory name of a person id, as the case page resolves it. */
   personName?: (id: string) => string | null;
+  /** The open decision cards keyed outside the gate catalog (#5740); absent on an older API. */
+  decisions?: readonly CtemCaseDecisionCard[];
 }) {
   const { t_i18n, intl } = useFormatter();
+  // #5875: a PIR desk hunt card is a decision of its hunting case (the Fix chosen step); a filing card decides a
+  // filing outside cases, listed below the steps as related intelligence.
+  const intelligence = (decisions ?? []).filter((d) => !isCaseDecisionCard(d));
+  const fixCards = (decisions ?? []).filter((d) => d.family === "pir_desk" && isCaseDecisionCard(d));
+  const productionCards = (decisions ?? []).filter((d) => d.family === "rule_change" || d.family === "detection_gap");
+  const retestCards = (decisions ?? []).filter((d) => d.family !== "pir_desk" && !productionCards.includes(d));
   const changes = appliedChanges(history);
   const deployedByChange = changes.map((change) => (change.kind === "detection_rule" ? deployedRules(change, rules) : []));
   const drafted = draftedOnly(rules, deployedByChange.flat());
@@ -141,12 +156,16 @@ export function CaseMobilization({
   const production = gateRecordOf(gates, MOBILIZATION_GATES[1]);
   const hasTicket = (tickets ?? []).some((t) => !t.sync?.retired_at);
   const retest = history.filter((e) => e.kind === "retest_requested").sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0] ?? null;
-  const hasFix = !!latestGate(history, REMEDIATION_GATE) || !!gateRecordOf(gates, REMEDIATION_GATE) || remediationOptionLines(history).length > 0;
-  const empty = !hasFix && drafted.length === 0 && !mobilize && !hasTicket && !production && changes.length === 0 && !retest;
+  const hasFix =
+    !!latestGate(history, REMEDIATION_GATE) || !!gateRecordOf(gates, REMEDIATION_GATE) || remediationOptionLines(history).length > 0;
+  const fixShown = hasFix || drafted.length > 0 || fixCards.length > 0;
+  const productionShown = !!production || changes.length > 0 || productionCards.length > 0;
+  const retestShown = !!retest || retestCards.length > 0;
+  const empty = !fixShown && !mobilize && !hasTicket && !productionShown && !retestShown && intelligence.length === 0;
   if (useHideEmptySection(empty)) return null;
 
   // Each step's number among the steps shown, in reading order.
-  const shown = [hasFix || drafted.length > 0, !!mobilize || hasTicket, !!production || changes.length > 0, !!retest];
+  const shown = [fixShown, !!mobilize || hasTicket, productionShown, retestShown];
   const stepNumber = (step: number) => shown.slice(0, step + 1).filter(Boolean).length;
   return (
     <Card data-testid="ctem-case-mobilization">
@@ -157,11 +176,14 @@ export function CaseMobilization({
       </CardHeader>
       <CardContent className="content-base">
         <ol className="flex min-w-0 flex-col gap-4" aria-label={t_i18n("Remediation")}>
-          {(hasFix || drafted.length > 0) && (
+          {fixShown && (
             <FlowStep index={stepNumber(0)} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
-              <CaseRemediationDecision caseId={caseId} history={history} gates={gates} personName={personName}>
-                <CaseDraftedRules rules={drafted} />
-              </CaseRemediationDecision>
+              {(hasFix || drafted.length > 0) && (
+                <CaseRemediationDecision caseId={caseId} history={history} gates={gates} personName={personName}>
+                  <CaseDraftedRules rules={drafted} />
+                </CaseRemediationDecision>
+              )}
+              <CaseDecisionCards decisions={fixCards} />
             </FlowStep>
           )}
           {(mobilize || hasTicket) && (
@@ -174,8 +196,9 @@ export function CaseMobilization({
               )}
             </FlowStep>
           )}
-          {(production || changes.length > 0) && (
+          {productionShown && (
             <FlowStep index={stepNumber(2)} title={t_i18n("Production change")} testId="ctem-case-flow-production">
+              <CaseDecisionCards decisions={productionCards} />
               {production && (
                 <CaseGateDecision record={production} history={history} personName={personName} testId="ctem-case-mobilization-gate-production-change" />
               )}
@@ -188,15 +211,19 @@ export function CaseMobilization({
               )}
             </FlowStep>
           )}
-          {retest && (
+          {retestShown && (
             <FlowStep index={stepNumber(3)} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
-              <span className="flex min-w-0 flex-wrap items-center gap-2">
-                <span>{t_i18n("Re-test started: the ticket is done")}</span>
-                {retest.at && <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(retest.at, caseDateOptions(retest.at))}</span>}
-              </span>
+              {retest && (
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span>{t_i18n("Re-test started: the ticket is done")}</span>
+                  {retest.at && <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(retest.at, caseDateOptions(retest.at))}</span>}
+                </span>
+              )}
+              <CaseDecisionCards decisions={retestCards} />
             </FlowStep>
           )}
         </ol>
+        <CaseRelatedIntelligence cards={intelligence} />
       </CardContent>
     </Card>
   );

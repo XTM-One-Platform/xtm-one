@@ -704,9 +704,11 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
 
     A Store package reported with its signing certificate as publisher and its package identity as
     name (#4148) is read as the readable pair (``software_names.normalize_software``); the strings
-    the source reported are kept as ``raw_vendor`` and ``raw_product``.
+    the source reported are kept as ``raw_vendor`` and ``raw_product``. A product reported with a
+    trailing ``version <x.y.z>`` (#5870) is read without it, that version standing in when the
+    source gave none.
     """
-    from app.services.software_names import normalize_software
+    from app.services.software_names import normalize_software, version_suffix
 
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for record in sorted(records, key=lambda r: (r.source, r.external_id)):
@@ -717,8 +719,13 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                 reported.get("raw_vendor") if kept_raw else reported.get("vendor"),
                 reported.get("raw_product") if kept_raw else reported.get("product"),
             )
+            # A product reported with its version in the name (#5870) keeps that version when none was reported.
+            version = str(reported.get("version") or "").strip()
+            if version in ("", UNKNOWN_VERSION):
+                version = version_suffix(str(reported.get("raw_product") or reported.get("product") or "")) or version
             raw = {
                 **reported,
+                "version": version,
                 "vendor": named["vendor"],
                 "product": named["product"],
                 "raw_vendor": str(reported.get("raw_vendor") or named["raw_vendor"]).strip(),

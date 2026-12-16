@@ -183,8 +183,13 @@ async def test_the_case_lists_the_pir_desk_cards_linked_to_it(monkeypatch: pytes
         ]
 
     monkeypatch.setattr(work_item_service, "list_work_items", _list)
-    pending = await order.pending_decisions(case_id, user_id="u1")
-    assert [(p["work_item_id"], p["key"]) for p in pending] == [("card", f"opencti:pir-desk:followup:{THREAT}")]
+    # The case page lists the linked card (#5740); a card with no ``draft_scope`` reads as a filing card,
+    # outside cases, so it is never a pending decision of the case (#5875 E).
+    listed = await order.case_decisions(case_id, user_id="u1")
+    assert [(p["work_item_id"], p["key"], p["family"]) for p in listed] == [
+        ("card", f"opencti:pir-desk:followup:{THREAT}", "pir_desk")
+    ]
+    assert await order.pending_decisions(case_id, user_id="u1") == []
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

@@ -911,9 +911,10 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     """Whether the store of *organization_id* was built by an older release and needs one rebuild.
 
     A store built before software was an entity (#1495), before a language package was keyed by
-    its ecosystem (#3910), before publishers were folded (#4119), or before a Store app's
-    certificate publisher was read (#4148): one rebuild links it, splits the mixed records,
-    renames the installations and merges the twins of one product. A few bounded probes.
+    its ecosystem (#3910), before publishers were folded (#4119), before a Store app's
+    certificate publisher was read (#4148), or before a trailing ``version <x.y.z>`` left the
+    product name (#5870): one rebuild links it, splits the mixed records, renames the
+    installations and merges the twins of one product. A few bounded probes.
     """
     from app.services.inventory import software_store
 
@@ -922,6 +923,7 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_legacy_package_record(db, organization_id)
         or await software_store.has_unfolded_publisher_record(db, organization_id)
         or await software_store.has_certificate_publisher_record(db, organization_id)
+        or await software_store.has_version_suffix_record(db, organization_id)
         or await has_conflicting_hostname_merge(db, organization_id)
         or await has_legacy_owner_field(db, organization_id)
     )

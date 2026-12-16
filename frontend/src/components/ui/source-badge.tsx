@@ -54,6 +54,19 @@ function sourceDisplayName(source: string, label?: string | null): string {
   return INTEGRATION_PROVIDER_NAMES[drawnKey(source)] ?? label ?? source;
 }
 
+/**
+ * The product name of a stored source, or null when no part of it names a module or a known
+ * integration (#5777 UX r1 B1): a sentence that names a source draws this, never the stored key.
+ */
+export function knownSourceName(source: string | null | undefined): string | null {
+  const written = (source ?? "").trim();
+  if (!written) return null;
+  const names = sourceKeys(written)
+    .map((k) => INTEGRATION_PROVIDER_NAMES[drawnKey(k)])
+    .filter((name): name is string => Boolean(name));
+  return names.length ? [...new Set(names)].join(", ") : null;
+}
+
 /** The marks a several-provider source draws before its names: the first two, then "+N" (#4013). */
 const MAX_SOURCE_MARKS = 2;
 

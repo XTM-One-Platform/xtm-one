@@ -912,6 +912,53 @@ def family_reach_allowed(ref: str, os_family: str, *, repository: bool = False, 
     return any(not is_family_word(label) and _platform_of_ref(label) == family for label in labels)
 
 
+def _cpe_part(ref: str) -> str:
+    """The part letter of a CPE 2.3 *ref* (``a``, ``o``, ``h``), else ``""`` (#5890)."""
+    parts = str(ref or "").strip().lower().split(":")
+    return parts[2] if len(parts) > 2 and parts[0] == "cpe" and parts[1] == "2.3" else ""
+
+
+#: #5890: the dotted suffixes that close a package's own name (``Express.js``, ``Vue.js``).
+_PACKAGE_SUFFIXES: frozenset[str] = frozenset({"js", "jl", "net", "py", "rs"})
+
+
+def os_only_refs(software: Iterable[str]) -> bool:
+    """Whether *software* names an operating system and no application (#5890).
+
+    A CVE whose CPEs are all of part ``o`` (``cpe:2.3:o:microsoft:windows_11``) is a flaw of an OS
+    component (``HTTP.sys``): a code repository runs no operating system, so no name of its list
+    reaches one.
+    """
+    parts = {_cpe_part(ref) for ref in software}
+    return "o" in parts and "a" not in parts
+
+
+def repository_reach_allowed(ref: str, label: str) -> bool:
+    """Whether software *ref* may reach a code repository through its SBOM *label* (#5890).
+
+    A reference built for an OS platform (an OS CPE, a target platform, an OS named in its name)
+    never does, unless it is one joined package name (``react-native-android``). A one-word SBOM
+    package names a dotted reference only before an ecosystem suffix (``express`` for
+    ``Express.js``): ``http`` is not ``HTTP.sys``. A multi-word title keeps the rules of #2711.
+    """
+    text = str(ref or "").strip()
+    if text.lower().startswith("cpe:"):
+        return _cpe_part(text) != "o" and not _platform_of_ref(text)
+    words, compound = _name_words(text)
+    if compound:
+        return True
+    if _platform_of_ref(text):
+        return False
+    named = _name_words(str(label or ""))[0]
+    if len(named) != 1 or len(words) < 2:
+        return True
+    if len(_name_tokens(text)) > 1:
+        # A multi-word title keeps the whole-word and long-title rules of #2711 and #2780.
+        return True
+    # A dotted name (``HTTP.sys``): only an ecosystem suffix (``Express.js``) leaves the package its name.
+    return len(words) == 2 and words[0] == named[0] and words[1] in _PACKAGE_SUFFIXES
+
+
 #: #3198: the edition words that close a product's own name (``NGINX Open Source``, ``Redis Community
 #: Edition``): a one-word label that is the product word before them still names the product.
 EDITION_WORDS: frozenset[str] = frozenset(
@@ -1303,6 +1350,8 @@ class PrimaryAssetIndex:
         # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
         # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
         candidates = self._holding(wanted)
+        # #5890: a CVE of an OS component reaches no repository by name (an SBOM package is no OS).
+        os_only = os_only_refs(software)
         # #4671: the references each reacher runs, in reference order, read once: the loop below asked
         # every reference whether it ran each candidate, a CVE's thousand references times thousands of
         # candidates (40 million lookups for 20 signals, 18 s of a 46 s profile on 5,000 assets).
@@ -1327,7 +1376,14 @@ class PrimaryAssetIndex:
                         ref, reacher.os_family, repository=reacher.repository, labels=reacher.products.values()
                     ):
                         family = ref
-                elif platform_compatible(ref, reacher.os_family) and not (reacher.repository and is_generic_word(ref)):
+                elif platform_compatible(ref, reacher.os_family) and not (
+                    reacher.repository
+                    and (
+                        is_generic_word(ref)
+                        or os_only
+                        or not repository_reach_allowed(ref, self._label(reacher, ref, titles_by_word=titles_by_word))
+                    )
+                ):
                     named = ref
                     break
             matched = named or family

@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import date, datetime, time
+from decimal import Decimal
+from enum import Enum
 from typing import Any
 
 from fastapi import Request
@@ -102,6 +105,37 @@ async def log_audit(
     return entry
 
 
+def _json_safe(value: Any) -> Any:
+    """*value* with the types the JSON column serializer cannot encode written as text."""
+    if value is None or isinstance(value, str | bool | int | float):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, datetime | date | time):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID | Decimal):
+        return str(value)
+    if isinstance(value, Enum):
+        return _json_safe(value.value)
+    return value
+
+
+def json_safe_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Audit details as ``AuditLog.details`` can store them (#5886).
+
+    The column is plain JSON, serialized by ``json_serializer`` with no
+    ``default``: a ``datetime`` spread into the details (a model's
+    ``next_run_at``) raised at flush and failed the caller's whole
+    transaction. Dates and times are written in ISO 8601, UUIDs and decimals
+    as text, enums as their value; anything else is kept as given.
+    """
+    if details is None:
+        return None
+    return {str(key): _json_safe(item) for key, item in details.items()}
+
+
 def audit_entry(
     *,
     user: User,
@@ -123,7 +157,7 @@ def audit_entry(
         entity_id=uuid.UUID(str(entity_id)) if entity_id else None,
         entity_name=entity_name,
         summary=summary,
-        details=details,
+        details=json_safe_details(details),
         ip_address=_get_client_ip(request),
     )
 
@@ -162,7 +196,7 @@ async def log_system_audit(
         entity_id=uuid.UUID(str(entity_id)) if entity_id else None,
         entity_name=entity_name,
         summary=summary,
-        details={**(details or {}), "actor": system_actor},
+        details=json_safe_details({**(details or {}), "actor": system_actor}),
         ip_address=None,
     )
     db.add(entry)

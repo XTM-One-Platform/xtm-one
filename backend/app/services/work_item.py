@@ -708,6 +708,19 @@ def card_brief(description: str | None) -> str:
     return text[:CARD_FALLBACK_CHARS].rsplit(" ", 1)[0].rstrip() + "..."
 
 
+def _decision_artifacts(item: Any) -> list[dict[str, Any]]:
+    """The drafted artefacts of an item that waits for a person (#5742), else ``[]``."""
+    from app.services.decision_artifacts import decision_artifacts
+
+    if not getattr(item, "needs_human", None):
+        return []
+    return decision_artifacts(
+        getattr(item, "payload", None),
+        title=getattr(item, "title", None) or "",
+        description=getattr(item, "description", None),
+    )
+
+
 def _card_fallback(item: WorkItem) -> dict | None:
     """The readable card of a needs_human item whose ask is missing or incomplete, else ``None``.
 
@@ -787,6 +800,8 @@ def serialize_work_item(
         # What a decision card shows when its ask is missing or incomplete:
         # the brief and its links, never the bare title (#834). No model call.
         "card_fallback": _card_fallback(item),
+        # The drafted rules a decision card shows as artifacts (#5742): read from the payload, no write.
+        "decision_artifacts": _decision_artifacts(item),
         "blocked_why": blocked_why(item),
         # The agents its completion is routed to; None when nobody.
         "fleet_impact": getattr(item, "fleet_impact", None) or None,
@@ -2473,6 +2488,8 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
+            # A mobilize card never offers an accept the gate does not apply (#5892).
+            ctem_gate_order.refuse_accept_on_mobilize(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
@@ -3230,6 +3247,7 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
+                ctem_gate_order.refuse_accept_on_mobilize(item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 

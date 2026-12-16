@@ -445,6 +445,79 @@ async def test_resolved_case_closes_the_ticket_and_a_failed_retest_reopens_it():
 
 
 @pytest.mark.asyncio
+async def test_a_ticket_shared_by_two_cases_reopens_once_and_both_read_it_open_5871():
+    import copy
+
+    db, adapter, first = FakeSession(), FakeAdapter(), _case()
+    await tk.ensure_ticket(db, first, adapter, SYNC, integration="jira", now=NOW)
+    first.state = "resolved"
+    await tk.push_case_state(db, first, adapter, SYNC, now=NOW)
+    second = _case(state="resolved", tickets=copy.deepcopy(first.tickets))
+    first.state = second.state = "new"
+    for _ in range(2):
+        for case in (first, second):
+            outcome = await tk.push_case_state(db, case, adapter, SYNC, now=NOW)
+            assert not outcome.error
+            assert case.tickets[-1]["status"] == "open"
+            assert case.tickets[-1]["sync"]["state"] == "in_sync"
+    # The second case found the ticket open again: no second reopen comment.
+    assert [key for key, _text in adapter.comments] == ["ITS-1"]
+
+
+def _jira_workflow(status: dict, transitions: list[dict]) -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
+    """A Jira adapter whose issue ITS-7 is in *status* and offers *transitions* (#5871)."""
+    adapter, calls = _jira()
+    inner = adapter._call
+
+    async def _call(method, path, action, **kwargs):
+        if path == "issue/ITS-7/transitions":
+            calls.append((method, path, kwargs))
+            return {"transitions": transitions} if method == "get" else {}
+        if method == "get" and path == "issue/ITS-7":
+            calls.append((method, path, kwargs))
+            return {"key": "ITS-7", "fields": {"status": status}}
+        return await inner(method, path, action, **kwargs)
+
+    adapter._call = _call  # type: ignore[method-assign]
+    return adapter, calls
+
+
+REOPENED = {"name": "Reopened", "statusCategory": {"key": "new"}}
+DONE = {"name": "Done", "statusCategory": {"key": "done"}}
+REOPENED_WAYS_OUT = [
+    {"id": "4", "name": "Start progress", "to": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}}},
+    {"id": "5", "name": "Mark as done", "to": DONE},
+]
+
+
+@pytest.mark.asyncio
+async def test_jira_update_posts_no_transition_when_the_issue_is_already_at_the_wanted_status_5871():
+    adapter, calls = _jira_workflow(REOPENED, REOPENED_WAYS_OUT)
+    for _ in range(2):
+        remote = await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+        assert (remote.status, remote.external_status) == ("open", "Reopened")
+    assert not [c for c in calls if c[1] == "issue/ITS-7/transitions"]
+
+
+@pytest.mark.asyncio
+async def test_jira_update_without_a_path_names_the_current_status_and_the_transitions_5871():
+    adapter, calls = _jira_workflow(DONE, [{"id": "9", "name": "Archive", "to": DONE}])
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+    assert raised.value.fix_code == "map_jira_status"
+    assert "in Done" in str(raised.value) and "Archive" in str(raised.value)
+    assert not [c for c in calls if c[0] == "post" and c[1] == "issue/ITS-7/transitions"]
+
+
+@pytest.mark.asyncio
+async def test_jira_update_moves_an_issue_not_yet_at_the_wanted_status_5871():
+    adapter, calls = _jira_workflow(DONE, [{"id": "3", "name": "Reopen", "to": REOPENED}])
+    await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+    posted = [c[2]["json"] for c in calls if c[0] == "post" and c[1] == "issue/ITS-7/transitions"]
+    assert posted == [{"transition": {"id": "3"}}]
+
+
+@pytest.mark.asyncio
 async def test_reopen_can_open_a_linked_ticket_instead():
     db, adapter, case = FakeSession(), FakeAdapter(), _case()
     await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)

@@ -5353,6 +5353,7 @@ async def sweep(
         "announced": 0,
         "stalled": 0,
         "retired": 0,
+        "unaffected": 0,
         "declared": 0,
         "owned": 0,
         "merged": 0,
@@ -5401,6 +5402,11 @@ async def sweep(
         # decisions cancelled, before the SLA pass escalates it.
         # #4094: bounded by the step's deadline, like the declared step.
         counts["retired"] = await close_retired_asset_cases(db, events=events, now=now, deadline=step_deadline[0])
+        # #5772: a patch case no member of which is exposed (product not seen, on the fix, or stale past
+        # the profile's threshold with no live twin) resolves not relevant, its decisions cancelled.
+        from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
+
+        counts["unaffected"] = await close_unaffected_patch_cases(db, events=events, now=now, deadline=step_deadline[0])
 
     async def _declared() -> None:
         # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).

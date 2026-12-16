@@ -896,6 +896,13 @@ async def case_read_extra(
         state=getattr(case, "state", None),
         fixed_version=getattr(case, "fixed_version", None),
     )
+    # #5740: with no gate waited, ``waiting_on`` names the open decisions, as the case page reads it.
+    if not (rendered.get("waiting_on") or {}).get("gate") and extra["pending_decisions"]:
+        extra["waiting_on"] = ctem_gate_order.decisions_wait(
+            rendered.get("waiting_on"),
+            [{**p, "waiting": True, "asked_at": None} for p in extra["pending_decisions"]],
+            getattr(case, "owner_user_id", None),
+        )
     from app.services import ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
@@ -1480,6 +1487,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
+                from app.services import ctem_gate_order
+
+                if note and ctem_gate_order.announces_person_wait(note):
+                    # A note that announces a person's decision comes with its card (#5873): the run
+                    # files it or the write fails visibly, never ends on the prose alone. A plain
+                    # note reads no decision key.
+                    refusal = ctem_gate_order.announced_wait_refusal(
+                        note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+                    )
+                    if refusal:
+                        raise rules.CaseRuleError(refusal)
                 owner = _uuid(owner_user_id)
                 team_id = _uuid(owner_group_id)
                 # #5399: the id's kind is read before any visibility check, so a team passed as a
@@ -1591,6 +1609,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if evidence_request is not None:
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
+                    if (
+                        str(evidence_request.get("status") or "").strip() == "answered"
+                        and case.state == "waiting_decision"
+                    ):
+                        from app.services.ctem_gate_answer import hand_back_after_evidence
+
+                        # #5892: a case parked by a gate already answered goes back once nothing a person owes is left.
+                        history = (await store.events_of(db, [case.id])).get(case.id, [])
+                        await hand_back_after_evidence(db, case, history, now=datetime.now(UTC))
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(

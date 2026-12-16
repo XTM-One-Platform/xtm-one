@@ -9,9 +9,12 @@
  * case has none. Past the server's caps, the total counts every host and a toolbar
  * tip says how many are not listed, as Affected assets does.
  *
- * #5614: each row names the source that named the host, and a host known only by a raw
- * device id (a GUID or a long hex machine id no asset holds) reads as a device with no
- * name, its id kept in the cell's tooltip, the search and the export, never as its label.
+ * #5614: each row names the source that named the host.
+ *
+ * #5869 (Sam, 16 Dec 2026): a host known only by a raw device id (a GUID or a long hex machine
+ * id no asset holds) is not named in evidence, so it is never a row (no placeholder, never the id
+ * as a name). Its signals are counted on one muted line under the table, or alone in the titled
+ * card when no named host remains, with the sources that sent them (#5887).
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -19,6 +22,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { SourceBadge } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { formatCount } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
@@ -47,6 +51,19 @@ function namingProvider(issue: NamingIssue): string | undefined {
 
 function namedHosts(issue: NamingIssue): string[] {
   return "assets_not_in_inventory" in issue ? (issue.assets_not_in_inventory ?? []) : [];
+}
+
+/** The signals that named a host only by a raw device id, each once, and their sources in first-seen order (#5869). */
+export function rawIdSignals(issues: readonly NamingIssue[] | undefined): { count: number; sources: string[] } {
+  let count = 0;
+  const sources: string[] = [];
+  for (const issue of issues ?? []) {
+    if (!namedHosts(issue).some(isRawDeviceId)) continue;
+    count += 1;
+    const provider = namingProvider(issue);
+    if (provider && !sources.includes(provider)) sources.push(provider);
+  }
+  return { count, sources };
 }
 
 /**
@@ -81,22 +98,48 @@ export function CaseAssetsNotInInventory({
   more?: number;
 }) {
   const { t_i18n, intl } = useFormatter();
-  if (!names || names.length === 0) return null;
-  const rows = notInInventoryRows(names, issues);
-  const sourceNames = (r: Row) => r.sources.map((p) => signalProviderName(p, t_i18n)).join(", ");
-  const label = (r: Row) => (isRawDeviceId(r.name) ? t_i18n("Device with no name") : r.name);
+  const named = (names ?? []).filter((n) => !isRawDeviceId(n));
+  const unnamed = rawIdSignals(issues);
+  if (named.length === 0 && more === 0 && unnamed.count === 0) return null;
+  const providerNames = (providers: string[]) => providers.map((p) => signalProviderName(p, t_i18n)).join(", ");
+  // The sentence joins its sources with the locale's list separator (#5887, UX round 1 B1).
+  const sourceList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
+  const unnamedLine =
+    unnamed.count > 0 ? (
+      <p data-testid="ctem-case-assets-unnamed-signals" className="content-compact text-default-secondary">
+        {unnamed.sources.length > 0
+          ? t_i18n("{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}", {
+              count: unnamed.count,
+              sources: sourceList(unnamed.sources),
+            })
+          : t_i18n("{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}", { count: unnamed.count })}
+      </p>
+    ) : null;
+  const header = (
+    <CardHeader>
+      <CardTitle>
+        <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Named in evidence, not in inventory")}</CaseCardTitleText>
+      </CardTitle>
+    </CardHeader>
+  );
+  // No named host left: the card keeps its title and holds the line alone, no table and no
+  // "these hosts" sentence, never bare text between cards (#5887, UX round 1 B2).
+  if (named.length === 0 && more === 0) {
+    return (
+      <Card data-testid="ctem-case-assets-not-in-inventory" className="flex flex-col">
+        {header}
+        <CardContent className="flex flex-1 flex-col gap-3 content-base">{unnamedLine}</CardContent>
+      </Card>
+    );
+  }
+  const rows = notInInventoryRows(named, issues);
+  const sourceNames = (r: Row) => providerNames(r.sources);
   const columns: DataTableColumn<Row>[] = [
     {
       key: "name",
       header: "Asset",
-      // A raw device id reads as a device with no name; the id stays in the product tooltip, on hover and focus (UX r1 B3 on #5635).
-      cell: (r) =>
-        isRawDeviceId(r.name) ? (
-          <TruncatedText text={label(r)} tip={r.name} className="max-w-[14rem] @4xl:max-w-none text-default-secondary" />
-        ) : (
-          <TruncatedText text={r.name} className="max-w-[14rem] @4xl:max-w-none" />
-        ),
-      sortValue: (r) => label(r).toLowerCase(),
+      cell: (r) => <TruncatedText text={r.name} className="max-w-[14rem] @4xl:max-w-none" />,
+      sortValue: (r) => r.name.toLowerCase(),
       csv: (r) => r.name,
     },
     {
@@ -129,11 +172,7 @@ export function CaseAssetsNotInInventory({
   ];
   return (
     <Card data-testid="ctem-case-assets-not-in-inventory" className="flex flex-col">
-      <CardHeader>
-        <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Named in evidence, not in inventory")}</CaseCardTitleText>
-        </CardTitle>
-      </CardHeader>
+      {header}
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         <p className="text-default-secondary">
           {t_i18n("A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.")}
@@ -145,7 +184,7 @@ export function CaseAssetsNotInInventory({
           columns={columns}
           noFilters="host names only, no attribute to filter on: the search is the only narrowing"
           rowKey={(r) => r.name}
-          searchFields={(r) => [r.name, label(r), sourceNames(r)]}
+          searchFields={(r) => [r.name, sourceNames(r)]}
           searchPlaceholder={t_i18n("Search asset")}
           defaultSort={{ key: "signals", direction: "desc" }}
           defaultPageSize={10}
@@ -163,6 +202,7 @@ export function CaseAssetsNotInInventory({
           emptyLabel={t_i18n("No asset")}
           rowTestId="ctem-case-asset-not-in-inventory-row"
         />
+        {unnamedLine}
       </CardContent>
     </Card>
   );

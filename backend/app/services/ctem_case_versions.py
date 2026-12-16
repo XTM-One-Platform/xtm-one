@@ -206,6 +206,21 @@ def _trailing_qualifier(word: str) -> bool:
     return word in _ARCH_WORDS or bool(_DOTTED_VERSION.match(word))
 
 
+#: The word a source writes before the version it puts in a product name (``Ollama version 0.40.21``, #5870).
+VERSION_WORDS: frozenset[str] = frozenset({"version", "ver", "ver."})
+
+
+def _without_version_word(head: str) -> str:
+    """*head* without a last ``version`` word that introduced a dropped dotted version (#5870).
+
+    Only when a name is left before it: ``Version 1.2`` keeps its word.
+    """
+    rest, _, word = head.rpartition(" ")
+    if rest.strip(" -") and word in VERSION_WORDS:
+        return rest.rstrip(" -")
+    return head
+
+
 def _qualifier_group(content: str) -> bool:
     words = [w for w in re.split(r"[\s,;/]+", content) if w]
     strong = [w for w in words if _trailing_qualifier(w) or _REGION_LOCALE.match(w)]
@@ -226,7 +241,8 @@ def product_match_key(product: str | None) -> str:
     word stays (``Mozilla Thunderbird ESR`` is its own product), a word inside the name is never
     touched (``Windows Defender``), and the fold never empties a name. A trailing ``for <platform>``
     is a qualifier too (#5411), spaced (``Google Chrome for Linux``) or in an underscore key
-    (``litellm_for_mac``).
+    (``litellm_for_mac``). A dotted version introduced by the word ``version`` goes with that word
+    (#5870): ``Ollama version 0.40.21`` folds to ``ollama``; ``Version Control Tool`` stays.
     """
     key = _key(product)
     while key:
@@ -241,6 +257,8 @@ def product_match_key(product: str | None) -> str:
         head, _, last = key.rpartition(" ")
         if head and (_trailing_qualifier(last) or last == "-"):
             key = head.rstrip(" -") or head
+            if _DOTTED_VERSION.match(last):
+                key = _without_version_word(key)
             continue
         break
     return key
