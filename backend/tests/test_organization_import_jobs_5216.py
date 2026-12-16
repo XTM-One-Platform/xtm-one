@@ -163,6 +163,29 @@ async def test_a_refused_import_ends_failed_with_its_reason(
     assert [n["state"] for n in store["notified"]] == [jobs.FAILED]
 
 
+async def test_forget_drops_an_ended_import_and_keeps_a_running_one(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5919: the import of a deleted sync leaves the list, so the table draws no row for it; a live run stays."""
+
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        raise jobs.ImportRefusedError(422, "opencrq: HTTP 403")
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    assert [j["state"] for j in await jobs.list_jobs()] == [jobs.FAILED]
+    assert await jobs.forget("assets", "defender") is True
+    assert await jobs.list_jobs() == []
+    assert jobs._slot("assets", "defender") not in store["redis"].sets.get(jobs._INDEX, set())
+    # Nothing left to forget: answered False, no error.
+    assert await jobs.forget("assets", "defender") is False
+    # A queued import (its lock held) is never dropped.
+    queued, _ = await _start()
+    assert await jobs.forget("assets", "defender") is False
+    assert [j["id"] for j in await jobs.list_jobs()] == [queued["id"]]
+
+
 async def test_an_unexpected_error_ends_failed_named(store: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("boom")
