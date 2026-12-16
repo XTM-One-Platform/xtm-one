@@ -32,6 +32,13 @@ def _stub(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
             return {"indicatorAdd": {"id": f"created-{next(created)}", "name": variables["input"]["name"]}}, None
         if "SourceConfidence" in query:
             return {f"s{alias[2:]}": None for alias in variables}, None
+        if "RulesDerivedFrom" in query:
+            # #5968: each source has one converted rule, ``rule-of-<source>``.
+            edges = [
+                {"node": {"from": {"id": f"rule-of-{s}", "entity_type": "Indicator"}, "to": {"id": s}}}
+                for s in variables["toId"]
+            ]
+            return {"stixCoreRelationships": {"edges": edges}}, None
         if "fieldPatch" in query:
             sent.append(("patch", {"id": variables["id"], **variables["input"][0]}))
             return {"stixDomainObjectEdit": {"fieldPatch": {"id": variables["id"], "entity_type": "Indicator"}}}, None
@@ -105,7 +112,7 @@ async def test_update_mode_patches_the_main_observable_type(monkeypatch: pytest.
     item = {"pattern": "title: fixed", "source_indicator_ids": ["ind-a"], "main_observable_type": "Url"}
     answer = await _handler()(items=[item], mode="update")
     patches = [p for kind, p in sent if kind == "patch" and p["key"] == OBS]
-    assert [(p["id"], p["value"]) for p in patches] == [("ind-a", ["Url"])]
+    assert [(p["id"], p["value"]) for p in patches] == [("rule-of-ind-a", ["Url"])]
     assert "main observable type Url (item)" in answer
     # No type on the item or the call: update mode leaves the field alone.
     sent.clear()
@@ -120,7 +127,7 @@ async def test_update_mode_clears_the_type_of_a_mistyped_behavioural_rule(monkey
     item = {"pattern": "title: behaviour 0", "source_indicator_ids": ["ind-b"], "main_observable_type": ""}
     answer = await _handler()(items=[item], mode="update", x_opencti_main_observable_type="Domain-Name")
     patches = [p for kind, p in sent if kind == "patch" and p["key"] == OBS]
-    assert [(p["id"], p["value"]) for p in patches] == [("ind-b", [""])]
+    assert [(p["id"], p["value"]) for p in patches] == [("rule-of-ind-b", [""])]
     assert "main observable type cleared (item)" in answer
 
 
