@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pathlib
 
-from app.agents.gate_answered import GATE_ANSWERED
+from app.agents.gate_answered import GATE_ANSWERED, GATE_REMINDER
 from app.agents.opencti_pir_desk import (
     FULL_ID_RULE,
     ORCHESTRATOR,
@@ -36,7 +36,8 @@ def test_the_rule_asks_for_full_ids_and_the_standing_case_id() -> None:
 def test_every_seeded_prompt_carries_the_rule() -> None:
     # Gate answered applies a person's decision and delegates nothing: it names no object
     # to another agent, so it is built from gate_answered.py's own text, not _CASE_CHECK.
-    desk_prompts = [a for a in PIR_DESK_ASSIGNMENTS if a["name"] != GATE_ANSWERED]
+    # Gate reminder (#5969) relays a loop reminder on the desk's own decision item: same.
+    desk_prompts = [a for a in PIR_DESK_ASSIGNMENTS if a["name"] not in (GATE_ANSWERED, GATE_REMINDER)]
     assert desk_prompts
     missing = [a["name"] for a in desk_prompts if FULL_ID_RULE not in a["prompt"]]
     assert not missing, f"PIR desk prompts without the full-id rule: {missing}"
