@@ -18,7 +18,8 @@ What this module does:
   ``memory.stat``), the figure the kubelet uses, since the kernel reclaims that cache before an OOM
   kill; else the process's resident set (``VmRSS``).
 * :func:`used_share` is the share of the limit in use, written on the running mark: memory is
-  seen, never blocking.
+  seen, never blocking. At or above :data:`MEMORY_HIGH_SHARE` the worker keeps a high-memory mark,
+  which the Platform Health check ``xtm_one.worker_memory_high`` reads after 10 minutes (#5738).
 * :func:`ramp_limit` spreads the claims of the first ``WORKER_CLAIM_RAMP_SECONDS`` after the
   worker started (120 by default): the runs a stopped worker left behind are resumed a few at a
   time instead of all at once, which was the peak that killed the previous worker.
@@ -208,7 +209,7 @@ async def note_start() -> None:
 
 
 async def note_running() -> None:
-    """Refresh this host's running mark with the memory share in use. Never raises."""
+    """Refresh this host's running mark with the memory share in use, and its high-memory mark. Never raises."""
     try:
         from app.core.redis import redis_client
 
@@ -219,8 +220,63 @@ async def note_running() -> None:
             f"{share:.2f}" if share is not None else "",
             ex=RUNNING_TTL_SECONDS,
         )
+        await _note_memory_high(client, share)
     except Exception as exc:
         logger.debug("Worker running mark not written: %s", format_exception_message(exc))
+
+
+#: Redis hash: host -> ``"<since>|<last seen>|<share>"`` while that worker's working set is at or above
+#: :data:`MEMORY_HIGH_SHARE` of its limit (#5738). Seen only: nothing ever stops claiming on it.
+MEMORY_HIGH_KEY = "xtm:worker:memory_high"
+#: The share of the limit from which the worker's memory is reported high (#5738).
+MEMORY_HIGH_SHARE = 0.80
+#: A high-memory mark not refreshed for this long belongs to a worker gone: it is not read.
+MEMORY_HIGH_STALE_SECONDS = 5 * 60
+
+
+async def _note_memory_high(client: Any, share: float | None) -> None:
+    host = _host()
+    if share is None or share < MEMORY_HIGH_SHARE:
+        await client.hdel(MEMORY_HIGH_KEY, host)
+        return
+    now = time.time()
+    previous = await client.hget(MEMORY_HIGH_KEY, host)
+    if isinstance(previous, bytes):
+        previous = previous.decode("utf-8", "replace")
+    since = now
+    if previous:
+        try:
+            since_text, seen_text = str(previous).split("|")[:2]
+            if now - float(seen_text) <= MEMORY_HIGH_STALE_SECONDS:
+                since = float(since_text)
+        except ValueError:
+            since = now
+    await client.hset(MEMORY_HIGH_KEY, host, f"{since:.3f}|{now:.3f}|{share:.2f}")
+
+
+async def memory_high_workers() -> list[tuple[str, float, float]] | None:
+    """``(host, seconds above the line, share)`` of each live worker whose working set is at or above
+    :data:`MEMORY_HIGH_SHARE` of its limit (#5738); ``None`` when Redis cannot be read."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        marks = await client.hgetall(MEMORY_HIGH_KEY)
+    except Exception as exc:
+        logger.debug("Worker memory marks not read: %s", format_exception_message(exc))
+        return None
+    now = time.time()
+    high: list[tuple[str, float, float]] = []
+    for raw_host, raw in (marks or {}).items():
+        host = raw_host.decode("utf-8", "replace") if isinstance(raw_host, bytes) else str(raw_host)
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        try:
+            since, seen, share = (float(part) for part in text.split("|")[:3])
+        except ValueError:
+            continue
+        if now - seen <= MEMORY_HIGH_STALE_SECONDS:
+            high.append((host, max(0.0, now - since), share))
+    return high
 
 
 async def note_clean_stop() -> None:
@@ -230,6 +286,7 @@ async def note_clean_stop() -> None:
 
         client: Any = await redis_client()
         await client.delete(f"{RUNNING_KEY_PREFIX}{_host()}")
+        await client.hdel(MEMORY_HIGH_KEY, _host())
     except Exception as exc:
         logger.debug("Worker running mark not cleared: %s", format_exception_message(exc))
 

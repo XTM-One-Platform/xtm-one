@@ -115,6 +115,8 @@ def test_the_platform_checks_are_registered_on_the_engine() -> None:
         "xtm_one.trace_backlog",
         "xtm_one.worker_absent",
         "xtm_one.worker_restarts",
+        "xtm_one.worker_memory_high",
+        "xtm_one.runs_lost_unstarted",
         "xtm_one.assignment_dispatch_lag",
         "xtm_one.provider_error_rate",
         "xtm_one.maintenance_stalled",

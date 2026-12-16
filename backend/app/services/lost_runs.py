@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The assignment runs whose trigger was lost, listed in Platform Health with a re-run (#5738).
+
+A run is lost when no worker started it before its queue bound (``expired_not_started``, the cause
+``deadline_exceeded_before_start``), or when its deadline was lost to worker restarts and it was never
+resumed (``lost_to_restarts``), and nothing queued it again. Its event, timer or schedule fire is gone:
+nobody re-sends it.
+
+:func:`lost_runs` lists those of the last :data:`LOOKBACK_SECONDS` with what the owning fleet needs to
+act: the assignment, the trigger kind, the correlation key or event reference and the trigger payload.
+The Platform Health check ``xtm_one.runs_lost_unstarted`` shows them, and :func:`rerun` replays one of
+them once with its own trigger payload, on an administrator's request (the Platform Health re-run
+action). Nothing is replayed automatically: a lost run is re-run by a person or a fleet that knows
+whether its trigger still holds.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import or_, select
+
+logger = logging.getLogger(__name__)
+
+#: How far back a lost run is listed.
+LOOKBACK_SECONDS = 24 * 3600
+#: Lost runs read at most per listing.
+READ_LIMIT = 500
+#: Lost runs carried at most in the Platform Health evidence.
+LOST_SAMPLES = 20
+#: Characters of a trigger payload kept in the listing.
+PAYLOAD_CHARS = 2000
+
+
+def _reference(run: Any) -> str | None:
+    """The correlation key or event reference of *run*'s trigger, what its fleet re-drives it by."""
+    payload = run.trigger_payload if isinstance(run.trigger_payload, dict) else {}
+    context = run.trigger_context if isinstance(run.trigger_context, dict) else {}
+    raw_data = payload.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+    for value in (
+        payload.get("correlation_key"),
+        data.get("correlation_key"),
+        context.get("correlation_key"),
+        context.get("event_id"),
+        context.get("event"),
+    ):
+        if isinstance(value, str) and value:
+            return value[:200]
+    return None
+
+
+def _payload(run: Any) -> Any:
+    import json
+
+    payload = run.trigger_payload
+    if payload is None:
+        return None
+    text = json.dumps(payload, default=str)
+    return payload if len(text) <= PAYLOAD_CHARS else text[:PAYLOAD_CHARS]
+
+
+async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The lost runs of the last day, oldest first (see the module)."""
+    from app.models.assignment import AssignmentRun
+    from app.services.assignment_engine import EXPIRED_NOT_STARTED_STOP_REASON, is_lost_run
+    from app.services.assignment_run_resume import LOST_TO_RESTARTS_KEY
+
+    now = now or datetime.now(UTC)
+    rows = (
+        (
+            await db.execute(
+                select(AssignmentRun)
+                .where(
+                    or_(
+                        AssignmentRun.stop_reason == EXPIRED_NOT_STARTED_STOP_REASON,
+                        AssignmentRun.trigger_context[LOST_TO_RESTARTS_KEY].isnot(None),
+                    ),
+                    AssignmentRun.completed_at >= now - timedelta(seconds=LOOKBACK_SECONDS),
+                )
+                .order_by(AssignmentRun.completed_at.asc())
+                .limit(READ_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    lost: list[dict[str, Any]] = []
+    for run in rows:
+        if not is_lost_run(run):
+            continue
+        context = run.trigger_context if isinstance(run.trigger_context, dict) else {}
+        lost.append(
+            {
+                "run_id": str(run.id),
+                "assignment_id": str(run.assignment_id) if run.assignment_id else None,
+                "trigger": context.get("type"),
+                "reference": _reference(run),
+                "cause": "lost_to_restarts" if context.get(LOST_TO_RESTARTS_KEY) else "expired_not_started",
+                "ended_at": run.completed_at.isoformat() if run.completed_at else None,
+                "trigger_payload": _payload(run),
+            }
+        )
+    return lost
+
+
+async def rerun(db: Any, run_id: str) -> str | None:
+    """Replay lost run *run_id* once with its trigger payload; the new run's id, or ``None`` when it is not
+    lost (already re-run, never lost) or its assignment or agent no longer runs. Flushes; the caller commits."""
+    import uuid
+
+    from app.models.assignment import AssignmentRun
+    from app.services.assignment_engine import rerun_lost_run
+
+    try:
+        run = await db.get(AssignmentRun, uuid.UUID(str(run_id)))
+    except ValueError:
+        return None
+    if run is None:
+        return None
+    return await rerun_lost_run(db, run)
+
+
+__all__ = ["LOOKBACK_SECONDS", "LOST_SAMPLES", "lost_runs", "rerun"]

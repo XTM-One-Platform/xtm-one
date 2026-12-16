@@ -638,3 +638,43 @@ async def health_history(
         )
         for row in rows.scalars()
     ]
+
+
+class LostRunRerunResponse(BaseModel):
+    """The run a lost run was re-run as (#5738)."""
+
+    run_id: str
+    rerun_as: str
+
+
+@router.post("/lost-runs/{run_id}/rerun", response_model=LostRunRerunResponse)
+async def rerun_lost_run(
+    run_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LostRunRerunResponse:
+    """Re-run, once, a run the ``xtm_one.runs_lost_unstarted`` finding lists, with its own trigger payload
+    (administrators, audited; #5738). 409 when the run is not lost (already re-run, never lost) or its
+    assignment or agent no longer runs."""
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrators only")
+    from app.services import lost_runs
+    from app.services.audit import log_audit
+
+    fresh_id = await lost_runs.rerun(db, run_id)
+    if fresh_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This run is not lost any more, or its assignment or agent no longer runs.",
+        )
+    await log_audit(
+        db,
+        user=user,
+        action="rerun",
+        entity_type="assignment_run",
+        entity_name=run_id,
+        summary=f"Re-ran lost assignment run {run_id} as {fresh_id}",
+        details={"run_id": run_id, "rerun_as": fresh_id},
+    )
+    await db.commit()
+    return LostRunRerunResponse(run_id=run_id, rerun_as=fresh_id)
