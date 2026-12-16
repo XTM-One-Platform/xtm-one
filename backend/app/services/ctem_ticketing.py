@@ -1623,8 +1623,10 @@ async def push_case_state(
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
             outcome.created = True
             return outcome
+        # #5871: a ticket shared with a sibling case may already be open again; only the push that reopens it comments.
+        moved = reopen and (await adapter.read_status(str(ticket["key"]))).status != "open"
         remote = await adapter.update(str(ticket["key"]), draft, status="open" if reopen else wanted)
-        if reopen:
+        if moved:
             # #4935: every automatic reopen says on the ticket which case and why.
             try:
                 await adapter.comment(str(ticket["key"]), reopen_comment(case, base_url=base_url))
@@ -2226,9 +2228,11 @@ class JiraAdapter:
             return await self._issue_call(key, "put", f"issue/{key}", f"update {key}", json={"fields": body})
 
         _done, refused = await self._write(f"update {key}", _send, fields, set(mapped))
-        if status:
-            await self._transition(key, status)
         remote = await self.read_status(key)
+        # #5871: an issue already at the wanted status (a sibling case moved it first) takes no transition.
+        if status and remote.status != status:
+            await self._transition(key, status, remote)
+            remote = await self.read_status(key)
         return replace(remote, refused=refused) if refused else remote
 
     async def assignable(self, account_id: str) -> bool | None:
@@ -2289,8 +2293,10 @@ class JiraAdapter:
                 fix_code="relink_case",
             ) from exc
 
-    async def _transition(self, key: str, status: str) -> None:
+    async def _transition(self, key: str, status: str, current: RemoteTicket | None = None) -> None:
+        """Move *key* to a Jira status that maps to *status*; *current* is the issue as last read (#5871)."""
         data = await self._issue_call(key, "get", f"issue/{key}/transitions", f"read the transitions of {key}")
+        offered: list[str] = []
         for transition in data.get("transitions") or []:
             to = transition.get("to") or {}
             mapped = map_status(
@@ -2298,6 +2304,7 @@ class JiraAdapter:
                 status_map=self.status_map,
                 category=str((to.get("statusCategory") or {}).get("key") or ""),
             )
+            offered.append(str(transition.get("name") or to.get("name") or transition.get("id") or ""))
             if mapped == status:
                 await self._issue_call(
                     key,
@@ -2307,8 +2314,10 @@ class JiraAdapter:
                     json={"transition": {"id": transition["id"]}},
                 )
                 return
+        now_in = current.external_status if current and current.external_status else "an unread status"
         raise TicketingError(
-            f"no Jira transition of {key} leads to {status}",
+            f"no Jira transition of {key} leads to {status}: the issue is in {now_in}, "
+            f"transitions offered: {', '.join(name for name in offered if name) or 'none'}",
             fix="map a Jira status to this case status in the ticketing sync settings",
             fix_code="map_jira_status",
         )

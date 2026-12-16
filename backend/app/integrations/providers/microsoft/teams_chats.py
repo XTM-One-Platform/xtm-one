@@ -48,6 +48,28 @@ from ._voice_notes import audio_hosted_contents, heard_hosted_lines, heard_lines
 
 logger = logging.getLogger(__name__)
 
+#: How far before the create request a 1:1 chat's ``createdDateTime`` may be
+#: and still count as created by it (clock skew between this host and Graph).
+_CHAT_CREATE_SKEW = timedelta(minutes=2)
+
+
+def _reused_chat_created_at(chat: Any, status_code: int | None, asked_at: datetime) -> str | None:
+    """The creation time of a chat Graph returned instead of creating one, else None.
+
+    Graph answers ``POST /chats`` for a ``oneOnOne`` that already exists with
+    that chat, whose ``createdDateTime`` is older than the request. Without a
+    readable ``createdDateTime``, a ``200 OK`` (instead of ``201 Created``)
+    marks it as reused.
+    """
+    if not isinstance(chat, dict):
+        return None
+    raw = str(chat.get("createdDateTime") or "")
+    created = _parse_graph_timestamp(raw)
+    if created is not None:
+        return raw if created < asked_at - _CHAT_CREATE_SKEW else None
+    return "at an unknown date" if status_code == 200 else None
+
+
 #: Graph's ``$top`` ceiling on a chat's messages: a larger value is refused
 #: ("limit of 50 for Top exceeded").
 _CHAT_MESSAGES_PAGE = 50
@@ -476,6 +498,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 + card_note(payload, msg, "list_microsoft_chat_messages")
                 + chat_reply_guard.answered_note(guard)
                 + (f" Quotes message {quoted.get('id')}: a newer message came in after it." if quoted else "")
+                + await ctx.sent_as_note(client)
             )
 
     async def _late_reply_quote(client: Any, chat_id: str, guard: chat_reply_guard.Claim) -> dict[str, Any] | None:
@@ -656,7 +679,9 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         addresses in ``members``.  Optionally include an initial
         ``message`` and a ``topic`` (group chats only).
 
-        The authenticated user is added automatically.
+        The authenticated user is added automatically. Graph answers a 1:1
+        create with the chat that already exists between the two accounts:
+        the result then says the chat was reused, with its creation date.
         """
         member_emails = [m.strip() for m in members.split(",") if m.strip()]
         if not member_emails:
@@ -669,17 +694,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             # Resolve current user's ID — the Graph API requires a
             # concrete ``users('{id}')`` entity reference for
             # ``user@odata.bind``; the ``/me`` alias is not accepted.
-            me_resp, err = await _throttled_request(
-                client,
-                "get",
-                f"{_BASE_URL}/me",
-                _PROVIDER,
-                "resolve current user",
-                params={"$select": "id"},
-            )
-            if err:
-                return err
-            my_id = me_resp.json().get("id", "")
+            me, err = await ctx.signed_in_user(client)
+            if err or me is None:
+                return err or "Error: the signed-in Microsoft account could not be read."
+            my_id = me["id"]
 
             # Build members list with concrete user references
             member_objects: list[dict] = [
@@ -705,6 +723,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if topic and chat_type == "group":
                 payload["topic"] = topic
 
+            asked_at = datetime.now(UTC)
             resp, err = await _throttled_request(
                 client,
                 "post",
@@ -718,7 +737,15 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             chat = resp.json()
             chat_id = chat.get("id", "")
 
-            result = f"Chat created. Chat ID: {chat_id}. Type: {chat_type}. Members: {', '.join(member_emails)}."
+            details = f"Chat ID: {chat_id}. Type: {chat_type}. Members: {', '.join(member_emails)}."
+            reused_since = _reused_chat_created_at(chat, getattr(resp, "status_code", None), asked_at)
+            if chat_type == "oneOnOne" and reused_since is not None:
+                result = (
+                    f"Existing 1:1 chat reused (created {reused_since}): Graph returned the chat "
+                    f"this account already has with that person, with its history. {details}"
+                )
+            else:
+                result = f"Chat created. {details}"
 
             # Send initial message if provided
             if message and chat_id:
@@ -735,7 +762,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 else:
                     result += f" (Initial message failed: {msg_err})"
 
-            return result
+            return result + await ctx.sent_as_note(client)
 
     executor.register("list_microsoft_chats", list_microsoft_chats)
     executor.register("list_microsoft_chat_messages", list_microsoft_chat_messages)

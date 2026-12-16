@@ -214,16 +214,19 @@ def intune_software(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     A Microsoft Store / MSIX app comes with its package signing certificate subject as publisher
     and its package identity as name (#4148): both are read as the readable pair
     (``software_names.normalize_software``), the reported strings kept as ``raw_vendor`` and
-    ``raw_product``.
+    ``raw_product``. A Windows app named ``<Product> version <x.y.z>`` is stored as ``<Product>``
+    (#5870), its reported name kept as ``raw_product``.
     """
-    from app.services.software_names import normalize_software
+    from app.services.software_names import normalize_software, version_suffix
 
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     for app in apps:
         reported = _text(app.get("displayName"), 300)
         if not reported:
             continue
-        version = _text(app.get("version"), 100) or "unknown"
+        # A name that ends with ``version <x.y.z>`` (#5870) is stored as the product; that version
+        # stands in when Intune reports none.
+        version = _text(app.get("version"), 100) or version_suffix(reported) or "unknown"
         named = normalize_software(_text(app.get("publisher"), 200), reported)
         vendor, product = named["vendor"][:200], named["product"][:300]
         entry: dict[str, Any] = {"vendor": vendor, "product": product, "version": version}
