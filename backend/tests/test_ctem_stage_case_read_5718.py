@@ -2,10 +2,12 @@
 
 The event refresh maps a closed case with a test run to validation and a fix or
 rule deployed to remediation, and delegates the stage naming the case as the
-reason. The seeded validation and remediation analysts hold the read-only case
-reads, are told to read the case before assessing and to write its state as of
-that read, and never take a fact the case records (an alert found by run) for
-a discrepancy against a search by date.
+reason. Every seeded stage analyst holds the read-only case reads (validation
+and remediation since #5718, scoping, discovery and prioritization since
+#5893, the event refresh delegating a case to any of them), is told to read
+the case before assessing and to write its state as of that read, and never
+takes a fact the case records (an alert found by run) for a discrepancy
+against a search by date.
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ from app.agents.builtin_agents import (
     _stage_prompt,
 )
 
-_CASE_STAGES = {"validation", "remediation"}
+_CASE_STAGES = {"scoping", "discovery", "prioritization", "validation", "remediation"}
+#: The case tools that write: none is held by a stage analyst.
+_CASE_WRITES = ("update_ctem_case", "bulk_update_ctem_cases", "record_ctem_case_validation")
 
 
 def _def(key: str) -> dict[str, Any]:
@@ -42,12 +46,22 @@ def test_the_case_driven_stages_hold_reads_only() -> None:
         assert all(name.startswith(("get_", "list_")) for name in ctem), (key, ctem)
 
 
-def test_the_other_stages_hold_no_case_read() -> None:
+def test_every_stage_reads_the_case_and_writes_none() -> None:
+    # #5893: the event refresh names a case to discovery, prioritization and
+    # scoping too; those analysts held no get_ctem_case and quoted the brief.
+    assert {d["key"] for d in _STAGE_DEFS} == _CASE_STAGES
     for d in _STAGE_DEFS:
-        if d["key"] in _CASE_STAGES:
-            continue
-        assert "get_ctem_case" not in _stage_allowed_tools(d)["ctem"], d["key"]
-        assert "get_ctem_case" not in _stage_persona(d) + _stage_prompt(d), d["key"]
+        ctem = _stage_allowed_tools(d)["ctem"]
+        assert {"get_ctem_case", "list_ctem_cases"} <= set(ctem), d["key"]
+        assert not set(_CASE_WRITES) & set(ctem), (d["key"], ctem)
+
+
+def test_the_case_rule_takes_the_number_after_the_stage_rules() -> None:
+    expected = {"scoping": 7, "discovery": 8, "prioritization": 11, "validation": 7, "remediation": 7}
+    for key, number in expected.items():
+        persona = _stage_persona(_def(key))
+        assert f"{number}. When the request names a CTEM case as the reason" in persona, key
+        assert persona.count(f"\n{number}. ") == 1, key
 
 
 def test_the_seeded_analysts_carry_the_allowlist_the_boot_sync_writes() -> None:
@@ -62,7 +76,7 @@ def test_a_case_named_as_the_reason_is_read_before_assessing() -> None:
         d = _def(key)
         prompts = [a["prompt"] for a in _STAGE_ASSIGNMENTS if a["agent_slug"] == d["slug"]]
         assert prompts, key
-        for text in [_stage_persona(d), *prompts]:
+        for text in [_stage_persona(d), _stage_prompt(d), *prompts]:
             assert "names a CTEM case as the reason, read it once with get_ctem_case" in text, key
             assert "as of that read" in text, key
 

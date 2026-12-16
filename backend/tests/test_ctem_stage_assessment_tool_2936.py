@@ -223,16 +223,13 @@ def test_the_loop_orchestrator_and_the_stage_analysts_hold_it_scoped() -> None:
     for analyst in _STAGE_AGENTS:
         assert _holds_the_tool(analyst), analyst["slug"]
         # The inventory reads, no write (#5331).
+        # Every stage reads the case named as the reason by the posture event
+        # refresh (#5718, #5893); prioritization reads the open cases (#5405).
         expected: dict[str, list[str]] = {
-            "ctem": [STAGE_ASSESSMENT_TOOL],
+            "ctem": [STAGE_ASSESSMENT_TOOL, "get_ctem_case", "list_ctem_cases"],
             "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
         }
         if analyst["slug"] == "ctem-discovery-analyst":  # the outside lens too (#4880), signals tile (#5222)
             expected["signals"] = ["list_ctem_attack_surface_passes"]
-        if analyst["slug"] == "ctem-prioritization-analyst":  # the open cases before excluding a CVE (#5405)
-            expected["ctem"] = [STAGE_ASSESSMENT_TOOL, "list_ctem_cases"]
-        # The case named as the reason by the posture event refresh (#5718).
-        if analyst["slug"] in {"ctem-validation-analyst", "ctem-mobilization-analyst"}:
-            expected["ctem"] = [STAGE_ASSESSMENT_TOOL, "get_ctem_case", "list_ctem_cases"]
         assert analyst["builtin_allowed_tools"] == expected
         assert STAGE_ASSESSMENT_TOOL in analyst["persona"]

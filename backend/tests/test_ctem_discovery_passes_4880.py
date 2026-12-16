@@ -24,7 +24,7 @@ def test_the_discovery_analyst_is_seeded_with_the_passes_read() -> None:
     # The passes read is a function of the signals tile since #5222.
     assert discovery["builtin_tool_ids"] == ["ctem", "inventory", "signals"]
     assert discovery["builtin_allowed_tools"] == {
-        "ctem": [_ASSESSMENT],
+        "ctem": [_ASSESSMENT, "get_ctem_case", "list_ctem_cases"],
         "inventory": _INVENTORY_READS,
         "signals": [_PASSES],
     }
@@ -35,13 +35,8 @@ def test_the_other_stage_analysts_keep_their_one_ctem_read_and_the_inventory_rea
     assert len(others) == 4
     for analyst in others:
         assert analyst["builtin_tool_ids"] == ["ctem", "inventory"], analyst["slug"]
-        # The prioritization analyst also reads the open cases (#5405); the
-        # validation and remediation analysts read the case named as the reason (#5718).
-        ctem = {
-            "ctem-prioritization-analyst": [_ASSESSMENT, "list_ctem_cases"],
-            "ctem-validation-analyst": [_ASSESSMENT, "get_ctem_case", "list_ctem_cases"],
-            "ctem-mobilization-analyst": [_ASSESSMENT, "get_ctem_case", "list_ctem_cases"],
-        }.get(analyst["slug"], [_ASSESSMENT])
+        # Every stage analyst reads the case named as the reason (#5718, #5893).
+        ctem = [_ASSESSMENT, "get_ctem_case", "list_ctem_cases"]
         assert analyst["builtin_allowed_tools"] == {
             "ctem": ctem,
             "inventory": _INVENTORY_READS,
@@ -55,11 +50,13 @@ def test_the_allowlist_keeps_the_passes_and_the_slug_carried_signal_tools() -> N
         SimpleNamespace(name=_PASSES, source="builtin:signals", core=False),
         SimpleNamespace(name=_ASSESSMENT, source="builtin:ctem", core=False),
         SimpleNamespace(name="list_ctem_cases", source="builtin:ctem", core=False),
+        # A case write is outside the read-only allowlist (#5893).
+        SimpleNamespace(name="update_ctem_case", source="builtin:ctem", core=False),
         # The signal tools the analyst holds by its slug keep their own source.
         SimpleNamespace(name="list_ctem_signals", source="builtin:ctem_signals", core=False),
     ]
     outside = builtin_tools_outside_scope(tools, allowed)
-    assert outside == {"list_ctem_cases": "ctem"}
+    assert outside == {"update_ctem_case": "ctem"}
 
 
 def test_the_discovery_persona_reads_the_pass_and_files_a_refusal_as_unread() -> None:
