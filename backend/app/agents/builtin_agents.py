@@ -589,17 +589,27 @@ _STAGE_PASSES_READ = "list_ctem_attack_surface_passes"
 _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
     "discovery": (_STAGE_PASSES_READ,),
 }
-#: The ``ctem`` reads a stage holds beside its previous assessment: the
-#: prioritization analyst reads the open cases before excluding a CVE (#5405);
-#: the stages the posture event refresh delegates with a closed case (a test
-#: run is validation, a fix or rule deployed is remediation) read that case
-#: (#5718). Reads only, never a case write.
+#: The ``ctem`` reads a stage holds beside its previous assessment. The
+#: posture event refresh delegates a closed case to any of the five stages and
+#: names it as the reason (#5718, #5893), so every stage reads that case; the
+#: prioritization analyst also reads the open cases before excluding a CVE
+#: (#5405). Reads only, never a case write.
 _CASE_READS: tuple[str, ...] = ("get_ctem_case", "list_ctem_cases")
 _STAGE_CTEM_EXTRA_READS: dict[str, tuple[str, ...]] = {
-    "prioritization": ("list_ctem_cases",),
+    "scoping": _CASE_READS,
+    "discovery": _CASE_READS,
+    "prioritization": _CASE_READS,
     "validation": _CASE_READS,
     "remediation": _CASE_READS,
 }
+#: The number of the case-reason rule in a stage persona: the rule after the
+#: stage's own numbered rules (discovery ends at 7, prioritization at 10).
+_CASE_RULE_NUMBER: dict[str, int] = {"discovery": 8, "prioritization": 11}
+
+
+def _reads_the_case(d: dict[str, Any]) -> bool:
+    """Whether the analyst of stage *d* holds the case read, so is told to read a case named as the reason."""
+    return "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ())
 
 
 def _stage_tool_ids(d: dict) -> list[str]:
@@ -681,7 +691,7 @@ def _stage_persona(d: dict) -> str:
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
-        + (f"7. {_CASE_REASON_RULE}\n" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
+        + (f"{_CASE_RULE_NUMBER.get(d['key'], 7)}. {_CASE_REASON_RULE}\n" if _reads_the_case(d) else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -729,7 +739,7 @@ def _stage_prompt(d: dict) -> str:
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
-        + (f" {_CASE_REASON_RULE}" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
+        + (f" {_CASE_REASON_RULE}" if _reads_the_case(d) else "")
         + " Output only the JSON object. "
         + _STAGE_STORED_RULE
     )
