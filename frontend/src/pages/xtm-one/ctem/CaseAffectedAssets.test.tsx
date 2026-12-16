@@ -3,7 +3,7 @@
 // upgrade case, "Version source: none yet" otherwise, never a software inventory ask.
 
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -306,6 +306,63 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     const labels = screen.getAllByTestId("ctem-case-affected-asset-synced").map((s) => s.getAttribute("aria-label") ?? "");
     expect(labels.some((l) => l.startsWith("Asset last seen by Microsoft Intune on "))).toBe(true);
     expect(labels.some((l) => l.includes("; Older reading: ") && l.endsWith(": 7.9.0"))).toBe(true);
+  });
+
+  describe("Other name column (#5869)", () => {
+    const WITH_ALIASES: CtemCaseAffectedAssets = {
+      version_source: "none",
+      asset_count: 3,
+      more_assets: 0,
+      assets: [
+        {
+          name: "lapt-fili-0062",
+          issue_count: 2,
+          open_issue_count: 2,
+          kev: true,
+          max_cvss: null,
+          in_inventory: true,
+          asset_id: "a1",
+          aliases: ["50d26d6f-32d9-4b8c-8633-8e3477f6e120"],
+        },
+        {
+          name: "web-01",
+          issue_count: 1,
+          open_issue_count: 1,
+          kev: false,
+          max_cvss: null,
+          in_inventory: true,
+          asset_id: "a2",
+          aliases: ["e869cfb8-c7c9-4059-be0c-44c7daf4f853", "web-01.corp.example"],
+        },
+        { name: "db-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: false },
+      ],
+    };
+
+    it("shows readable other names in their own column, never an identifier nor an Also named line", () => {
+      const { container } = draw(WITH_ALIASES);
+      const headers = screen.getAllByRole("columnheader").map((h) => h.textContent ?? "");
+      const assetAt = headers.findIndex((h) => h.startsWith("Asset"));
+      expect(headers[assetAt + 1]).toMatch(/^Other name/);
+      const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+      const web = rows.find((r) => within(r).queryByText("web-01"))!;
+      expect(within(web).getByText("web-01.corp.example")).toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/Also named/);
+      expect(container.textContent).not.toMatch(/50d26d6f|e869cfb8/);
+    });
+
+    it("draws no Other name column when every alias is an identifier", () => {
+      draw({ ...WITH_ALIASES, assets: WITH_ALIASES.assets.filter((a) => a.name !== "web-01") });
+      expect(screen.queryByRole("columnheader", { name: /Other name/ })).toBeNull();
+    });
+
+    it("still finds an asset by an identifier alias in the search", async () => {
+      draw(WITH_ALIASES);
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "50d26d6f" } });
+      // The DataTable applies its search after a short debounce.
+      await waitFor(() => expect(screen.getAllByTestId("ctem-case-affected-asset-row")).toHaveLength(1));
+      const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+      expect(within(rows[0]).getByText("lapt-fili-0062")).toBeInTheDocument();
+    });
   });
 
   it("draws nothing when no visible issue names an asset", () => {
