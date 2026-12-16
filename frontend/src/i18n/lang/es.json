@@ -24972,5 +24972,9 @@
   "{hours} h {minutes} min": "{hours} h {minutes} min",
   "Lost runs": "Ejecuciones perdidas",
   "Re-run queued": "Nueva ejecución en cola",
-  "Not lost any more, or its assignment no longer runs": "Ya no está perdida, o su asignación ya no se ejecuta"
+  "Not lost any more, or its assignment no longer runs": "Ya no está perdida, o su asignación ya no se ejecuta",
+  "Other trigger": "Otro disparador",
+  "Re-running": "Volviendo a ejecutar",
+  "Could not re-run this run: {reason}": "No se pudo volver a ejecutar esta ejecución: {reason}",
+  "Ended {time}": "Terminada {time}"
 }
