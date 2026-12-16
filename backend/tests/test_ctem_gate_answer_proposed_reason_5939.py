@@ -218,7 +218,7 @@ async def test_the_boot_repair_applies_a_missed_accept_with_the_proposed_reason(
     answered_at = NOW - timedelta(days=2)
     events = [_gate(case, "waited", NOW - timedelta(days=3)), _gate(case, "answered", answered_at, option="accept_90d")]
     payload = {"answer": {"option": "accept_90d", "label": ACCEPT["label"], "answered_at": answered_at.isoformat()}}
-    db = _Session([], [payload], [ASK])
+    db = _Session([], [payload], [(ASK, None)])
     assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
     assert case.state == "accepted_risk" and case.accepted_reason == PROPOSED
     assert writes[0]["reason"] == PROPOSED
@@ -230,13 +230,13 @@ async def test_the_boot_repair_restores_the_proposed_reason_once(recorded: str) 
     case = _case("accepted_risk")
     case.accepted_reason = recorded
     events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([ASK])
+    db = _Session([(ASK, None)])
     assert await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
     assert case.accepted_reason == PROPOSED
     [note] = [r for r in db.added if isinstance(r, CtemCaseEvent)]
     assert note.kind == "note" and PROPOSED in (note.reason or "")
     # Idempotent: the second boot finds the proposed reason and writes nothing.
-    again = _Session([ASK])
+    again = _Session([(ASK, None)])
     assert not await answer._correct_accepted_reason(cast(AsyncSession, again), case, events, now=NOW)
     assert again.added == []
 
@@ -246,7 +246,7 @@ async def test_the_boot_repair_keeps_a_reason_the_person_typed() -> None:
     case = _case("accepted_risk")
     case.accepted_reason = "Compensating control in place"
     events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([ASK])
+    db = _Session([(ASK, None)])
     assert not await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
     assert case.accepted_reason == "Compensating control in place" and db.added == []
 
@@ -256,6 +256,6 @@ async def test_the_boot_repair_leaves_a_card_with_no_proposed_reason() -> None:
     case = _case("accepted_risk")
     case.accepted_reason = ACCEPT["effect"]
     events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([{"question": "Accept?", "options": [ACCEPT]}])
+    db = _Session([({"question": "Accept?", "options": [ACCEPT]}, None)])
     assert not await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
     assert case.accepted_reason == ACCEPT["effect"] and db.added == []

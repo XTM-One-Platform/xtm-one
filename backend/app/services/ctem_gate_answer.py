@@ -55,7 +55,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5939"
+UPGRADE_REPAIR_VERSION = "5966"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -955,14 +955,33 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
 
 
 async def _decision_asks(db: AsyncSession, keys: Iterable[str] | None) -> list[dict[str, Any]]:
-    """The asks of the decision items keyed *keys* (#5939): what each card showed the person."""
+    """The asks of the decision items keyed *keys* (#5939, #5966): what each card showed the person.
+
+    Read from the item's ``decisions`` row (``Decision.ask``, written when the gate opens and never
+    cleared), newest first: ``answer_work_item`` clears ``WorkItem.ask`` at the answer, so the item's own
+    ask is only the fallback of an item with no decision row (or an empty one).
+    """
+    from app.models.decision import Decision
     from app.models.work_item import WorkItem
 
     wanted = list(keys or ())
     if not wanted:
         return []
-    rows = (await db.execute(select(WorkItem.ask).where(WorkItem.correlation_key.in_(wanted)))).scalars().all()
-    return [row for row in rows if isinstance(row, dict)]
+    rows = (
+        await db.execute(
+            select(Decision.ask, WorkItem.ask)
+            .select_from(WorkItem)
+            .outerjoin(Decision, and_(Decision.source_type == "work_item", Decision.source_id == WorkItem.id))
+            .where(WorkItem.correlation_key.in_(wanted))
+            .order_by(Decision.created_at.desc().nulls_last())
+        )
+    ).all()
+    asks: list[dict[str, Any]] = []
+    for decision_ask, item_ask in rows:
+        ask = decision_ask if isinstance(decision_ask, dict) and decision_ask else item_ask
+        if isinstance(ask, dict) and ask:
+            asks.append(ask)
+    return asks
 
 
 def _card_option(asks: list[dict[str, Any]], option: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
