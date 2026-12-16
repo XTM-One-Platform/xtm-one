@@ -8,6 +8,7 @@ passes repoint_injects and counts the repair applied only on that verified line.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 
 from app.agents import openaev_detection_desk as desk
@@ -93,3 +94,25 @@ def test_both_repair_paths_of_the_desk_carry_the_rule() -> None:
     assert desk.PAYLOAD_REPAIR_REPOINT_RULE in answered
     assert "or a repair not applied (#5945)" in answered
     assert "never completed done" in answered
+
+
+def test_the_payload_creator_can_apply_a_delegated_repair_and_return_the_verdict() -> None:
+    # Issue item 4: the creator persona must allow the repair update with repoint_injects=true and
+    # return the update answer word for word, or the desk never sees the verdict line.
+    persona = (
+        Path(__file__).resolve().parents[1] / "app/agents/seed_data/agent_persona/openaev-payload-creator.md"
+    ).read_text(encoding="utf-8")
+    assert "## Payload repair delegated by the Detection validation desk (#5945)" in persona
+    assert 'manage_openaev_threat_arsenal(action="update", action_id=PAYLOAD_ID, ..., repoint_injects=true)' in persona
+    assert '"decision": "repair"' in persona
+    assert "`update_answer` set to the update tool's answer **word for word**" in persona
+    assert f"`{payload_repoint.REPOINT_VERIFIED}`" in persona
+    assert f"`{payload_repoint.REPOINT_NOT_VERIFIED}`" in persona
+    assert "never `update` a shared original outside a delegated repair" in persona
+    assert "`repair` only for a delegated payload repair" in persona
+
+
+def test_the_desk_asks_for_the_repair_item_the_creator_returns() -> None:
+    by_name = {a["name"]: a["prompt"] for a in desk.DETECTION_DESK_ASSIGNMENTS}
+    answered = next(p for name, p in by_name.items() if "repair_payload" in p and name != "Simulation finished")
+    assert "its item decision repair, field update_answer" in answered
