@@ -110,7 +110,7 @@ dependencies = [
   # MITRE ATLAS data parsing (integrations/providers/mitre_atlas.py) — the
   # provider imports yaml directly; pinned explicitly instead of relying on
   # the transitive dependency other packages happen to pull in.
-  "PyYAML==6.0.3",
+  "PyYAML==6.0.4",
 
   # Image processing (LLM vision optimization — resize before sending to providers)
   "Pillow>=11.0.0",
