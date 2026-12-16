@@ -199,7 +199,27 @@ def case_ids_of(correlation_key: object, payload: object = None) -> list[uuid.UU
     from_key = _case_id_of_key(correlation_key)
     if from_key is not None and from_key not in out:
         out.append(from_key)
+    # #5740: the cases a rule's production change serves (``payload.changes[].case_id``, #5530) and an execution
+    # fault hits (``payload.case_ids``, #5558): the case page lists these cards, so each links back to its case.
+    for found in _served_case_ids(payload):
+        if found not in out:
+            out.append(found)
     return out[:MAX_CASES]
+
+
+def _served_case_ids(payload: object) -> list[uuid.UUID]:
+    """``payload.case_ids`` then each ``payload.changes[].case_id`` that is a UUID, in order (#5740). Pure."""
+    if not isinstance(payload, dict):
+        return []
+    raw: list[object] = []
+    listed = payload.get("case_ids")
+    if isinstance(listed, list | tuple):
+        raw.extend(listed)
+    changes = payload.get("changes")
+    for change in changes if isinstance(changes, list | tuple) else []:
+        if isinstance(change, dict):
+            raw.append(change.get("case_id"))
+    return [found for value in raw if value and (found := _uuid(value)) is not None]
 
 
 def _case_id_of_key(correlation_key: object) -> uuid.UUID | None:
