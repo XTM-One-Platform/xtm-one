@@ -75,7 +75,7 @@ services:
   # tomorrow. This one answers from scripts a spec arms:
   # https://github.com/XTM-One-Platform/e2e-tests/tree/main/scripted-llm
   scripted-llm:
-    image: docker.io/xtmone/scripted-llm:1.0.0@sha256:9bdc5a1c9e7e0781a81faa962cc26b0793083c7b7812b1af0ae628a1006d733a
+    image: docker.io/xtmone/scripted-llm:1.1.0@sha256:b3e9a19504689ef918082dea82f9d6fad4ceb5b1fb68a7b363fdcc1686081286
     container_name: scripted-llm
     ports:
       - "127.0.0.1:9099:9099"
