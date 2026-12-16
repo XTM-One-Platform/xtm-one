@@ -21499,6 +21499,8 @@
   "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting": "{count, plural, other {# 日}}間検出されない場合は削除され、次回の検出時に再評価されます",
   "Becomes a case once an asset reports the affected product with its version": "資産が影響を受ける製品をバージョン付きで報告するとケースになります",
   "Becomes a case if an asset reports a version below the fix": "資産が修正より前のバージョンを報告するとケースになります",
+  "Decided again once an inventory source sees this host": "インベントリのソースがこのホストを確認すると再判定されます",
+  "Not relevant: {asset} not seen by {source} for {days, plural, one {# day} other {# days}} (threshold {stale_after_days})": "対象外: {asset} は {source} で {days, plural, other {# 日}}間確認されていません (しきい値 {stale_after_days})",
   "Restore it to send it through the loop again": "復元するとループに再度送られます",
   "Dismiss signals": "シグナルを除外",
   "{count, plural, one {# signal dismissed} other {# signals dismissed}}": "{count, plural, other {# 件のシグナルを除外しました}}",
