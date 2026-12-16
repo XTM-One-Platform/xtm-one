@@ -4290,12 +4290,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"d3-geo@npm:3, d3-geo@npm:3.1.1":
+"d3-geo@npm:3":
   version: 3.1.1
   resolution: "d3-geo@npm:3.1.1"
   dependencies:
     d3-array: "npm:2.5.0 - 3"
   checksum: 10c0/d32270dd2dc8ac3ea63e8805d63239c4c8ec6c0d339d73b5e5a30a87f8f54db22a78fb434369799465eae169503b25f9a107c642c8a16c32a3285bc0e6d8e8c1
+  languageName: node
+  linkType: hard
+
+"d3-geo@npm:3.1.2":
+  version: 3.1.2
+  resolution: "d3-geo@npm:3.1.2"
+  dependencies:
+    d3-array: "npm:2.5.0 - 3"
+  checksum: 10c0/a93a8a5a197b891aa69b3a50d370f837e4852f0c0c9cdd95e54475346c69ca727988ca3e0ac2dc6b9a4e4bb2d9d52f4633ae8dabec42b5d08cbb2e9e3746bf8a
   languageName: node
   linkType: hard
 
@@ -8215,7 +8224,7 @@ __metadata:
     country-flag-icons: "npm:1.6.20"
     cron-parser: "npm:5.5.0"
     cronstrue: "npm:3.14.0"
-    d3-geo: "npm:3.1.1"
+    d3-geo: "npm:3.1.2"
     dagre: "npm:0.8.5"
     dompurify: "npm:3.4.17"
     dotenv: "npm:17.4.2"
