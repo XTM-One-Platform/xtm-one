@@ -2137,6 +2137,7 @@
   "Copied to clipboard": "Copiado al portapapeles",
   "Copied!": "¡Copiado!",
   "Copy": "Copiar",
+  "Copy code": "Copiar código",
   "Copy API key": "Copiar la clave API",
   "Copy Code": "Copiar código",
   "Copy Content": "Copiar contenido",
@@ -24981,5 +24982,7 @@
   "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {abiertos, ninguno visto por primera vez} other {abiertos, {first} vistos por primera vez, {closed} de ellos cerrados}}",
   "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "Un hallazgo es un elemento que una fuente leyó, una vulnerabilidad o un secreto filtrado, contado una vez aunque se lea de nuevo. El valor cuenta los hallazgos abiertos vistos en 30 días, como la tabla de fuentes. Las barras cuentan los hallazgos vistos por primera vez cada día, abiertos o cerrados después, y la línea bajo el valor indica cuántos de ellos están cerrados.",
   "{seconds} s": "{seconds} s",
-  "{hours} h {minutes} min": "{hours} h {minutes} min"
+  "{hours} h {minutes} min": "{hours} h {minutes} min",
+  "Drafted rule": "Regla redactada",
+  "Drafted rules": "Reglas redactadas"
 }
