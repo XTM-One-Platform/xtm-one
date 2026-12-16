@@ -39,6 +39,32 @@ RETEST_END_OF_RUN_RULE = (
     "complete_work_item."
 )
 
+#: Appended to every "Re-test due" prompt (#5646): a re-test is never parked on a CTEM re-run gate
+#: that cannot carry its step (an accepted execution failure excluded it), so the loop never spins.
+RETEST_EXCLUDED_STEP_RULE = (
+    "Before blocking this re-test on a ctem:validation: gate (the one filed or the one already open), "
+    "read the gate's payload: when its excluded_inject_ids (or excluded_injectors) remove the inject "
+    "this re-test needs, never block on that gate: file the case's re-run gate again (ctem:validation: "
+    "followed by the case id) scoped to that inject alone (approved_inject_ids set to it), never a desk "
+    "launch approval, which a case launch never reads (#5684), and block this re-test on that gate; or, "
+    "when it cannot run at all, mark the re-test unavailable with the reason (the execution failure "
+    "accepted on it) and complete this item."
+)
+
+#: Appended to the Detection desk "Re-test due" prompt (#5684, #5685): a gap of a CTEM case is re-tested
+#: through that case's re-run gate, the only authority a case launch reads (#5431), never through a desk
+#: launch approval or an atomic test outside the case.
+RETEST_CASE_GATE_RULE = (
+    "When the gap belongs to a CTEM case (its remediation item's payload names a ctem_case_id, or the "
+    "scenario to re-run is that case's validation scenario), the re-run is a case launch and runs only the "
+    "injects the case's re-run gate approved: read that gate's approved_inject_ids; when the inject this "
+    "re-test needs is outside it, file the case's re-run gate (create_work_item correlation_key "
+    "ctem:validation: followed by the case id, needs_human, approved_inject_ids set to that inject, "
+    "validation_scenario_id, the re-test item id as retest_ids, owned by the agent that owns the case's last "
+    "re-run gate) and block this re-test on it; never a desk launch approval for it (the platform refuses "
+    "one at filing and names the case gate path), and never an atomic test outside the case."
+)
+
 #: Appended to every "Re-test due" prompt (#5478): a step a person retired with 'replace' is never
 #: proposed again; the re-test names its successor, and a disabled inject is never named without its why.
 RETEST_RETIRED_INJECT_RULE = (

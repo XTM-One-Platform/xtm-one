@@ -151,6 +151,24 @@ def _trigger_kind(run) -> str:
     return str(kind)
 
 
+def run_ctem_vertical(run: object) -> str | None:
+    """The CTEM vertical this run was started for, or ``None``.
+
+    A stage or briefing refresh stamps ``ctem_vertical`` in its trigger
+    context, and the stored assessment is filed under it: the run's system
+    prompt names that vertical, never the person's saved preference (#5517).
+    """
+    context = getattr(run, "trigger_context", None) or {}
+    if not isinstance(context, dict):
+        return None
+    value = context.get("ctem_vertical")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    from app.services.ctem_verticals import normalize_vertical
+
+    return normalize_vertical(value)
+
+
 def is_interactive_run(run) -> bool:
     """True when a human initiated this run and may be watching it.
 
@@ -1069,6 +1087,7 @@ async def _build_system_message(
     resolved_skills: list | None = None,
     templated_sections: list[tuple[str, str]] | None = None,
     organization_summary: str = "",
+    ctem_vertical: str | None = None,
 ) -> str:
     """Build the system prompt for the assignment agentic loop.
 
@@ -1210,7 +1229,9 @@ async def _build_system_message(
     # identity and the fenced memory are held here and written after every
     # stable section below, just before the policies that close the prompt,
     # so the cached prefix is the same on every run of the assignment.
-    _tail_parts: list[str] = build_identity_context(_u_record, role_verb=ACTING_FOR_VERB)
+    # A CTEM stage or briefing refresh names its vertical in the trigger
+    # context: that vertical, not the saved preference, is the run's (#5517).
+    _tail_parts: list[str] = build_identity_context(_u_record, role_verb=ACTING_FOR_VERB, ctem_vertical=ctem_vertical)
 
     # Memory is fenced, after ``_load_memory_context`` capped it.
     _memory_block = wrap_memory(user_memory_text, agent_memory_text)

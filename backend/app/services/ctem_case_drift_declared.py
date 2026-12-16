@@ -514,7 +514,8 @@ def declared_record(declared: Any, signal: Any) -> dict[str, str] | None:
         "source": str(getattr(asset, "source", "") or "")[:80],
         "matched_on": by,
     }
-    owner = str(getattr(asset, "owner", "") or "")
+    # The asset owner (#5583), named in the record's line; never the CTEM owner, never a device user.
+    owner = str(getattr(asset, "asset_owner", "") or "")
     if owner:
         out["owner"] = owner[:200]
     return out

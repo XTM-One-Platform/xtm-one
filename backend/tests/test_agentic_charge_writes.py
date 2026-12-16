@@ -87,7 +87,6 @@ def _charge_writes(*tail: tuple) -> list[tuple]:
         # (none here) as they count.
         ("count_global", totals, (86_400 * 35, "", "", "")),
         ("count_global", totals, (86_400 * 35, 0, 0, 0)),
-        ("getdel", user),
         ("incr", f"{user}:_all"),
         ("expire", f"{user}:_all", 86_400 * 35),
         ("incr", f"{user}:{AGENT}"),

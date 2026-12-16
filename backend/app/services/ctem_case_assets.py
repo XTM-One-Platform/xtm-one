@@ -19,7 +19,7 @@ records them with their provenance:
 - :func:`complete_gate_ask`: the ``Assets:`` line of a remediation or mobilize
   gate card, so a hostname match is shown as inferred;
 - :func:`enrich_source_ids`: the module ids of rows stored before #2448;
-- :func:`enrich_owners`: the inventory ``owner`` (and ``primary_user`` when a
+- :func:`enrich_owners`: the inventory ``asset_owner`` (and ``device_user`` when a
   source reports it) of each inventory row, read at answer time (#4829);
 - :func:`resolve_named_rows`: the inventory id and module ids of the rows the
   issues name (#2492), resolved at read time; a name several inventory assets
@@ -227,12 +227,16 @@ async def enrich_source_ids(db: AsyncSession, rows: Iterable[Any] | None) -> Non
 
 
 async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
-    """Set ``owner`` (and ``primary_user`` when a source reports it) on the inventory *rows* (#4829).
+    """Set ``asset_owner`` and ``device_user`` on the inventory *rows* (#4829, #5583).
 
-    Read from the asset record at answer time, so the step that drafts an owner notice has the owner
-    in the record it reads, never only in an earlier note. A row in the inventory whose ``owner`` is
-    empty gets ``owner: None`` (no owner recorded, never "not known in the inventory"); a row without
-    an ``asset_id`` is left as it is. Never fails a read: a store that cannot be read leaves the rows.
+    Read from the asset at answer time, so the step that drafts an owner notice has the people in the
+    record it reads, never only in an earlier note. ``asset_owner`` is the person or group accountable
+    for the asset (``None`` when none is recorded, never "not known in the inventory"); ``device_user``
+    is the person using the device, added when a source reports one. Each comes with its inventory
+    identity (``asset_owner_identity``, ``device_user_identity``: ``{id, name, status}``) when one of
+    the same name exists. Both are informational: the CTEM owner routes the case, never these.
+    A row without an ``asset_id`` is left as it is. Never fails a read: a store that cannot be read
+    leaves the rows.
     """
     targets = [
         r for r in rows or () if isinstance(r, dict) and r.get("asset_id") and r.get("id_space", ID_SPACE) == ID_SPACE
@@ -246,7 +250,8 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
     if not wanted:
         return
     from app.models.organization_asset import OrganizationAsset
-    from app.services.inventory.asset_store import owner_value
+    from app.services.inventory import asset_people
+    from app.services.inventory.asset_store import field_value
 
     try:
         async with db.begin_nested():
@@ -254,23 +259,39 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
                 await db.execute(
                     select(
                         OrganizationAsset.id,
-                        owner_value(OrganizationAsset.fields),
-                        OrganizationAsset.fields["primary_user"]["value"].astext,
+                        OrganizationAsset.organization_id,
+                        field_value(OrganizationAsset.fields, "asset_owner"),
+                        field_value(OrganizationAsset.fields, "device_user"),
                     ).where(OrganizationAsset.id.in_(list(dict.fromkeys(wanted))))
                 )
             ).all()
     except Exception:  # a read is served whatever the inventory answers
         logger.info("CTEM case asset owners unavailable", exc_info=True)
         return
-    people = {str(asset_id): (owner, primary_user) for asset_id, owner, primary_user in found}
+    people = {
+        str(asset_id): (str(owner or "").strip(), str(user or "").strip()) for asset_id, _o, owner, user in found
+    }
+    identities: dict[str, dict[str, Any]] = {}
+    orgs = {org for _a, org, _o, _u in found if org is not None}
+    names = [t for pair in people.values() for t in pair if t]
+    if names and len(orgs) == 1:
+        try:
+            async with db.begin_nested():
+                identities = await asset_people.identities_by_name(db, next(iter(orgs)), names)
+        except Exception:  # the link is a help: the text stands without it
+            logger.info("CTEM case asset identities unavailable", exc_info=True)
     for row in targets:
         hit = people.get(str(row["asset_id"]))
         if hit is None:
             continue
-        owner, primary_user = hit
-        row["owner"] = (str(owner).strip() or None) if owner is not None else None
-        if primary_user is not None and str(primary_user).strip():
-            row["primary_user"] = str(primary_user).strip()
+        owner, user = hit
+        row["asset_owner"] = owner or None
+        if owner and (identity := identities.get(asset_people.name_key(owner))):
+            row["asset_owner_identity"] = identity
+        if user:
+            row["device_user"] = user
+            if identity := identities.get(asset_people.name_key(user)):
+                row["device_user_identity"] = identity
 
 
 #: The provenances whose rows carry a name only until the read resolves them (#2492).
@@ -426,7 +447,8 @@ async def inventory_names(
 ) -> dict[str, tuple[str, str]]:
     """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
 
-    The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC): a name it answers ambiguous
+    The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC, then the exact device id,
+    serial and bare source id, #5614): a name it answers ambiguous
     or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
     more read the inventory's identifier index once, or use *index* when the caller already read it
     (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
@@ -447,7 +469,7 @@ async def inventory_names(
                 if index is None:
                     index = await store.identifier_index(db, organization_id)
                 for value in wanted:
-                    _kind, assets = index.match(value)
+                    _kind, assets = index.match(value, exact_ids=True)
                     if len(assets) == 1:
                         out[value] = (str(assets[0].id), assets[0].name or value)
     except Exception:  # a read is served unfolded whatever the inventory answers

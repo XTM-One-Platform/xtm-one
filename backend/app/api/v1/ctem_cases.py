@@ -87,7 +87,7 @@ class CaseValidation(BaseModel):
     ref: str = Field(min_length=1, max_length=300)
     result: Literal["passed", "not_exposed", "failed", "pending"]
     mitigation_only: bool = False
-    note: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=case_loop.VALIDATION_NOTE_MAX)
     #: The target asset groups in the order they were tested.
     run_order: list[str] | None = Field(default=None, max_length=20)
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves
@@ -799,6 +799,8 @@ async def split_ctem_case(
             reason=(body.reason or "").strip() or None,
             events=pending,
             inherit=body.inherit,
+            # #5690: the new case takes the priority of the issues it holds, as the caller reads them.
+            issues=view.issues,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1392,6 +1394,25 @@ async def get_ctem_case(
     return body
 
 
+@router.get("/{case_id}/findings")
+async def get_ctem_case_findings(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The exposure findings of one case (#5596): the findings whose signal joined it, each with the inventory
+    asset it sits on; open first, newest sighting first. Read by the case's readers only (its page's 404 else)."""
+    from app.services import exposure_findings
+
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, read_only=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    case = shown[0][0]
+    return await exposure_findings.findings_of_case(db, case.organization_id, case.id)
+
+
 async def _case_chat_target(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, CaseChatTarget]:
     """The case the caller sees (else the page's 404) and who a chat about it opens with (#4629)."""
     from app.services import ctem_case_chat as case_chat
@@ -1819,7 +1840,7 @@ async def relink_ctem_case_ticket(
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
     if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
-    (case, rows, _), _ = shown
+    (case, rows, _), rendered = shown
     await require_acts_on(db, user, rows, vertical)
     pending = case_loop.PendingEvents()
     key = (body.key or "").strip()
@@ -1833,6 +1854,8 @@ async def relink_ctem_case_ticket(
         # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
+        # #5645: a case with no loop severity is ticketed at the priority the page shows.
+        shown_priority=str((rendered or {}).get("priority") or ""),
     )
     if not answer.get("connected"):
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
@@ -1867,7 +1890,7 @@ async def open_ctem_case_ticket(
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
     if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
-    (case, rows, _), _ = shown
+    (case, rows, _), rendered = shown
     await require_acts_on(db, user, rows, vertical)
     pending = case_loop.PendingEvents()
     answer = await ticketing.sync_one(
@@ -1879,6 +1902,8 @@ async def open_ctem_case_ticket(
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id),
         steps=await ticketing.approved_steps(db, case.id),
+        # #5645: a case with no loop severity is ticketed at the priority the page shows.
+        shown_priority=str((rendered or {}).get("priority") or ""),
     )
     if not answer.get("connected"):
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)

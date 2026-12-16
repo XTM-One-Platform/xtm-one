@@ -999,7 +999,7 @@ def _narrow_advisory_arsenal_tool(td):
 # calling models still follow the prose.
 _ADVISORY_READONLY_ARSENAL_DESCRIPTION = (
     "Read-only on a consult: search and inspect the OpenAEV Threat Arsenal "
-    "(list, list_non_tabletop, get, counts, schemas, argument_types, "
+    "(list, list_non_tabletop, get, usages, counts, schemas, argument_types, "
     "security_platforms) to inform your ADVICE. You are being CONSULTED for a "
     "decision, not asked to build - creating, updating, forking or duplicating "
     "an arsenal action is NOT available here. Return the reuse / fork / create "

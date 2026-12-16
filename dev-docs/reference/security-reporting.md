@@ -33,6 +33,15 @@ When the private fork is used, it is invisible to integrations: **CI does not ru
 2. Before merging, run the full suite on that branch locally: `./scripts/ci-local.sh` (it stands in for the CI that cannot see the fork).
 3. An advisory admin merges it from the advisory ("Merge pull request(s)"; every open pull request of the fork is merged at once, so none may conflict). The commit lands on the public `main` at that moment, with a neutral message, and a release follows right away.
 
+## The private mirror
+
+`XTM-One-Platform/xtm-one-security` is a private copy of this repository, where the advisory fixes will be developed and tested before anything is public. It is not a fork (a fork of a public repository is public). Its `upstream` branch is an exact copy of the public `main`, updated by the sync only. How a fix is made and shipped there is in the mirror's own README.
+
+- **The sync** (`security-mirror-sync.yml`): on every push to `main`, hourly and on demand; a fast-forward-only push of `main` to the mirror's `upstream`, so a rejection flags an anomaly. Tags are not pushed.
+- **The pusher**: a Mirror App installed only on the mirror, acting through the `security-mirror-sync` environment. The sync is off until the repository variable `SECURITY_MIRROR_SYNC` is `true`.
+- **No workflow starts there on its own**: a push to `upstream` matches no trigger, since every `push` trigger filters on `main`, and schedules and the other events read the workflows of the mirror's default branch, which holds none. The workflows that deploy, publish or write outside the repository (`deploy.yml`, `docs-pages.yml`, `feature-branch-deploy.yml`, `mcp-registry.yml`, `merge-notice.yml`, `migration-rebase-notice.yml`, `sandbox-image-pin.yml`, `security-mirror-sync.yml`) also guard their self-starting jobs with `github.repository == 'XTM-One-Platform/xtm-one'`; they alone may trigger on tags, `create` or `release`.
+- **New workflows**: a `push` trigger filters on branches (never `branches-ignore` or `**`), or `backend/tests/test_workflow_mirror_guard.py` fails.
+
 ## When a report was posted publicly
 
 1. Do not discuss it further in the thread. Open a private advisory with the same facts (an advisory can be opened by a maintainer on the reporter's behalf: `SECURITY.md` process).

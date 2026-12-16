@@ -334,6 +334,36 @@ def _dt(value: str | None) -> str:
     return (value or "")[:19]
 
 
+_NOT_RETURNED = "not returned by Defender"
+
+
+def _when(resource: dict[str, Any], *keys: str) -> str:
+    """The first time of ``keys`` the resource carries, or says none was returned.
+
+    A blank would read as a tool defect; the reader must tell a value Defender
+    left empty from one the tool failed to read (#5716).
+    """
+    for key in keys:
+        if resource.get(key):
+            return _dt(resource[key])
+    return _NOT_RETURNED
+
+
+def _machine_action_extras(a: dict[str, Any]) -> list[str]:
+    """The machineAction properties printed only when Defender sets them."""
+    extras: list[str] = []
+    if a.get("cancellationDateTimeUtc"):
+        extras.append(f"Cancelled: {_dt(a['cancellationDateTimeUtc'])}")
+    for key, label in (("title", "Title"), ("scope", "Scope"), ("externalID", "External id")):
+        if a.get(key):
+            extras.append(f"{label}: {a[key]}")
+    file_info = a.get("relatedFileInfo")
+    if isinstance(file_info, dict) and file_info.get("fileIdentifier"):
+        kind = file_info.get("fileIdentifierType") or "identifier"
+        extras.append(f"Related file: {file_info['fileIdentifier']} ({kind})")
+    return extras
+
+
 def _package_contents(data: bytes) -> str:
     """The entries of an investigation package ZIP, as the answer lists them."""
     try:
@@ -481,6 +511,393 @@ def _impacted_assets(assets: list[dict[str, Any]] | None) -> tuple[dict[str, Any
     return mappings, None
 
 
+# Limits Defender applies to a custom detection rule (#5649): a change that breaks one is refused
+# by Graph, or saved but never actionable, so the rule tools check them before any write.
+_MAX_DYNAMIC_PROPERTIES = 3
+_DYNAMIC_PROPERTY = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# A response action's ``identifier`` value to the query column it reads.
+_IDENTIFIER_COLUMNS = {
+    "sha1": "SHA1",
+    "sha256": "SHA256",
+    "initiatingprocesssha1": "InitiatingProcessSHA1",
+    "initiatingprocesssha256": "InitiatingProcessSHA256",
+}
+# The file a file action targets, by identifier: the column naming that file in the query.
+_FILE_NAME_COLUMNS = {
+    "sha1": "FileName",
+    "sha256": "FileName",
+    "initiatingprocesssha1": "InitiatingProcessFileName",
+    "initiatingprocesssha256": "InitiatingProcessFileName",
+}
+# Signed operating-system binaries and interpreters: a file action on them (quarantine, block) is
+# never a remediation, it disables the system tool every hit runs through.
+_SYSTEM_BINARIES = frozenset(
+    {
+        "powershell.exe",
+        "pwsh.exe",
+        "powershell_ise.exe",
+        "cmd.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+        "msiexec.exe",
+        "wmic.exe",
+        "conhost.exe",
+        "explorer.exe",
+        "svchost.exe",
+        "bash",
+        "sh",
+        "zsh",
+        "python",
+        "python3",
+        "osascript",
+    }
+)
+
+
+def _projected_columns(query: str) -> set[str] | None:
+    """The columns the query outputs, lower-cased, or None when its last ``project`` cannot tell.
+
+    Only a plain ``project`` stage names the output; a query without one (or ending in a
+    ``summarize``, ``extend`` or ``project-away``) is not checked, never refused.
+    """
+    stages = [s.strip() for s in re.split(r"\|", query or "")]
+    for stage in reversed(stages):
+        head = stage.split(None, 1)[0].lower() if stage else ""
+        if head == "project":
+            columns: set[str] = set()
+            for part in re.split(r",(?![^()]*\))", stage.split(None, 1)[1] if " " in stage else ""):
+                name = part.split("=", 1)[0].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                    columns.add(name.lower())
+                else:
+                    return None
+            return columns
+        if head in {"where", "order", "sort", "top", "take", "limit"}:
+            continue
+        return None
+    return None
+
+
+def _file_names_matched(query: str, column: str) -> set[str] | None:
+    """The file names the query restricts ``column`` to (==, =~, in, in~), or None when it does not."""
+    names: set[str] = set()
+    for match in re.finditer(
+        rf"\b{column}\s*(?:==|=~|in~|in)\s*(\([^)]*\)|\"[^\"]*\"|'[^']*')", query or "", flags=re.IGNORECASE
+    ):
+        names.update(v.lower() for v in re.findall(r"[\"']([^\"']+)[\"']", match.group(1)))
+    return names or None
+
+
+def _detection_rule_problems(
+    query: str, title: str, description: str, mappings: dict[str, Any], actions: list[dict[str, Any]]
+) -> list[str]:
+    """Why Defender cannot apply this rule as given (#5649); empty when nothing is found against it."""
+    problems: list[str] = []
+    dynamic = {m.lower() for m in _DYNAMIC_PROPERTY.findall(f"{title or ''} {description or ''}")}
+    if len(dynamic) > _MAX_DYNAMIC_PROPERTIES:
+        problems.append(
+            f"the alert title and description use {len(dynamic)} distinct dynamic properties "
+            f"({', '.join(sorted(dynamic))}); Defender allows at most {_MAX_DYNAMIC_PROPERTIES}"
+        )
+    columns = _projected_columns(query)
+    if columns is not None:
+        for list_name, entries in (mappings or {}).items():
+            for entry in entries if isinstance(entries, list) else []:
+                for field, column in (entry or {}).items():
+                    if str(field).startswith("@") or not column:
+                        continue
+                    if str(column).lower() not in columns:
+                        problems.append(
+                            f"the {list_name} entity maps {field} to column {column}, which the query does not project"
+                        )
+    for action in actions or []:
+        kind = str((action or {}).get("@odata.type") or "").rsplit(".", 1)[-1]
+        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
+            problems.append(
+                f"{kind}: Defender custom detections have no process kill action; "
+                "use stopAndQuarantineFile on a file hash, isolateDevice, or keep the rule alert-only"
+            )
+            continue
+        identifiers = [i.strip() for i in str((action or {}).get("identifier") or "").split(",") if i.strip()]
+        for identifier in identifiers:
+            column = _IDENTIFIER_COLUMNS.get(identifier.lower(), identifier[:1].upper() + identifier[1:])
+            if columns is not None and column.lower() not in columns:
+                problems.append(
+                    f"{kind or 'response action'} needs the column {column} in the query output "
+                    f"(identifier {identifier}), which the query does not project"
+                )
+            name_column = _FILE_NAME_COLUMNS.get(identifier.lower())
+            names = _file_names_matched(query, name_column) if name_column else None
+            if names and names <= _SYSTEM_BINARIES:
+                problems.append(
+                    f"{kind or 'response action'} would target only {', '.join(sorted(names))}, "
+                    "a signed operating-system binary: a file action on it is never a remediation"
+                )
+    return problems
+
+
+# The limits, as both rule tools state them to the model (#5649).
+_RULE_LIMITS = (
+    "Defender refuses or cannot act on: more than 3 distinct {{Column}} dynamic properties across "
+    "alert_title and description; an entity (device, user, mailbox) or a response action identifier "
+    "(e.g. SHA1 for stopAndQuarantineFile) whose column the query does not project; a file action "
+    "whose only target is a signed system binary (powershell.exe, cmd.exe); any process kill (none "
+    "exists). Such a rule is refused, nothing written: pass validate true to check a change before "
+    "its approval."
+)
+_VALIDATE_PROPERTY: dict[str, Any] = {
+    "type": "boolean",
+    "default": False,
+    "description": "Check the Defender limits only, write nothing",
+}
+
+
+# The response action types a custom detection rule takes, by short type name, with the
+# identifiers each one accepts (Graph beta responseAction and its derived types, #5661).
+_GRAPH_SECURITY_NS = "microsoft.graph.security."
+_DEVICE_IDENTIFIERS = frozenset({"deviceid"})
+_FILE_IDENTIFIERS = frozenset({"sha1", "initiatingprocesssha1", "sha256", "initiatingprocesssha256"})
+_EMAIL_IDENTIFIERS = frozenset({"networkmessageid", "recipientemailaddress"})
+_SID_IDENTIFIERS = frozenset({"accountsid", "initiatingprocessaccountsid", "requestaccountsid", "onpremsid"})
+_RESPONSE_ACTION_IDENTIFIERS: dict[str, frozenset[str]] = {
+    "stopAndQuarantineFileResponseAction": frozenset({"deviceid", "sha1", "initiatingprocesssha1"}),
+    "allowFileResponseAction": _FILE_IDENTIFIERS,
+    "blockFileResponseAction": _FILE_IDENTIFIERS,
+    "isolateDeviceResponseAction": _DEVICE_IDENTIFIERS,
+    "restrictAppExecutionResponseAction": _DEVICE_IDENTIFIERS,
+    "runAntivirusScanResponseAction": _DEVICE_IDENTIFIERS,
+    "collectInvestigationPackageResponseAction": _DEVICE_IDENTIFIERS,
+    "initiateInvestigationResponseAction": _DEVICE_IDENTIFIERS,
+    "disableUserResponseAction": _SID_IDENTIFIERS,
+    "forceUserPasswordResetResponseAction": _SID_IDENTIFIERS,
+    "markUserAsCompromisedResponseAction": frozenset(
+        {"accountobjectid", "initiatingprocessaccountobjectid", "serviceprincipalid", "recipientobjectid"}
+    ),
+    "hardDeleteResponseAction": _EMAIL_IDENTIFIERS,
+    "softDeleteResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToInboxResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToDeletedItemsResponseAction": _EMAIL_IDENTIFIERS,
+    "moveToJunkResponseAction": _EMAIL_IDENTIFIERS,
+}
+# Detail fields a response action may carry beside its identifier, shown on read.
+_RESPONSE_ACTION_DETAILS = ("deviceGroupIds", "deviceGroupNames", "isolationType")
+
+
+def _action_type(action: Any) -> str:
+    """The short type of a response action (restrictAppExecutionResponseAction), or ''."""
+    raw = str((action or {}).get("@odata.type") or "") if isinstance(action, dict) else ""
+    return raw.lstrip("#").rsplit(".", 1)[-1]
+
+
+def _action_identifiers(action: Any) -> list[str]:
+    raw = (action or {}).get("identifier") if isinstance(action, dict) else None
+    return [i.strip() for i in str(raw or "").split(",") if i.strip()]
+
+
+def _response_action_problems(actions: list[Any]) -> list[str]:
+    """Why these response action items cannot be sent as given (#5661); empty when each is well formed.
+
+    Each item needs a known ``#microsoft.graph.security.*ResponseAction`` @odata.type and an
+    identifier that type takes; Graph may accept anything else and store something different.
+    A process kill is left to the Defender limits, which name the alternatives.
+    """
+    problems: list[str] = []
+    known = {name.lower(): name for name in _RESPONSE_ACTION_IDENTIFIERS}
+    for position, action in enumerate(actions or [], start=1):
+        if not isinstance(action, dict):
+            problems.append(f"response action {position} is not an object")
+            continue
+        raw = str(action.get("@odata.type") or "").strip()
+        if not raw:
+            problems.append(
+                f"response action {position} has no @odata.type "
+                "(e.g. #microsoft.graph.security.isolateDeviceResponseAction)"
+            )
+            continue
+        kind = _action_type(action)
+        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
+            continue
+        name = known.get(kind.lower())
+        if not raw.lstrip("#").startswith(_GRAPH_SECURITY_NS) or name is None:
+            problems.append(
+                f"response action {position} has the unknown type {raw}; known types: "
+                + ", ".join(sorted(_RESPONSE_ACTION_IDENTIFIERS))
+            )
+            continue
+        allowed = _RESPONSE_ACTION_IDENTIFIERS[name]
+        identifiers = _action_identifiers(action)
+        wrong = [i for i in identifiers if i.lower() not in allowed]
+        if not identifiers or wrong:
+            problems.append(
+                f"{name} needs an identifier among {', '.join(sorted(allowed))}"
+                + (f", not {', '.join(wrong)}" if wrong else " (none given)")
+            )
+    return problems
+
+
+def _action_key(action: Any) -> tuple[str, tuple[str, ...]]:
+    """What identifies a response action when sent and stored are compared: type and identifiers."""
+    return _action_type(action).lower(), tuple(sorted(i.lower() for i in _action_identifiers(action)))
+
+
+def _fmt_response_action(action: Any) -> str:
+    """``restrictAppExecutionResponseAction (identifier=deviceId)``, with group ids or isolation when present."""
+    if not isinstance(action, dict):
+        return str(action)
+    fields = [f"identifier={action.get('identifier') or '?'}"]
+    for key in _RESPONSE_ACTION_DETAILS:
+        value = action.get(key)
+        if value:
+            fields.append(f"{key}={','.join(map(str, value)) if isinstance(value, list) else value}")
+    return f"{_action_type(action) or 'untypedResponseAction'} ({', '.join(fields)})"
+
+
+def _fmt_response_actions(actions: list[Any]) -> str:
+    return "; ".join(_fmt_response_action(a) for a in actions) if actions else "none"
+
+
+def _response_actions_mismatch(sent: list[Any], stored: list[Any]) -> str | None:
+    """An error naming what was sent and what Defender stored, or None when they match (#5661)."""
+    if sorted(map(_action_key, sent or [])) == sorted(map(_action_key, stored or [])):
+        return None
+    stored_keys = [_action_key(a) for a in stored or []]
+    missing = [a for a in sent or [] if _action_key(a) not in stored_keys]
+    lines = f" Missing from the stored rule: {_fmt_response_actions(missing)}." if missing else ""
+    return (
+        "Error: Defender did not store the response actions as sent."
+        f" Sent: {_fmt_response_actions(list(sent or []))}."
+        f" Stored: {_fmt_response_actions(list(stored or []))}.{lines}"
+        " The change is not applied: check the action types and identifiers before writing again."
+    )
+
+
+def _not_applicable(problems: list[str]) -> str:
+    return (
+        "Error: Defender cannot apply this detection rule as given: "
+        + "; ".join(problems)
+        + ". Nothing was written: change the rule (or drop the response action) and check it again."
+    )
+
+
+# The ATT&CK enterprise tactics, as Defender names them in an alert category and in
+# ``alertTemplate.tactics`` (#5679). Defender refuses a technique filed under a tactic
+# it does not belong to ("not a valid parent technique under tactic ...").
+_ATTACK_TACTIC_NAMES = (
+    "Reconnaissance",
+    "ResourceDevelopment",
+    "InitialAccess",
+    "Execution",
+    "Persistence",
+    "PrivilegeEscalation",
+    "DefenseEvasion",
+    "CredentialAccess",
+    "Discovery",
+    "LateralMovement",
+    "Collection",
+    "CommandAndControl",
+    "Exfiltration",
+    "Impact",
+)
+
+
+def _tactic_key(name: Any) -> str:
+    """A tactic compared without case or separators: CommandAndControl, commandAndControl
+    and command-and-control are one tactic."""
+    return re.sub(r"[^a-z]", "", str(name or "").lower())
+
+
+_ATTACK_TACTICS = {_tactic_key(name): name for name in _ATTACK_TACTIC_NAMES}
+# How long a rule check waits for the ATT&CK catalogue before it goes on without it.
+_CATALOGUE_TIMEOUT_SECONDS = 20.0
+
+
+def _stored_techniques(template: dict[str, Any]) -> list[str]:
+    """The technique and sub-technique ids of an alert template: its ``tactics`` (what Defender
+    validates), else the deprecated ``mitreTechniques``."""
+    ids: list[str] = []
+    for tactic in template.get("tactics") or []:
+        for technique in (tactic or {}).get("techniques") or []:
+            for tid in [(technique or {}).get("technique"), *((technique or {}).get("subTechniques") or [])]:
+                if tid and str(tid) not in ids:
+                    ids.append(str(tid))
+    if not ids:
+        for tid in template.get("mitreTechniques") or []:
+            if tid and str(tid) not in ids:
+                ids.append(str(tid))
+    return ids
+
+
+def _mitre_tactics(category: str, techniques: list[str]) -> list[dict[str, Any]]:
+    """``alertTemplate.tactics`` built from the category and the technique ids (#5679).
+
+    Defender validates ``technique`` as a parent technique, so a sub-technique goes under its
+    parent in ``subTechniques`` (#5733): T1071.001 alone is sent as T1071 with T1071.001."""
+    if not category:
+        return []
+    grouped: dict[str, list[str]] = {}
+    for raw in techniques:
+        tid = str(raw or "").strip()
+        if not tid:
+            continue
+        parent = tid.split(".", 1)[0]
+        subs = grouped.setdefault(parent, [])
+        if tid != parent and tid not in subs:
+            subs.append(tid)
+    entries: list[dict[str, Any]] = []
+    for parent, subs in grouped.items():
+        entry: dict[str, Any] = {"technique": parent}
+        if subs:
+            entry["subTechniques"] = subs
+        entries.append(entry)
+    return [{"tactic": category, "techniques": entries}]
+
+
+async def _technique_tactics() -> dict[str, frozenset[str]] | None:
+    """ATT&CK technique id to its tactic keys, from the deployment's ATT&CK source; ``None``
+    when the catalogue cannot be read (the check is then skipped, never a failure)."""
+    from app.services.stix_extraction.knowledge import attack_catalogue
+
+    try:
+        catalogue = await asyncio.wait_for(attack_catalogue(), timeout=_CATALOGUE_TIMEOUT_SECONDS)
+    except Exception as exc:  # an enrichment of the check, never a failure of the write
+        logger.info("ATT&CK catalogue unavailable for the detection rule check: %s", exc)
+        return None
+    if not catalogue:
+        return None
+    return {str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue}
+
+
+async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]]:
+    """Each technique whose ATT&CK tactic (the parent's, for a sub-technique: Defender files
+    the parent too) is not *category*, with the categories it fits (#5679). Empty when the
+    category is not an ATT&CK tactic (SuspiciousActivity, Malware...) or the catalogue cannot
+    be read."""
+    key = _tactic_key(category)
+    if key not in _ATTACK_TACTICS or not techniques:
+        return []
+    catalogue = await _technique_tactics()
+    if catalogue is None:
+        return []
+    outside: list[tuple[str, str]] = []
+    for tid in techniques:
+        tactics = catalogue.get(str(tid).upper().split(".", 1)[0])
+        if tactics and key not in tactics:
+            fits = ", ".join(sorted(_ATTACK_TACTICS[k] for k in tactics if k in _ATTACK_TACTICS)) or "another tactic"
+            outside.append((str(tid), fits))
+    return outside
+
+
+def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
+    return [
+        f"MITRE technique {tid} belongs to {fits}, not to the category {category} "
+        "(Defender refuses it): use one of those categories or drop the technique"
+        for tid, fits in outside
+    ]
+
+
 def _fmt_impacted_assets(template: dict[str, Any]) -> str:
     """The entity mappings of an alert template, plus legacy impacted assets."""
     parts: list[str] = []
@@ -498,17 +915,29 @@ def _fmt_impacted_assets(template: dict[str, Any]) -> str:
 
 def _fmt_detection_rule(rule: dict[str, Any]) -> str:
     """One detection rule as the list and get tools show it."""
-    template = (rule.get("detectionAction") or {}).get("alertTemplate") or {}
+    action = rule.get("detectionAction") or {}
+    template = action.get("alertTemplate") or {}
     schedule = rule.get("schedule") or {}
     run = rule.get("lastRunDetails") or {}
-    techniques = ", ".join(template.get("mitreTechniques") or []) or "none"
+    techniques = ", ".join(_stored_techniques(template)) or "none"
+    tactics = ", ".join(str(t.get("tactic")) for t in template.get("tactics") or [] if t and t.get("tactic"))
+    if tactics:
+        techniques = f"{techniques} (tactics: {tactics})"
     return (
         f"  {rule.get('displayName', '?')} (id: {rule.get('id', '?')})\n"
         f"    Enabled: {rule.get('isEnabled', '?')} | Period: {schedule.get('period', '?')} | "
         f"Severity: {template.get('severity', '?')} | Category: {template.get('category', '?')}\n"
         f"    Alert title: {template.get('title', '?')} | MITRE: {techniques}\n"
+        f"    Response actions: {_fmt_action_count(action.get('responseActions') or [])}\n"
         f"    Last run: {_dt(run.get('lastRunDateTime'))} {run.get('status') or ''}".rstrip()
     )
+
+
+def _fmt_action_count(actions: list[Any]) -> str:
+    """``2 (isolateDeviceResponseAction, restrictAppExecutionResponseAction)`` or ``0``."""
+    if not actions:
+        return "0"
+    return f"{len(actions)} ({', '.join(_action_type(a) or 'untyped' for a in actions)})"
 
 
 def _outcome_unknown(err: str) -> bool:
@@ -1541,7 +1970,10 @@ def build_tools(
                 f"Assigned to: {a.get('assignedTo') or 'Unassigned'}",
                 f"First activity: {_dt(a.get('firstActivityDateTime'))} | "
                 f"Last activity: {_dt(a.get('lastActivityDateTime'))}",
+                f"Created: {_when(a, 'createdDateTime')} | Last update: {_when(a, 'lastUpdateDateTime')}",
             ]
+            if a.get("resolvedDateTime"):
+                lines.append(f"Resolved: {_dt(a['resolvedDateTime'])}")
             if a.get("description"):
                 lines.append(f"\nDescription:\n{_trunc(a.get('description'), 500)}")
             if a.get("recommendedActions"):
@@ -2282,7 +2714,7 @@ def build_tools(
             f"Description: {_trunc(template.get('description'), 800) or 'none'}",
             f"Recommended actions: {_trunc(template.get('recommendedActions'), 800) or 'none'}",
             f"Impacted assets: {assets or 'none'}",
-            f"Response actions: {len(actions)}",
+            f"Response action details: {_fmt_response_actions(actions)}",
             f"Query:\n{query}",
         ]
         return "\n".join(lines)
@@ -2301,7 +2733,9 @@ def build_tools(
             "description": description,
             "severity": severity.lower(),
             "category": category,
+            # Deprecated by Graph, kept in sync with ``tactics``, which Defender validates (#5679).
             "mitreTechniques": list(mitre_techniques or []),
+            "tactics": _mitre_tactics(category, list(mitre_techniques or [])),
         }
         if impacted:
             template["entityMappings"] = impacted
@@ -2330,14 +2764,28 @@ def build_tools(
         impacted_assets: list[dict[str, Any]] | None = None,
         recommended_actions: str = "",
         response_actions: list[dict[str, Any]] | None = None,
+        validate: bool = False,
     ) -> str:
-        """Create a scheduled custom detection rule from a KQL hunting query."""
+        """Create a scheduled custom detection rule from a KQL hunting query.
+
+        The Defender limits are checked first (#5649): a rule Defender cannot apply is refused with
+        nothing written. ``validate`` checks only, so a change is known applicable before its gate.
+        """
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
         impacted, problem = _impacted_assets(impacted_assets)
         if problem:
             return problem
+        malformed = _response_action_problems(list(response_actions or []))
+        if malformed:
+            return _not_applicable(malformed)
+        problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
+        problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
+        if problems:
+            return _not_applicable(problems)
+        if validate:
+            return "Applicable: Defender accepts this detection rule as given (checked, nothing written)."
         payload: dict[str, Any] = {
             "displayName": display_name,
             "isEnabled": enabled,
@@ -2381,6 +2829,10 @@ def build_tools(
         if err or resp is None:
             return err or "Error: no response."
         created = resp.json()
+        if response_actions:
+            mismatch = await _read_back_response_actions(str(created.get("id") or ""), list(response_actions))
+            if mismatch:
+                return f"{mismatch} The rule itself was created (id: {created.get('id', '?')}): {display_name}."
         return (
             f"Custom detection rule created (id: {created.get('id', '?')}): "
             f"{display_name}, period {period}, severity {severity.lower()}, "
@@ -2402,11 +2854,20 @@ def build_tools(
         impacted_assets: list[dict[str, Any]] | None = None,
         recommended_actions: str | None = None,
         response_actions: list[dict[str, Any]] | None = None,
+        validate: bool = False,
     ) -> str:
-        """Change the given fields of a custom detection rule, the others kept."""
+        """Change the given fields of a custom detection rule, the others kept.
+
+        A change to the query, the alert text, the entities or the response actions is checked
+        against the Defender limits on the rule as it would be stored (#5649); ``validate`` checks
+        only and writes nothing.
+        """
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
+        malformed = _response_action_problems(list(response_actions or []))
+        if malformed:
+            return _not_applicable(malformed)
         url = f"{_DETECTION_RULES_URL}/{_url_encode(rule_id, safe='')}"
         payload: dict[str, Any] = {}
         if display_name is not None:
@@ -2417,6 +2878,9 @@ def build_tools(
             payload["queryCondition"] = {"queryText": query}
         if period is not None:
             payload["schedule"] = {"period": period}
+        # Stored MITRE techniques dropped because Defender refuses them under the category (#5679).
+        dropped: list[str] = []
+        category_now = ""
         template_changes: dict[str, Any] = {}
         for key, value in (
             ("title", alert_title),
@@ -2433,7 +2897,12 @@ def build_tools(
             if problem:
                 return problem
             template_changes["entityMappings"] = impacted
-        if template_changes or response_actions is not None:
+        checked = (
+            query is not None
+            or response_actions is not None
+            or bool({"title", "description", "entityMappings"} & template_changes.keys())
+        )
+        if template_changes or response_actions is not None or checked:
             # A PATCH replaces a complex property whole: read the stored
             # detection action and change only the fields given.
             current, err = await _detection_request(
@@ -2441,25 +2910,107 @@ def build_tools(
             )
             if err or current is None:
                 return err or "Error: no response."
-            action = dict(current.json().get("detectionAction") or {})
-            template = {**(action.get("alertTemplate") or {}), **template_changes}
+            stored = current.json()
+            action = dict(stored.get("detectionAction") or {})
+            stored_template = action.get("alertTemplate") or {}
+            template = {**stored_template, **template_changes}
             # Removed from the Graph resource on 2026-10-01: never sent back.
             template.pop("impactedAssets", None)
+            # The template goes back whole and Defender validates its ``tactics``: rebuild them
+            # from the request, never re-send a stored list Defender now refuses (#5679).
+            category_now = str(
+                template.get("category")
+                or next((t.get("tactic") for t in stored_template.get("tactics") or [] if t and t.get("tactic")), "")
+                or ""
+            )
+            if mitre_techniques is not None:
+                techniques = list(mitre_techniques)
+                outside = await _techniques_outside(category_now, techniques)
+                if outside:
+                    return _not_applicable(_misplaced_problems(category_now, outside))
+            else:
+                techniques = _stored_techniques(stored_template)
+                dropped = [tid for tid, _ in await _techniques_outside(category_now, techniques)]
+                techniques = [tid for tid in techniques if tid not in dropped]
+            template["mitreTechniques"] = techniques
+            template["tactics"] = _mitre_tactics(category_now, techniques)
+            if category_now:
+                template["category"] = category_now
             action["alertTemplate"] = template
             if response_actions is not None:
                 action["responseActions"] = list(response_actions)
-            payload["detectionAction"] = action
+            if checked:
+                problems = _detection_rule_problems(
+                    query if query is not None else (stored.get("queryCondition") or {}).get("queryText", ""),
+                    str(template.get("title") or ""),
+                    str(template.get("description") or ""),
+                    template.get("entityMappings") or {},
+                    list(action.get("responseActions") or []),
+                )
+                if problems:
+                    return _not_applicable(problems)
+            if template_changes or response_actions is not None:
+                payload["detectionAction"] = action
         if not payload:
             return "Error: give at least one field to change."
+        dropped_note = (
+            f" The stored MITRE techniques {', '.join(dropped)} are dropped: Defender refuses them under the "
+            f"category {category_now}."
+            if "detectionAction" in payload and dropped
+            else ""
+        )
+        if validate:
+            return (
+                f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written).{dropped_note}"
+            )
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload
         )
         if err:
+            sent_stored = mitre_techniques is None and bool(
+                ((payload.get("detectionAction") or {}).get("alertTemplate") or {}).get("mitreTechniques")
+            )
+            if sent_stored and ("mitre" in err.lower() or "HTTP 400" in err):
+                err += (
+                    " If Defender refused the MITRE data, it is the rule's stored data, not part of this request: "
+                    "pass mitre_techniques (and category) to replace it."
+                )
             return err
         changed = ", ".join(sorted([*payload.keys() - {"detectionAction"}, *template_changes]))
+        if dropped_note:
+            changed = f"{changed}.{dropped_note.rstrip('.')}"
         if response_actions is not None:
+            mismatch = await _read_back_response_actions(rule_id, list(response_actions))
+            if mismatch:
+                return mismatch
             changed = ", ".join(filter(None, [changed, "responseActions"]))
+            return (
+                f"Custom detection rule {rule_id} updated: {changed}. "
+                f"Stored response actions: {_fmt_response_actions(list(response_actions))}."
+            )
         return f"Custom detection rule {rule_id} updated: {changed}."
+
+    async def _read_back_response_actions(rule_id: str, sent: list[dict[str, Any]]) -> str | None:
+        """Read the rule after a write and compare its stored response actions with ``sent`` (#5661).
+
+        Graph may answer the write with success and store fewer or other actions; the tools then
+        answer an error naming what was sent and what is stored, never success.
+        """
+        if not rule_id:
+            return "Error: the write answered no rule id, so the stored response actions could not be read back."
+        resp, err = await _detection_request(
+            "get",
+            f"{_DETECTION_RULES_URL}/{_url_encode(rule_id, safe='')}",
+            f"read back custom detection rule {rule_id}",
+            write=False,
+        )
+        if err or resp is None:
+            return (
+                f"Error: the write was accepted but the rule could not be read back ({err or 'no response'}); "
+                f"the response actions are not confirmed. Sent: {_fmt_response_actions(sent)}."
+            )
+        stored = list(((resp.json() or {}).get("detectionAction") or {}).get("responseActions") or [])
+        return _response_actions_mismatch(sent, stored)
 
     async def delete_defender_detection_rule(rule_id: str) -> str:
         """Delete a custom detection rule."""
@@ -2961,8 +3512,11 @@ def build_tools(
                     f"  [{a.get('type', '?')}] {a.get('status', '?')} — "
                     f"{a.get('computerDnsName', a.get('machineId', '?'))}\n"
                     f"    id: {a.get('id', '?')} | Requestor: {a.get('requestor', '?')} | "
-                    f"Created: {_dt(a.get('creationDateTime'))}\n"
+                    f"Request source: {a.get('requestSource') or '?'}\n"
+                    f"    Created: {_when(a, 'creationDateTimeUtc', 'creationDateTime')} | "
+                    f"Last updated: {_when(a, 'lastUpdateDateTimeUtc', 'lastUpdateDateTime')}\n"
                     f"    Comment: {_trunc(a.get('requestorComment'), 120)}"
+                    + "".join(f"\n    {line}" for line in _machine_action_extras(a))
                 )
 
             return format_entity_list(actions, _fmt, noun="machine action")
@@ -2990,9 +3544,11 @@ def build_tools(
                 f"Status: {a.get('status', '?')}",
                 f"Device: {a.get('computerDnsName', a.get('machineId', '?'))}",
                 f"Requestor: {a.get('requestor', '?')}",
+                f"Request source: {a.get('requestSource') or '?'}",
                 f"Comment: {a.get('requestorComment', '—')}",
-                f"Created: {_dt(a.get('creationDateTime'))} | "
-                f"Last updated: {_dt(a.get('lastUpdateDateTime'))}",
+                f"Created: {_when(a, 'creationDateTimeUtc', 'creationDateTime')} | "
+                f"Last updated: {_when(a, 'lastUpdateDateTimeUtc', 'lastUpdateDateTime')}",
+                *_machine_action_extras(a),
             ]
             return "\n".join(lines)
 
@@ -4259,7 +4815,7 @@ def build_tools(
             description=(
                 "Create a Defender XDR custom detection rule that runs a tested KQL "
                 "hunting query on a schedule and raises alerts. Needs "
-                "CustomDetection.ReadWrite.All. Returns the rule id."
+                "CustomDetection.ReadWrite.All. Returns the rule id. " + _RULE_LIMITS
             ),
             input_schema={
                 "type": "object",
@@ -4319,6 +4875,7 @@ def build_tools(
                         "items": {"type": "object"},
                         "description": "Graph responseAction objects, each with its @odata.type",
                     },
+                    "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["display_name", "query", "alert_title"],
             },
@@ -4329,7 +4886,7 @@ def build_tools(
             name="update_defender_detection_rule",
             description=(
                 "Change the given fields of a Defender XDR custom detection rule "
-                "(name, enabled, query, period, alert fields); the others are kept."
+                "(name, enabled, query, period, alert fields); the others are kept. " + _RULE_LIMITS
             ),
             input_schema={
                 "type": "object",
@@ -4362,6 +4919,7 @@ def build_tools(
                     },
                     "recommended_actions": {"type": "string"},
                     "response_actions": {"type": "array", "items": {"type": "object"}},
+                    "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["rule_id"],
             },

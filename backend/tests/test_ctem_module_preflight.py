@@ -138,16 +138,17 @@ def test_module_of_tool():
 # --- Mid-run guard (#2042 slices 2 and 3) ---------------------------------
 
 _OAEV_403 = (
-    "Error: OpenAEV access denied while trying to list scenarios - insufficient "
+    "Error: OpenAEV access denied while trying to list channels - insufficient "
     "permissions or scopes. The user should check the integration permissions."
 )
+_OAEV_401 = "Error: OpenAEV authentication failed - the token may be expired or revoked."
 _OCTI_401 = "Error: OpenCTI authentication failed - the token may be expired or revoked."
 
 
-def test_forbidden_mid_run_stops_calls_to_that_module_only():
+def test_rejected_mid_run_stops_calls_to_that_module_only():
     with pf.guarding_module_accounts(True):
         assert pf.refused_module("list_openaev_scenarios") is None
-        assert pf.note_tool_refusal("list_openaev_scenarios", _OAEV_403) == "openaev"
+        assert pf.note_tool_refusal("list_openaev_scenarios", _OAEV_401) == "openaev"
         assert pf.refused_module("get_openaev_simulation") == "openaev"
         assert pf.refused_module("search_opencti_entities") is None
         assert "OpenAEV" in pf.refusal_answer("openaev")
@@ -157,8 +158,31 @@ def test_forbidden_mid_run_stops_calls_to_that_module_only():
         assert pf.refused_module("get_openaev_simulation") is None
 
 
+def test_openaev_403_on_one_action_is_a_permission_not_a_missing_account():
+    """#5518: the account exists, it may not use one action; its other reads are still sent."""
+    with pf.guarding_module_accounts(True):
+        assert pf.note_tool_refusal("manage_openaev_channel", _OAEV_403) is None
+        assert pf.refused_module("search_openaev_scenarios") is None
+        note = pf.permission_note("manage_openaev_channel", _OAEV_403)
+        assert note is not None
+        assert "Permission missing for this action" in note
+        assert "administrator" in note
+        assert "must sign in" not in note.replace("never that they must sign in", "")
+        # A 401 later in the run still refuses the module.
+        assert pf.note_tool_refusal("search_openaev_scenarios", _OAEV_401) == "openaev"
+        assert pf.refused_module("search_openaev_scenarios") == "openaev"
+
+
+def test_permission_note_only_in_a_guarded_run_and_only_on_a_permission_denial():
+    assert pf.permission_note("manage_openaev_channel", _OAEV_403) is None
+    with pf.guarding_module_accounts(True):
+        assert pf.permission_note("search_openaev_scenarios", _OAEV_401) is None
+        assert pf.permission_note("web_fetch", _OAEV_403) is None
+        assert pf.permission_note("add_opencti_label", "GraphQL error: not allowed. [FORBIDDEN_ACCESS]") is not None
+
+
 def test_guard_is_off_outside_a_ctem_stage_run():
-    assert pf.note_tool_refusal("list_openaev_scenarios", _OAEV_403) is None
+    assert pf.note_tool_refusal("list_openaev_scenarios", _OAEV_401) is None
     assert pf.refused_module("list_openaev_scenarios") is None
     with pf.guarding_module_accounts(False):
         assert pf.note_tool_refusal("search_opencti_entities", _OCTI_401) is None
@@ -170,10 +194,12 @@ def test_guard_is_off_outside_a_ctem_stage_run():
     [
         ("search_opencti_entities", _OCTI_401, "opencti"),
         ("search_opencti_entities", "GraphQL error: You must be logged in to do this. [AUTH_REQUIRED]", "opencti"),
+        ("list_openaev_scenarios", _OAEV_401, "openaev"),
         # A capability denial is not a missing account: the module stays callable.
         ("add_opencti_label", "GraphQL error: You are not allowed to do this. [FORBIDDEN_ACCESS]", None),
+        ("manage_openaev_channel", _OAEV_403, None),
         ("list_openaev_scenarios", "Error: OpenAEV server error (502) while trying to list.", None),
-        ("web_fetch", _OAEV_403, None),
+        ("web_fetch", _OAEV_401, None),
     ],
 )
 def test_only_an_account_refusal_trips_the_guard(tool, content, expected):
@@ -195,9 +221,23 @@ def test_expected_refusal_is_recorded_disposed_not_as_a_tool_error(monkeypatch):
     )
     tc = ToolCall(id="c1", name="list_openaev_scenarios", arguments={})
     with pf.guarding_module_accounts(True):
-        agent_loop._log_tool_result(tc, ToolResult(tool_call_id="c1", content=_OAEV_403, is_error=True))
+        agent_loop._log_tool_result(tc, ToolResult(tool_call_id="c1", content=_OAEV_401, is_error=True))
     assert recorded == [("expected_error", f"{pf.NO_MODULE_ACCOUNT}: openaev")]
 
     recorded.clear()
-    agent_loop._log_tool_result(tc, ToolResult(tool_call_id="c1", content=_OAEV_403, is_error=True))
+    agent_loop._log_tool_result(tc, ToolResult(tool_call_id="c1", content=_OAEV_401, is_error=True))
     assert recorded == [("tool_error", "list_openaev_scenarios")]
+
+
+def test_loop_appends_the_permission_note_to_a_403_answer():
+    from app.tools import agent_loop
+    from app.tools.base import ToolCall, ToolResult
+
+    tc = ToolCall(id="c1", name="manage_openaev_channel", arguments={})
+    result = ToolResult(tool_call_id="c1", content=_OAEV_403, is_error=True)
+    with pf.guarding_module_accounts(True):
+        content = agent_loop._with_ctem_permission_note(tc, result, _OAEV_403)
+    assert content.startswith(_OAEV_403)
+    assert "Permission missing for this action" in content
+    # Outside a CTEM stage run, the answer is unchanged.
+    assert agent_loop._with_ctem_permission_note(tc, result, _OAEV_403) == _OAEV_403

@@ -618,7 +618,9 @@ _AIKIDO_SCAN_ID_KEYS = ("scan_id", "ci_scan_id", "id")
 _AIKIDO_SUBJECT_KEYS = ("affected_package", "affected_file", "code_repo_name", "container_repo_name", "domain", "title")
 #: The repository and image an issue sits on: written to ``evidence.assets``, so the scope
 #: gate resolves them to a profile asset row (source ``aikido``, its name or external id)
-#: and, through the primary asset's asset names, to the primary asset (CTEM-25).
+#: and, through the primary asset's asset names, to the primary asset (CTEM-25). An id the
+#: delivery names alone is resolved to its repository name by ``note_event`` (#5579,
+#: :mod:`app.services.ctem_aikido_repo_names`): Aikido's ids match no inventory row.
 _AIKIDO_ASSET_KEYS = ("code_repo_name", "code_repo_id", "container_repo_name", "container_repo_id")
 #: Facts copied to the evidence as they are. Never the secret: a ``leaked_secret`` issue
 #: keeps its type, file and repository, the source link stays in Aikido.
@@ -1800,11 +1802,24 @@ async def note_event(
             # #3925: a resolved, rejected or deleted Wiz finding or issue closes the members it opened.
             await _close_at_source(provider, wiz_object_id(payload))
             return False
+    if provider == "aikido" and event_key in AIKIDO_ISSUE_EVENTS:
+        from app.services.ctem_aikido_issue_details import complete
+
+        # #5596: a delivery naming its issue by id alone is completed from the issue detail, so the
+        # finding reads as its rule, CVE or package, never ``aikido issue <id>``.
+        payload = await complete(payload, integration_id)
+        lap = record_step("aikido issue detail", lap)
     found = match(provider, event_key, payload)
     lap = record_step("match", lap)
     if found is None:
         return False
     row, fields = found
+    if provider == "aikido":
+        from app.services.ctem_aikido_repo_names import enrich
+
+        # #5579: a repository named by Aikido's own id alone is read by its name, which the inventory knows.
+        await enrich(fields, payload, integration_id)
+        lap = record_step("aikido repository", lap)
     from app.core.database import async_session
     from app.services import ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update

@@ -770,7 +770,7 @@ def _format_message_attachments(msg: dict) -> str:
             + "; ".join(_hosted_content_call(ref) for ref in images)
             + "]"
         )
-    return suffix
+    return suffix + _format_external_images(_external_image_refs(msg))
 
 
 def _looks_empty(msg: dict) -> bool:
@@ -867,6 +867,52 @@ def _hosted_content_refs(msg: dict) -> list[dict[str, str]]:
         seen.add(ref["hosted_content_id"])
         refs.append(ref)
     return refs
+
+
+#: Images one message lists at most (the agent's per-message file cap).
+_MAX_EXTERNAL_IMAGES = 10
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_HTML_ATTR_RE = re.compile(r"""([A-Za-z][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def _external_image_refs(msg: dict) -> list[dict[str, str]]:
+    """The images a Teams message body links from outside Teams: ``url`` and ``alt``.
+
+    A GIF picked from the GIF picker is not a hosted content of the message:
+    its body holds an ``<img>`` whose ``src`` is the GIF host's own address, and
+    the text reader drops it (a GIF-only message read ``[no text content]``).
+    Taken: an ``https`` ``src`` that is not a Graph hosted content (that is
+    :func:`_hosted_content_refs`) and not an emoji. Only ever named or, on a
+    trusted media host, fetched without the account's token.
+    """
+    body = (msg.get("body") or {}).get("content") or ""
+    refs: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for tag in _IMG_TAG_RE.findall(_html_unescape(body)):
+        attrs = {
+            name.lower(): (double if double else single)
+            for name, double, single in _HTML_ATTR_RE.findall(tag)
+        }
+        url = attrs.get("src", "").strip()
+        if not url.lower().startswith("https://") or url.lower().startswith("https://graph.microsoft.com/"):
+            continue
+        if "emoji" in attrs.get("itemtype", "").lower() or "emoji" in attrs.get("class", "").lower():
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        refs.append({"url": url, "alt": attrs.get("alt", "").strip()})
+        if len(refs) >= _MAX_EXTERNAL_IMAGES:
+            break
+    return refs
+
+
+def _format_external_images(refs: Sequence[dict[str, str]]) -> str:
+    """The images a message links from outside Teams, as a suffix; ``""`` when none."""
+    if not refs:
+        return ""
+    items = [f"{clip_text(ref['alt'], 80) + ' ' if ref['alt'] else ''}<{ref['url']}>" for ref in refs]
+    return "\n[images linked from outside Teams (a GIF from the GIF picker is one): " + "; ".join(items) + "]"
 
 
 def _hosted_content_call(ref: dict[str, str]) -> str:

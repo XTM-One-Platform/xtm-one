@@ -2203,6 +2203,21 @@ export type BudgetLimitKey =
   | "max_duration_seconds";
 
 // Agents
+/** An agent's deprecated handovers its runs do not reach, for the profile an assignment or flow runs as. */
+export interface RunProfileDeprecatedHandovers {
+  profile_id: string | null;
+  profile_name: string | null;
+  count: number;
+}
+
+/** An agent the reader may edit that holds deprecated handovers (GET /agents/deprecated-handovers). */
+export interface DeprecatedHandoverAgent {
+  id: string;
+  name: string;
+  /** How many of its handovers are deprecated. */
+  count: number;
+}
+
 export interface Agent {
   id: string;
   user_id: string | null;
@@ -2263,6 +2278,10 @@ export interface Agent {
   /** The integrations it binds that its owner can no longer see: its runs
    *  refuse their tools. Sent by GET /agents/{id} to a viewer who may edit it. */
   orphaned_integrations?: { id: string; name: string; provider: string }[] | null;
+  /** Its handover targets that grant nothing (deprecated, or refused by the
+   *  fleet exposure rule), named only when the viewer may open them. Sent by
+   *  GET /agents/{id}. */
+  deprecated_handovers?: { id: string; name: string | null; reason?: "deprecated" | "not_exposed"; reached?: boolean }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;
   custom_tool_ids: string[] | null;
@@ -2316,6 +2335,8 @@ export interface Agent {
    */
   knowledge_base_permissions: Record<string, "read" | "write"> | null;
   handover_agent_ids: string[] | null;
+  /** Handover targets it keeps but no longer reaches: deprecated, inactive until shared back. */
+  deprecated_handover_agent_ids?: string[] | null;
   handover_types: Record<string, string> | null;
   work_item_owner_agent_ids?: string[] | null;
   trace_supervision_target_agent_ids?: string[] | null;
@@ -6099,6 +6120,24 @@ export interface CtemStageAssessmentResponse {
    *  no account on these modules (status no_module_account, #2042): the card
    *  tells the member to sign in to them once. */
   no_module_account?: string[] | null;
+  /** A newer run hit an integration 401 / 403 and could not assess the stage:
+   *  the assessment shown is the earlier one, and this says why (#5518). */
+  refresh_failed?: CtemStageRefreshFailed | null;
+}
+
+/** One integration failure of a run (integration_auth_guard): status "401"
+ *  (no usable account) or "403" (a permission missing on an action). */
+interface CtemIntegrationAuthFailure {
+  integration: string;
+  status: string;
+  first_tool?: string | null;
+  tools?: string[];
+}
+
+export interface CtemStageRefreshFailed {
+  at: string | null;
+  reason: "integration_access";
+  integration_auth_failures: CtemIntegrationAuthFailure[];
 }
 
 export interface CtemStage {
@@ -6680,6 +6719,8 @@ export interface WorkItemAsk {
 interface WorkItemAskLink {
   label: string;
   url: string;
+  /** Set on a link the platform derived: `ctem_case` (#2370), `opencti_draft` (#5627). */
+  kind?: string;
 }
 
 /** What a decision card shows when its ask is missing or incomplete (#834): read from the item, no model. */
@@ -6706,6 +6747,14 @@ export interface WorkItemCtemCase {
   sla_provisional?: boolean;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
+  /** True when the case could not be read now (#5627): the lead shows, its details on reload. */
+  pending?: boolean;
+}
+
+/** A PIR desk draft card that serves no CTEM case (#5627): its PIR, linked when known. */
+interface WorkItemNoCtemCase {
+  pir_id: string | null;
+  pir_url: string | null;
 }
 
 export interface WorkItem {
@@ -6749,6 +6798,10 @@ export interface WorkItem {
   card_fallback?: WorkItemCardFallback | null;
   /** The CTEM case the item is about, when the reader may read it (#2370); only on the single-item read. */
   ctem_case?: WorkItemCtemCase | null;
+  /** Every CTEM case the item serves, in order (#5627); only on the single-item read. */
+  ctem_cases?: WorkItemCtemCase[];
+  /** Set on a PIR desk draft card that serves no CTEM case (#5627). */
+  ctem_no_case?: WorkItemNoCtemCase | null;
   /** `work_item_blocked_refs.blocked_why`: null when not blocked; `missing` for a blocked item that says nothing. */
   blocked_why?: { text: string; missing: boolean } | null;
   source: string;
@@ -7711,10 +7764,6 @@ export interface QuotaTypeConfig {
   rules_version?: number | null;
 }
 
-/** Why a legacy quota value would change meaning on its next save, keyed by
- *  quota type (`legacy_zero_under_pool`, `legacy_group_no_limit`). */
-export type QuotaLegacyNotices = Partial<Record<"llm_proxy" | "agentic", string>>;
-
 export interface QuotaConfig {
   llm_proxy?: QuotaTypeConfig | null;
   agentic?: QuotaTypeConfig | null;
@@ -7740,7 +7789,6 @@ export interface UserQuotaInfo {
   // config after walking the full resolution chain — bind the editor
   // form to this field, not ``resolved_config``.
   user_config: QuotaConfig | null;
-  user_config_notices?: QuotaLegacyNotices;
   resolved_config: QuotaConfig | null;
   usage: QuotaUsageEntry[];
   sources: Record<string, string>;
@@ -7914,7 +7962,6 @@ export interface Group {
   member_count: number;
   created_by: string | null;
   quota_config: QuotaConfig | null;
-  quota_notices?: QuotaLegacyNotices;
   /** False when AI is switched off for the members (positive on the wire, like
    *  the platform switch); served by the admin routes only. */
   ai_enabled?: boolean;
@@ -8753,8 +8800,6 @@ export interface EvaluationRun {
   status: string;
   trigger_reason: string;
   score: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Headline metrics. `null` means "not measured" and renders as "N/A",
   // never 0.
@@ -8788,6 +8833,8 @@ export interface EvaluationRun {
   // Overall Quality says nothing about Overall Performance.
   quality_aggregation_excluded: MetricExclusion[];
   performance_aggregation_excluded: MetricExclusion[];
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
   quality_source: "judge" | "f1";
   duration_seconds: number | null;
   avg_sub_scores: Record<string, number>;
@@ -8938,8 +8985,6 @@ export interface EvaluationResult {
   trace_ids: string[];
   score: number;
   duration_seconds: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Evaluation Pipeline v1
   is_reused: boolean;
@@ -9685,14 +9730,10 @@ interface RunSearchMetricFilter {
 
 interface RunSearchScoreFilter {
   // Mirrors `_SCORE_FIELDS` in `backend/app/services/evaluation/run_search.py`.
-  // `speed_score` and `overall_score` are retired but still stored, so a saved filter
-  // on them keeps matching older runs.
   field:
     | "score"
     | "quality_score"
     | "performance_score"
-    | "speed_score"
-    | "overall_score"
     | "f1_score";
   op: "lt" | "lte" | "gt" | "gte" | "eq";
   value: number;
@@ -9720,8 +9761,6 @@ interface RunSearchResultItem {
   model_id: string;
   status: string;
   score: number | null;
-  speed_score: number | null;
-  overall_score: number | null;
   f1_score: number | null;
   // Headline metrics. `null` = N/A, never 0.
   quality_score: number | null;
@@ -9741,6 +9780,8 @@ interface RunSearchResultItem {
   placebo_comparison_id?: string | null;
   // The launch that created the run; null on a run stored before launches were recorded.
   launch_id?: string | null;
+  // Scored before the three headlines existed (#5257): its N/A headlines say so.
+  predates_headlines?: boolean;
 }
 
 export interface RunSearchResponse {
@@ -9837,10 +9878,8 @@ export interface PlatformMCPServers {
 export interface PlatformSettings {
   instance_id: string;
   platform_name: string | null;
-  /** Preferred base64 data URL for the platform logo. */
+  /** The platform logo: a base64 data URL, or an absolute http(s) URL. */
   platform_logo: string | null;
-  /** @deprecated Legacy http(s) URL; falls back when `platform_logo` is null. */
-  platform_logo_url: string | null;
   platform_description: string | null;
   /** Markdown login-screen message. Null falls back to the mode default. */
   platform_login_message: string | null;
@@ -13683,6 +13722,8 @@ export interface FlowRunStep {
   error: string | null;
   /** A completed step whose answer read as an error (not a failure). */
   warning?: string | null;
+  /** `error_answer`: an integration operation answered with an error; absent otherwise. */
+  warning_kind?: "error_answer" | null;
   started_at: string;
   completed_at: string | null;
 }

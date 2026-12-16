@@ -449,10 +449,23 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     from app.services import ctem_case_loop, ctem_ticketing
 
     seen: dict = {}
+    priorities: list[object] = []
 
     async def _sync_one(
-        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=(), steps=()
+        db,
+        case,
+        *,
+        create=False,
+        events=None,
+        base_url="",
+        now=None,
+        by_person=False,
+        preconditions=(),
+        steps=(),
+        shown_priority="",
     ):
+        # #5645: the tool passes the priority the case shows, always as a string.
+        priorities.append(shown_priority)
         seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
         if steps:
             seen["steps"] = list(steps)
@@ -488,6 +501,7 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
         "by_person": False,
         "preconditions": ["check the repository holds no secrets"],
     }
+    assert priorities and all(isinstance(p, str) for p in priorities)
     # #2901: a person answered the case's Mobilize decision, so the create is theirs.
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
@@ -503,6 +517,43 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     assert "No case" in await env.call("sync_ctem_case_ticket", case_id=str(uuid.uuid4()))
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("sync_ctem_case_ticket", case_id=str(env.case.id))
+
+
+async def test_the_ticket_sync_tool_moves_and_adopts_through_the_layer(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5541: move_to and adopt_url reach sync_one, each alone; mixed with another action it is refused."""
+    from app.services import ctem_case_loop, ctem_ticketing
+
+    seen: list[dict[str, Any]] = []
+
+    async def _sync_one(db: Any, case: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append({k: kwargs.get(k) for k in ("move_to", "adopt_url", "create")})
+        return {"connected": True, "action": "moved", "notes": []}
+
+    async def _none(*_a: Any, **_k: Any) -> None:
+        return None
+
+    async def _empty(*_a: Any, **_k: Any) -> list[str]:
+        return []
+
+    async def _no(*_a: Any, **_k: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
+    monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _no)
+    monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _empty)
+    monkeypatch.setattr(ctem_ticketing, "approved_steps", _empty)
+    monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), move_to="Platform team")
+    url = "https://github.com/acme/platform/issues/4408"
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), adopt_url=url)
+    assert seen == [
+        {"move_to": "Platform team", "adopt_url": None, "create": False},
+        {"move_to": None, "adopt_url": url, "create": False},
+    ]
+    refused = await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), move_to="x", create=True)
+    assert refused.startswith("Refused:") and len(seen) == 2
 
 
 async def test_a_gate_pass_is_written_on_the_case_and_an_unknown_gate_is_refused(env: SimpleNamespace) -> None:

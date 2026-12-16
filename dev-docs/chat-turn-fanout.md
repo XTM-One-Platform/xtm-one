@@ -124,6 +124,7 @@ client's `is_processing` poll stays the floor.
 
 `publish_live()` publishes a journal-less frame: `user_message`, sent by
 whoever persists a user message (the streamed send — acquired OR folded —,
+the platform send that names its client with `X-Chat-Client-Id`,
 the steer route once the message stays in the thread: a running turn took
 it, whether one did is unknown, or none did and it could not be withdrawn
 (answered `stored` with `answered: false`) - REST), so the other
@@ -434,7 +435,7 @@ the previous build, a network that drops frames).
 | The Office add-in (`apps/microsoft-office`: the same panel, `src/components/OfficeChatPanel.tsx` over `src/lib/panelConfig.ts`) | As the web app: the panel follows the conversation's events stream. A `mention_failed` note offers no document action. |
 | The browser extension (separate repository) | Must apply the rule above if it follows these streams: ignore `relayed` frames except a folded turn's. |
 | The public chat widget (`public_chat.py`) | Its own transport: no relay. |
-| The chat embedded in OpenCTI / OpenAEV / OpenCRQ (`@filigran/chatbot`, `POST /api/v1/platform/chat/messages`) | Its own transport - one streamed response per message, steered through its own Redis list - that takes no turn lock and reads no mentions: neither a relayed nor a multi-agent turn reaches it. For the same reason it is refused on a conversation a Slack or Teams turn can reach (`platform_chat_refusal`, #5134). |
+| The chat embedded in OpenCTI / OpenAEV / OpenCRQ (`@filigran/chatbot`, `POST /api/v1/platform/chat/messages`) | Follows its conversation through `GET /api/v1/platform/chat/conversations/{id}/events?client_id=<id>`, the web chat's events stream for the per-user token the product mints (`conversation_events_response`, shared by both routes; the caller's own conversations only, another user's answers 404; a platform token is checked again at each reconnection, at most 15 minutes apart). A send that names its client (`X-Chat-Client-Id`) takes the conversation's turn lock when it is free and publishes its frames with that id as origin (`services/platform_chat_fanout.py`): the panel picks its own turn up from the events stream when its send stream drops, a second client follows it, and the sender never gets it back; its send stream names the turn from `turn_started` on. A send without the header, or one that finds a turn running, keeps its own stream only (no lock, no relay). Steering stays on its own Redis list, and it reads no mentions. It is refused on a conversation a Slack or Teams turn can reach (`platform_chat_refusal`, #5134). Each product proxies the events route and names `events` in its `apiEndpoints`. |
 | Channel bots (`channels/router.py`) | Server-side, no stream: their @mentions (`CHANNEL_AGENT_MENTIONS_ENABLED`) are answered in one outbound message, a labelled section per agent. A message on a conversation the web also reaches runs as a `ChannelTurn` (section 1): its turn shows on the conversation's events streams like a REST turn. |
 
 ## Older bundles

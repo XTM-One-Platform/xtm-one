@@ -4,8 +4,10 @@
  * CTEM > Cases > Configuration (#5131, #5151, Sam 12 Dec 2026): how cases are opened and handled, in three tabs.
  * - Exposure policy: the prioritization and intelligence policies, the outside lens and the evidence health pass,
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
- * - Risk: the risk appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited
- *   with the whole profile form (version line, Draft, Edit), the same save path and the same profile versioning.
+ * - Validation & Risk (Sam, 14 Dec 2026, #5511): the validation sample groups, moved from CTEM > Inventory > Sources,
+ *   first and saved on their own; then the accepted risks, moved out of the Exposure policy's Prioritization policy
+ *   card, each saved by its own Edit; then the risk appetite and costs and the reference rates, moved from Settings >
+ *   Organization (#1975), edited with the whole profile form, its Edit in the Risk appetite and costs card header.
  * - Response (#5151, #5258): who owns a case (the owner routing and the default case owner), who decides it (the
  *   decision routing and its fallback) and how its tickets behave: "Tickets behaviors", one behaviour per team and
  *   the Default (TicketBehaviorsSection). No organization profile block on this tab.
@@ -19,29 +21,37 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useAuth } from "@/hooks/useAuth";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
-import { CASES_CONFIGURATION_PATH, CASES_RESPONSE_PATH, CASES_RISK_PATH, PROFILE_TAB_LABELS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
+import {
+  ACCEPTED_RISKS_CARDS,
+  CASES_CONFIGURATION_PATH,
+  CASES_RESPONSE_PATH,
+  CASES_VALIDATION_RISK_PATH,
+  PROFILE_TAB_LABELS,
+  RISK_TAB_CARDS,
+} from "@/lib/organization-profile-tabs";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
 import { CaseRoutingCard } from "./ctem/CaseRoutingCard";
 import { DecisionRoutingCard } from "./ctem/DecisionRoutingCard";
 import { EXPOSURE_TAB_CARDS } from "./ctem/inventory-tabs";
 import { TicketBehaviorsSection } from "./ctem/response/TicketBehaviorsSection";
+import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
 
-export type CasesConfigurationTab = "exposure" | "risk" | "response";
+export type CasesConfigurationTab = "exposure" | "validation-risk" | "response";
 
-/** The tabs, in order: Exposure policy is the bare path, Risk `/risk`, Response `/response` (English labels, translated by DetailTabs). */
+/** The tabs, in order: Exposure policy is the bare path, Validation & Risk `/validation-risk`, Response `/response` (English labels, translated by DetailTabs). */
 export const CASES_CONFIGURATION_TABS = [
   { key: "exposure", label: "Exposure policy", to: CASES_CONFIGURATION_PATH, testId: "ctem-cases-configuration.tab-exposure" },
-  { key: "risk", label: PROFILE_TAB_LABELS.risk, to: CASES_RISK_PATH, testId: "ctem-cases-configuration.tab-risk" },
+  { key: "validation-risk", label: PROFILE_TAB_LABELS.risk, to: CASES_VALIDATION_RISK_PATH, testId: "ctem-cases-configuration.tab-validation-risk" },
   { key: "response", label: "Response", to: CASES_RESPONSE_PATH, testId: "ctem-cases-configuration.tab-response" },
 ] as const satisfies readonly { key: CasesConfigurationTab; label: string; to: string; testId: string }[];
 
 /** The tab a path segment names; an unknown segment reads as the first tab. */
 export function casesConfigurationTabOf(raw: string | null | undefined): CasesConfigurationTab {
-  return raw === "risk" || raw === "response" ? raw : "exposure";
+  return raw === "validation-risk" || raw === "response" ? raw : "exposure";
 }
 
 /**
- * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Risk tab here, its
+ * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Validation & Risk tab here, its
  * query (`?card=`) kept; a link to the ticket behaviours (`?card=ticketing_targets`, or the former `ticketing`) lands on
  * Response (#5151, #5258). Routed
  * outside the administrators-only Settings routes, so any reader's old link works.
@@ -50,7 +60,7 @@ export function RetiredRiskRedirect() {
   const { search } = useLocation();
   const card = new URLSearchParams(search).get("card");
   const response = card === "ticketing" || card === "ticketing_targets";
-  return <Navigate to={`${response ? CASES_RESPONSE_PATH : CASES_RISK_PATH}${search}`} replace />;
+  return <Navigate to={`${response ? CASES_RESPONSE_PATH : CASES_VALIDATION_RISK_PATH}${search}`} replace />;
 }
 
 export default function CtemCasesConfiguration() {
@@ -72,9 +82,15 @@ export default function CtemCasesConfiguration() {
         tabs={CASES_CONFIGURATION_TABS.map((item) => ({ ...item }))}
         testId="ctem-cases-configuration.tabs"
       />
-      {tab === "risk" ? (
-        // The profile form's own tab (#5131): the header with the version line, Draft and Edit for administrators.
-        <OrganizationSection key="risk" embed={{ cards: RISK_TAB_CARDS, readOnly: !isAdmin, header: true }} />
+      {tab === "validation-risk" ? (
+        <div className="space-y-4" data-testid="ctem-cases-configuration.panel-validation-risk">
+          {/* First (#5511): the OpenAEV asset group a broad case's validation samples, saved on its own. */}
+          <ValidationSampleCard />
+          {/* Second (#5511): the accepted risks, out of the Prioritization policy card, their Edit in the card header. */}
+          <OrganizationSection key="accepted-risks" embed={{ cards: ACCEPTED_RISKS_CARDS, readOnly: !isAdmin }} />
+          {/* The profile form's cards (#5131), no page header: Edit sits in the Risk appetite and costs card header. */}
+          <OrganizationSection key="validation-risk" embed={{ cards: RISK_TAB_CARDS, readOnly: !isAdmin, header: true }} />
+        </div>
       ) : tab === "response" ? (
         <div className="space-y-4" data-testid="ctem-cases-configuration.panel-response">
           {/* Ownership (#4963, #5148): the owner routing steps and the default case owner, saved on their own. */}

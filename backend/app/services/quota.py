@@ -487,24 +487,6 @@ def _usage_key(
     return f"{_USAGE_PREFIX}{user_id}:{usage_type}:{model_seg}:{period_key}:{agent_seg}"
 
 
-def _legacy_usage_key(
-    user_id: str | uuid.UUID,
-    usage_type: str,
-    model: str | None,
-    period_key: str,
-) -> str:
-    """Pre-agent-attribution 4-segment key format.
-
-    Kept only for the rolling-deploy transition window: counters written by
-    an older replica must keep being enforced and must not be lost. Reads sum
-    both shapes (see ``_get_user_count``) and increments fold the legacy key
-    into its 5-segment successor (see ``_merge_legacy_usage_key``), so legacy
-    keys disappear organically; the 35-day key TTL bounds the window.
-    """
-    model_seg = model or "_total"
-    return f"{_USAGE_PREFIX}{user_id}:{usage_type}:{model_seg}:{period_key}"
-
-
 def _global_usage_key(usage_type: str, period_key: str) -> str:
     return f"{_USAGE_PREFIX}{_GLOBAL_USER}:{usage_type}:_total:{period_key}"
 
@@ -1137,60 +1119,17 @@ def normalize_quota_config(cfg: dict | None, *, for_write: bool = False) -> dict
 #   where ``null`` is uncapped) already reads it as unlimited; the
 #   marker is what tells it apart from an emptied field.
 #
-# Those rules apply to what is saved from now on, never to what an existing
-# deployment already stored. Every type config written by a user, group or
-# platform save carries ``rules_version: 2`` (:data:`RULES_VERSION_KEY`); one
-# without it was saved before and is read exactly as it always was
-# (:func:`is_legacy_type_config` is the one test, decided at read time - no
-# migration, no backfill):
-#
-# * any non-empty type config is a value at its tier (one with no limit at all
-#   is Unlimited there, whatever keys it has);
-# * a group ranks by ``default or 0``, so one with no limit yields to any
-#   sibling group with a number;
-# * under the license pool, a ``0`` or an unlimited value is replaced by the
-#   pool.
-#
-# Saving a value stamps it and applies the current rules; the admin screens
-# say so on every legacy value whose meaning would change
-# (:func:`legacy_quota_notices`).
+# Every type config written by a user, group or platform save carries
+# ``rules_version: 2`` (:data:`RULES_VERSION_KEY`); the #5257 data migration
+# (s5257quota1) stamped every value stored before, so there is one reading.
 
 UNLIMITED_KEY = "unlimited"
 RULES_VERSION_KEY = "rules_version"
 RULES_VERSION = 2
 
-# Where a legacy value is read with a rule the current ones would not apply;
-# each is logged once per process (:func:`_warn_legacy_rule_once`).
-_LEGACY_RULE_MESSAGES = {
-    "zero_under_pool": "a user, group or per-user default agentic limit of 0 saved before the quota rules update is replaced by the license pool",
-    "group_no_limit": "a group without a limit saved before the quota rules update yields to a sibling group with a number",
-    "no_default_key": "a user or group quota type saved before the quota rules update with no limit counts as Unlimited",
-}
-_legacy_rules_warned: set[str] = set()
-
-# Codes the admin screens turn into a notice on a legacy value.
-LEGACY_NOTICE_ZERO_UNDER_POOL = "legacy_zero_under_pool"
-LEGACY_NOTICE_GROUP_NO_LIMIT = "legacy_group_no_limit"
-
 
 def _is_number(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def is_legacy_type_config(cfg: object) -> bool:
-    """True for a stored type config saved before the current quota rules."""
-    return isinstance(cfg, dict) and cfg.get(RULES_VERSION_KEY) != RULES_VERSION
-
-
-def _warn_legacy_rule_once(rule: str) -> None:
-    if rule in _legacy_rules_warned:
-        return
-    _legacy_rules_warned.add(rule)
-    logger.warning(
-        "Quota: %s, as it was before the update. Saving the value in the quota "
-        "admin screens applies the current rules.",
-        _LEGACY_RULE_MESSAGES[rule],
-    )
 
 
 def _type_config_has_limit(cfg: dict) -> bool:
@@ -1245,18 +1184,9 @@ def read_override_type_config(cfg: object) -> dict | None:
     """One stored user / group type config as the resolver reads it.
 
     ``None`` means the tier holds nothing for this type and the user inherits.
-    A legacy value with no limit is served as Unlimited, which is what it
-    always meant at its tier; it stays unstamped, so it keeps the legacy
-    ranking and license rules.
     """
     if not isinstance(cfg, dict) or not cfg:
         return None
-    if is_legacy_type_config(cfg):
-        if _type_config_has_limit(cfg):
-            return cfg
-        if "default" not in cfg:
-            _warn_legacy_rule_once("no_default_key")
-        return _unlimited_type_config(cfg)
     if cfg.get(UNLIMITED_KEY) is True:
         return _unlimited_type_config(cfg)
     if _type_config_has_limit(cfg):
@@ -1277,13 +1207,10 @@ def read_override_config(cfg: dict | None) -> dict | None:
 
 
 def _limit_generosity(cfg: dict) -> float:
-    """Sort key for "the most permissive group wins": ``None`` is unlimited.
-
-    A legacy value keeps the ranking it always had, ``default or 0``.
-    """
+    """Sort key for "the most permissive group wins": ``None`` is unlimited."""
     value = cfg.get("default")
     if value is None:
-        return 0.0 if is_legacy_type_config(cfg) else math.inf
+        return math.inf
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -1292,11 +1219,6 @@ def _limit_generosity(cfg: dict) -> float:
 
 def _most_permissive(candidates: list[dict]) -> dict:
     """The group type config that applies among a user's groups."""
-    if len(candidates) > 1 and any(
-        is_legacy_type_config(c) and not _is_number(c.get("default"))
-        for c in candidates
-    ):
-        _warn_legacy_rule_once("group_no_limit")
     return max(candidates, key=_limit_generosity)
 
 
@@ -1304,49 +1226,12 @@ def _license_ceiling_is_tighter(existing: dict, xtm_limit: int) -> bool:
     """True when the license ceiling must stand in for a configured limit.
 
     It does when the limit is unlimited (``None``) or looser than the ceiling.
-    A ``0`` is a hard stop, tighter than any ceiling, so it is kept - except in
-    a legacy value, where the pool always replaced a ``0``.
+    A ``0`` is a hard stop, tighter than any ceiling, so it is kept.
     """
     current = existing.get("default")
     if xtm_limit <= 0:
         return False
-    if is_legacy_type_config(existing) and _is_number(current) and current == 0:
-        _warn_legacy_rule_once("zero_under_pool")
-        return True
     return current is None or current > xtm_limit
-
-
-async def license_pool_active(db: AsyncSession) -> bool:
-    """True when a license quota or the included allowance caps agentic actions."""
-    return settings.is_xtm_one and await _resolve_xtm_agentic_config(db) is not None
-
-
-async def legacy_quota_notices(
-    db: AsyncSession, cfg: dict | None, *, tier: str
-) -> dict[str, str]:
-    """``{quota_type: notice code}`` for the legacy values of one stored config
-    whose meaning the current rules would change on the next save.
-
-    *tier* is ``"user"``, ``"group"`` or ``"platform"``. The license is only
-    read when a legacy agentic ``0`` makes it matter.
-    """
-    notices: dict[str, str] = {}
-    if not isinstance(cfg, dict):
-        return notices
-    pool: bool | None = None
-    for quota_type in _QUOTA_TYPES:
-        type_cfg = cfg.get(quota_type)
-        if not type_cfg or not is_legacy_type_config(type_cfg):
-            continue
-        default = type_cfg.get("default")
-        if quota_type == "agentic" and _is_number(default) and default == 0:
-            if pool is None:
-                pool = await license_pool_active(db)
-            if pool:
-                notices[quota_type] = LEGACY_NOTICE_ZERO_UNDER_POOL
-        elif tier == "group" and not _is_number(default):
-            notices[quota_type] = LEGACY_NOTICE_GROUP_NO_LIMIT
-    return notices
 
 
 # ---------------------------------------------------------------------------
@@ -1738,49 +1623,10 @@ async def _get_user_count(
     model: str | None,
     period_key: str,
 ) -> int:
-    """Current-period per-user counter, summing new + legacy key shapes.
-
-    A counter written before the agent-attribution deploy lives under the
-    4-segment legacy key; post-deploy increments live under the 5-segment
-    ``_all`` key (the legacy value is folded in on the first increment, see
-    ``_merge_legacy_usage_key``). Summing both shapes keeps enforcement
-    correct across rolling deploys — the two keys never hold overlapping
-    usage, so the sum can never double-count.
-    """
-    new_count = await _get_count(
+    """Current-period per-user counter (the ``_all`` agent key)."""
+    return await _get_count(
         redis, _usage_key(user_id, usage_type, model, period_key)
     )
-    legacy_count = await _get_count(
-        redis, _legacy_usage_key(user_id, usage_type, model, period_key)
-    )
-    return new_count + legacy_count
-
-
-async def _merge_legacy_usage_key(
-    redis: Redis,
-    user_id: str | uuid.UUID,
-    usage_type: str,
-    model: str | None,
-    period_key: str,
-) -> None:
-    """Fold a legacy 4-segment counter into its 5-segment successor.
-
-    ``GETDEL`` is atomic, so concurrent increments cannot fold the same
-    legacy value twice; a failure between GETDEL and INCRBY could at worst
-    lose the not-yet-flushed Redis delta for one legacy key, the same
-    exposure any Redis-buffered counter already has.
-    """
-    legacy_key = _legacy_usage_key(user_id, usage_type, model, period_key)
-    try:
-        val = await redis.getdel(legacy_key)
-    except AttributeError:
-        # Very old Redis client without GETDEL support — leave the legacy
-        # key alone; reads still sum both shapes.
-        return
-    if val:
-        key = _usage_key(user_id, usage_type, model, period_key)
-        await redis.incrby(key, int(val))
-        await redis.expire(key, _USAGE_KEY_TTL)
 
 
 # How long reading a platform-wide counter's saved mark waits for a write of the
@@ -2326,11 +2172,9 @@ async def increment_llm_proxy_usage(
             platform_period = platform_cfg.get("period", "monthly")
     period_key = _current_period_key(period)
     await _count_global(redis, "llm_proxy", {period, platform_period or period})
-    await _merge_legacy_usage_key(redis, user_id, "llm_proxy", None, period_key)
     total_key = _usage_key(user_id, "llm_proxy", None, period_key)
     await _increment(redis, total_key)
     if model:
-        await _merge_legacy_usage_key(redis, user_id, "llm_proxy", model, period_key)
         model_key = _usage_key(user_id, "llm_proxy", model, period_key)
         await _increment(redis, model_key)
 
@@ -2440,7 +2284,6 @@ async def increment_agentic_usage(
     await _count_global(redis, "agentic", {period, *extra_global_periods})
     period_key = _current_period_key(period)
     if user_id is not None:
-        await _merge_legacy_usage_key(redis, user_id, "agentic", None, period_key)
         key = _usage_key(user_id, "agentic", None, period_key)
         await _increment(redis, key)
         if agent_id is not None:
@@ -2537,9 +2380,6 @@ async def increment_sandbox_usage(
       to), but the *global* counter(s) below are always written regardless
       — they're what ``check_agentic_quota``'s platform-wide hard cap reads,
       and that cap is the only gate left for this scenario (FR-015/FR-016).
-
-    No legacy-key merge (unlike its siblings): ``"sandbox"`` is a brand-new
-    usage_type with no prior 4-segment key shape to fold in.
 
     Respects ``settings.disable_sandbox_quota_usage`` (default ``False`` —
     counting is on by default; set ``True``, e.g. for self-hosted/on-prem
@@ -4949,23 +4789,15 @@ async def get_platform_quota_monitoring(
         # Supplement with Redis for any not-yet-flushed increments.
         # Per user: take MAX(db, redis) since the flush replaces DB with Redis.
         redis_user_totals: dict[str, int] = {}
-        # Scan both the 5-segment ":_all" aggregate keys and the legacy
-        # 4-segment keys (pre-agent-attribution) — counters written before the
-        # deploy live under the legacy shape until the first post-deploy
-        # increment folds them in, and the two shapes never overlap, so the
-        # per-user sum across patterns cannot double-count.
+        # Scan the 5-segment ":_all" per-user aggregate keys.
         scan_patterns: list[str] = [
             f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}:_all",
-            f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}",
         ]
         if period == "monthly":
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??")
         elif period == "yearly":
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??-??:_all")
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??-??")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??")
 
         for pattern in scan_patterns:
             async for key in redis.scan_iter(match=pattern, count=500):

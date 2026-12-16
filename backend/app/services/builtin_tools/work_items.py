@@ -114,6 +114,9 @@ _CLIP_MARKER_CHARS = 100
 #: How much of the title ``get_work_item`` shows on its first line, so the
 #: status and description lines under it survive a low tool-result cap.
 _TITLE_MAX_CHARS = 300
+#: The refusal of a work item id prefix whose lookup failed (a statement
+#: timeout, a lost connection): a failure is never read as "not found" (#5488).
+PREFIX_LOOKUP_FAILED_TEXT = "Error: failed to resolve the work item id prefix. Please try again, or pass the full id."
 
 
 def _clipped(text: str, limit: int, what: str) -> str:
@@ -481,6 +484,9 @@ def _full_item_text(
     lines.append(timestamps)
     if it.get("read_only"):
         lines.append("  - company-managed, read-only for this agent")
+    elif it.get("peer_read_only"):
+        # Read through the fleet member tier only (#5605): a write answers not found.
+        lines.append("  - read-only for this agent (fleet peer): write to its owner agent instead")
     payload = it.get("payload") or {}
     lines.append("")
     if payload:
@@ -1782,7 +1788,9 @@ def build_work_item_tools(
         """*work_item_id* with an id prefix (8+ hexadecimal characters)
         replaced by the full id of the one visible item it starts, and the
         refusal naming the candidates when it starts several
-        (``builtin_tools/id_prefix.py``)."""
+        (``builtin_tools/id_prefix.py``). A lookup that fails is refused as
+        such, never handed on as the bare prefix that every caller would then
+        answer "not found" for an item that exists (#5488)."""
         from app.services.work_item import work_items_by_id_prefix
 
         from .id_prefix import MAX_CANDIDATES, id_prefix, resolved_or_refused
@@ -1796,7 +1804,7 @@ def build_work_item_tools(
             )
         except Exception as exc:
             logger.error("work item id prefix lookup failed: %s", format_exception_message(exc), exc_info=True)
-            return work_item_id, None
+            return work_item_id, PREFIX_LOOKUP_FAILED_TEXT
         candidates = [(item["id"], item.get("title") or "") for item in items]
         return resolved_or_refused(work_item_id, "work items", candidates)
 
@@ -2419,9 +2427,9 @@ def build_work_item_tools(
             name="update_work_item",
             description=(
                 "Update a work item's status, priority, owner, dates, text or files. "
-                "To FINISH it, call complete_work_item (or status done/cancelled); "
-                "the title is a stable label, never a status. `note` adds a "
-                "platform-stamped note on top; `description` replaces the text."
+                "To finish: complete_work_item or status done/cancelled; the title is "
+                "never a status. `note` adds a stamped note on top; `description` "
+                "replaces the text. Fleet members write only their own items."
             ),
             input_schema={
                 "type": "object",
@@ -2587,7 +2595,7 @@ def build_work_item_tools(
                 "and its last 8,000 (the brief), the offset of the rest named; "
                 "offset and max_chars read any window (at most 40,000) of the "
                 "description, or of the result with field='result', with the "
-                "status block alone. Call it on an item before working on it."
+                "status block alone. Read it before working on it."
             ),
             input_schema={
                 "type": "object",
@@ -3022,9 +3030,11 @@ async def load_work_item_peers(
 
     Only agents that are BOTH in ``owner_agent_ids`` AND visible to the acting
     user (own + group-shared + company-managed) are returned - a stale or
-    now-invisible peer simply drops out of the roster (and out of validation),
-    so an agent that flipped private or was deleted can never strand the owner
-    field. Configured order is preserved. Returns ``[]`` for an empty roster.
+    now-invisible peer drops out of the roster (and out of validation), logged
+    with its reason, so an agent that flipped private or was deleted can never
+    strand the owner field. The stored roster is never rewritten: a peer
+    shared back is offered again. Configured order is preserved. Returns
+    ``[]`` for an empty roster.
     """
     ids = [str(a) for a in (owner_agent_ids or []) if a]
     if not ids:
@@ -3059,6 +3069,12 @@ async def load_work_item_peers(
     by_id = {
         str(r[0]): {"id": str(r[0]), "name": r[1], "slug": r[2]} for r in rows
     }
+    for skipped in (i for i in ids if i not in by_id):
+        logger.debug(
+            "Work-item peer %s skipped: the acting person does not reach it (deleted, or "
+            "not shared with them); the roster is kept and the peer is offered once shared",
+            skipped,
+        )
     return [by_id[i] for i in ids if i in by_id]
 
 

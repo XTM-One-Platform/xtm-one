@@ -220,20 +220,6 @@ async def test_nothing_is_reported_without_an_automation_to_pause() -> None:
     assert findings == {}
 
 
-class _Redis:
-    def __init__(self):
-        self.values: dict[str, str] = {}
-
-    async def set(self, key, value, nx=False, ex=None):
-        if nx and key in self.values:
-            return None
-        self.values[key] = value
-        return True
-
-    async def get(self, key):
-        return self.values.get(key)
-
-
 async def test_the_hourly_run_notifies_every_active_administrator(monkeypatch) -> None:
     """The whole audit on a session of the scheduler's, then the bell's rows."""
     async with _scratch("security_audit_dormant_notify") as scratch:
@@ -254,13 +240,12 @@ async def test_the_hourly_run_notifies_every_active_administrator(monkeypatch) -
             admin_ids = {admin.id, other_admin.id}
 
         monkeypatch.setattr(notifications, "async_session", scratch.sessions)
-        redis = _Redis()
-        notified = await notifications.notify_new_findings(redis)
+        notified = await notifications.notify_new_findings()
 
         async with scratch.sessions() as db:
             rows = (await db.execute(select(Activity).where(Activity.activity_type == "notification"))).scalars().all()
         # A second run: the finding was reported.
-        assert await notifications.notify_new_findings(redis) == 0
+        assert await notifications.notify_new_findings() == 0
 
     assert notified >= 1
     assert {row.user_id for row in rows} == admin_ids

@@ -85,6 +85,7 @@ import { AGENT_OVERVIEW_SPANS } from "./agent-overview-spans";
 import { DecisionLabelsEditor, DecisionLabelsSummary } from "./DecisionLabelsEditor";
 import { DECISION_MODEL_SOURCE, type DecisionDraft, type DecisionDraftError } from "./decision-config";
 import { Spinner } from "@filigran/design-system";
+import { DeprecatedHandoverBadge } from "@/components/agents/DeprecatedHandoverBadge";
 
 /** The ids of the model fields the SettingsField labels and helpers name (one General form per page). */
 const TEMPERATURE_FIELD_ID = "agent-general-temperature";
@@ -1364,6 +1365,37 @@ export function GeneralSection({
                   <p className="content-caption text-default-secondary mt-0.5">{t_i18n("Create more agents to enable handover between them.")}</p>
                 </div>
               )}
+              {(() => {
+                // A stored handover the grid above cannot select (a target the
+                // editor may not open, a disabled one, a personal agent under a
+                // company-managed holder, the editor's own shown promote-only):
+                // kept by a save, removed here.
+                const offered = new Set(
+                  (allAgents ?? [])
+                    .filter((a) => a.id !== agent.id && a.enabled && (!companyManaged || a.is_company_managed))
+                    .map((a) => a.id),
+                );
+                const unlisted = handoverIds.filter((id) => !offered.has(id));
+                if (unlisted.length === 0) return null;
+                return (
+                  <div className="mt-3 space-y-1.5" data-testid="unlisted-handovers">
+                    {unlisted.map((id) => {
+                      const deprecated = agent.deprecated_handovers?.find((d) => d.id === id);
+                      const name = allAgents?.find((a) => a.id === id)?.name ?? deprecated?.name ?? t_i18n("An agent you cannot open");
+                      return (
+                        <div key={id} className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2">
+                          <Bot className="h-4 w-4 text-default-secondary shrink-0" />
+                          <p className="content-base min-w-0 flex-1 truncate">{name}</p>
+                          {deprecated && <DeprecatedHandoverBadge reason={deprecated.reason ?? "deprecated"} />}
+                          <Button variant="outline" size="sm" onClick={() => onToggleHandover(id)}>
+                            {t_i18n("Remove handover")}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
               {handoverIds.length > 0 && (
                 <>
                   <div className="mt-3 rounded-sm bg-elevation-hover p-4 space-y-2">
@@ -1414,11 +1446,15 @@ export function GeneralSection({
               {(agent.handover_agent_ids || []).length > 0 ? (
                 <div className="space-y-1.5">
                   {(agent.handover_agent_ids || [])
-                    .map((haId) => ({ haId, ha: allAgents?.find((a) => a.id === haId) }))
-                    .filter((x): x is { haId: string; ha: NonNullable<typeof x.ha> } => !!x.ha)
-                    .sort((a, b) => a.ha.name.localeCompare(b.ha.name))
-                    .map(({ haId, ha }) => {
-                    const HaIcon = ICON_MAP[ha.icon] ?? Bot;
+                    .map((haId) => {
+                      const ha = allAgents?.find((a) => a.id === haId);
+                      const deprecated = agent.deprecated_handovers?.find((d) => d.id === haId);
+                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("An agent you cannot open") };
+                    })
+                    .filter((x) => !!x.ha || !!x.deprecated)
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map(({ haId, ha, deprecated, name }) => {
+                    const HaIcon = (ha && ICON_MAP[ha.icon]) ?? Bot;
                     const hType = shownHandoverType(agent.handover_types, haId, HANDOVER_TYPES);
                     const hCfg = handoverTypeConfig(hType);
                     const hCondition = hType === "mandatory_transfer" ? (agent.handover_conditions || {})[haId] : undefined;
@@ -1427,10 +1463,11 @@ export function GeneralSection({
                         <div className="flex items-center gap-3">
                           <HaIcon className="h-4 w-4 text-accent shrink-0" />
                           <div className="min-w-0 flex-1">
-                            <p className="content-base font-medium">{ha.name}</p>
-                            {ha.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
+                            <p className="content-base font-medium">{name}</p>
+                            {ha?.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                           </div>
-                          <Tip content={consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name: ha.name }) : undefined}>
+                          {deprecated && <DeprecatedHandoverBadge reason={deprecated.reason ?? "deprecated"} />}
+                          <Tip content={ha && consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name }) : undefined}>
                             <Badge variant="outline" className={cn("text-[9px] shrink-0", hCfg.color)}>{t_i18n(hCfg.label)}</Badge>
                           </Tip>
                         </div>

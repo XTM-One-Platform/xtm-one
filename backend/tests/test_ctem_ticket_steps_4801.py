@@ -58,13 +58,16 @@ def test_the_steps_come_in_order_under_the_heading(provider: str) -> None:
         case, SYNC, provider=provider, preconditions=["take a backup"], steps=STEPS, base_url="https://x.example"
     )
     lines = draft.description.splitlines()
-    assert lines[0] == f"CTEM case: {case.title}"
-    assert lines[1].startswith("Before applying")
-    assert lines[2] == tk.STEPS_HEADING
-    assert lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
-    assert lines[6].startswith("Fix: ")
-    assert lines[-1].startswith("Correlation: ")
-    assert f"Case and loop trace: https://x.example/xtm-one/ctem/cases/{case.id}" in lines
+    # #5541, #5688: summary, Why / Steps / Done when / Links; the approved steps follow the fix and the
+    # preconditions under Steps, numbered.
+    assert lines[0].startswith("**Severity:**") and lines[2] == tk.WHY_HEADING and lines[4] == case.title
+    at = lines.index(tk.STEPS_SECTION_HEADING)
+    assert lines[at + 2].startswith("**Fix:** ")
+    assert lines[at + 4].startswith("**Before applying**")
+    assert lines[at + 6] == tk.STEPS_HEADING
+    assert lines[at + 7 : at + 10] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    assert lines[-1] == tk.reference_line(tk.correlation_of(case))
+    assert f"- [{tk.CASE_LINK_TEXT}](https://x.example/ctem/cases/{case.id})" in lines
 
 
 def test_no_steps_leaves_the_description_unchanged() -> None:
@@ -89,8 +92,8 @@ def test_steps_past_the_limit_are_cut_and_the_case_link_kept(provider: str) -> N
     lines = draft.description.splitlines()
     assert tk.STEPS_HEADING in lines and "1. step 0 " + "x" * 10 in draft.description
     assert tk.STEPS_CUT_LINE in lines
-    assert any(line.startswith("Case and loop trace: https://x.example/") for line in lines)
-    assert lines[-1].startswith("Correlation: ")
+    assert any(line.startswith(f"- [{tk.CASE_LINK_TEXT}](https://x.example/") for line in lines)
+    assert lines[-1].startswith(tk.REFERENCE_PREFIX)
 
 
 def test_clean_steps_reads_a_list_or_a_text() -> None:
@@ -162,8 +165,10 @@ async def test_the_pending_creation_retry_carries_the_steps_and_preconditions() 
     assert retried.created and tk.pending_creation(case) is None
     kind, created = adapter.drafts[-1]
     lines = created.description.splitlines()
-    assert kind == "create" and lines[1].startswith("Before applying") and "take a backup" in lines[1]
-    assert lines[2] == tk.STEPS_HEADING and lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    at = lines.index(tk.STEPS_SECTION_HEADING)
+    assert kind == "create" and lines[at + 4].startswith("**Before applying**") and "take a backup" in lines[at + 4]
+    assert lines[at + 6] == tk.STEPS_HEADING
+    assert lines[at + 7 : at + 10] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
 
 
 def test_a_pending_entry_without_a_plan_retries_as_before() -> None:
@@ -187,4 +192,5 @@ async def test_servicenow_update_leaves_the_description() -> None:
     await adapter.update("INC1", tk.draft_of(_case(), SYNC, provider="servicenow", steps=STEPS))
     assert "description" not in calls[-1][1]["json"]
     await adapter.create(tk.draft_of(_case(), SYNC, provider="servicenow", steps=STEPS))
-    assert tk.STEPS_HEADING in calls[-1][1]["json"]["description"]
+    # #5688: ServiceNow gets the body as plain text, the heading in capitals.
+    assert "REMEDIATION STEPS (APPROVED AT MOBILIZE)" in calls[-1][1]["json"]["description"]

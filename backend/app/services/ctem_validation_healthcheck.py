@@ -12,16 +12,48 @@ a run on the whole fleet comes back with results nobody can score. The card then
   onto an option that runs nothing (a completion, a manual validation), never the
   cleanup (:func:`apply_errors`).
 
-A healthcheck in ``WARNING`` or ``OK``, or one that cannot be read, leaves the card
-as written. The read is :func:`scenario_errors`, as the item's user, and never fails
-the work item write.
+A healthcheck in ``WARNING`` or ``OK`` leaves the card as written. A healthcheck that
+cannot be read (no user, no OpenAEV access, an HTTP error, an empty answer, an
+exception) is never taken for a healthy one (#5507): the card leads with
+:data:`UNREAD_LEAD`, shows the precondition the filing agent recorded on the payload,
+and moves a whole-scope recommendation the same way as an error. The read is
+:func:`scenario_errors`, as the item's user, scoped to the OpenAEV tenant the agent's
+tools use; it logs a warning naming why it could not read, and never fails the work
+item write.
+
+When the platform's own read fails, a healthcheck the filing agent read and recorded on
+the item (``payload.healthcheck``, :func:`recorded_healthcheck`, #5552) leads the card
+instead: an error as above, warnings listed without moving the recommendation, an OK
+healthcheck nothing. Only when nothing is recorded does the unread line stay, with the
+reason the platform could not read it. A recommendation the platform moved is said on
+the card.
+
+A company-managed item has no owning user (#5643): the work item service passes the person
+the filing run acts for, else the decision's recipient, as the reader. When no reader at all
+resolves (:data:`NO_READER`), the platform could not perform its own read: the unread line
+stays with that reason, and the recommendation stays the agent's. The move is kept for an
+error (read or recorded) and for a read OpenAEV refused or answered badly.
+
+A gate may declare where its verdict comes from (``payload.verdict_source``, #5662): ``openaev_score``
+(the default), ``edr_direct``, ``manual_check`` or ``external``. A collector error only makes a run
+unscored when OpenAEV scoring gives the verdict, so a gate whose verdict is read elsewhere lists the
+failing checks and a :data:`VERDICT_LEAD` line, and keeps the agent's recommendation. When the platform
+does move a recommendation, an :data:`AGENT_LEAD` line keeps the agent's own recommendation and its
+reason (``payload.recommendation_reason``, else the option's label) beside the move line.
+
+Whether an option runs the whole scope is read from the agent's own words (#5662): the platform's
+closing sentences ("Not tested: ...", "A run validates only the playable part, never the whole
+threat.") and negated scope words ("never the whole", "not every") never count, and an option that
+names its own injects or assets (``approved_inject_ids``, ``inject_ids``, ``asset_ids``) is bounded.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,8 +62,50 @@ logger = logging.getLogger(__name__)
 
 #: The first words of the card line of a scenario whose healthcheck reports an error.
 HEALTHCHECK_LEAD = "Scenario healthcheck error:"
+#: The first words of the card line of a scenario whose healthcheck could not be read (#5507).
+UNREAD_LEAD = "Scenario healthcheck not read:"
+#: The card line of a scenario whose healthcheck could not be read (#5507).
+UNREAD_LINE = f"{UNREAD_LEAD} check the security collector before launching."
+#: The first words of the card line carrying the precondition the filing agent recorded (#5507).
+PRECONDITION_LEAD = "Precondition recorded by the agent:"
+#: The first words of the card line listing the warnings of a healthcheck the agent recorded (#5552).
+WARNING_LEAD = "Scenario healthcheck warnings:"
+#: The first words of the card line saying the platform moved the recommendation (#5552).
+MOVED_LEAD = "Recommendation moved by the platform:"
+#: The room of that precondition on the card.
+_MAX_PRECONDITION_CHARS = 240
+#: The room of the reason the platform could not read the healthcheck (#5552).
+_MAX_REASON_CHARS = 160
+#: The first words of the card line saying the verdict is read outside OpenAEV scoring (#5662).
+VERDICT_LEAD = "Verdict read outside OpenAEV scoring:"
+#: The first words of the card line keeping the agent's recommendation beside a move (#5662).
+AGENT_LEAD = "Agent recommended"
+#: The verdict source of a gate whose payload declares none: OpenAEV scores the run (#5662).
+OPENAEV_SCORE = "openaev_score"
+#: The verdict sources a gate may declare, and how the card says each one (#5662).
+VERDICT_SOURCES = {
+    OPENAEV_SCORE: "OpenAEV scoring",
+    "edr_direct": "a direct read in the EDR",
+    "manual_check": "a manual alert check",
+    "external": "a source outside OpenAEV",
+}
+#: The room of the agent's reason on the card (#5662).
+_MAX_AGENT_REASON_CHARS = 200
+#: The lines the platform writes from the healthcheck, removed before each re-write.
+_LEADS = (HEALTHCHECK_LEAD, UNREAD_LEAD, PRECONDITION_LEAD, WARNING_LEAD, MOVED_LEAD, VERDICT_LEAD, AGENT_LEAD)
 #: The status of an OpenAEV healthcheck that makes results unscored.
 ERROR_STATUS = "ERROR"
+#: The statuses of an OpenAEV healthcheck that warn without making results unscored.
+_WARNING_STATUSES = frozenset({"WARNING", "WARN"})
+#: Why the healthcheck was not read when no identity resolves to read it with (#5643): the platform's
+#: own gap, never evidence about the scenario, so it never moves the recommendation.
+NO_READER = "no user to read it as"
+#: How long a healthcheck the agent recorded on the item stands in for the platform's read (#5552).
+RECORDED_FRESHNESS = timedelta(hours=24)
+#: The move line a previous completion wrote: the option it moved from and to.
+_MOVED = re.compile(rf"^{re.escape(MOVED_LEAD)} from (\S+) to (\S+)\b")
+#: Why the last :func:`scenario_errors` of this task could not read the healthcheck (#5552).
+_LAST_UNREAD_REASON: contextvars.ContextVar[str] = contextvars.ContextVar("ctem_healthcheck_unread", default="")
 #: The plain names of the OpenAEV healthcheck types a person reads (``HealthCheck.Type``); any other type
 #: is written in words from its value.
 _TYPE_NAMES = {
@@ -50,6 +124,14 @@ _WHOLE = re.compile(r"\b(?:default|whole|every|entire|fleet|full)\b|\bscenario'?
 _CASE_ASSETS = re.compile(r"\bcase'?s?\s+(?:own\s+)?assets?\b", re.I)
 #: An option that runs on a sample of the scope.
 _SAMPLE = re.compile(r"\bsample[sd]?\b", re.I)
+#: A negated scope word (#5662): "never the whole threat", "not every endpoint" bound nothing to the whole.
+_NEGATED_WHOLE = re.compile(
+    r"\b(?:never|not|no|nor|without)\s+(?:on\s+)?(?:the\s+|a\s+|an\s+|its\s+)?(?:default|whole|every|entire|fleet|full)"
+    r"(?:\s+(?:default|whole|every|entire|fleet|full))*\b",
+    re.I,
+)
+#: The option fields that bound a run to named injects or assets (#5662).
+_BOUNDING_FIELDS = ("approved_inject_ids", "inject_ids", "asset_ids")
 
 
 def failing_types(rows: object) -> list[str]:
@@ -74,16 +156,159 @@ def healthcheck_line(types: Iterable[str]) -> str:
     return f"{HEALTHCHECK_LEAD} the {names} check failed in OpenAEV, so the results of a run would come back unscored."
 
 
+def recorded_precondition(payload: object) -> str:
+    """The precondition the filing agent recorded on the item's payload, in one line, or ``""`` (pure, #5507).
+
+    Reads ``precondition`` (a text or a list of texts), else ``preconditions``.
+    """
+    if not isinstance(payload, Mapping):
+        return ""
+    value = payload.get("precondition") or payload.get("preconditions")
+    if isinstance(value, (list, tuple)):
+        value = "; ".join(str(v).strip() for v in value if str(v or "").strip())
+    text = " ".join(str(value or "").split())
+    if len(text) > _MAX_PRECONDITION_CHARS:
+        text = text[: _MAX_PRECONDITION_CHARS - 3].rstrip() + "..."
+    return text
+
+
+def unread_lines(payload: object = None, reason: str = "") -> str:
+    """The lines a card leads with when the scenario healthcheck could not be read (pure, #5507).
+
+    *reason* is why the platform could not read it (#5552), said after the line so a decider and
+    an operator can act.
+    """
+    why = " ".join(str(reason or "").split())
+    if len(why) > _MAX_REASON_CHARS:
+        why = why[: _MAX_REASON_CHARS - 3].rstrip() + "..."
+    line = f"{UNREAD_LINE} The platform could not read it: {why}." if why else UNREAD_LINE
+    precondition = recorded_precondition(payload)
+    return f"{line}\n{PRECONDITION_LEAD} {precondition}" if precondition else line
+
+
+def warning_types(rows: object) -> list[str]:
+    """The healthcheck types OpenAEV reports in ``WARNING``, once each, in order (pure, #5552)."""
+    out: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping) or str(row.get("status") or "").upper() not in _WARNING_STATUSES:
+            continue
+        kind = str(row.get("type") or "unknown").strip().lower() or "unknown"
+        if kind not in out:
+            out.append(kind)
+    return out
+
+
+def warning_line(types: Iterable[str]) -> str:
+    """The line a card carries for the warnings of a healthcheck the agent recorded (pure, #5552)."""
+    names = ", ".join(_type_words(t) for t in types) or "unknown"
+    return f"{WARNING_LEAD} the {names} check reports a warning in OpenAEV (read by the agent); results stay scored."
+
+
+def _parse_time(value: object) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def recorded_healthcheck(payload: object, *, now: datetime | None = None) -> tuple[list[str], list[str]] | None:
+    """The ``(error types, warning types)`` of the healthcheck the filing agent recorded on *payload* (pure, #5552).
+
+    ``payload.healthcheck`` is the rows ``manage_openaev_scenario`` (action ``healthcheck``) answered,
+    either as the list itself or as ``{"read_at": ISO 8601, "rows": [...]}`` (``checks`` is read too).
+    A record older than :data:`RECORDED_FRESHNESS` is stale and ignored; one without ``read_at`` is
+    taken as read in the run that wrote the item. ``None`` when nothing usable is recorded.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    value = payload.get("healthcheck")
+    rows: object = value
+    if isinstance(value, Mapping):
+        read_at = _parse_time(value.get("read_at"))
+        if read_at is not None and (now or datetime.now(UTC)) - read_at > RECORDED_FRESHNESS:
+            return None
+        rows = value.get("rows") if value.get("rows") is not None else value.get("checks")
+    if not isinstance(rows, list):
+        return None
+    return failing_types(rows), warning_types(rows)
+
+
+def last_unread_reason() -> str:
+    """Why the last :func:`scenario_errors` of this task could not read the healthcheck, or ``""`` (#5552)."""
+    return _LAST_UNREAD_REASON.get()
+
+
 def _text(option: Mapping[str, Any]) -> str:
     return f"{option.get('label') or ''} {option.get('effect') or ''}"
 
 
+def _agent_text(option: Mapping[str, Any]) -> str:
+    """The label and effect of *option* without the platform's closing sentences (pure, #5662)."""
+    from app.services.ctem_validation_scenario import PARTIAL_RUN, _closing_tails
+
+    effect = str(option.get("effect") or "").strip()
+    for tail in _closing_tails(effect):
+        if tail and effect.endswith(tail):
+            effect = effect[: -len(tail)]
+            break
+    return f"{option.get('label') or ''} {effect.replace(PARTIAL_RUN, ' ')}"
+
+
+def _bounded(option: Mapping[str, Any]) -> bool:
+    """Whether *option* names its own injects or assets, so never the whole scope (pure, #5662)."""
+    for field in _BOUNDING_FIELDS:
+        value = option.get(field)
+        if isinstance(value, list | tuple) and any(str(v or "").strip() for v in value):
+            return True
+    return False
+
+
 def runs_whole_scope(option: Mapping[str, Any]) -> bool:
-    """Whether *option* runs the scenario on its whole scope, never on a sample (pure)."""
+    """Whether *option* runs the scenario on its whole scope, never on a sample (pure).
+
+    Read from the agent's words only (#5662): the platform's closing sentences and negated scope words
+    never count, and an option naming its own injects or assets is bounded.
+    """
     from app.services.ctem_validation_scenario import _runs
 
-    text = _text(option)
-    return _runs(option) and not _SAMPLE.search(text) and not _CASE_ASSETS.search(text) and bool(_WHOLE.search(text))
+    if not _runs(option) or _bounded(option):
+        return False
+    text = _NEGATED_WHOLE.sub(" ", _agent_text(option))
+    return not _SAMPLE.search(text) and not _CASE_ASSETS.search(text) and bool(_WHOLE.search(text))
+
+
+def verdict_source(payload: object) -> str:
+    """The verdict source a gate's *payload* declares, :data:`OPENAEV_SCORE` by default (pure, #5662).
+
+    An unknown value is read as the default: only a declared source outside OpenAEV keeps the card.
+    """
+    value = payload.get("verdict_source") if isinstance(payload, Mapping) else None
+    source = str(value or "").strip().lower()
+    return source if source in VERDICT_SOURCES else OPENAEV_SCORE
+
+
+def verdict_line(source: str) -> str:
+    """The card line of a gate whose verdict is read outside OpenAEV scoring (pure, #5662)."""
+    words = VERDICT_SOURCES.get(source, VERDICT_SOURCES["external"])
+    return f"{VERDICT_LEAD} the agent declared {words}, so the recommendation stays the agent's."
+
+
+def agent_line(option: Mapping[str, Any] | None, key: str, payload: object = None) -> str:
+    """The line keeping the agent's recommendation *key* and its reason beside a move (pure, #5662).
+
+    The reason is ``payload.recommendation_reason`` when the agent recorded one, else the option's label.
+    """
+    reason = payload.get("recommendation_reason") if isinstance(payload, Mapping) else None
+    text = " ".join(str(reason or (option or {}).get("label") or "").split()).rstrip(".")
+    if len(text) > _MAX_AGENT_REASON_CHARS:
+        text = text[: _MAX_AGENT_REASON_CHARS - 3].rstrip() + "..."
+    return f"{AGENT_LEAD} {key}: {text}." if text else f"{AGENT_LEAD} {key}."
 
 
 def runs_sample(option: Mapping[str, Any]) -> bool:
@@ -99,15 +324,34 @@ def _runs_nothing(option: Mapping[str, Any]) -> bool:
     return not _runs(option) and _intent(option) in {"complete", "manual"}
 
 
-def apply_errors(ask: Mapping[str, Any], types: list[str]) -> dict[str, Any]:
+def apply_errors(
+    ask: Mapping[str, Any],
+    types: list[str] | None,
+    *,
+    payload: object = None,
+    reason: str = "",
+    warnings: list[str] | None = None,
+    move: bool = True,
+) -> dict[str, Any]:
     """*ask* with the healthcheck line first and its recommendation off the whole scope (pure, idempotent).
 
     The healthcheck line is re-written on every call: an existing one is removed first, so a re-completed
     card is unchanged and a healthcheck that recovered leaves no stale line (#5302 review). No failing type:
-    *ask* as given, without that line. A recommendation that does not run the whole scope stays (the agent
+    *ask* as given, without that line. *types* ``None`` is a healthcheck that could not be read (#5507):
+    the card leads with :data:`UNREAD_LINE` and the precondition recorded on *payload*, and the
+    recommendation moves as for an error, since nothing says the run would be scored. A recommendation that does not run the whole scope stays (the agent
     already chose a sample, a custom set or no run). One that does moves onto the first sample option, else
     onto the first option that runs nothing and is no cleanup (a completion, a manual validation); with
     neither, the recommendation stays and the line says what the run gives.
+
+    *reason* says why an unread healthcheck could not be read (#5552). *warnings* (no failing type) are
+    the warnings of a healthcheck the agent recorded: listed first, the recommendation unchanged. A
+    recommendation the platform moved is said in a :data:`MOVED_LEAD` line, kept while it holds.
+
+    *move* False (#5643: an unread healthcheck whose cause is the platform's, :data:`NO_READER`) writes
+    the lines and leaves the recommendation as written. A *payload* declaring a verdict source outside
+    OpenAEV scoring (#5662) does the same, with a :data:`VERDICT_LEAD` line; a move writes an
+    :data:`AGENT_LEAD` line with the agent's recommendation and reason.
     """
     from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence
     from app.services.decision_ask import full_context, lead_full_context
@@ -115,37 +359,69 @@ def apply_errors(ask: Mapping[str, Any], types: list[str]) -> dict[str, Any]:
     out = dict(ask)
     whole = full_context(out)
     rest = _without_healthcheck_line(whole)
-    if not types:
+    if types is not None and not types:
+        if warnings:
+            return lead_full_context(out, warning_line(warnings), rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
         if rest == whole:
             return out
         head, _, tail = rest.partition("\n")
         return lead_full_context(out, head, tail, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+    source = verdict_source(payload)
+    moved = _previous_move(whole, str(out.get("recommendation") or ""))
     options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
+    if moved is not None and source != OPENAEV_SCORE:
+        # #5662: a move an earlier completion wrote before the gate declared its source is undone.
+        out["recommendation"], moved = moved[0], None
     recommended = str(out.get("recommendation") or "")
     chosen = next((o for o in options if str(o.get("key")) == recommended), None)
-    if chosen is not None and runs_whole_scope(chosen):
+    if move and source == OPENAEV_SCORE and chosen is not None and runs_whole_scope(chosen):
         better = next((o for o in options if runs_sample(o)), None) or next(
             (o for o in options if _runs_nothing(o)), None
         )
         if better is not None:
             out["recommendation"] = str(better.get("key"))
-    return lead_full_context(out, healthcheck_line(types), rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+            moved = (recommended, str(better.get("key")))
+    head = unread_lines(payload, reason) if types is None else healthcheck_line(types)
+    if source != OPENAEV_SCORE:
+        head = f"{head}\n{verdict_line(source)}"
+    if moved is not None:
+        origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
+        head = f"{head}\n{MOVED_LEAD} from {moved[0]} to {moved[1]}, because nothing says a run on the whole scope would be scored."
+        head = f"{head}\n{agent_line(origin, moved[0], payload)}"
+    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+
+
+def _previous_move(context: str, recommendation: str) -> tuple[str, str] | None:
+    """The move a previous completion wrote, while the card still recommends its target (pure)."""
+    for line in str(context or "").splitlines():
+        found = _MOVED.match(line.strip())
+        if found and found.group(2).rstrip(",.") == recommendation:
+            return found.group(1), recommendation
+    return None
 
 
 def _without_healthcheck_line(context: str) -> str:
     """*context* without the lines a previous :func:`apply_errors` wrote (pure)."""
     lines = str(context or "").splitlines()
-    return "\n".join(line for line in lines if not line.strip().startswith(HEALTHCHECK_LEAD)).strip()
+    return "\n".join(line for line in lines if not line.strip().startswith(_LEADS)).strip()
 
 
-async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object) -> list[str]:
+def _unread(scenario_id: object, why: str) -> None:
+    _LAST_UNREAD_REASON.set(why)
+    logger.warning("CTEM validation: healthcheck of scenario %s not read: %s", scenario_id, why)
+
+
+async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object) -> list[str] | None:
     """The healthcheck types in ``ERROR`` of OpenAEV scenario *scenario_id*, read as *user_id*.
 
-    Never raises: no user, no OpenAEV access or an unreadable answer is an empty list, so the card is
-    written as the agent wrote it.
+    A tri-state (#5507): the failing types, ``[]`` for a healthy scenario, ``None`` when the healthcheck
+    could not be read (no user, no OpenAEV access, an HTTP error, an empty answer, an exception), with a
+    warning naming why. Never raises.
     """
+    _LAST_UNREAD_REASON.set("")
     if not user_id or not scenario_id:
-        return []
+        _unread(scenario_id, NO_READER if not user_id else "no scenario id")
+        return None
     from app.integrations.providers.openaev._common import _api
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -153,14 +429,67 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
         # release False: the work item write's transaction stays open under this read.
         cred = await _user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
-            return []
+            _unread(scenario_id, "no OpenAEV credentials for the item's user")
+            return None
         base_url, headers = cred
+        await _scope_like_the_tools(db, str(user_id), base_url, headers)
         resp, err = await _api(
             base_url, headers, "get", f"/api/scenarios/{scenario_id}/healthchecks", "scenario healthchecks"
         )
-        if err or resp is None or not resp.content:
-            return []
+        if err or resp is None:
+            _unread(scenario_id, f"HTTP error: {err or 'no response'}")
+            return None
+        if not resp.content:
+            _unread(scenario_id, "empty answer")
+            return None
         return failing_types(resp.json())
-    except Exception:  # the card is written whatever OpenAEV answers
-        logger.info("CTEM validation: healthcheck of scenario %s unreadable", scenario_id, exc_info=True)
-        return []
+    except Exception as exc:  # the card is written whatever OpenAEV answers
+        _LAST_UNREAD_REASON.set(f"exception {type(exc).__name__}")
+        logger.warning("CTEM validation: healthcheck of scenario %s not read: exception", scenario_id, exc_info=True)
+        return None
+
+
+async def _scope_like_the_tools(db: AsyncSession, user_id: str, base_url: str, headers: Any) -> None:
+    """Scope *headers* to the OpenAEV tenant the agent's tools use (#5552).
+
+    The agent's ``manage_openaev_scenario`` routes ``/api/scenarios/...`` to the tenant twin of the
+    integration's Tenant field, else of the tenant chosen from the caller's memberships
+    (``PlatformCapabilities``). The collector headers carried no resolver, so the platform read the
+    legacy unscoped path: on a multi-tenant OpenAEV the scenario of another tenant than the default
+    one answered an error there while the agent's read succeeded. Never raises: unscoped stays the
+    fallback.
+    """
+    if getattr(headers, "tenant_scope", None) is not None:
+        return
+    try:
+        from app.integrations.providers.openaev._common import PlatformCapabilities
+
+        tenant = await _configured_tenant(db, user_id)
+        headers.tenant_scope = PlatformCapabilities(base_url, headers, configured_tenant_id=tenant)
+    except Exception:  # unscoped is the read of #5302
+        logger.info("CTEM validation: healthcheck read left unscoped", exc_info=True)
+
+
+async def _configured_tenant(db: AsyncSession, user_id: str) -> str:
+    """The Tenant field of the OpenAEV integration :func:`_user_creds` picks for *user_id*, or ``""``."""
+    from sqlalchemy import case, select
+
+    from app.api.v1.helpers import integration_visible_filter
+    from app.models.integration import Integration
+    from app.services.integration_tools import _get_extra_config_value
+
+    found = await db.execute(
+        select(Integration.id)
+        .where(
+            Integration.provider == "openaev",
+            # access_restricted: honoured - a restricted row serves its grantees only.
+            Integration.is_company_managed.is_(True),
+            await integration_visible_filter(db, user_id),
+        )
+        .order_by(case((Integration.auth_type == "platform_managed", 0), else_=1), Integration.created_at)
+        .limit(1)
+    )
+    integration_id = found.scalars().first()
+    if integration_id is None:
+        return ""
+    return str(await _get_extra_config_value(db, str(integration_id), "tenant_id") or "").strip()

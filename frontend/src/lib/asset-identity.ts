@@ -31,6 +31,9 @@ export const PRECEDENCE_FIELD_LABELS: Readonly<Record<string, string>> = {
   internet_facing: "Internet facing",
   category: "Category",
   subcategory: "Subcategory",
+  // The retired `owner` line is split in two (#5583): informational fields, the CTEM owner routes cases.
+  asset_owner: "Asset owner",
+  device_user: "Device user",
 } as const;
 
 /** The source classes that are not a platform name. @i18n-keys */

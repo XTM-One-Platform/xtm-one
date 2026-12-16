@@ -43,7 +43,16 @@ attack surface pass, at most once per cadence window (Redis slot
 3. Record: each gap is a signal of the inside lens, subject kind `asset`,
    recorded by `system` through `record_signal`; a new one goes through the
    scope gate (`evaluate_after_record`). An asset or a sync seen in several
-   scenarios is recorded once.
+   scenarios is recorded once. A `version_unknown` gap whose merged XTM One
+   inventory asset (matched by identity) holds `os_version` from any source is
+   not recorded, and the open member of that device closes
+   (`ctem_case_loop.close_covered`). A pass gates at most
+   `MAX_CASES_PER_PASS` (5) case openings; the new signals past it stay `new`
+   for the paced recheck. The `blind_spot` asset gaps of one cause
+   (`version_unknown` or `no_source`, per source) join one
+   `restore_coverage:cause/<source>/<state>` case, every device a member, the
+   title counting them; the sweep folds the per-device coverage cases opened
+   before into it (`merge_coverage_cases`).
 4. Commit by batch: the scheduled pass commits every `COMMIT_BATCH` (25)
    recorded gaps, created or refreshed (#4056), raises their case events at
    once, and hands the event loop back between signals.

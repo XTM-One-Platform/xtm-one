@@ -80,13 +80,13 @@ async def test_a_reminder_due_after_the_sla_is_flagged() -> None:
     assert rows[0]["next_check"]["action"] == "re-read the scan"
 
 
-async def test_the_earliest_reminder_wins_and_legacy_prefixes_count() -> None:
+async def test_the_earliest_reminder_wins() -> None:
     case = _id()
     early, late = NOW + timedelta(hours=4), NOW + timedelta(days=1)
     db = _Db(
         [
             (f"ctem-loop-reminder:{case}", late, {"action": "late"}),
-            (f"ctem-gate-watch:{case}", early, {"action": "early"}),
+            (f"ctem-loop-reminder:{case}", early, {"action": "early"}),
         ]
     )
     rows: list[dict[str, Any]] = [{"id": case, "state": "remediating"}]

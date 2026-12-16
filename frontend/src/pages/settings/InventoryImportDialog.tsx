@@ -167,7 +167,7 @@ const MAPPING_NOTES = {
   createdBy: "createdBy, when the System names no owner",
   platformMarkings: "With the platform and the markings, as platform: and marking: tags",
   veryHighCritical: "Very high becomes Critical",
-  deviceOwner: "Only when Device owner is on",
+  deviceOwner: "Only when Device user is on",
   osTaxonomy: "From the operating system, and the device model when the source gives it",
   deviceTags: "OS, compliance and ownership, each as a prefixed tag",
   machineTags: "OS, exposure level, health and risk, each as a prefixed tag",

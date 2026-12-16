@@ -221,7 +221,7 @@ async def test_an_automatic_reopen_comments_the_case_and_the_reason() -> None:
     assert len(adapter.comments) == 1
     key, text = adapter.comments[0]
     assert key == "ITS-1" and str(case.id) in text and "re-test failed" in text
-    assert f"https://xtm.example/xtm-one/ctem/cases/{case.id}" in text
+    assert f"https://xtm.example/ctem/cases/{case.id}" in text
 
 
 @pytest.mark.asyncio

@@ -149,7 +149,8 @@ def test_acceptance_2_a_member_running_neither_product_is_set_apart_and_out_of_t
     draft = ctem_ticketing.draft_of(
         _case(severity="P1", sla_due_at=None), SimpleNamespace(priority_map={}, labels=[]), assets=(["mac-1"], 0)
     )
-    assert "Affected assets: mac-1" in draft.description and "pc-2" not in draft.description
+    assert f"{ctem_ticketing.ASSETS_SECTION_HEADING}\n\n- mac-1\n" in draft.description
+    assert "pc-2" not in draft.description
 
 
 def test_the_set_apart_note_is_written_once_per_change() -> None:

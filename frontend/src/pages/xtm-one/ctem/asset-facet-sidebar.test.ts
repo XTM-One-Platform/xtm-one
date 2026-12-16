@@ -50,8 +50,8 @@ describe("asset facets at the window's width (#1501 UX r4 B1)", () => {
   });
 
   test("counts every picked value for the Filters badge", () => {
-    expect(pickedFacetCount({ category: ["host", "ai_target"], subcategory: ["server"], criticality: [], internet_facing: ["yes"], source: [], group: ["g-1"] })).toBe(5);
-    expect(pickedFacetCount({ category: [], subcategory: [], criticality: [], internet_facing: [], source: [], group: [] })).toBe(0);
+    expect(pickedFacetCount({ category: ["host", "ai_target"], subcategory: ["server"], criticality: [], internet_facing: ["yes"], source: [], group: ["g-1"], asset_owner: ["Jane Doe"], device_user: [] })).toBe(6);
+    expect(pickedFacetCount({ category: [], subcategory: [], criticality: [], internet_facing: [], source: [], group: [], asset_owner: [], device_user: [] })).toBe(0);
   });
 });
 

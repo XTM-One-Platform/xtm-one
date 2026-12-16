@@ -41,7 +41,7 @@ from typing import Any
 
 from app.services.sandbox_workspace.checkout import (
     CHECKOUT_FILES,
-    RECORD_NAMES,
+    RECORD_NAME,
     CheckoutChanges,
     CheckoutRecord,
     CheckoutRecordError,
@@ -178,11 +178,7 @@ async def _context(session: Any, checkout: str) -> tuple[CheckoutRecord, dict[st
         root = normalize(checkout)
     except WorkspacePathError:
         return None
-    raw_record = None
-    for name in RECORD_NAMES:
-        raw_record = await _read(session, f"{root}/{name}")
-        if raw_record is not None:
-            break
+    raw_record = await _read(session, f"{root}/{RECORD_NAME}")
     raw_checks = await _read(session, f"{root}/{CHECKS_FILE}")
     if raw_record is None or raw_checks is None:
         return None

@@ -46,12 +46,15 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote as _url_encode
+from urllib.parse import urlsplit
 
 from app.core.egress import egress_route
 from app.integrations.file_delivery import FetchError, fetch_file
 from app.integrations.providers.microsoft._cards import build_chat_message
 from app.integrations.providers.microsoft._drive import _encode_drive_filename, _encode_share_id
 from app.integrations.providers.microsoft._teams import (
+    _external_image_refs,
+    _format_external_images,
     _hosted_content_refs,
     _teams_message_author,
     _teams_message_text,
@@ -239,7 +242,10 @@ def _message_attachments(msg: dict, route: dict[str, Any]) -> tuple[AccountAttac
     messages are text, already in the event's ``text``. A voice clip or an
     audio file is taken whether it comes as an ``audio/*`` attachment on a
     Graph address or as a hosted content: the pipeline transcribes it
-    (``voice_notes``). Any other attachment kind is logged by its content
+    (``voice_notes``). An image the body links from outside Teams (a GIF
+    from the GIF picker) is taken only on a trusted media host
+    (``channels.base.trusted_media_hosts``) and downloaded without the
+    account's token. Any other attachment kind is logged by its content
     type only, so an unread kind is visible without its content.
     """
     found: list[AccountAttachment] = []
@@ -287,6 +293,19 @@ def _message_attachments(msg: dict, route: dict[str, Any]) -> tuple[AccountAttac
                 # The extension comes from the media type the download declares.
                 name=f"teams-image-{re.sub(r'[^A-Za-z0-9]', '', hosted)[-8:] or 'pasted'}",
                 url=f"{message_url}/hostedContents/{_url_encode(hosted, safe='')}/$value",
+            )
+        )
+    from app.channels.base import is_trusted_media_url, trusted_media_hosts
+
+    for linked in _external_image_refs(msg):
+        if not is_trusted_media_url(linked["url"], trusted_media_hosts()):
+            continue
+        path = urlsplit(linked["url"]).path
+        found.append(
+            AccountAttachment(
+                name=f"teams-image-{re.sub(r'[^A-Za-z0-9]', '', path)[-8:] or 'linked'}",
+                url=linked["url"],
+                content_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
             )
         )
     return tuple(found[:MAX_MESSAGE_ATTACHMENTS])
@@ -535,8 +554,9 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                 attachments = await self._hosted_attachments(session, msg, route, attachments)
                 if not attachments:
                     # Never an empty turn: Teams sends no empty message, so
-                    # what it holds is content this account cannot read.
-                    text = UNREADABLE_MESSAGE_TEXT
+                    # what it holds is content this account cannot read; an
+                    # image linked from a host not trusted is named, not fetched.
+                    text = _format_external_images(_external_image_refs(msg)).strip() or UNREADABLE_MESSAGE_TEXT
         return AccountEvent(
             provider=self.key,
             conversation_type=conversation_type,
@@ -1189,9 +1209,21 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
     ) -> tuple[bytes, str]:
         # Only Graph's own addresses get the account's token; a shared file's
         # content answers with a redirect to a pre-authenticated location,
-        # followed without the token (``fetch_file``).
+        # followed without the token (``fetch_file``). An image linked from a
+        # trusted media host (a GIF from the GIF picker) is fetched without it.
         if not attachment.url.startswith(f"{GRAPH}/"):
-            raise ProviderError("The attachment is not a Microsoft Graph address.")
+            from app.channels.base import is_trusted_media_url, trusted_media_hosts
+            from app.integrations.providers.social_media import fetch_public_media
+
+            if not is_trusted_media_url(attachment.url, trusted_media_hosts()):
+                raise ProviderError("The attachment is not a Microsoft Graph address.")
+            with egress_route(session.route):
+                linked = await fetch_public_media(
+                    attachment.url, source="Microsoft Teams", max_bytes=max_bytes, what="image"
+                )
+            if isinstance(linked, FetchError):
+                raise ProviderError(str(linked).removeprefix("Error: "))
+            return linked.data, linked.content_type
         with egress_route(session.route):
             async with session.client(timeout=60) as client:
                 fetched = await fetch_file(

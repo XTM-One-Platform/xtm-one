@@ -71,7 +71,7 @@ export const LOCAL_FIELDS = {
   primary_assets: ["owner", "business_service", "assets"],
   software: ["vendor", "cpe", "version"],
   // The CTEM Inventory's rows (#1367, point 3): what the sync never sends.
-  assets_exposure: ["environment", "owner", "products", "group"],
+  assets_exposure: ["environment", "asset_owner", "products", "group"],
   asset_groups: ["environment", "owner", "products", "description"],
 } as const satisfies Record<string, readonly string[]>;
 

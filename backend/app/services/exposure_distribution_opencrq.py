@@ -49,10 +49,12 @@ NEEDS_OPENCRQ_EVIDENCE = (
 )
 #: The ``outbound_ids`` key prefix of a pushed finding; an asset id never starts with it.
 EVIDENCE_PREFIX = "ev:"
-#: Findings per push call (the procedure's ``max``), finding pages read and their size.
+#: Findings per push call (the procedure's ``max``) and the size of a finding page read.
 PUSH_BATCH = 200
 PAGE_SIZE = 500
-MAX_PAGES = 100
+#: #5533: a run reads every finding its filters select, page by page to the end; only this time budget stops a
+#: read early, and then the findings left are counted (they wait for the next run, nothing is withdrawn).
+READ_BUDGET_SECONDS = 600.0
 #: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
 #: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
 DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
@@ -226,19 +228,27 @@ class EvidencePlan:
     skipped: dict[str, int] = field(default_factory=dict)
     #: Whether the read was whole: a cut read withdraws nothing.
     complete: bool = True
+    #: #5533: the findings a cut read left for the next run (0 when the read was whole).
+    waiting: int = 0
     error: str = ""
     #: The findings the card's filters selected (#5062), before the asset match.
     in_scope: int = 0
+    #: #5592: a paged run keeps a sample in ``push`` and counts every finding it planned here.
+    planned: int = 0
+    #: #5592: where a read cut by its time budget stopped; the next run resumes there ("" for a whole read).
+    cursor: str = ""
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
 
     def summary(self) -> dict[str, Any]:
         return {
-            "push": len(self.push),
+            "push": self.planned or len(self.push),
+            "cursor": self.cursor,
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "waiting": self.waiting,
             "in_scope": self.in_scope,
             "sample": [
                 {
@@ -308,6 +318,7 @@ def plan_evidence(
     *,
     complete: bool = True,
     inputs: frozenset[str] = frozenset(),
+    wanted: set[str] | None = None,
 ) -> EvidencePlan:
     """The findings to push and to withdraw (pure).
 
@@ -318,7 +329,8 @@ def plan_evidence(
     """
     weakness = WEAKNESS_INPUT in inputs
     plan = EvidencePlan(complete=complete)
-    wanted: set[str] = set()
+    # #5592: a paged run passes one *wanted* set across its pages, so a finding met twice is planned once.
+    wanted = set() if wanted is None else wanted
     for finding in findings:
         asset_id, reason = match_asset(finding, index)
         if reason:
@@ -362,23 +374,52 @@ def withdraw_item(key: str) -> dict[str, str]:
 
 
 async def read_findings(
-    db: AsyncSession, organization_id: uuid.UUID, filters: Mapping[str, Any] | None
-) -> tuple[list[dict[str, Any]], bool]:
-    """Every finding the sync's filter selects, keyset-paged; ``(rows, complete)`` (a cut read is not complete)."""
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    filters: Mapping[str, Any] | None,
+    *,
+    budget_seconds: float | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Every finding the sync's filter selects, keyset-paged to the end; ``(rows, waiting)``.
+
+    #5533: no page cap. Only *budget_seconds* (default :data:`READ_BUDGET_SECONDS`) stops the read early;
+    *waiting* is then the number of findings left unread (0 for a whole read), and the caller withdraws nothing.
+    """
+    pager = finding_pages(db, organization_id, filters, budget_seconds=budget_seconds)
+    rows: list[dict[str, Any]] = []
+    async for page in pager.pages_iter():
+        rows.extend(page)
+    return rows, pager.waiting
+
+
+def finding_pages(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    filters: Mapping[str, Any] | None,
+    *,
+    budget_seconds: float | None = None,
+    start: Any = None,
+) -> Any:
+    """The findings the sync's filter selects, one page of :data:`PAGE_SIZE` at a time (#5592).
+
+    A :class:`~app.services.exposure_distribution.FindingPager` from *start* (a resume cursor, ``None`` for the
+    first finding); a source purged from this destination (#4645) is left out of every page.
+    """
     from app.services import exposure_findings as ef
-    from app.services.exposure_distribution import keep_finding
+    from app.services.exposure_distribution import FindingPager, keep_finding
 
     flt = finding_filter(filters)
-    rows: list[dict[str, Any]] = []
-    cursor = None
-    for _ in range(MAX_PAGES):
+
+    async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
         page = await ef.list_findings(db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False)
-        # #4645: a source purged from this destination leaves its run, so what it pushed is withdrawn.
-        rows.extend(f for f in page["findings"] if keep_finding(f, filters))
-        if not page.get("next_cursor"):
-            return rows, True
-        cursor = ef.parse_cursor(page["next_cursor"])
-    return rows, False
+        nxt = ef.parse_cursor(page["next_cursor"]) if page.get("next_cursor") else None
+        return [f for f in page["findings"] if keep_finding(f, filters)], nxt
+
+    async def count_left(cursor: Any) -> int:
+        return await ef.count_after(db, organization_id, flt, cursor)
+
+    budget = READ_BUDGET_SECONDS if budget_seconds is None else budget_seconds
+    return FindingPager(fetch, count_left, budget_seconds=budget, start=start)
 
 
 async def run_evidence(
@@ -393,6 +434,8 @@ async def run_evidence(
     serves: bool,
     apply: bool,
     inputs: frozenset[str] = frozenset(),
+    start: Any = None,
+    prepare: Any = None,
 ) -> tuple[EvidencePlan, dict[str, str]]:
     """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
 
@@ -400,43 +443,60 @@ async def run_evidence(
 
     *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
     connection and tenant, so the push runs as that user.
+
+    #5592: the findings are read one page at a time from *start* (the cursor a run cut by its read budget left,
+    ``None`` for the first finding), each page planned and pushed before the next is read; *prepare*, when given,
+    is ``async (page findings) -> error | None``, run on each page before its evidence (the asset upsert of the
+    findings push). Only a whole read from the first finding withdraws.
     """
     out = dict(previous)
     if not serves:
         return EvidencePlan(error=NEEDS_OPENCRQ_EVIDENCE), out
     if organization_id is None:
         return EvidencePlan(), out
-    from app.services.exposure_distribution import gate_filter
+    from app.services.exposure_distribution import encode_cursor, gate_filter
 
-    findings, complete = await read_findings(db, organization_id, filters)
-    # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
-    kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
-    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, inputs=inputs)
-    plan.in_scope = len(findings)
-    for reason, count in scope_skips.items():
-        plan.skipped[reason] = plan.skipped.get(reason, 0) + count
+    # #5592: one page at a time, planned and pushed before the next is read; the run keeps its counters, a sample
+    # of what it pushed, and the keys it wanted (for the withdrawals of a whole read), never the findings.
+    pager = finding_pages(db, organization_id, filters, start=start)
+    index = asset_key_index(assets)
+    wanted: set[str] = set()
+    plan = EvidencePlan()
+    errors: list[str] = []
+    async for page in pager.pages_iter():
+        # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
+        kept, scope_skips = await gate_filter(db, organization_id, page, filters, assets=assets)
+        if prepare is not None and not errors:
+            # #5592: the assets of this page's findings are upserted before its evidence (the caller's hook adds
+            # them to *pushed_assets*); a failed upsert stops the run's writes.
+            failure = await prepare(page)
+            if failure:
+                errors.append(str(failure))
+        part = plan_evidence(kept, index, pushed_assets, previous, complete=False, inputs=inputs, wanted=wanted)
+        plan.in_scope += len(page)
+        plan.planned += len(part.push)
+        for reason, count in [*part.skipped.items(), *scope_skips.items()]:
+            plan.skipped[reason] = plan.skipped.get(reason, 0) + count
+        plan.push.extend(part.push[: max(0, 20 - len(plan.push))])  # the sample the card shows
+        if apply and not errors:
+            await _push_evidence(trpc, part.push, out, errors)
+            await _mark_used(db, organization_id, page, out)
+        del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
+    plan.waiting = pager.waiting
+    plan.cursor = encode_cursor(pager.cursor)
+    plan.complete = pager.whole
+    if plan.complete:
+        plan.withdraw = [k for k in previous if k not in wanted]
     if plan.skipped:
         # #5062: every skip is logged with its reason, the counts the destination card shows.
-        logger.info("OpenCRQ findings push: %d in scope, skipped %s", len(findings), dict(sorted(plan.skipped.items())))
+        logger.info(
+            "OpenCRQ findings push: %d in scope in %d page(s), skipped %s",
+            plan.in_scope,
+            pager.pages,
+            dict(sorted(plan.skipped.items())),
+        )
     if not apply:
         return plan, out
-    errors: list[str] = []
-    for start in range(0, len(plan.push), PUSH_BATCH):
-        batch = plan.push[start : start + PUSH_BATCH]
-        result, err = await trpc(
-            EVIDENCE_PROCEDURE, "push evidence", {"origin": "xtm_one", "findings": [b for _, _, b in batch]}
-        )
-        if err:
-            errors.append(str(err))
-            break
-        answered = {
-            evidence_key(str(i.get("source") or ""), str(i.get("externalId") or ""))
-            for i in ((result or {}).get("items") or [] if isinstance(result, Mapping) else result or [])
-            if isinstance(i, Mapping) and i.get("outcome") != "asset_unknown"
-        }
-        for key, asset_id, _ in batch:
-            if key in answered:
-                out[key] = asset_id
     if plan.withdraw and plan.complete and not errors:
         for start in range(0, len(plan.withdraw), PUSH_BATCH):
             keys = plan.withdraw[start : start + PUSH_BATCH]
@@ -450,9 +510,30 @@ async def run_evidence(
                 break
             for key in keys:
                 out.pop(key, None)
-    await _mark_used(db, organization_id, findings, out)
     plan.error = "; ".join(errors)[:500]
     return plan, out
+
+
+async def _push_evidence(
+    trpc: Any, push: Sequence[tuple[str, str, dict[str, Any]]], out: dict[str, str], errors: list[str]
+) -> None:
+    """Push one page's evidence in batches of :data:`PUSH_BATCH`; the keys OpenCRQ took land in *out*."""
+    for begin in range(0, len(push), PUSH_BATCH):
+        batch = push[begin : begin + PUSH_BATCH]
+        result, err = await trpc(
+            EVIDENCE_PROCEDURE, "push evidence", {"origin": "xtm_one", "findings": [b for _, _, b in batch]}
+        )
+        if err:
+            errors.append(str(err))
+            return
+        answered = {
+            evidence_key(str(i.get("source") or ""), str(i.get("externalId") or ""))
+            for i in ((result or {}).get("items") or [] if isinstance(result, Mapping) else result or [])
+            if isinstance(i, Mapping) and i.get("outcome") != "asset_unknown"
+        }
+        for key, asset_id, _ in batch:
+            if key in answered:
+                out[key] = asset_id
 
 
 async def _mark_used(

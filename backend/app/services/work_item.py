@@ -1170,7 +1170,8 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     3. the creating agent holds a configured handover (any type) to the owner
        agent, outside the exposure rule's refusal (a non-exposed home member
        of another fleet stays out): the handover an owner or an administrator
-       configured is the grant, whatever the person may open.
+       configured is the grant, whatever the person may open, unless it is
+       deprecated (its configurer lost access to the owner agent).
 
     Nothing else widens: the same check refuses the hand-off at creation
     (:func:`_refuse_unreachable_owner`), so an item no tier gives its owner
@@ -1249,16 +1250,19 @@ def _fleets_connected(creator_agent: Any, owner_agent: Any) -> Any:
 def _creator_hands_over_to(creator_agent: Any, owner_agent: uuid.UUID) -> Any:
     """Grant 3 of :func:`_handed_to_clause`: *creator_agent* holds a handover to *owner_agent*.
 
-    Any handover type in the creating agent's ``handover_agent_ids``, unless
-    the owner agent is a non-exposed home member of a fleet other than the
-    creating agent's home fleet (the exposure rule of ``services/fleets.py``,
-    the orchestrator always exposed). *owner_agent* is a value, never a
-    column: both callers name the one owner agent.
+    Any handover type in the creating agent's ``handover_agent_ids`` that is
+    not deprecated (``fleets.handover_deprecated_clause``: a handover whose
+    configurer lost access grants nothing, the stored list untouched), unless the owner
+    agent is a non-exposed home member of a fleet other than the creating
+    agent's home fleet (the exposure rule of ``services/fleets.py``, the
+    orchestrator always exposed). *owner_agent* is a value, never a column:
+    both callers name the one owner agent.
     """
     from sqlalchemy.orm import aliased
 
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+    from app.services.fleets import handover_deprecated_clause
 
     source = aliased(Agent)
     configured = (
@@ -1269,6 +1273,7 @@ def _creator_hands_over_to(creator_agent: Any, owner_agent: uuid.UUID) -> Any:
                 source.handover_agent_ids,
                 cast(source.handover_agent_ids, JSONB).contains([str(owner_agent)]),
             ),
+            not_(handover_deprecated_clause(source, owner_agent)),
         )
         .exists()
     )
@@ -1940,24 +1945,31 @@ async def _same_case_legacy_fault(
     title: str | None,
     workspace_id: uuid.UUID | None,
 ) -> uuid.UUID | None:
-    """An open execution-failure item of the former injector-only key about the same case, for ``dedupe`` (#5197).
+    """An open execution-failure item of a former key about the same case, for ``dedupe`` (#5197, #5558).
 
-    An item filed before the key carried the case is still the one a recurring
-    fault of that case notes; a fault of another case is never folded into it.
+    An item filed before the key carried the case (the injector alone), or before it
+    carried the asset (injector and case), is still the one a recurring fault of
+    that case notes; a fault of another case is never folded into it.
     """
-    from app.services.ctem_execution_failure_link import legacy_key, same_case
+    from app.services.ctem_execution_failure_link import former_keys, injector_of, same_asset, same_case
 
-    former = legacy_key(correlation_key)
-    if former is None:
+    keys = former_keys(correlation_key, payload)
+    if not keys:
         return None
+    injector = injector_of(correlation_key)
     uid = safe_uuid(user_id) if user_id else None
     readable, _ = await _workspace_tiers(db, user_id)
     scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
+    # The former keys exactly, and any key of the same injector: a fault of another case filed
+    # under ``<injector>:<case>`` on the same asset is the same fault (#5558, S5).
+    shapes: list[Any] = [WorkItem.correlation_key.in_(keys)]
+    if injector:
+        shapes.append(WorkItem.correlation_key.startswith(f"{keys[0]}:", autoescape=True))
     rows = (
         await db.execute(
-            select(WorkItem.id, WorkItem.title, WorkItem.payload)
+            select(WorkItem.id, WorkItem.title, WorkItem.payload, WorkItem.correlation_key)
             .where(
-                WorkItem.correlation_key == former,
+                or_(*shapes),
                 WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                 WorkItem.action_mode.is_(None),
                 scope,
@@ -1967,15 +1979,17 @@ async def _same_case_legacy_fault(
         )
     ).all()
     wanted = normalize_title(title) if title is not None else None
-    return next(
+    rows = [row for row in rows if wanted is None or normalize_title(row[1]) == wanted]
+    found = next(
         (
             row[0]
             for row in rows
-            if same_case(correlation_key, payload, former, row[2])
-            and (wanted is None or normalize_title(row[1]) == wanted)
+            if (row[3] in keys and same_case(correlation_key, payload, row[3], row[2]))
+            or same_asset(correlation_key, payload, row[3], row[2])
         ),
         None,
     )
+    return found
 
 
 DEDUPE_BY_MODES: tuple[str, ...] = ("key_and_title", "key", "similar")
@@ -2428,8 +2442,8 @@ async def create_work_item(
     )
     from app.services.ctem_execution_failure_link import scoped_key
 
-    # An injector fault is keyed by its case too (#5197): a fault of the same injector on
-    # another case is its own item, never a note on the first case's.
+    # An injector fault is keyed by its asset (#5558), else its case (#5197): the same injector
+    # failing on the same asset for another case joins the one fault item.
     key = scoped_key(normalize_correlation_key(correlation_key), payload)
     dedupe_mode = normalize_dedupe_by(dedupe_by)
     match_title = None if dedupe_mode == "key" else title
@@ -2443,7 +2457,7 @@ async def create_work_item(
 
     # A text the card's caps cut is said to the writer, never lost silently (#2778).
     ask_warnings: list[str] = [*(cut_warnings(ask) if structured_ask else []), *([due_warning] if due_warning else [])]
-    from app.services.ctem_execution_failure_link import recommendation_at_create
+    from app.services.ctem_execution_failure_link import accept_effects_at_create, recommendation_at_create
 
     # An execution fault is filed as it is seen, never fixed yet: no card recommends fixed (#4591).
     structured_ask, fixed_warning = recommendation_at_create(key, structured_ask)
@@ -2456,16 +2470,31 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
+        from app.services.ctem_execution_failure_link import resolve_failed_injects_at_create
         from app.services.decision_ask import keep_composed_ask_readable
 
+        reader = _case_reader(user_uuid, writer)
+        # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
+        # so its accept options say how many injects each removes from the case's re-run (#5646).
+        payload = await resolve_failed_injects_at_create(db, key, payload, reader)
+        structured_ask = accept_effects_at_create(key, structured_ask, payload)
+        from app.services.ctem_execution_failure_link import fault_card_at_create
+
+        # A payload fault is repaired by the loop, an executor fault's route names its target (#5724).
+        structured_ask, payload, kind_warnings = fault_card_at_create(key, structured_ask, payload)
+        ask_warnings.extend(kind_warnings)
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=user_uuid)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
         payload = await with_filed_for_version(db, key, payload)
         # A review decision records the threat package it asks a person to approve (#4177).
         payload = await with_filed_for_package(db, key, payload)
+        # A validation gate records its scenario's inject activations, the state its launch restores (#5482).
+        from app.services.ctem_validation_scenario import with_filed_activations
+
+        payload = await with_filed_activations(db, key, payload, reader)
         # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
@@ -2520,6 +2549,10 @@ async def create_work_item(
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
         from app.services import ctem_retest_launches
 
+        # A desk launch card a case launch would refuse is never written: the case's gate is the path (#5684).
+        launch_refusal = await ctem_retest_launches.case_launch_refusal(key, payload)
+        if launch_refusal:
+            raise ValueError(launch_refusal)
         # A re-test launch approval is joined below, never returned unchanged here (#4386).
         if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
@@ -2538,9 +2571,17 @@ async def create_work_item(
                     if existing is not None:
                         break
             if existing is not None:
+                from app.services.ctem_execution_failure_link import join_case
+
+                # One injector fault on one asset, one card (#5558): another case it hits joins it,
+                # its re-run gate parked behind it.
+                joined = await join_case(db, existing, payload=payload, now=now)
+                if joined is not None:
+                    await db.commit()
                 found = await get_work_item(str(existing), user_id=user_id)
                 if found is not None:
-                    return {**found, "deduplicated": True, "dedupe_by": dedupe_mode}
+                    extra = {"execution_failure_link": joined} if joined is not None else {}
+                    return {**found, "deduplicated": True, "dedupe_by": dedupe_mode, **extra}
         if blockers:
             await _check_blockers(db, user_id, blockers, writer)
             status = "blocked"
@@ -2760,6 +2801,8 @@ async def create_work_item(
             **claim_columns,
         )
         db.add(item)
+        if needs_human and key and grouped is None:
+            await _absorb_case_cards(db, item, now)
         await db.commit()
         await db.refresh(item)
         item_id = str(item.id)
@@ -2829,6 +2872,28 @@ def _names_workflow_run(refs: object) -> bool:
     """Whether *refs* (normalised ``blocked_on_refs``) waits for a workflow run."""
     items = refs if isinstance(refs, list) else []
     return any(isinstance(r, dict) and r.get("kind") == "workflow_run" for r in items)
+
+
+async def _absorb_case_cards(db: Any, item: WorkItem, now: datetime) -> None:
+    """A CTEM case decision filed after cards about its case takes them in (#5558).
+
+    Any other item writes nothing (``absorb_into_new_decision`` reads its key first). Never
+    raises: the decision is created whatever the fold does, in a savepoint so a failed read
+    leaves the caller's transaction usable.
+    """
+    from app.services.work_item_case_decision_fold import absorb_into_new_decision, is_ctem_gate
+
+    if not is_ctem_gate(getattr(item, "correlation_key", None)):
+        return
+    # The decision row is written before the savepoint, so a rolled-back fold never takes it away.
+    await db.flush()
+    try:
+        async with db.begin_nested():
+            absorbed = await absorb_into_new_decision(db, item, now=now)
+        if absorbed:
+            logger.info("CTEM decision %s took in %d open card(s) of its case (#5558)", item.id, absorbed)
+    except Exception:
+        logger.warning("CTEM decision %s: the open cards of its case were not folded", item.id, exc_info=True)
 
 
 async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
@@ -3425,7 +3490,11 @@ async def update_work_item(
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(
-                db, item.correlation_key, new_ask, payload=item.payload, user_id=item.user_id
+                db,
+                item.correlation_key,
+                new_ask,
+                payload=item.payload,
+                user_id=_case_reader(item.user_id, writer, getattr(item, "waits_for_user_id", None)),
             )
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
@@ -3503,6 +3572,9 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = finished and has_folded_artefacts(item.correlation_key, item.payload)
         cards_result = supersession_result(
             item,
             previous_status=previous_status,
@@ -3522,6 +3594,11 @@ async def update_work_item(
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(item_id)
     if blockers:
         # Blocked on items whose pull requests are known: it waits for their build (#11711).
         from app.services.work_item_pull_requests import carry_to_blockers_pull_requests
@@ -3693,6 +3770,41 @@ async def _refuse_write_over_unseen_answer(
         raise ValueError(STALE_ANSWER_REFUSAL)
 
 
+def answered_same_ask_refusal(answer: Mapping[str, Any]) -> str:
+    """The refusal of a run re-parking a decision on the very ask it was answered on (#5673). Pure."""
+    chosen = answer.get("option") or answer.get("text") or "answered"
+    return (
+        f"this decision was answered at {answer.get('answered_at')} ({chosen}): read it with get_work_item and "
+        "act on the answer; a new question needs a different ask. Nothing was written"
+    )
+
+
+def _ask_option_keys(ask: object) -> list[str]:
+    """The option keys of *ask*, casefolded, in order. Pure."""
+    options = ask.get("options") if isinstance(ask, Mapping) else None
+    if not isinstance(options, list):
+        return []
+    return [str(o.get("key")).casefold() for o in options if isinstance(o, Mapping) and o.get("key")]
+
+
+def _same_question(text: object, other: object) -> bool:
+    """Whether two question texts are the same, case and spacing aside. Pure."""
+    return bool(text) and " ".join(str(text).split()).casefold() == " ".join(str(other or "").split()).casefold()
+
+
+def _repeats_answered_ask(new_ask: object, answer: Mapping[str, Any]) -> bool:
+    """Whether *new_ask* asks again the question *answer* settled: same question, same option keys (#5673). Pure.
+
+    An answer recorded without its option keys (before #5673) is compared on its question alone.
+    """
+    if not isinstance(new_ask, Mapping) or not _same_question(new_ask.get("question"), answer.get("question")):
+        return False
+    answered_keys = answer.get("option_keys")
+    if not isinstance(answered_keys, list):
+        return True
+    return _ask_option_keys(new_ask) == [str(k).casefold() for k in answered_keys]
+
+
 def _refuse_ask_run_reblocking_answer(
     item: WorkItem,
     writer_run_ids: Sequence[str | uuid.UUID] | None,
@@ -3701,31 +3813,42 @@ def _refuse_ask_run_reblocking_answer(
     needs_human: bool | None,
     new_ask: Any,
 ) -> None:
-    """Refuse an ask's run parking an item whose decision was answered after the ask (#4626).
+    """Refuse a run parking an item whose decision was answered after it started (#4626, #5673).
 
-    Holds even when the relay was lost (the store down): the answer is on
-    the item, later than the ask that started the run. A park that brings a
-    new ask is a new decision and goes through.
+    An ask's run (``payload._ask.run_ids``, a Re-check or Do it) never parks
+    it again without a new ask: holds even when the relay was lost (the store
+    down), the answer being on the item, later than the ask that started the
+    run. Neither it nor the run that filed the item (``origin_run_id``) parks
+    it again on the very ask it was answered on (same question, same option
+    keys): a re-send of the card would drop the person's answer as a new
+    decision. A park that brings a different ask is a new decision and goes
+    through (#2500).
     """
     from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
 
-    if not writer_run_ids or new_ask or not (needs_human or landing == "blocked"):
+    if not writer_run_ids or not (needs_human or landing == "blocked"):
         return
     if item.status == "blocked" and getattr(item, "needs_human", None):
         return
     payload = item.payload if isinstance(item.payload, dict) else {}
-    runs = set(ask_run_ids(payload))
-    if not runs or not runs & {str(r) for r in writer_run_ids if r}:
-        return
     answer = payload.get("answer")
-    sent = payload.get("_ask") or {}
     if not isinstance(answer, dict) or not answer.get("answered_at") or answer.get(NOT_APPLIED_KEY):
         return
     answered = _parse_iso(answer.get("answered_at"))
-    asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
-    if answered is None or asked is None or answered < asked:
+    if answered is None:
         return
-    raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+    writers = {str(r) for r in writer_run_ids if r}
+    if set(ask_run_ids(payload)) & writers:
+        sent = payload.get("_ask") or {}
+        asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
+        if asked is not None and answered >= asked:
+            if not new_ask:
+                raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+            if _repeats_answered_ask(new_ask, answer):
+                raise ValueError(answered_same_ask_refusal(answer))
+    filing_run = getattr(item, "origin_run_id", None)
+    if filing_run is not None and str(filing_run) in writers and _repeats_answered_ask(new_ask, answer):
+        raise ValueError(answered_same_ask_refusal(answer))
 
 
 def _parse_iso(value: object) -> datetime | None:
@@ -4604,6 +4727,9 @@ async def complete_work_item(
         item.last_activity_at = now
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         title = item.title
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
@@ -4612,6 +4738,11 @@ async def complete_work_item(
             await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+        if settle_folded:
+            # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+            from app.services.work_item_case_decision_fold import refile_after_decision
+
+            await refile_after_decision(wid)
     if finished_note is not None:
         await _signal_finished_to_holder(str(wid), safe_uuid(finished_note["holder_run_id"]), finished_note, title)
     return await _read_back(work_item_id, user_id=user_id, writer=writer)
@@ -5485,11 +5616,19 @@ async def settle_inbox_work_item(
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         if exhausted:
             events.append(release_exhausted_event(item, previous_status=previous_status))
+        from app.services.work_item_case_decision_fold import has_folded_artefacts
+
+        settle_folded = outcome == "completed" and has_folded_artefacts(item.correlation_key, item.payload)
         await db.commit()
     await _publish(events)
     if outcome == "completed":
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
+    if settle_folded:
+        # A case decision that ends re-files the folded changes its answer did not decide (#5611).
+        from app.services.work_item_case_decision_fold import refile_after_decision
+
+        await refile_after_decision(wid)
     return outcome
 
 
@@ -5906,16 +6045,25 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
-    The remediation decision accepts only on its web card, which asks the reason and the review
-    date; the dedicated ``ctem.accept_risk`` gate accepts on every channel that records the answer
-    as the person (inbox, chat card, decision link, ``record_decision_answer``), never as an agent.
+    Both accept gates (the remediation decision and ``ctem.accept_risk``, #5483) accept on the web
+    card and on every channel that records the answer as the person (inbox, chat card, decision link,
+    ``record_decision_answer``), never as an agent; what the channel did not ask (the reason, the
+    review date) is carried by ``ctem_gate_answer.option_acceptance``.
     """
     from app.services import ctem_gate_answer
 
     if from_card:
         return True
     found = ctem_gate_answer.gate_key(correlation_key)
-    return by_person and found is not None and found[0] == ctem_gate_answer.ACCEPT_RISK_GATE
+    return by_person and found is not None and found[0] in ctem_gate_answer.ACCEPT_GATES
+
+
+def accepts_risk_text(correlation_key: object, text: object) -> bool:
+    """Whether a free-text answer (no option) accepts the risk of a CTEM accept decision (#5483). Pure."""
+    from app.services import ctem_gate_answer
+
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return found is not None and ctem_gate_answer.answer_accepts(found[0], None, None, text)
 
 
 async def answer_work_item(
@@ -6016,27 +6164,37 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-        accepting = (
-            chosen is not None
-            and accepts_as_person(
-                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
-            )
-            and accepts_risk_option(item.correlation_key, chosen)
+        accepting = accepts_as_person(
+            item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+        ) and (
+            accepts_risk_option(item.correlation_key, chosen)
+            if chosen is not None
+            else accepts_risk_text(item.correlation_key, words)
         )
         accept_reason: str | None = None
-        if accepting and chosen is not None:
+        if accepting:
             from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
-            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
+            # remediation decision, a channel that asks neither (or a free-text accept) carries them too (#5483).
             accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
             accept_reason, accepted_until = option_acceptance(
-                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+                accept_gate,
+                chosen or {"key": ""},
+                text=words,
+                accepted_until=accepted_until,
+                now=now,
+                carried=not from_card or chosen is None,
             )
             check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
+        # The options the person chose from: a re-park with the same ask is told apart from a new question (#5673).
+        option_keys = _ask_option_keys(ask)
+        if option_keys:
+            answer["option_keys"] = option_keys
         if key:
             answer["option"] = key
             answer["label"] = label
@@ -6151,8 +6309,12 @@ async def answer_work_item(
 
             # An execution fault answered route files its repair item and waits on it (#5447): the card
             # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
-            await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
+            had_repair = (item.payload or {}).get(ctem_execution_failure_link.REPAIR_ITEM_KEY)
+            repair = await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
             await db.commit()
+            if repair is not None and str(repair.id) != str(had_repair or ""):
+                # The repair waits for the fault card's recipients: they hear it now (#5486).
+                await ctem_execution_failure_link.publish_waiting([repair])
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
@@ -6259,6 +6421,8 @@ async def answer_work_item(
 
         # The case events an accept on the card queues (#5174), published after the commit.
         case_events: ctem_case_loop.PendingEvents | None = None
+        # The execution fault a repair answer gave its card back (#5486), announced after the commit.
+        repaired_fault: Any = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
         # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
@@ -6283,6 +6447,8 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+                # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
+                repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
             from app.services import ctem_gate_answer
 
             # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
@@ -6316,6 +6482,7 @@ async def answer_work_item(
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
                     pending=case_events,
+                    text=words or None,
                 )
             unapplied = False
             if item.status == "open":
@@ -6338,6 +6505,10 @@ async def answer_work_item(
             answer_actor.reset(token)
     if case_events is not None:
         await ctem_case_loop.publish_pending(case_events)
+    if repaired_fault is not None:
+        from app.services.ctem_execution_failure_link import publish_waiting
+
+        await publish_waiting([repaired_fault])
     for fanned_id in fanned:
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
@@ -6718,7 +6889,7 @@ async def get_work_item(
         return None
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
-        readable, _ = await _workspace_tiers(db, user_id)
+        readable, writable = await _workspace_tiers(db, user_id)
         item = (
             await db.execute(select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable, reader)))
         ).scalar_one_or_none()
@@ -6731,11 +6902,40 @@ async def get_work_item(
         policies = await _policies_for(db, reader, [item])
         if not _admits(access_of(policies, item.created_by_agent_id), reader, item, READ):
             return None
+        peer_read_only = await _read_through_fleet_tier_only(db, item, uid, writable, reader)
     return {
         **serialize_work_item(item, holders=holders),
         **same_red,
         "read_only": not _writable(reader, item, policies),
+        "peer_read_only": peer_read_only,
     }
+
+
+async def _read_through_fleet_tier_only(
+    db: Any,
+    item: WorkItem,
+    user_uuid: uuid.UUID | None,
+    writable_workspace_ids: Sequence[uuid.UUID],
+    reader: CompanyManagedWriter,
+) -> bool:
+    """Whether *reader* reads *item* only through a read tier, so a write on it is refused (#5605).
+
+    The fleet member tier (#2381) and the acting-administrator tier (#4947)
+    admit reads only: an item a fleet peer owns reads fine and every write on
+    it answers "not found or not accessible". Telling the agent at the read
+    lets it route around the item (a note to its owner) instead of spending a
+    refused write. The refusal wording itself stays uniform (#4947).
+    """
+    if reader.agent_id is None or not reader.may_write:
+        return False
+    writable_id = (
+        await db.execute(
+            select(WorkItem.id).where(
+                WorkItem.id == item.id, _writable_clause(user_uuid, writable_workspace_ids, reader)
+            )
+        )
+    ).scalar_one_or_none()
+    return writable_id is None
 
 
 async def work_item_exists(work_item_id: str) -> bool:
@@ -6920,8 +7120,12 @@ async def work_items_by_id_prefix(
     creator's narrowing for *reader*), so an id prefix never reaches an item
     the reader could not open by its full id. *prefix* is the lower-case,
     dashed start of a UUID's text (``builtin_tools/id_prefix.id_prefix``).
+    The prefix is matched as a UUID range the primary key's index serves,
+    never as a text match on the cast id, which scans the table and hits the
+    statement timeout under parallel reads (#5488).
     """
     from app.core.database import async_session
+    from app.services.builtin_tools.id_prefix import id_prefix_clause
 
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
@@ -6931,7 +7135,7 @@ async def work_items_by_id_prefix(
                 await db.execute(
                     select(WorkItem)
                     .where(
-                        cast(WorkItem.id, String).startswith(prefix, autoescape=True),
+                        id_prefix_clause(WorkItem.id, prefix),
                         # The full id's visibility, the reader's own tiers included (#901).
                         _visible_clause(uid, readable, reader),
                     )
@@ -8634,6 +8838,16 @@ def _dependency_note(
         "text": f"still blocked: {', '.join(reasons)}; put it back in the queue or change blocked_on",
         "unblocked": False,
     }
+
+
+def _case_reader(item_user_id: object, writer: object, recipient: object = None) -> object:
+    """Who the platform reads a CTEM gate's sources as (#5643). Pure.
+
+    The item's own user; a company-managed item has none, so the person the filing run acts for
+    (its triggering or run-as user, the identity the agent's own tools ran as), else the decision's
+    recipient. ``None`` when nobody resolves: the reads then say so and never steer the card.
+    """
+    return item_user_id or getattr(writer, "run_person_id", None) or recipient or None
 
 
 async def _complete_case_ask(

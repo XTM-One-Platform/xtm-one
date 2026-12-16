@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 describe("validationProviderKey", () => {
-  it("keeps a catalog key and folds a module under a pre-rename key", () => {
+  it("keeps a catalog or module key", () => {
     expect(validationProviderKey("intune")).toBe("intune");
     expect(validationProviderKey("defender")).toBe("defender");
-    expect(validationProviderKey("openbas")).toBe("openaev");
+    expect(validationProviderKey("openaev")).toBe("openaev");
     expect(validationProviderKey("OpenCTI")).toBe("opencti");
   });
 
@@ -17,6 +17,13 @@ describe("validationProviderKey", () => {
     expect(validationProviderKey("microsoft_defender_xdr")).toBe("defender");
     expect(validationProviderKey("Microsoft Intune")).toBe("intune");
     expect(validationProviderKey("aikido_security")).toBe("aikido");
+  });
+
+  it("reads a vendor or product form under its integration (#5629)", () => {
+    for (const form of ["microsoft_defender_tvm", "ms-defender", "mde", "mdatp", "microsoft defender vulnerability management"]) {
+      expect(validationProviderKey(form), form).toBe("defender");
+      expect(validationProviderName(form), form).toBe("Microsoft Defender XDR");
+    }
   });
 
   it("answers null for a key the catalog does not know, never an inherited name", () => {

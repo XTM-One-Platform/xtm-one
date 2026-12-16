@@ -371,13 +371,16 @@ _HITS = (
     "\nWhen a baseline or hunt query of the package returns hits (any row not explained as benign "
     "in this run), record them first as evidence on the threat's CTEM case: one record_ctem_signal "
     "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
-    "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and the hosts, "
-    "accounts, IPs or URLs hit. The signal joins the threat's open case whether or not those match an "
-    "asset (accounts and IPs never do); with no open case of the threat it opens none and waits "
-    "pir_desk_hits_no_case: the answer's case_id says which. Count a case in cases_updated only when "
-    "that case_id names it. Their triage is the fleet gate "
+    "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and what was hit "
+    "under the keys hostnames, ips, urls and accounts (lists). The signal joins the threat's open "
+    "case whether or not those match an asset (accounts and IPs never do); with no open case of the "
+    "threat it opens none and waits pir_desk_hits_no_case: the answer's case_id says which. "
+    "Count a case in cases_updated only when that case_id names it. Their triage is the fleet gate "
     f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run. When it runs "
-    "without approval, triage the hits yourself and record the outcome on the case. When it waits, "
+    "without approval, triage the hits yourself and record the outcome on the case with one more "
+    "record_ctem_signal on the same threat, lens inside, dedupe_key pir-desk:hits: followed by the "
+    "rule's OpenCTI id and :triage, evidence naming the verdict, the owners asked and the side "
+    "findings under the same keys: no other key form joins the case. When it waits, "
     "create exactly one work item per rule keyed "
     f"{HITS_PREFIX} followed by the rule's OpenCTI id, owner_agent_id yourself, needs_human true "
     "and a complete ask card: the rule, the hit count and the time window, the hits that matter "
@@ -425,6 +428,25 @@ _ONE_GATE_PER_ASSET = (
 #: unlinked tracks and contradictory verdicts. The package is a signal keyed on the entity's
 #: OpenCTI id: the scope gate opens or joins the threat's case (#4953), and every desk item about
 #: the entity names that case, so the case's decision fold carries it.
+#: #5680: a hunt package whose signal answer names no case (parked to_validate or watchlist) was
+#: still published through a draft approval card, a decision outside any CTEM case. The package
+#: waits staged until its signal opens or joins a case; a discarded signal discards its draft.
+NO_CASE_PENDING_LINE = "CTEM scoping pending: no case yet"
+_NO_CASE_NO_CARD = (
+    " When the record_ctem_signal answer for a threat names no case_id (the signal is parked "
+    "to_validate or watchlist), file no draft approval item for that threat's package: keep the "
+    "package staged in its draft, name the signal id and its state in the run result and in shared "
+    f"state {STATE_KEY} next to the draft id, and read the signal again at the next run. File the "
+    "approval item only once the signal opens or joins a case, naming that case in ctem_case_ids from "
+    "its first version. When the signal is discarded, discard the package's content from the draft "
+    "with the decision's reason as evidence and file no item for it. A draft that also holds content "
+    "of a threat with a case keeps its item for that case; its context lists the waiting threat under "
+    f"'{NO_CASE_PENDING_LINE}' with its signal id, and its validate effect leaves that content out. "
+    "An approval item already open for a draft whose only threat has no case is closed by the draft "
+    "card check below as pending scoping (status cancelled, the result naming the signal), never "
+    "answered for its owner; the next run files it again once the case exists."
+)
+
 _CASE_JOIN = (
     "\nEvery top threat whose hunt package you build joins the CTEM loop: before the delegation, "
     "record it with record_ctem_signal (trigger_path relevant_threat, source_provider opencti, "
@@ -436,7 +458,7 @@ _CASE_JOIN = (
     "case reopens on a new fact) and say on the package which fact; else build nothing for that "
     "threat and name the case in missing_context. Every work item you file about the entity (lock, "
     f"follow-up, hits) names that case id as {CASE_LINK_FIELD} in its payload; count the case in "
-    "cases_updated only when a record_ctem_signal answer of this run names its case_id."
+    "cases_updated only when a record_ctem_signal answer of this run names its case_id." + _NO_CASE_NO_CARD
 )
 
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
@@ -503,7 +525,10 @@ _DRAFT_APPROVAL = (
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
-    "your recommendation. When the package still has unfinished hunt queries or detections, the "
+    "your recommendation. Its title names the case or the threat the draft is about; its context "
+    "lists what the draft holds per case served (counts by object type); its payload names every "
+    f"case it serves as ctem_case_ids (a list, {CASE_LINK_FIELD} the first) and the PIR as pir_id. "
+    "When the package still has unfinished hunt queries or detections, the "
     "card says so in its context, as hunt queries not finished: N, detections not finished: N, "
     "re-run pending, follow-up and the follow-up item's key, and recommends waiting for that "
     "follow-up before validating; when the follow-up finishes them, its run refreshes this card "
@@ -543,6 +568,12 @@ _DRAFT_CARDS_CHECK = (
     "complete_work_item: status done and the result "
     f"'{DRAFT_VALIDATED_RESULT}' when its case is in the live data, else status cancelled and the "
     f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
+    "An open draft card whose payload names no ctem_case_ids or ctem_case_id while the draft holds a "
+    "hunt package: read the package's pir-desk:hunt: signal; when it now names a case, refresh the "
+    "card with that case in ctem_case_ids (update_work_item payload and ask, the question unchanged); "
+    "when it still names none and the draft holds nothing for a threat with a case, close the card "
+    "with complete_work_item, status cancelled, result naming the signal and "
+    f"'{NO_CASE_PENDING_LINE}', never answered for its owner; the package stays staged. "
 )
 
 #: #4922: a delegate reads an OpenCTI object only by its full id; the short-id guard
@@ -781,7 +812,10 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"clear the draft id in shared state {STATE_KEY}; a pending_draft_id of that PIR (additions "
             "staged while this draft was under decision) then becomes its draft id; when the tool is not offered, say in "
             "missing_context that the draft must be validated in OpenCTI and leave the ids as they are. "
-            "Discarded: leave the draft for a person to delete in OpenCTI and clear its case id and "
+            "When the item's payload lists closed_ctem_case_ids (cases that closed while the draft served "
+            "them), remove the objects the draft holds for those cases alone before validating, and say so "
+            "in the result. Discarded (a person's answer, or the platform's when the only case the draft "
+            "served closed): leave the draft for a person to delete in OpenCTI and clear its case id and "
             "draft id from the state (a pending_draft_id becomes the draft id, decided by its own item). "
             f"A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
             "create the case again and file its approval item as for any staged draft; leave, record "

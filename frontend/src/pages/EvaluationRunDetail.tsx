@@ -56,7 +56,7 @@ import { RunVersionChips } from "@/components/evaluation/run-version-chips";
 import { PlaceboArmTag } from "@/components/evaluation/PlaceboArmTag";
 import { PlaceboSnapshotCard } from "@/components/evaluation/PlaceboSnapshotCard";
 import { useToast } from "@/components/ui/toast";
-import { isLegacyRun, judgeHeadline, judgeNaNote, metricReasonLabel, naReason, partialCoverage, performanceHeadline, qualityHeadline, runJudged } from "@/lib/evaluation-headlines";
+import { judgeHeadline, judgeNaNote, metricReasonLabel, naReason, partialCoverage, performanceHeadline, qualityHeadline, runJudged } from "@/lib/evaluation-headlines";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import {
   EVALUATION_TERMS,
@@ -1719,16 +1719,16 @@ export function RunMetricsPanel({ run }: { run: EvaluationRun }) {
               {/* The headline value sits on its group, so the rows below read as
                   the explanation of that number. */}
               <div className="flex items-baseline gap-2 flex-wrap">
-                {!headline.legacy && (
-                  <span aria-hidden className="inline-block w-2 h-2 rounded-full self-center" style={{ backgroundColor: headlineDef(headline.id).color }} />
-                )}
+                <span aria-hidden className="inline-block w-2 h-2 rounded-full self-center" style={{ backgroundColor: headlineDef(headline.id).color }} />
                 <p className="content-compact font-semibold">{t_i18n(headline.label)}</p>
-                <span className={cn("content-base font-bold font-sans-geologica", headline.legacy ? "text-default-secondary" : headlineColorClass(headline.value))}>
+                <span className={cn("content-base font-bold font-sans-geologica", headlineColorClass(headline.value))}>
                   {headline.value === null ? t_i18n("N/A") : headline.value}
                 </span>
                 <span className="content-caption text-default-secondary">
                   {headline.value === null
-                    ? t_i18n("no metric contributed")
+                    ? run.predates_headlines
+                      ? t_i18n(naReason(headline.id, run.status, run))
+                      : t_i18n("no metric contributed")
                     : t_i18n("mean of {count} {metrics}", {
                         count: keys.length,
                         metrics: keys.length === 1 ? t_i18n("metric") : t_i18n("metrics"),
@@ -2634,10 +2634,10 @@ export default function EvaluationRunDetail() {
                     </>
                   );
                 }
-                if (run.status === "completed" && !isLegacyRun(run)) {
+                if (run.status === "completed") {
                   return (
                     <InfoLabel
-                      content={coverage ? <CoverageReasons leftOut={coverage.left_out} /> : t_i18n(naReason("quality", run.status))}
+                      content={coverage ? <CoverageReasons leftOut={coverage.left_out} /> : t_i18n(naReason("quality", run.status, run))}
                       className="content-base leading-7 text-default-secondary italic font-sans-geologica"
                     >
                       {t_i18n("N/A")}
@@ -2648,9 +2648,7 @@ export default function EvaluationRunDetail() {
               })()}
             </div>
             {/* Overall Performance: comparative within this evaluation,
-                100 means "fastest of these runs", as the tooltip says. An older
-                run falls back to its legacy `speed_score`, labelled as such; a
-                run never shows both. */}
+                100 means "fastest of these runs", as the tooltip says. */}
             <div className="w-[150px] text-center border-l border-elevation-subtle-soft px-2.5 py-2.5">
               {(() => {
                 const perf = performanceHeadline(run);
@@ -2663,7 +2661,7 @@ export default function EvaluationRunDetail() {
                       <div className="flex justify-center mt-1.5 text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>
                     ) : perf.value != null ? (
                       <InfoLabel content={headlineTip(perf, t_i18n)}>
-                        <span className={cn("text-lg font-bold font-sans-geologica", perf.legacy ? "text-default-secondary" : headlineColorClass(perf.value))}>{perf.value}</span>
+                        <span className={cn("text-lg font-bold font-sans-geologica", headlineColorClass(perf.value))}>{perf.value}</span>
                         <span className="content-caption text-default-secondary ml-0.5">/100</span>
                       </InfoLabel>
                     ) : run.status === "completed" ? (

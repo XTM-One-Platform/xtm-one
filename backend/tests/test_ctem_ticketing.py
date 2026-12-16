@@ -125,6 +125,11 @@ def _case(**kw) -> CtemCase:
 SYNC = TicketingSync()
 
 
+def _assets_listed(names: str) -> str:
+    """The Affected assets section of a ticket body listing *names* (#5688: a bulleted list)."""
+    return "\n".join([tk.ASSETS_SECTION_HEADING, "", *(f"- {n}" for n in names.split(", ")), ""])
+
+
 @pytest.mark.asyncio
 async def test_one_ticket_per_case_whatever_the_replays():
     db, adapter, case = FakeSession(), FakeAdapter(), _case()
@@ -144,11 +149,12 @@ async def test_one_ticket_per_case_whatever_the_replays():
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
     draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
-    assert draft.title.startswith("[P2] ")
+    # #5541: the severity is the ticket's priority, never a title prefix.
+    assert draft.title == case.title and not draft.title.startswith("[P2]")
     assert draft.priority == "High"
     assert draft.due_date == (NOW + timedelta(hours=24)).date().isoformat()
     assert draft.labels == ("security", "xtm-ctem")
-    assert draft.link == f"https://xtm.example/xtm-one/ctem/cases/{case.id}"
+    assert draft.link == f"https://xtm.example/ctem/cases/{case.id}"
     assert tk.correlation_of(case) in draft.description
     custom = tk.draft_of(case, TicketingSync(priority_map={"P2": "Major"}))
     assert custom.priority == "Major"
@@ -1119,7 +1125,7 @@ async def test_policy_stale_members_are_left_off_the_ticket_and_stay_members(mon
     sync = TicketingSync(max_asset_age_days=7)
     outcome = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, now=NOW)
     assert outcome.action == "created" and adapter.created == 1
-    assert "Affected assets: PC-1, PC-2" in outcome.description
+    assert _assets_listed("PC-1, PC-2") in outcome.description
     assert "PC-3" not in outcome.description and "PC-4" not in outcome.description
     # The case's asset answer keeps the four members, two set apart stale.
     last = pages[-1]
@@ -1146,7 +1152,7 @@ async def test_policy_disabled_owner_is_set_apart_and_an_unreadable_owner_keeps_
     sync = TicketingSync(require_enabled_owner=True)
     outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, sync, integration="i", create=True, now=NOW)
     assert outcome.action == "created"
-    assert "Affected assets: PC-2, PC-3, PC-4" in outcome.description
+    assert _assets_listed("PC-2, PC-3, PC-4") in outcome.description
 
 
 def test_policy_reason_reads_each_rule_and_keeps_what_is_not_known():
@@ -1380,4 +1386,4 @@ async def test_policy_unset_reads_no_eligibility_fact(monkeypatch: pytest.Monkey
     monkeypatch.setattr(versions, "eligibility_facts", never)
     adapter = FakeAdapter()
     outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, SYNC, integration="i", create=True, now=NOW)
-    assert outcome.action == "created" and "Affected assets: PC-1, PC-2, PC-3, PC-4" in outcome.description
+    assert outcome.action == "created" and _assets_listed("PC-1, PC-2, PC-3, PC-4") in outcome.description

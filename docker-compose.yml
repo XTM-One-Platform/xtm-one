@@ -111,8 +111,8 @@ x-app-environment: &app-environment
   TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
   TELEMETRY_ENDPOINT: ${TELEMETRY_ENDPOINT:-}
   TELEMETRY_TAGS: ${TELEMETRY_TAGS:-}
-  # S3 (Silo) file storage
-  S3_ENDPOINT: ${S3_ENDPOINT:-minio:9000}
+  # S3 (RustFS) file storage
+  S3_ENDPOINT: ${S3_ENDPOINT:-rustfs:9000}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-copilot}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-copilot_dev_secret}
   S3_BUCKET: ${S3_BUCKET:-copilot-files}
@@ -164,27 +164,39 @@ x-app-extra-hosts: &app-extra-hosts
 
 services:
   # ---------------------------------------------------------------------------
-  # Silo (MinIO fork) – S3-compatible object storage for file attachments
+  # RustFS – S3-compatible object storage for file attachments
   # ---------------------------------------------------------------------------
-  minio:
-    # Silo (pgsty/silo) is the community-maintained fork of the MinIO server:
-    # the upstream minio/minio repository was archived and removed from Docker
-    # Hub. Same S3 API, MINIO_* variables, command, healthcheck and on-disk
-    # format; the whole Filigran ecosystem tracks the latest tag.
-    image: docker.io/pgsty/silo:latest
-    container_name: minio
+  rustfs:
+    # RustFS (Apache 2.0) replaces Silo, the MinIO fork. The volume keeps its
+    # former name and the S3_* settings do not change; the network alias minio
+    # keeps an S3_ENDPOINT set to minio:9000 working. RustFS runs as uid 10001
+    # and does not start on a minio-data volume written by Silo or MinIO (owned
+    # by root): see UPGRADING.md before upgrading such a deployment.
+    image: docker.io/rustfs/rustfs:1.0.7
+    container_name: rustfs
     restart: unless-stopped
-    command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-copilot}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-copilot_dev_secret}
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-copilot}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-copilot_dev_secret}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_OBS_LOG_DIRECTORY: "" # logs to stdout instead of /logs
+      RUSTFS_CHECK_UPDATE: "false" # no call to version.rustfs.com at each start
+      # RustFS refuses to create a bucket in another region than its own
+      # (InvalidLocationConstraint): follow S3_REGION, us-east-1 when unset
+      RUSTFS_REGION: ${S3_REGION:-us-east-1}
     volumes:
       - minio-data:/data
+    networks:
+      default:
+        aliases:
+          - minio
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 60s
 
   # ---------------------------------------------------------------------------
   # PostgreSQL 17 with pgvector extension
@@ -293,7 +305,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
     extra_hosts: *app-extra-hosts
     environment:
@@ -367,7 +379,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
     extra_hosts: *app-extra-hosts
     environment:

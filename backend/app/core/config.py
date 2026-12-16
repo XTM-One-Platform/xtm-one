@@ -846,6 +846,9 @@ class Settings(BaseSettings):
     # --- Worker (SAQ) ---
     worker_concurrency: int = 20  # Max concurrent background jobs
     worker_job_timeout: int = 600  # Max seconds per job (10 min default)
+    # Seconds after a worker start during which its claims ramp up from one slot to all (#5703),
+    # so the runs a killed worker left are not resumed all at once. 0 disables the ramp.
+    worker_claim_ramp_seconds: int = 120
     # Upper bound (seconds) for a single blocking dequeue (Redis BLMOVE).
     # SAQ's default of 0 blocks FOREVER on a single read: if that TCP
     # connection dies silently (network blip, NAT/idle reset, container
@@ -2424,7 +2427,7 @@ class Settings(BaseSettings):
     s3_bucket: str = "copilot-files"
     s3_use_ssl: bool = False
     s3_reject_unauthorized: bool = True
-    s3_region: str = ""  # Required for AWS S3, ignored by MinIO
+    s3_region: str = ""  # Required for AWS S3; docker-compose.yml also gives it to RustFS
     # AWS credentials from the pod/instance role (IRSA, EKS Pod Identity, ECS, EC2)
     # instead of S3_ACCESS_KEY / S3_SECRET_KEY.
     s3_use_aws_role: bool = False

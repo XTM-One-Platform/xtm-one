@@ -49,7 +49,7 @@ import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { formatTimeAgoLine } from "@/lib/relative-time";
 import { PurgeSourceDialog, RunErrorDialog, SkippedBar, StatTile, failedRunLabel, series } from "./DestinationCardParts";
-import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, zeroText, type FindingScope } from "./destination-labels";
+import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, pushedInfo, zeroText, type FindingScope } from "./destination-labels";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -541,24 +541,78 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
           <>
             {/* UX r1 B6 on #5279: one row of five from a 24rem card; the page grid keeps every card that wide. */}
             <div className="grid grid-cols-3 gap-2 @sm:grid-cols-5" data-testid="ctem-destination-counts">
-              <StatTile label={t_i18n("Findings in scope")} value={typeof run.in_scope === "number" ? run.in_scope : null} testId="ctem-destination-in-scope" />
-              <StatTile label={t_i18n("Findings pushed")} value={run.pushed} history={series(history, "pushed")} testId="ctem-destination-pushed" />
+              {/* Sam, 14 Dec 2026: each tile says what it counts and on which run; In scope is XTM One's side, never the module's. */}
+              <StatTile
+                label={t_i18n("Findings in scope")}
+                value={typeof run.in_scope === "number" ? run.in_scope : null}
+                info={t_i18n("Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.", { module: name })}
+                testId="ctem-destination-in-scope"
+              />
+              <StatTile
+                label={t_i18n("Findings pushed")}
+                value={run.pushed}
+                info={t_i18n(pushedInfo(module), { module: name })}
+                history={series(history, "pushed")}
+                testId="ctem-destination-pushed"
+              />
               <StatTile
                 label={t_i18n("Findings rejected")}
                 value={run.rejected}
+                info={t_i18n("Findings sent on the last run that {module} refused or did not record.", { module: name })}
                 tone={run.rejected > 0 ? "error" : "neutral"}
                 history={series(history, "rejected")}
                 barTone="var(--color-feedback-error-primary)"
                 testId="ctem-destination-rejected"
               />
-              <StatTile label={t_i18n("Skipped findings")} value={skippedTotal} testId="ctem-destination-skipped-total" />
-              <StatTile label={t_i18n("Findings withdrawn")} value={run.withdrawn} history={series(history, "withdrawn")} barTone="var(--color-feedback-neutral-primary)" testId="ctem-destination-withdrawn" />
+              <StatTile
+                label={t_i18n("Skipped findings")}
+                value={skippedTotal}
+                info={t_i18n("Findings in scope on the last run that were not sent to {module}, by reason in the bar below.", { module: name })}
+                testId="ctem-destination-skipped-total"
+              />
+              <StatTile
+                label={t_i18n("Findings withdrawn")}
+                value={run.withdrawn}
+                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged.", { module: name })}
+                history={series(history, "withdrawn")}
+                barTone="var(--color-feedback-neutral-primary)"
+                testId="ctem-destination-withdrawn"
+              />
             </div>
             <SkippedBar skipped={skipped} />
+            {run.interrupted_at && (
+              // #5592: a run a restart cut keeps the counts of the last run that finished; one line says when, and the retry.
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-interrupted">
+                {run.retry_at
+                  ? t_i18n("Interrupted at {time} by a restart, next try at {retry}.", {
+                      time: intl.formatTime(run.interrupted_at, { timeStyle: "short" }),
+                      retry: intl.formatTime(run.retry_at, { timeStyle: "short" }),
+                    })
+                  : t_i18n("Interrupted at {time} by a restart.", { time: intl.formatTime(run.interrupted_at, { timeStyle: "short" }) })}
+              </p>
+            )}
+            {run.partial && (run.waiting ?? 0) > 0 && (
+              // #5533 (Sam, 14 Dec 2026): a run cut by its time budget says what waits in one plain sentence, never a chip.
+              // UX r1 B1/B2 on #5536: the count is compact with its exact value on hover; a block stored before #5533 (no count) says nothing.
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-waiting" title={n.exactCount(run.waiting)}>
+                {t_i18n("{count, plural, one {{waiting} finding waits} other {{waiting} findings wait}} for the next run; nothing is withdrawn until all are read.", {
+                  count: run.waiting ?? 0,
+                  waiting: n.count(run.waiting),
+                })}
+              </p>
+            )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
-              <p className="content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+              <p
+                className="content-compact text-default-secondary"
+                data-testid="ctem-destination-nothing"
+                title={run.matched >= 1000 ? n.exactCount(run.matched) : undefined}
+              >
                 {run.matched > 0
-                  ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
+                  ? t_i18n("Nothing new: {count, plural, one {{matched} matching finding is} other {{matched} matching findings are}} already in {module}.", {
+                      count: run.matched,
+                      matched: n.count(run.matched),
+                      module: name,
+                    })
                   : skippedTotal > 0
                     ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
                     : zeroText(run.zero, t_i18n, n.count, (items) => formatList(items, locale))}
@@ -568,7 +622,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         )}
         {run && live && (
           <div className="mt-auto flex flex-wrap items-center gap-1.5">
-            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; only the partial chip is a tab stop (its tooltip). */}
+            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; none is a tab stop. */}
             <FactChip label={t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])} testId="ctem-destination-scope-level" />
             {sources.length > 0 ? (
               <span className="contents" data-testid="ctem-destination-sources">
@@ -582,21 +636,13 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             {run.purged_providers.map((p) => (
               <FactChip key={`purged-${p}`} label={t_i18n("{source} purged", { source: providerDisplayName(p) })} testId="ctem-destination-purged-chip" />
             ))}
-            {run.partial && (
-              <Tip content={t_i18n("The last run read only part of the findings, so it withdrew nothing.")}>
-                <Chip
-                  label={t_i18n("Partial read")}
-                  severity="medium"
-                  startIcon={<Icon name="triangle-alert" size={16} aria-hidden />}
-                  tabIndex={0}
-                  className="max-w-full cursor-help focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
-                  data-testid="ctem-destination-partial"
-                />
-              </Tip>
-            )}
             {state === "on" && runStatus && (
               <span className="content-caption text-default-secondary" role="status" data-testid="ctem-destination-run-status">
-                {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}
+                {runStatus === "running"
+                  ? t_i18n("Sync running...")
+                  : view?.waiting_for
+                    ? t_i18n("Sync queued: waiting for the {module} run to finish.", { module: view.waiting_for })
+                    : t_i18n("Sync queued: it starts within a minute.")}
               </span>
             )}
             {run.error && (

@@ -10,6 +10,8 @@ Checks performed:
    ``lock_timeout`` safety belt (see ``test_lock_taking_ddl_sets_lock_timeout``)
 7. Typed binds: a raw SQL parameter PostgreSQL cannot type from one column is
    written ``CAST(:p AS <type>)`` (see ``test_raw_sql_binds_are_typed``)
+8. Data migrations tested on rows (rule 9 of migrations-safety.md): a migration whose
+   raw SQL copies or rewrites rows is named by a PostgreSQL test (see ``test_data_migrations_are_tested_on_rows``)
 """
 
 from __future__ import annotations
@@ -807,3 +809,84 @@ def test_untyped_bind_heuristic():
     assert _sql_strings('def f():\n    """SELECT :doc"""\n    q = f"UPDATE {t} SET a = :v, b = :v"\n') == [
         (3, "UPDATE x SET a = :v, b = :v")
     ]
+
+
+# --- Rule 9: data migrations are tested on rows ---------------------------
+#
+# A migration that copies or rewrites rows does nothing on empty tables, so the
+# Migrations (Alembic) job never prepares its statements on the shape production
+# feeds them (#5311: ``s5251domset01`` passed CI and stopped production). Each
+# such migration is named (revision id or file stem) by a PostgreSQL test of
+# ``backend/tests`` (a file that opens ``scratch_database``) that runs it on
+# rows. The migrations older than the rule are listed in
+# ``tests/data/data_migrations_without_rows_test.txt``; the list only shrinks.
+
+_DATA_SQL_RE = re.compile(r"\bINSERT\s+INTO\b[\s\S]*?\bSELECT\b|\bUPDATE\s+\w+[\s\S]*?\bSET\b", re.IGNORECASE)
+_TESTS_DIR = Path(__file__).resolve().parent
+_WITHOUT_ROWS_TEST = _TESTS_DIR / "data" / "data_migrations_without_rows_test.txt"
+#: The seeded replay names ``s5251domset01`` as its example, not as a test of it.
+_NOT_A_ROWS_TEST = frozenset({"test_migration_replay_seeded.py"})
+_DATA_MIGRATION_GRANDFATHER_MAX = 82
+
+
+def _copies_rows(source: str) -> bool:
+    return any(_DATA_SQL_RE.search(sql) for _line, sql in _sql_strings(source))
+
+
+def _grandfathered() -> list[str]:
+    lines = _WITHOUT_ROWS_TEST.read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+def _postgres_test_corpus() -> str:
+    texts = []
+    for path in sorted(_TESTS_DIR.rglob("test_*.py")):
+        if path.name in _NOT_A_ROWS_TEST:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if "scratch_database" in text:
+            texts.append(text)
+    return "\n".join(texts)
+
+
+def _named_in(corpus: str, path: Path) -> bool:
+    revision = str(parse_migration(path)["revision"])
+    return bool(re.search(rf"\b({re.escape(revision)}|{re.escape(path.stem)})\b", corpus))
+
+
+def test_data_migrations_are_tested_on_rows():
+    """Rule 9: a migration whose raw SQL copies or rewrites rows ships a PostgreSQL test naming it."""
+    corpus = _postgres_test_corpus()
+    allowed = set(_grandfathered())
+    missing = [
+        path.name
+        for path in sorted(VERSIONS_DIR.glob("*.py"))
+        if path.name not in _BASELINE_REVISIONS
+        and path.name not in allowed
+        and _copies_rows(path.read_text(encoding="utf-8"))
+        and not _named_in(corpus, path)
+    ]
+    assert not missing, (
+        "Data migrations with no PostgreSQL test on rows (rule 9 of dev-docs/reference/migrations-safety.md): "
+        "add a test that opens scratch_database, writes source rows and runs the revision (see "
+        "tests/test_s5251domset01_copies_rows_postgres.py):\n  " + "\n  ".join(missing)
+    )
+
+
+def test_the_data_migration_grandfather_list_only_shrinks():
+    listed = _grandfathered()
+    assert len(listed) == len(set(listed)), "duplicate entries in the grandfather list"
+    gone = sorted(name for name in listed if not (VERSIONS_DIR / name).is_file())
+    assert not gone, f"listed migrations that no longer exist: {gone}"
+    corpus = _postgres_test_corpus()
+    tested = [name for name in listed if _named_in(corpus, VERSIONS_DIR / name)]
+    assert not tested, f"now tested on rows, remove them from {_WITHOUT_ROWS_TEST.name}: {tested}"
+    assert len(listed) <= _DATA_MIGRATION_GRANDFATHER_MAX
+
+
+def test_copies_rows_heuristic():
+    assert _copies_rows('X = """INSERT INTO a (id) SELECT id FROM b"""')
+    assert _copies_rows('op.execute("UPDATE t SET a = 1 WHERE b IS NULL")')
+    assert not _copies_rows('op.execute("SELECT 1 FROM information_schema.tables WHERE table_name = :n")')
+    assert not _copies_rows('op.execute("INSERT INTO t (a) VALUES (1)")')
+    assert not _copies_rows('def f():\n    """UPDATE t SET a = 1"""\n')

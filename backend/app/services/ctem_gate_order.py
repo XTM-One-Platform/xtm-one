@@ -187,6 +187,7 @@ async def pending_decisions(
     faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
@@ -220,7 +221,7 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
-    from app.services.ctem_execution_failure_link import failure_case
+    from app.services.ctem_execution_failure_link import failure_cases
 
     try:
         found = await work_item_service.list_work_items(
@@ -241,7 +242,8 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
             "_at": item.get("created_at") or "",
         }
         for item in found
-        if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
+        # One fault on one asset lists every case it hits (#5558).
+        if case_id in failure_cases(item.get("correlation_key"), item.get("payload"))
     ]
 
 
@@ -253,11 +255,17 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
 
     Keyed on a draft, a rule or an entity, never on the case, so the ``ctem:`` read misses them;
-    the case is their payload ``ctem_case_id`` (``pir_desk_case_fold``, ``opencti_pir_desk``).
+    the cases are their payload ``ctem_case_ids`` / ``ctem_case_id`` (``pir_desk_case_fold``,
+    ``opencti_pir_desk``): a draft serving several cases is listed on each of them (#5627).
+    #5680: a draft card with no explicit link is listed on the cases it serves without naming
+    them (``work_item_ctem_case.derived_cases``: its signal's, its threats'), as its lead reads;
+    #5694: those cards are derived together, in one session and a bounded number of queries
+    (``work_item_ctem_case.DerivedBatch``), never one session per card.
     Never raises: an unreadable list answers ``[]``.
     """
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
+    from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
     try:
         found = await work_item_service.list_work_items(
@@ -266,11 +274,16 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     except Exception:
         logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
         return []
+    waiting = [item for item in found if item.get("needs_human")]
+    batch = DerivedBatch(waiting)
     out: list[dict[str, Any]] = []
-    for item in found:
+    for item in waiting:
         payload = item.get("payload")
-        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
-        if not item.get("needs_human") or linked != case_id:
+        linked = {str(linked_id) for linked_id in payload_case_ids(payload)}
+        if not linked:
+            derived = await derived_cases(item, batch)
+            linked = {str(c) for c in derived.case_ids} if derived is not None else set()
+        if case_id.strip().lower() not in linked:
             continue
         out.append(
             {
@@ -309,6 +322,62 @@ async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version
         linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
         key = str(item.get("correlation_key") or "")
         if not item.get("needs_human") or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": key,
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                "overdue": deadline_passed(decision_deadline_of(item)),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
+
+
+#: #5530: the key of the one production change decision of a detection rule. Keyed on the rule, never on
+#: the case, so the ``ctem:<x>:<case id>`` read misses it; the cases it serves are its ``payload.changes``.
+PRODUCTION_CHANGE_RULE_PREFIX = "ctem:production-change:rule:"
+
+
+def rule_change_cases(payload: object) -> set[str]:
+    """The case ids a rule's production change decision serves (#5530): ``ctem_case_id`` and each ``changes[].case_id``. Pure."""
+    if not isinstance(payload, Mapping):
+        return set()
+    found = {str(payload.get("ctem_case_id") or "").strip()}
+    changes = payload.get("changes")
+    for change in changes if isinstance(changes, list) else []:
+        if isinstance(change, Mapping):
+            found.add(str(change.get("case_id") or "").strip())
+    found.discard("")
+    return found
+
+
+async def _open_rule_change_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open production change decisions of a detection rule that list *case_id* among their changes (#5530).
+
+    One decision per rule may serve several cases: it is listed on each case its ``payload.changes``
+    names, as the per-case gap card it replaces was (#5206). Never raises: an unreadable list answers ``[]``.
+    """
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=PRODUCTION_CHANGE_RULE_PREFIX, open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        key = str(item.get("correlation_key") or "")
+        if not item.get("needs_human") or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
+            continue
+        if case_id not in rule_change_cases(payload):
             continue
         out.append(
             {
@@ -841,6 +910,7 @@ __all__ = [
     "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
+    "rule_change_cases",
     "waited_item_keys",
     "waited_refusal",
     "waiting_state_refusal",

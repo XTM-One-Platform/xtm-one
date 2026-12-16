@@ -435,6 +435,8 @@ class FlowRunStepResponse(BaseModel):
     error: str | None = None
     # A completed step whose answer read as an error.
     warning: str | None = None
+    #: ``error_answer``: an integration operation answered with an error; None otherwise.
+    warning_kind: str | None = None
     started_at: str
     completed_at: str | None = None
 

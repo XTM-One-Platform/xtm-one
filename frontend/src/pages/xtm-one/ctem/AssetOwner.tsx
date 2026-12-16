@@ -5,14 +5,17 @@
  * inventory reader with its name and where it comes from, set by an administrator through a picker of teams and
  * people (never free text). The device user an endpoint manager reports stays its own field (AssetOverview).
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
+import { settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useSetOwner, type EffectiveOwner, type OwnerChoice, type OwnerLabel } from "@/hooks/api/useAssetOwnersApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
+import { useCanonicalAssets } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
@@ -201,7 +204,7 @@ export function OwnerPicker({
           toast({ title: next === NO_OWNER ? removed : t_i18n("Owner saved"), variant: "success" });
           onDone();
         },
-        onError: (error) => toast({ title: t_i18n("The owner was not saved"), description: error.message, variant: "error" }),
+        onError: (error) => toast({ title: t_i18n("The CTEM owner was not saved"), description: error.message, variant: "error" }),
       },
     );
   };
@@ -219,5 +222,36 @@ export function OwnerPicker({
         {t_i18n("Cancel")}
       </Button>
     </div>
+  );
+}
+
+/**
+ * The asset owner field of the update form (#5583 UX r2 B2): the accountable person or group, informational, never a
+ * CTEM owner. It suggests the inventory identities (the directory's users and groups) whose name holds what is typed,
+ * and takes any other name as free text; the asset page links a name that matches an identity.
+ */
+export function AssetOwnerInput({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
+  const listId = useId();
+  const identities = useCanonicalAssets({ q: value, offset: 0, limit: 20, filters: { category: ["identity"] } });
+  const names = [...new Set((identities.data?.items ?? []).map((item) => item.name).filter(Boolean))];
+  return (
+    <>
+      <Input
+        id="entry-asset_owner"
+        aria-labelledby={settingsFieldLabelId("entry-asset_owner")}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        maxLength={200}
+        list={listId}
+        autoComplete="off"
+        data-testid="ctem-entry-asset-owner"
+      />
+      <datalist id={listId}>
+        {names.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    </>
   );
 }

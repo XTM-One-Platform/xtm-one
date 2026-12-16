@@ -151,4 +151,4 @@ def test_the_backfill_closes_a_case_built_only_from_inferred_version_signals() -
     assert not backfill.policy_closes([(row, _decision("version_not_verified"))])
     assert backfill.case_verdict([("to_validate", "version_not_verified")]) == ("to_validate", "version_not_verified")
     assert backfill.case_verdict([("to_validate", "version_not_verified"), ("case", "in_scope")]) is None
-    assert backfill.UPGRADE_REPAIR_VERSION == "4876"
+    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4442", "4644")

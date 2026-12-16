@@ -4,19 +4,19 @@ This document provides a comprehensive technical overview of the XTM One platfor
 
 ## 1. Overview
 
-XTM One is an **autonomous agentic assistant platform**. Unlike traditional chatbots that simply respond to user queries, Copilot is built around **autonomous agents** that can proactively execute tasks based on triggers (schedules, webhooks, external events).
+XTM One is an **autonomous agentic assistant platform**. Unlike traditional chatbots that simply respond to user queries, XTM One is built around **autonomous agents** that can proactively execute tasks based on triggers (schedules, webhooks, external events).
 
 The system is designed to be:
-- **Generic**: Not tied to a specific domain; behavior is defined by agent configuration.
-- **Extensible**: Supports custom tools (Docker-preferred JS/Python sandbox), MCP servers, agent skills, and external integrations.
-- **Multi-Model**: Works with any LLM provider (Anthropic, OpenAI, Google, Mistral, OpenRouter, Ollama, Azure, Bedrock, LiteLLM, Custom OpenAI-compatible).
-- **Secure**: All credentials are Fernet-encrypted; no sensitive data in environment variables.
+- **Generic at its core**: Agents, assignments, flows, tools and knowledge are domain-agnostic; behavior is defined by agent configuration. The XTM security product (CTEM, asset inventory, investigations; see [Section 3.5](#35-product-domains)) is built on that core as built-in fleets, tools and pages.
+- **Extensible**: Supports custom tools (Docker-preferred JS/Python sandbox), MCP servers, agent skills, external integrations, and partner agents over A2A.
+- **Multi-Model**: Works with any LLM provider (Anthropic, OpenAI, Google Gemini and Vertex AI, Mistral, xAI, Azure OpenAI, AWS Bedrock, OpenRouter, Ollama, LM Studio, LiteLLM, the Filigran AI Gateway, any OpenAI-compatible endpoint), plus image, video, speech, transcription and music models.
+- **Secure**: All credentials are Fernet-encrypted or read from an external secret vault; no sensitive data in environment variables.
 - **Event-Driven**: Assignments are triggered by events, not just user chat.
-- **Observable**: Integrated Langfuse tracing for LLM calls, tool usage, and assignment runs.
+- **Observable**: A native LLM trace store (PostgreSQL or ClickHouse), with optional Langfuse export.
 
 ## 2. High-Level Architecture
 
-The platform is containerized via Docker Compose with five services. A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
+The platform is containerized via Docker Compose: the platform, the worker (scaled with `--scale worker=N`), a two-replica `worker-preview` pool that also draws Video Studio scene previews, PostgreSQL, Redis and RustFS, plus an optional OpenSandbox server (`opensandbox` profile). A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
 
 ```mermaid
 graph TD
@@ -26,6 +26,9 @@ graph TD
         Widget[Public Chat Widget]
         LLMClient[LLM Client / API Key]
         MCPClient[MCP Client]
+        Partner[A2A Partner Agents]
+        Suite[OpenCTI / OpenAEV / OpenCRQ]
+        Desktop[XTM One Desktop / Runner]
     end
 
     subgraph Service Layer
@@ -35,13 +38,13 @@ graph TD
             Scheduler["Autonomous Scheduler\n(in-process asyncio task)"]
         end
 
-        Worker["Worker Container\n(SAQ jobs + orchestration reconciler)"]
+        Worker["Worker Container\n(SAQ jobs + orchestration reconciler\n+ background loops)"]
     end
 
     subgraph Data Layer
         PG[(PostgreSQL 17 + pgvector)]
         Redis[(Redis 8)]
-        MinIO[(Silo / S3 Storage)]
+        MinIO[(RustFS / S3 Storage)]
     end
 
     subgraph "External Ecosystem"
@@ -50,6 +53,7 @@ graph TD
         Integrations[Integrations\nMicrosoft, Google, Slack]
         Channels[Channel Platforms\nSlack, Teams, WhatsApp,\nTelegram, Discord, Google Chat]
         Langfuse[Langfuse\nObservability]
+        Relay[XTM One Relay\ninside a customer network]
     end
 
     Browser -->|HTTP/SSE| API
@@ -57,6 +61,10 @@ graph TD
     Widget -->|HTTP| API
     LLMClient -->|OpenAI-compat /v1| API
     MCPClient -->|Streamable HTTP /mcp| API
+    Partner <-->|A2A JSON-RPC /a2a| API
+    Suite -->|Registration, events, embedded chat, platform MCP| API
+    Desktop -->|Outbound WebSocket, pulls commands| API
+    Relay -->|Outbound WebSocket, pulls requests| API
     API -->|catch-all /| React
 
     API -->|Read/Write| PG
@@ -78,11 +86,14 @@ graph TD
 | Component | Technology | Responsibilities |
 |-----------|------------|------------------|
 | **Platform** | Python 3.14, FastAPI + React 19, Vite 8, Tailwind CSS 4 | Unified container: REST API, SSE streams (chat, activity), the runner and relay WebSockets, authentication (JWT + OIDC + SAML), LLM proxy, MCP agent endpoint, agentic loop execution, the autonomous scheduler, and static serving of the built frontend (FastAPI catch-all) and Office Add-in. Listens on port 4000. |
-| **Autonomous Scheduler** | Python (in-process asyncio task) | Runs every 60s inside the platform process. Handles cron-triggered assignments, integration event polling, OAuth token refresh, KB sync, memory maintenance, skill auto-refresh, API key stats flush, quota flush, and AI adoption metrics collection. |
-| **Worker** | Python, SAQ | Separate container running SAQ jobs (document processing, agent task jobs) plus the durable orchestration reconciler that drives assignment dispatch, evaluation runs, and sub-agent tasks. See [Section 8](#8-background-processing--execution-model). |
+| **Autonomous Scheduler** | Python (in-process asyncio task) | Ticks every 60s in the platform process, at most once per window across all uvicorn workers and replicas (Redis lock). Dispatches scheduled assignments, flows, evaluations and work items, polls integration events, refreshes OAuth tokens, syncs knowledge bases and skills, runs timers, retention and maintenance. See [Section 8.4](#84-autonomous-scheduler). |
+| **Worker** | Python, SAQ | Separate container running SAQ jobs (document processing, organization imports, worksets, push notifications, workspace indexing, ROI backfill), the durable orchestration reconciler that drives assignment dispatch, evaluation runs, sub-agent tasks and video renders, and the heavy background loops (CTEM passes, organization syncs). See [Section 8](#8-background-processing--execution-model). |
+| **Worker preview** | Python, SAQ | A second pool of the same worker (two replicas): it runs everything the worker runs, but draws only Video Studio scene previews, never a whole render. |
+| **XTM One Desktop / Runner** | Rust (Tauri), `apps/runner` | Native client hosting the web app, and a runner daemon that connects out to `/api/v1/runners` and pulls commands for the `computer_use` tools (shell, files, screenshots, browser, input) and GPU training jobs. |
+| **XTM One Relay** | Rust, `apps/relay` | Egress proxy inside a customer network: connects out to `/api/v1/relays/connect` and pulls the HTTP requests routed to its relay group (integrations, MCP servers, flow HTTP steps). Fails closed. See [relays.md](relays.md). |
 | **PostgreSQL** | PostgreSQL 17 + pgvector | Primary persistent store. Relational data (Users, Agents, Assignments, orchestration executions) and vector embeddings (Agent Memory, Knowledge Base chunks). |
 | **Redis** | Redis 8 | SAQ job queue, pub/sub for chat turn fan-out, caching, short/medium-term agent and user memory. |
-| **Silo** | Silo (S3-compatible, community-maintained MinIO fork) | Object storage for chat file attachments, AI-generated images, and code interpreter charts. Swappable with AWS S3. |
+| **RustFS** | RustFS (S3-compatible, Apache 2.0; replaced Silo, the MinIO fork) | Object storage for chat file attachments, AI-generated images, and code interpreter charts. Swappable with AWS S3. |
 
 ## 3. Core Concepts & Data Models
 
@@ -118,7 +129,7 @@ The automation engine. An assignment defines **when** an agent acts and **what**
 
 | Entity | What it is |
 |--------|------------|
-| **Integration** | OAuth-connected or API-key-based external service (Microsoft, Google, GitHub, Slack, Notion, Jira, HubSpot, Figma, LinkedIn, X, Facebook, Bluesky, OpenCTI, OpenAEV, Metabase, Planhat, Perk, Drata, HiBob, Ashby, Carta, NewsAPI, RSS, Google Search, Credly, Concord, n8n, and more). All credentials stored encrypted in DB. Optional `description` field surfaced to agents as tool context. |
+| **Integration** | OAuth-connected or API-key-based external service, one provider module each under `backend/app/integrations/providers/` (about 165): the Filigran platforms (OpenCTI, OpenAEV, OpenCRQ, XTM Hub), threat intelligence, SIEM and SOAR, EDR, vulnerability and attack simulation, identity, cloud, ticketing and dev (Jira, ServiceNow, GitHub, GitLab), productivity (Microsoft 365, Google Workspace, Notion), messaging, social, business and HR, LLM accounts, A2A federation, and any OpenAPI specification. All credentials stored encrypted in DB or read from a secret vault. Optional `description` field surfaced to agents as tool context. Contract: [integrations-and-knowledge-bases.md](reference/integrations-and-knowledge-bases.md). |
 | **Channel Bot** | Standalone messaging platform bot (Slack, Teams, WhatsApp, Telegram, Discord, Google Chat) with encrypted credentials. Separate from integrations — uses bot tokens, not OAuth. Has `allow_anonymous`, `allow_private`, and `only_mention` flags with bot-enforced resolution (the bot-level setting is a hard constraint; the agent override applies only when the bot allows it). |
 | **Knowledge Base** | Vectorized document collection for RAG. Documents are chunked, embedded, and stored in pgvector. Supports sync sources (Notion, Google Drive, OneDrive/SharePoint, GitHub, Drata, website crawl). Tracks `query_count` for usage analytics. |
 | **MCP Server** | External tool server via Model Context Protocol. Agents use MCP tools during chat and assignment execution. Supports `hide_from_chat` and `is_public_catalog`. Supports OAuth 2.1 authentication for secured MCP servers. |
@@ -126,35 +137,61 @@ The automation engine. An assignment defines **when** an agent acts and **what**
 | **Agent Skill** | Reusable instruction set following the [Agent Skills spec](https://agentskills.io). URL to a SKILL.md file, fetched and cached in DB, injected into agent system prompts at runtime. Auto-refreshed every 24 hours by the scheduler. |
 | **Prompt** | Reusable prompt template. Can be attached to agents (injected into system prompts) or used directly from chat. Supports `hide_from_chat` and `is_public_catalog`. |
 | **Variable** | User-defined named variable with an encrypted value. Variables can be referenced in assignment prompts and resolved at execution time by the `variable_resolver` service. |
-| **Agent Template** | DB-backed reusable agent config. 9 built-in templates seeded at startup: Mail Desk, Support Relay, Channel Monitor, News Monitor, GitHub Sentinel, Social Media Manager, Deal Desk, HR Operations, Compliance Watchdog. Admin-editable. Users create agents from templates or from scratch. |
+| **Agent Template** | DB-backed reusable agent config. 10 built-in templates seeded at startup: Mail Desk, Support Relay, Channel Monitor, News Monitor, GitHub Sentinel, Social Media Manager, Deal Desk, HR Operations, Compliance Watchdog, SEO Research Analyst. Admin-editable. Users create agents from templates or from scratch. |
 | **General Assistant** | Platform-wide chat config (LLM model + system prompt + channel routing via `channel_config`). Admin-set, users can override model. |
 | **Audit Log** | Immutable record of user actions (CRUD, config changes, auth events). Admin-only. |
 | **Group** | Admin-managed user group for entity sharing via `shared_group_ids`. |
 | **Public Catalog** | The Filigran AI Catalog of published entities. Company-managed entities with `is_public_catalog = True` are browsable by anyone (no auth required). Authenticated users can one-click clone catalog items into their own account. Supported types: Agents, Prompts, Skills, MCP Servers, Custom Tools. |
-| **MCP Agent Endpoint** | Exposes Copilot agents as MCP tools via Streamable HTTP (JSON-RPC 2.0). Two modes: **User** (`POST /mcp/user`, API key auth `fcp-...`, user-selected agents) and **Global** (`POST /mcp/global`, MCP key auth `mcp-...`, admin-selected agents). Each agent becomes a tool (slug = tool name, persona = description). |
+| **MCP Agent Endpoint** | Exposes agents as MCP tools via Streamable HTTP (JSON-RPC 2.0). Two modes: **User** (`POST /mcp/user`, API key auth `fcp-...`, user-selected agents) and **Global** (`POST /mcp/global`, MCP key auth `mcp-...`, admin-selected agents). Each agent becomes a tool (slug = tool name, persona = description). |
 | **AI Adoption Dashboard** | Admin dashboard for tracking agentic AI adoption on the platform across the organization (Overview and Adoption Gaps), from the platform's own daily metrics. |
 
 ### 3.4 Entity Visibility (Three-Tier Model)
 
-Entity visibility follows three tiers: **own + group-shared + company-managed**.
+Entity visibility follows three tiers: **own + shared + company-managed**.
 
 | Tier | Column | Visibility | Permissions |
 |------|--------|------------|-------------|
 | **Own** | `user_id = current_user.id` | Private to the creator | Full read/write |
-| **Group-shared** | `shared_group_ids` overlaps user's groups | Visible to group members | Full read/write (violet "Shared" badge) |
+| **Shared** | `shared_group_ids` overlaps user's groups, or `shared_user_ids` names the user | Visible to those groups and users | Per grant tier: `read_only` (default), `config`, `config_with_chats` (also reads the agent's chats); the strongest grant wins |
 | **Company-managed** | `is_company_managed = True` | Visible to all users | Read-only for non-admins (amber "Read-only" badge), full read/write for admins |
 
-All main entities (Agents, Integrations, Knowledge Bases, MCP Servers, Custom Tools, Channel Bots, Prompts) support this model. Toggling from company-managed → private auto-cleans references from other users' agents.
+All main entities (Agents, Integrations, Knowledge Bases, MCP Servers, Custom Tools, Channel Bots, Prompts) support this model. Toggling from company-managed → private auto-cleans references from other users' agents. Admins see and edit everything; who may edit is `can_manage()` in `api/v1/helpers.py`. Full contract: [entities.md](reference/entities.md).
+
+### 3.5 Product Domains
+
+The features built on the core entities. Each has its own design document; the entity contracts are in [entities.md](reference/entities.md).
+
+| Domain | What it does | Design |
+|--------|--------------|--------|
+| **CTEM** | Continuous threat exposure management: signals from scanners and threat intelligence route into exposure cases, which are validated in OpenAEV, pass decision gates and go to remediation and tickets. Runs as built-in fleets of stage agents. XTM One mode only. | [ctem-cases.md](ctem-cases.md), [ctem-signals.md](ctem-signals.md), [ctem-fleets.md](ctem-fleets.md) |
+| **Organization and asset inventory** | The organization profile, PIRs and enterprise knowledge, and the inventory of assets, software and primary assets, synced with OpenCTI and OpenCRQ. | [asset-model.md](asset-model.md) |
+| **Deep Investigations** | A bounded multi-source investigation that writes a cited report and can push STIX to OpenCTI; user-built source packs. | [investigation-pack-builder.md](investigation-pack-builder.md) |
+| **Presentations and Reports** | Agent-generated slide decks, portrait pages and executive reports from brand templates, with sharing, polls, presenter views and PDF / PPTX / DOCX export. | [presentations.md](presentations.md) |
+| **Custom Dashboards** | Widget pages an agent builds over XTM One, OpenCTI, OpenAEV and OpenCRQ data, with live widgets, widget packs and public links. | [dashboard-studio-next.md](dashboard-studio-next.md) |
+| **Video Studio** | Demo recordings in the backend browser, composed, checked, voiced and rendered into videos by the worker. | [video-studio.md](video-studio.md) |
+| **Flows** | Visual node graphs stored as one JSON document, run by the flow engine; imports, versions, shadow runs against a live assignment. | [entities.md](reference/entities.md) |
+| **Fleets** | Teams of agents with roles, an autonomy level, a run budget and a fleet-as-code spec; fork, transfer, reset. | [fleet-fork.md](fleet-fork.md) |
+| **Work items, shared state, worksets, workspaces** | The durable task graph between agents and people, cross-run state, corpus ingestion and clustering, and the scopes conversations are filed in. | [work-item-staleness.md](work-item-staleness.md) |
+| **Human gates** | One answer path for every decision an agent waits on: chat, signed links, Teams / Slack / Google Chat / WhatsApp cards; tool approval policies; delegated decisions. | [human-gates.md](human-gates.md) |
+| **Agent Accounts** | An agent operating a real person's mailbox, Teams or WhatsApp account through delegated OAuth, with triage rules. | [agent-accounts.md](reference/agent-accounts.md) |
+| **Evaluations and Training** | Agents and flows scored on versioned datasets; LoRA / QLoRA fine-tuning on a GPU runner. | [evaluations.md](reference/evaluations.md), [training.md](training.md) |
+| **Platform Health** | Self-diagnosis of XTM One and the Filigran platforms: cycles, signals, findings, experiments, improvement proposals. | [platform-health.md](platform-health.md) |
+| **Value and ROI** | The value of agent and chat work in units of work, a ledger and baselines, per agent, fleet and organization. | [roi-methodology.md](roi-methodology.md) |
+| **Browser Profiles** | Saved sign-ins to web applications for the browser tool, with TOTP and MFA, kept alive by the worker. | [browser-profiles.md](browser-profiles.md) |
+| **Sandbox workspace and coding labs** | A git-capable sandbox workspace for agents; one Kubernetes pod per agentic coding lab. | [sandbox-workspace.md](reference/sandbox-workspace.md), [agentic-labs.md](reference/agentic-labs.md) |
+| **Intents and Verticals** | Capability routing: the Filigran platforms ask for an intent and XTM One runs the bound agent. | [intents-and-verticals.md](intents-and-verticals.md) |
+| **Mobile companion** | Phone shell with an inbox, Web Push, linked phones and a PIN lock. | [mobile-companion-feature-flag.md](mobile-companion-feature-flag.md) |
 
 ## 4. The Agentic Loop
 
 The **Agentic Loop** is the core engine that drives autonomous behavior. It is a recursive "Think → Act → Observe" cycle that allows the LLM to use tools iteratively until a goal is achieved.
 
-It is implemented in `backend/app/tools/agent_loop.py` and orchestrated by:
-- `agent_chat.py` — real-time chat with agents
-- `general_chat.py` — General Assistant chat
-- `assignment_engine.py` — background assignment automation
-- `public_chat.py` — public embeddable widget
+It is implemented in `backend/app/tools/agent_loop.py` (contract: [backend-tools-agent-loop.md](reference/backend-tools-agent-loop.md)) and orchestrated by:
+- `services/agent_chat.py` — real-time chat with agents
+- `services/general_chat.py` — General Assistant chat
+- `services/assignment_engine.py` — background assignment automation, through the orchestration engine
+- `api/v1/public_chat.py` — public embeddable widget
+- The `/v1` LLM proxy, the `/mcp/user` and `/mcp/global` agent endpoints, and inbound A2A tasks, which run an agent turn for an external caller
 
 ### 4.1 Execution Flow
 
@@ -213,7 +250,8 @@ The loop supports a heterogeneous mix of tools:
 
 | Type | Source | Execution |
 |------|--------|-----------|
-| **Built-in Tools** | Python functions in the backend | `search_memory`, `store_memory`, `invalidate_memory`, `search_knowledge`, `generate_image`, `code_interpreter` (sandboxed Python subprocess with matplotlib chart capture), `web_fetch`, `browser` (Playwright headless) |
+| **Built-in Tools** | Python modules in `services/builtin_tools/` (about 85), grouped in opt-in suites an agent enables through `Agent.builtin_tool_ids` | Memory, knowledge, web and browser, code interpreter and sandbox workspace, computer use on a runner, media and documents (images, presentations, reports, dashboards, video), coordination (work items, shared state, timers, decisions), platform building, CTEM and CTI, quality and health. Contract: [backend-services-tools.md](reference/backend-services-tools.md), [backend-tools-tool-gating.md](reference/backend-tools-tool-gating.md) |
+| **A2A Delegation** | Partner agents registered for outbound A2A | Delegates a task to an external agent and collects its result through a callback (see [Section 6.6](#66-agent-to-agent-a2a)) |
 | **MCP Tools** | External servers via Model Context Protocol | Managed by MCP runtime, loaded at execution time |
 | **Custom Tools** | User-defined JavaScript/Python | Docker container preferred when available (`CUSTOM_TOOL_SANDBOX`, default `auto`; `--network=none`, `--read-only`, `--cap-drop=ALL`, 128MB limit) with subprocess fallback |
 | **Integration Tools** | Auto-generated from connected accounts | `outlook_send_email`, `github_create_issue`, etc. Scoped by element bindings. |
@@ -331,15 +369,22 @@ The platform supports multiple LLM providers simultaneously through a custom rou
 | Anthropic | Native SDK | Claude models |
 | OpenAI | Native SDK | GPT models |
 | Google | Native SDK | Gemini models |
+| Vertex AI | Native SDK (Gemini provider) | Gemini on Google Cloud |
 | Mistral | OpenAI-compatible | Via `openai_compat` |
+| xAI | OpenAI-compatible | Grok models |
 | OpenRouter | OpenAI-compatible | Multi-model gateway |
 | Ollama | OpenAI-compatible | Local models |
+| LM Studio | OpenAI-compatible | Local models, with a model management console |
 | Azure OpenAI | OpenAI SDK | Enterprise Azure |
 | AWS Bedrock | Boto3 | Anthropic/other on AWS |
 | LiteLLM | OpenAI-compatible | Universal proxy |
-| Custom OpenAI | OpenAI-compatible | vLLM, TGI, LocalAI, LM Studio, any OpenAI-compatible endpoint |
+| Filigran AI Gateway | OpenAI-compatible | Authenticated by default with a signed XTM JWT per request; a static token when the credential carries one |
+| MeraGPT, OVHcloud AI Endpoints, Abliteration | OpenAI-compatible | Hosted model services, each with its own console |
+| Custom OpenAI | OpenAI-compatible | vLLM, TGI, LocalAI, any OpenAI-compatible endpoint |
 
-All providers implement a common `BaseLLMProvider` interface: `chat()`, `chat_stream()`, `embed()`, `list_models()`, `list_embedding_models()`, `list_image_models()`, and `generate_image()` (optional). All LLM calls use a shared retry helper (`retry_llm_call()`) with exponential back-off + jitter for transient errors (429, 529, 5xx).
+Media generation sits beside chat in `backend/app/llm/`: images (`images.py`), video (`video.py`: OpenAI Videos API, Gemini, ElevenLabs, Kling, Runway, Seedance), speech (`speech.py`), transcription (`transcription.py`, OpenAI) and music (`music.py`: ElevenLabs, Gemini Lyria), with a configurable fallback model (`media_fallback.py`). Text Embeddings Inference (`tei_embedding_provider.py`) serves embeddings alongside the chat providers. Model limits, capabilities and prices come from the model catalog (`model_catalog.py`, `model_capabilities.py`).
+
+All chat providers implement a common `BaseLLMProvider` interface: `chat()`, `chat_stream()`, `embed()`, `list_models()`, `list_embedding_models()`, `list_image_models()`, and `generate_image()` (optional). All LLM calls use a shared retry helper (`retry_llm_call()`) with exponential back-off + jitter for transient errors (429, 529, 5xx).
 
 ### 6.2 Model Resolution Chain
 
@@ -362,7 +407,7 @@ Authentication uses platform API keys (`fcp-...` prefix). When `model: "agent:<s
 
 ### 6.4 MCP Agent Endpoint
 
-The platform can expose agents as MCP-compatible tools via Streamable HTTP (`/mcp`), enabling external MCP clients to invoke Copilot agents as tools. Two modes are supported:
+The platform can expose agents as MCP-compatible tools via Streamable HTTP (`/mcp`), enabling external MCP clients to invoke agents as tools. Two modes are supported:
 
 | Mode | Endpoint | Auth | Scope |
 |------|----------|------|-------|
@@ -372,6 +417,24 @@ The platform can expose agents as MCP-compatible tools via Streamable HTTP (`/mc
 Each agent becomes a tool where the slug is the tool name and the persona is the tool description. Tool execution runs the full agentic loop. Users configure exposed agents in their profile (`mcp_exposed_agent_ids`); admins configure the global endpoint in Settings.
 
 The MCP endpoint also supports **OAuth 2.1** authorization (`/mcp/oauth/*`) with dynamic client registration, token revocation (RFC 7009), and well-known metadata discovery (`/.well-known/oauth-authorization-server` per RFC 8414, `/.well-known/oauth-protected-resource` per RFC 9728). The same server is an OpenID Connect provider for product sign-in: `/.well-known/openid-configuration`, and an `id_token` (EdDSA, the `/xtm/auth/jwks` key, `aud` = the client id, claims per granted scope: `email`, `profile` (`name`, `xtm_title`), `xtm_role` (`xtm_role`, `xtm_super_admin`)) on the code exchange, only for a platform's sign-in client (created through platform registration, `sign_in_redirect_uris`) whose registration is active and that asked for `openid`; dynamically registered clients get none, and nothing changes for them. Such a product sign-in has no consent page: on a first-hand XTM One session (never an impersonation) the authorization page authorizes at once, the grant is audited with `"consent": false`, and the token response carries no refresh token and an access token bound to the client (`aud` = the client id), which no `/mcp/*` endpoint accepts. Under the opt-in `CREDENTIAL_TRANSPORT_STRICT`, registration and the token endpoint refuse a request the platform cannot confirm arrived over HTTPS through `api/deps.refuses_credential_transport`, like runner enrollment.
+
+### 6.5 Platform and XTM One MCP Servers
+
+Four more Streamable HTTP endpoints share the same transport (`api/v1/mcp_transport.py`) and OAuth:
+
+| Endpoint | Exposes | Module |
+|----------|---------|--------|
+| `POST /mcp/opencti`, `POST /mcp/openaev`, `POST /mcp/opencrq` | The business and knowledge tools of a registered Filigran platform, through a fail-closed allow-list, with no LLM involved. Community Edition; 404 while no such platform is registered; an admin can turn them off. | `api/v1/mcp_platform.py` ([platform-mcp-servers.md](platform-mcp-servers.md)) |
+| `POST /mcp/xtm` | XTM One itself: the agents, assignments, runs, knowledge bases, prompts, skills, custom tools, integrations, MCP servers and variables an operator manages, and the LLM traces of those runs. Enterprise Edition. | `api/v1/mcp_xtm.py` |
+
+The `mcp-registry/` entries for these servers and for the agent endpoint are published to the MCP Registry on release ([mcp-registry-publication.md](mcp-registry-publication.md)).
+
+### 6.6 Agent-to-Agent (A2A)
+
+`backend/app/a2a/` implements both directions of the A2A protocol:
+
+- **Inbound**: an exposed agent publishes a card at `/a2a/{card_token}/.well-known/agent-card.json` and takes JSON-RPC tasks at `/a2a/{card_token}/jsonrpc`. Partners authenticate with grants and tokens issued here, or federated through Microsoft Entra or Google. Tasks run as the exposure's run-as identity, push notifications report progress, and exposure is revoked when the agent's tier, owner or sharing changes ([a2a-server-operations.md](a2a-server-operations.md)).
+- **Outbound**: a registered partner agent (verified card, stored credentials, destination policy, circuit breaker) receives delegated tasks from an agent's delegation tool; results arrive at `/a2a/callbacks/{delegation_id}` and a sweep collects overdue delegations ([a2a-client-operations.md](a2a-client-operations.md)).
 
 ## 7. Channels & External Messaging
 
@@ -411,28 +474,40 @@ The platform includes a **Filigran AI Catalog** (`/api/v1/public/catalog`) that 
 - **No auth for reads**: Anyone can browse published agents, prompts, skills, MCP servers, and custom tools without authentication.
 - **One-click clone**: Authenticated users can clone catalog items into their own account.
 - **Publishing**: Company-managed entities with `is_public_catalog = True` are automatically published to the catalog.
-- **Frontend**: Dedicated public catalog pages (`/public/*`) with a separate layout, supporting list and detail views for all entity types.
+- **Frontend**: Catalog pages under `/catalog` (signed-in, shown when the catalog is enabled), with list and detail views for each entity type.
+
+### 7.5 Agent Accounts
+
+Beside channel bots, an agent can operate a real person's account on a messaging platform through that account's delegated OAuth integration: Gmail and Outlook / Microsoft Graph mailboxes, Teams, WhatsApp. It answers either on the person's behalf or as an AI user that is the agent, following ordered triage rules (`services/agent_accounts/`, [agent-accounts.md](reference/agent-accounts.md)).
 
 ## 8. Background Processing & Execution Model
 
 The platform has three distinct execution paths:
 
 1. **In-process async tasks** in the platform container for real-time chat (streaming requires it).
-2. The **durable orchestration FSM** (driven by the reconciler in the worker) for assignment runs, evaluation runs, and sub-agent tasks.
-3. The **SAQ worker** for document processing and agent task jobs.
+2. The **durable orchestration FSM** (driven by the reconciler in the worker) for assignment runs, evaluation runs, sub-agent tasks, flows, scheduled work items, Video Studio renders and sandbox and storage housekeeping (one adapter each in `services/orchestration_adapters/`).
+3. The **SAQ worker** for short, self-contained jobs (document processing, imports, pushes).
 
 ### 8.1 The Worker Container
 
-The worker container (`saq app.worker.settings`) runs two things in one process:
+The worker container (`saq app.worker.settings`) runs three things in one process:
 
-- **SAQ jobs** - two registered jobs in `backend/app/worker.py`:
+- **SAQ jobs** - the jobs registered in `backend/app/worker.py`:
 
 | Job | Enqueued | Purpose |
 |-----|----------|---------|
 | `process_document_job` | Via `enqueue_document_processing()` | Parse -> chunk -> embed documents for knowledge bases |
-| `run_agent_task_job` | Via the execution service | Agent task execution (task <-> assignment bridge) |
+| `organization_import_job` | `inventory/import_jobs.start` | Import the organization context from a platform, end to end |
+| `workset_auto_pass_job` | Workset processing, on a transient provider failure | Run the summary pass for one embedded workset document |
+| `workset_cluster_job` | When a workset is sealed and fully processed | Cluster the workset's near-duplicates |
+| `send_notification_push_job` | `mobile_push.queue_push` | Push one notification to the person's linked phones |
+| `index_workspace_conversation_job` | The autonomous tick | Index one idle conversation into its workspace's search |
+| `roi_backfill_job` | `roi_backfill.enqueue_backfill` | Count a subject's past runs and work items under its new ROI declaration |
 
 - **The orchestration reconciler** (`orchestration_reconciler.py`) - a background asyncio task started in the worker's `startup()` hook. It is the single drive loop for the durable FSM engine (see 8.3).
+- **Background loops** (`services/background_role.py`) - the CTEM background passes and the scheduled organization syncs, which read whole inventories and must not share an event loop with HTTP requests. The worker holds them through a Redis heartbeat; while no worker holds them, the platform process runs them instead.
+
+A second pool of the same worker, `worker-preview` (two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0`), runs everything the worker runs, but draws only Video Studio scene previews, never a whole render.
 
 Concurrency and job timeout are configurable (`WORKER_CONCURRENCY`, default 20; `WORKER_JOB_TIMEOUT`, default 600s).
 
@@ -479,10 +554,10 @@ Each job has a 600-second timeout. If the worker is not running, documents remai
 
 ### 8.3 Assignment Execution - Durable Orchestration FSM
 
-Assignment runs, evaluation runs (+ episode callbacks), and sub-agent tasks execute through a **durable orchestration engine** documented in detail in [dev-docs/FSM/](FSM/README.md). In short:
+Assignment runs, evaluation runs (+ episode callbacks), sub-agent tasks, flow runs, scheduled work items, Video Studio renders and storage and sandbox housekeeping execute through a **durable orchestration engine** documented in detail in [dev-docs/FSM/](FSM/README.md). In short:
 
 - One table - `orchestration_executions` - is the single source of truth for scheduling (`run_at`, which also implements assignment delays), in-flight ownership (`lease_owner` / `lease_expires_at`), hard timeouts (`deadline_at`), and retries (`attempt_count` / `max_attempts`). There are no Redis `delayed_run:*` keys.
-- Producers (cron scheduler, manual trigger, webhooks, evaluation API) create an execution via `orchestration_engine.create_execution(...)` and commit - nothing executes in the web process.
+- Producers (cron scheduler, manual trigger, webhooks, evaluation API, flow runner, scheduled work-item runner, Video Studio, storage purge and report) create an execution via `orchestration_engine.create_execution(...)` and commit - nothing executes in the web process.
 - The **reconciler** (`orchestration_reconciler.py`, running in the worker) sweeps deadlines, reclaims expired leases, claims due executions with `FOR UPDATE SKIP LOCKED`, and runs each via its adapter under a heartbeated lease, then drives the transactional outbox for resume events (e.g. HITL responses).
 - Crash recovery is intrinsic: a dead worker's leases expire and executions are reclaimed (re-run) or dead-lettered automatically.
 
@@ -490,7 +565,7 @@ Real-time chat (agent, general, public) does **not** go through the FSM - token-
 
 ### 8.4 Autonomous Scheduler
 
-The autonomous scheduler runs as an asyncio background task inside the platform process (started in `main.py` lifespan). It ticks every 60 seconds and handles:
+The autonomous scheduler runs as an asyncio background task inside the platform process (started in `main.py` lifespan). It ticks every 60 seconds; a Redis window lock lets one process across all uvicorn workers and replicas run each tick. The main duties:
 
 | Task | Frequency | What it does |
 |------|-----------|-------------|
@@ -513,7 +588,20 @@ The autonomous scheduler runs as an asyncio background task inside the platform 
 | **AI adoption metrics sync** | Hourly | Aggregates the platform's own agentic AI usage into `ai_adoption_metrics` |
 | **Usage telemetry export** | Every tick (one export per install every 6 h) | Takes the telemetry window lease; the process that gets it recomputes the usage telemetry snapshot from the database and exports it |
 
+The tick also runs, each on its own cadence:
+
+- **Dispatch**: scheduled flows and work-item flows, scheduled work items and digests, assignments fanned out per user, due timers, past-due work items, overdue decisions, platform event retries and redeliveries.
+- **Integration upkeep**: flow integration event polling, Microsoft Graph event subscriptions, event trigger provisioning on the providers that need it (`services/trigger_provisioning.py`), GitHub pull request CI polling, agent-account maintenance, Nova rule and custom tool source syncs.
+- **Delivery**: pending notifications, announcements and work-item cards; API key expiry and unpriced-model notices.
+- **Recovery**: orphaned sub-agent tasks, stranded hand-backs, orphaned or unresumed Video Studio renders, documents deferred while AI was unavailable.
+- **Runners**: stale runners, expired commands, auto-update.
+- **Retention**: audit logs, traces (ClickHouse included), uploads, request logs, sandbox copies, flow events, Video Studio media and caches, worksets.
+- **Catalog and costs**: model catalog pulls and price sync, closing cost days, attribution, ledger and daily-stats backfills.
+- **Quality**: Platform Health and analysis ticks, the flow shadow tick, user memory sweeps.
+
 Implementation: `backend/app/services/autonomous.py` -> `run_autonomous_tick()`.
+
+Beside the tick, the platform process runs long-lived lifespan tasks: the annotation index build, the security options refresh, the cut-turn resume sweep, work-item dispatch wake, the A2A task reaper, client sweep and owed-cancel loop, the CTEM upgrade repairs, the Discord gateway, the Defender event stream and the branding refresh. The CTEM passes and organization syncs run there only while no worker holds them (see 8.1).
 
 ### 8.5 Scaling
 
@@ -551,11 +639,11 @@ Custom tools allow users to write JavaScript or Python that agents can invoke:
 - **Database ORM**: SQLAlchemy 2.0 (Async) + Alembic for migrations
 - **Validation**: Pydantic 2.13
 - **Task Queue**: SAQ (Simple Async Queue) on Redis
-- **LLM Abstraction**: Custom multi-provider router (Anthropic, OpenAI, Google, Mistral, OpenRouter, Ollama, Azure, Bedrock, LiteLLM, Custom OpenAI-compatible)
+- **LLM Abstraction**: Custom multi-provider router (see [Section 6.1](#61-multi-provider-support))
 - **MCP**: Model Context Protocol SDK for tool server communication
 - **Security**: Fernet encryption for secrets, JWT + OIDC + SAML for auth
-- **Observability**: Langfuse tracing for LLM calls and assignment runs
-- **File Storage**: Silo (S3-compatible)
+- **Observability**: Native trace store (PostgreSQL or ClickHouse), optional Langfuse export, Prometheus metrics
+- **File Storage**: RustFS (S3-compatible)
 - **Browser Automation**: Playwright (headless) for the `browser` built-in tool
 
 ### Frontend
@@ -563,10 +651,15 @@ Custom tools allow users to write JavaScript or Python that agents can invoke:
 - **Build Tool**: Vite 8
 - **Routing**: React Router DOM 7
 - **State Management**: TanStack Query 5 (server state)
-- **Styling**: Tailwind CSS 4 + Radix UI primitives
-- **Animations**: Tailwind CSS keyframes + Radix UI transitions
-- **Icons**: Lucide React
+- **UI**: `@filigran/design-system`, the single source of truth for components, tokens and icons (`<Icon name>`); see [frontend-design-system.md](reference/frontend-design-system.md)
+- **Styling**: Tailwind CSS 4 with the design system's tokens; Radix UI primitives underneath
 - **Markdown**: React Markdown with GFM support
+
+### Other clients
+- **Office Add-in** (`apps/microsoft-office`): Vite + React, served at `/office/`
+- **XTM One Desktop and runner** (`apps/runner`): Rust, Tauri
+- **XTM One Relay** (`apps/relay`): Rust; shares `apps/agent-core` with the runner
+- **Trainer** (`apps/trainer`): Python image (TRL, PEFT) a runner drives for fine-tuning
 
 ## 12. Authentication & Authorization
 
@@ -578,6 +671,10 @@ Custom tools allow users to write JavaScript or Python that agents can invoke:
 | **OIDC** | IdP redirect → callback → JWT | Enterprise SSO (Google, Azure AD, Okta, etc.) |
 | **SAML 2.0** | AuthnRequest → ACS → JWT | Enterprise SSO with automatic group mapping |
 | **API Key** | `fcp-...` Bearer token | LLM proxy, MCP endpoint, programmatic access |
+| **MCP OAuth 2.1** | Authorization code + PKCE, dynamic client registration | MCP clients; also the OpenID Connect provider for product sign-in of the Filigran platforms (see 6.4) |
+| **Cross-platform token** | `POST /xtm/auth/exchange`, EdDSA JWT verified against `/xtm/auth/jwks` | A registered Filigran platform acting for its user ([cross-platform-identity.md](cross-platform-identity.md)) |
+| **Desktop sign-in** | `/api/v1/desktop-login/*` through the system browser | XTM One Desktop |
+| **SCIM** | Bearer SCIM token | User and group provisioning from the identity provider ([scim.md](scim.md)) |
 
 SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI. SSO users are linked by email to existing local accounts. SAML 2.0 supports automatic group mapping from IdP group claims — groups are synced on each login (added if present in the assertion, removed if absent).
 
@@ -585,10 +682,22 @@ SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI.
 
 - All API endpoints require JWT auth (except public/webhook endpoints).
 - Admin flag (`is_admin`) gates admin-only operations (user management, SSO config, audit logs, platform settings).
-- Entity-level access uses the three-tier visibility model (own + group-shared + company-managed).
+- Roles carried by groups grant capabilities, checked at every creation path, REST and builder tools alike (`services/capabilities.py`); an admin holds every capability.
+- Entity-level access uses the three-tier visibility model (own + shared + company-managed).
 - Company-managed entities are admin-only for edits; readable by all users.
 
+### 12.3 Editions, Modes and Feature Flags
+
+What a deployment shows and runs is decided at four levels:
+
+- **Edition**: two editions, one runtime gate, `is_agentic_ai_licensed()` (`agentic_gate` for background work). Everything agentic is Enterprise Edition, knowledge bases included, and so are SSO, SCIM and login history; integration setup and the platform MCP servers are Community Edition. Each source file carries its edition, classified through `licensing/editions.yml` ([editions.md](reference/editions.md)).
+- **Platform mode** (`PLATFORM_MODE`, [mode-split.md](mode-split.md)): `xtm_one` adds the XTM product (CTEM, briefing, intents, product switcher, Filigran Experience); `copilot` and `dev` are the licence-required assistant platform, which shows only the licence page and sign-in without a valid licence; `ai_disabled` runs no AI at all.
+- **Feature flags** (`core/feature_flags.py`): `AGENTIC_CODING`, `AGENT_WIZARD_ASSIST`, `DASHBOARD_STUDIO`, `DEEP_INVESTIGATION`, `EVALUATION`, `FILIGRAN_EXPERIENCE`, `FLOW_BUILDER`, `MOBILE_COMPANION`, `VIDEO_STUDIO`; `*` turns them all on.
+- **AI access**: AI can be turned off platform-wide or per group; agentic entries then stay visible but locked, and background work is held until AI is back ([running-without-ai](../docs/docs/administration/running-without-ai.md)).
+
 ## 13. API Routes
+
+The complete route table is [api-routes.md](reference/api-routes.md); the platform registers its route modules in `backend/app/main.py`. The main prefixes:
 
 | Prefix | Purpose |
 |--------|---------|
@@ -612,6 +721,17 @@ SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI.
 | `/api/v1/evaluations` | Agent evaluation runs and scoring |
 | `/api/v1/extension` | Browser extension execute-task proxy |
 | `/api/v1/ctem-metrics` | CTEM metrics (continuous threat exposure management) |
+| `/api/v1/ctem-cases`, `/api/v1/ctem-signals`, `/api/v1/exposure-findings` | CTEM exposure cases, signal sources and routes, exposure findings |
+| `/api/v1/organization`, `/api/v1/inventory` | Organization profile, PIRs and intelligence policy; asset inventory |
+| `/api/v1/investigations`, `/api/v1/investigation-packs` | Deep Investigations and their source packs |
+| `/api/v1/presentations`, `/api/v1/reports`, `/api/v1/custom-dashboards`, `/api/v1/video-studio` | Content studios |
+| `/api/v1/flows`, `/api/v1/fleets`, `/api/v1/worksets`, `/api/v1/workspaces` | Flows, fleets, worksets, workspaces |
+| `/api/v1/decisions` | Every human gate's one answer path, and decision delegations |
+| `/api/v1/agent-accounts` | Agents operating real user accounts |
+| `/api/v1/roi`, `/api/v1/health`, `/api/v1/improvement-proposals` | Value and ROI, Platform Health, improvement proposals |
+| `/api/v1/runners`, `/api/v1/relays` | XTM One Desktop / runners (enrollment, `/connect` WebSocket, training) and relays |
+| `/api/v1/browser-profiles`, `/api/v1/secret-vaults` | Saved browser sign-ins; external secret vaults |
+| `/api/v1/a2a/*`, `/api/v1/agents/{agent_id}/a2a` | A2A partner registrations, liaisons and agent exposure |
 | `/api/v1/chat` | Conversations, messages (the REST send), files |
 | `/api/v1/web` | The streamed web chat (HTTP + SSE): send, steer, approve, cancel, follow a conversation (`api/v1/chat_web_stream.py`) |
 | `/api/v1/public` | Public chat widget (web-embedded agents) |
@@ -633,10 +753,14 @@ SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI.
 | `/api/v1/admin/objects` | Admin object browser |
 | `/v1` | OpenAI-compatible LLM proxy (API key auth) |
 | `/mcp/user`, `/mcp/global` | MCP agent endpoint — expose agents as MCP tools (Streamable HTTP) |
+| `/mcp/opencti`, `/mcp/openaev`, `/mcp/opencrq`, `/mcp/xtm` | Platform MCP servers and XTM One's own MCP server (see 6.5) |
+| `/a2a/{card_token}`, `/a2a/callbacks/{delegation_id}` | A2A agent cards and JSON-RPC tasks; outbound delegation callbacks |
+| `/api/v1/public/presentations/{token}`, `/api/v1/public/dashboards`, `/api/v1/public/videos/{token}` | Public share links (token-scoped, no JWT) |
 | `/mcp/oauth/*` | MCP OAuth 2.1 authorization flow |
 | `/.well-known/*` | MCP OAuth well-known metadata |
 | `/xtm/auth/jwks` | JWKS public keys for cross-platform JWT verification (public) |
 | `/xtm/auth/metadata` | XTM One's cross-platform identity: the `issuer` and `audience` of its tokens, its `jwks_uri` (public - see `dev-docs/cross-platform-identity.md`) |
+| `/xtm/auth/exchange` | Exchange a registered platform's user token for an XTM One token |
 | `/api/auth/oidc/*`, `/api/auth/saml/*` | SSO flows (OIDC + SAML 2.0) |
 | `/api/oauth/callback` | OAuth redirect callback (unified) |
 | `/api/channels/slack/*` | Slack webhook |
@@ -655,16 +779,21 @@ SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI.
 xtm-one/
 ├── backend/
 │   ├── app/
-│   │   ├── api/            # API route handlers (v1 endpoints, webhooks, SSO, OAuth callbacks)
-│   │   ├── agents/         # Agent template definitions (seeded at startup)
+│   │   ├── a2a/            # A2A server (cards, tasks, grants, federation) and client (a2a/client/)
+│   │   ├── api/            # API route handlers (v1 endpoints, MCP, webhooks, SSO, OAuth callbacks)
+│   │   ├── agents/         # Agent templates, built-in agents and fleets, skills (seeded at startup)
 │   │   ├── channels/       # Channel adapters (Slack, Teams, WhatsApp, Telegram, Discord, Google Chat)
-│   │   ├── core/           # Config, logging, security utils, Redis, SSO helpers
-│   │   ├── integrations/   # Integration providers (Microsoft, Google, GitHub, Slack, etc.)
-│   │   ├── llm/            # LLM provider implementations + router
+│   │   ├── core/           # Config, logging, security utils, Redis, egress policy, feature flags, SSO helpers
+│   │   ├── data/           # Shipped data: model prices, dashboard widget packs, integration dashboards
+│   │   ├── enterprise/     # Licence certificates and the edition gate
+│   │   ├── evaluations/    # Built-in evaluation seed: benchmark documents, placebo corpus
+│   │   ├── evaluation_metrics/  # Evaluation metrics (quality, performance)
+│   │   ├── integrations/   # Integration providers, one module per service (providers/)
+│   │   ├── llm/            # LLM and media provider implementations + router, model catalog
 │   │   ├── models/         # SQLAlchemy database models
-│   │   ├── services/       # Business logic (chat, assignments, RAG, memory, audit, file storage, AI metrics)
-│   │   ├── static/         # Static assets (embeddable widget.js, logo.svg)
-│   │   ├── tools/          # Agentic loop + MCP client
+│   │   ├── services/       # Business logic, one module or subpackage per feature (see services/AGENTS.md)
+│   │   ├── static/         # Static assets (embeddable widget.js, images)
+│   │   ├── tools/          # Agentic loop, tool gating, run budget, MCP client
 │   │   ├── main.py         # FastAPI app + lifespan (startup, scheduler, shutdown)
 │   │   └── worker.py       # SAQ worker configuration + job definitions
 │   └── alembic/            # Database migrations
@@ -675,12 +804,15 @@ xtm-one/
 │   │   ├── pages/          # Route page components
 │   │   ├── lib/            # Utilities, constants, API client, graph helpers
 │   │   └── types/          # Centralized TypeScript type definitions
-├── apps/                   # Office Add-in, XTM One Desktop runner, XTM One Relay, agent-core (their shared Rust core)
+├── apps/                   # Office Add-in, XTM One Desktop runner, XTM One Relay, agent-core (their shared Rust core), trainer
 ├── dev-docs/               # Developer/architecture documentation (this folder)
 ├── docs/                   # MkDocs product/user documentation
+├── k8s/                    # Kubernetes examples for self-hosters (relay, alert rules)
+├── licensing/              # Edition classification of the source (editions.yml)
+├── mcp-registry/           # MCP Registry entries of the served MCP servers
 ├── Dockerfile              # Unified platform image (backend + built frontend, port 4000)
 ├── Dockerfile.worker       # Worker image (SAQ + orchestration reconciler)
-├── docker-compose.yml      # Full stack: Silo, Postgres, Redis, Platform, Worker
+├── docker-compose.yml      # Full stack: RustFS, Postgres, Redis, Platform, Worker, Worker preview, optional OpenSandbox
 └── docker-compose.dev.yml  # Dev override of docker-compose.yml: hot-reloading platform, worker and Vite frontend
 ```
 
@@ -690,11 +822,12 @@ xtm-one/
 - **Zero-Trust for Tools**: Custom tools run in isolated processes (subprocess or Docker). MCP servers are external processes accessed via protocol.
 - **Access Control**:
     - **Company-Managed**: Entities shared with all users, admin-only edits.
-    - **Group-Shared**: Entities shared with specific user groups via `shared_group_ids`.
+    - **Shared**: Entities shared with groups or users (`shared_group_ids`, `shared_user_ids`), each grant with its tier.
     - **Private**: Entities visible only to the owner.
 - **Audit Logging**: All critical actions (create, update, delete, auth events, config changes) are logged to the `audit_logs` table. Admin-only visibility.
-- **No Credentials in Env Vars**: Integration and bot credentials are always stored in the DB via the UI. `.env` only contains infrastructure config (DB connection, Redis, S3, encryption key).
-- **Prompt Injection Protection**: `prompt_guard.py` provides defense-in-depth via `scan_user_input()` for prompt injection detection and identity-override reinforcement. Applied in both agent chat and General Assistant chat.
+- **No Credentials in Env Vars**: Integration and bot credentials are always stored in the DB via the UI, or read at use from an external secret vault an admin connects (`services/vault/`). `.env` only contains infrastructure config (DB connection, Redis, S3, encryption key).
+- **Prompt Injection Protection**: `prompt_guard.py` provides defense-in-depth via `scan_user_input()` for prompt injection detection and identity-override reinforcement. Applied in both agent chat and General Assistant chat. Admin-managed Nova rules (`services/nova_guard.py`, synced by `nova_rule_sync.py`) add pre-LLM guardrails.
+- **Outbound Traffic**: Every routed outbound client goes through one choke point (`core/egress.py`), which sends an integration's, MCP server's or flow step's requests through its relay group when one is set, and never falls back to a direct connection.
 - **Webhook Verification**: GitHub (`verify_github_signature`) and Slack (`verify_slack_signature`) webhooks are cryptographically verified.
 
 ## 16. Observability
@@ -718,29 +851,36 @@ The platform integrates with [Langfuse](https://langfuse.com) for LLM observabil
 
 ### AI Adoption Dashboard
 
-The platform includes an admin-only AI Adoption dashboard for tracking AI tool usage across the organization:
+The platform includes an admin-only AI Adoption dashboard for tracking agentic AI adoption across the organization:
 
-- **Metrics Sources**: GitHub Copilot, Cursor, and the Filigran XTM One platform.
+- **Metrics Source**: The platform's own usage, aggregated into `ai_adoption_metrics` (`services/ai_metrics_collector.py`).
 - **Collection**: Hourly sync via the autonomous scheduler (when enabled).
-- **User Mapping**: Maps external service users (GitHub, Cursor accounts) to Copilot users for unified reporting.
-- **Dashboards**: Overview, usage metrics, adoption trends, and gap analysis.
+- **Dashboards**: Overview and adoption gaps.
+
+### Usage Analytics and Health
+
+- **Observability pages**: model usage and cost, outcomes, traces and sessions, with departments and group-manager scoped views (`services/platform_insights/`, `/api/v1/insights`).
+- **Platform Health**: health cycles, signals and findings over XTM One and the connected Filigran platforms ([platform-health.md](platform-health.md)).
+- **Prometheus**: `/metrics`, with alert rule examples in `k8s/prometheus-rules/`.
 
 ## 17. Deployment
 
 The system is designed for Docker Compose deployment.
 
-- **Production**: `docker-compose.yml` runs five containers (Silo, PostgreSQL, Redis, Platform, Worker). The platform container serves everything on port 4000: FastAPI handles `/api`, `/v1`, `/mcp`, and WebSockets directly, and a catch-all route serves the built React SPA (plus the Office Add-in under `/office/`). There is no nginx and no separate frontend container.
-- **Development**: `docker-compose.dev.yml` overrides `docker-compose.yml` (`make up`, which wraps `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`): the platform (port 8100) and worker run the checkout's backend sources with hot reload, a Vite dev server (port 3100) replaces the built frontend, and PostgreSQL, Redis and Silo are published on the host. Opt-in profiles add RedisInsight (`tools`) and a Redis Sentinel topology (`ha`).
+- **Production**: `docker-compose.yml` runs RustFS, PostgreSQL, Redis, the platform, the worker and the worker-preview pool, plus OpenSandbox under the `opensandbox` profile. Relays and the trainer ship as separate images (`xtmone/relay`, `xtmone/trainer`) that run outside the stack. The platform container serves everything on port 4000: FastAPI handles `/api`, `/v1`, `/mcp`, and WebSockets directly, and a catch-all route serves the built React SPA (plus the Office Add-in under `/office/`). There is no nginx and no separate frontend container.
+- **Development**: `docker-compose.dev.yml` overrides `docker-compose.yml` (`make up`, which wraps `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`): the platform (port 8100) and worker run the checkout's backend sources with hot reload, a Vite dev server (port 3100) replaces the built frontend, and PostgreSQL, Redis and RustFS are published on the host. Opt-in profiles add RedisInsight (`tools`) and a Redis Sentinel topology (`ha`).
 
 ### Container Architecture
 
 | Container | Image | Command | Port |
 |-----------|-------|---------|------|
-| **minio** | `pgsty/silo:latest` (Silo, the community-maintained MinIO fork; the Docker Hub `minio/minio` repository was removed) | `server /data` | 9000, 9001 |
+| **rustfs** | `rustfs/rustfs:1.0.7` (RustFS; network alias `minio`, keeps the `minio-data` volume) | image default (`/data`) | 9000, 9001 |
 | **postgres** | `pgvector/pgvector:pg17` | Default | 5432 |
 | **redis** | `redis:8-alpine` | Default | 6379 |
 | **platform** | Root `Dockerfile` (Python 3.14 + built frontend) | `start-uvicorn.sh 4000` (uvicorn `app.main:application`) | 4000 |
 | **worker** | `Dockerfile.worker` (Python 3.14) | `saq app.worker.settings` | — |
+| **worker-preview** | `Dockerfile.worker`, two replicas, `VIDEO_STUDIO_RENDER_CONCURRENCY=0`: the worker's jobs, scene previews, no whole render | `saq app.worker.settings` | — |
+| **opensandbox** (profile `opensandbox`) | `opensandbox/server` | Default | — |
 
 ### Health Checks
 

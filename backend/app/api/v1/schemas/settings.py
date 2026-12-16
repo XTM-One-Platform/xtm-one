@@ -1169,8 +1169,6 @@ class UserQuotaInfoResponse(BaseModel):
     # platform / license. Distinct from ``resolved_config`` which is the
     # effective config after walking the full resolution chain.
     user_config: QuotaConfig | None = None
-    # quota_type -> notice code for a legacy value the next save would change.
-    user_config_notices: dict[str, str] = {}
     resolved_config: QuotaConfig | None = None
     usage: list[QuotaUsageEntry] = []
     sources: dict[str, str] = {}  # quota_type -> "user"|"group"|"global"|"none"

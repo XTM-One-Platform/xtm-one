@@ -48,8 +48,6 @@ function run(id: string, score: number, f1: number | null): EvaluationRun {
     status: "completed",
     trigger_reason: "manual",
     score,
-    speed_score: null,
-    overall_score: null,
     f1_score: f1,
     quality_score: null,
     performance_score: null,

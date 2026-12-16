@@ -54,10 +54,10 @@ def test_an_intune_device_maps_to_the_platform_taxonomy() -> None:
     assert laptop["category"] == "host" and laptop["subcategory"] == "laptop"
     assert laptop["external_id"] == "d-1"
     assert "compliance:compliant" in laptop["tags"] and "os:windows" in laptop["tags"]
-    assert "owner" not in laptop
+    assert "device_user" not in laptop and "asset_owner" not in laptop
     phone = rows.intune_device_row(_DEVICES[1], include_owner=True)
     assert (phone["category"], phone["subcategory"]) == ("mobile_device", "smartphone")
-    assert phone["owner"] == "Bob Durand"
+    assert phone["device_user"] == "Bob Durand"  # the primary user, never the asset owner (#5583)
     oc.AssetEntry.model_validate({**phone, "source": "intune"})
 
 
@@ -80,15 +80,17 @@ def test_upsert_adds_then_updates_its_own_rows_and_never_a_hand_row() -> None:
     assert alice.source == "intune" and alice.name == "LAPTOP-ALICE"
     assert synced.source == "intune" and synced.external_id == "d-2"
 
-    # A person sets the owner and environment on the synced row; the next sync keeps them.
-    edited = _profile(assets_exposure=[hand, synced.model_copy(update={"owner": "IT", "environment": "production"})])
+    # A person sets the asset owner and environment on the synced row; the next sync keeps them.
+    edited = _profile(
+        assets_exposure=[hand, synced.model_copy(update={"asset_owner": "IT", "environment": "production"})]
+    )
     again = rows.plan_upsert(edited, "assets", "intune", rows.map_rows(_DEVICES[1:], "intune_device"))
     assert again.unchanged == ["iPhone-Bob"] and not again.changed
     moved = [{**_DEVICES[1], "complianceState": "compliant"}]
     third = rows.plan_upsert(edited, "assets", "intune", rows.map_rows(moved, "intune_device"))
     assert third.updated == ["iPhone-Bob"]
     after = _saved(third).assets_exposure[1]
-    assert after.owner == "IT" and after.environment == "production" and "compliance:compliant" in after.tags
+    assert after.asset_owner == "IT" and after.environment == "production" and "compliance:compliant" in after.tags
 
 
 def test_bad_rows_are_refused_with_their_reason_and_the_rest_goes_on() -> None:

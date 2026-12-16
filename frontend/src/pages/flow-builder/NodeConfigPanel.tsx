@@ -62,6 +62,8 @@ import { useJsonFieldDraft } from "./json-field";
 import { ScriptNodeExtras } from "./ScriptNodeExtras";
 import { ToolNodeExtras } from "./ToolNodeExtras";
 import { MultiSelectListField } from "./MultiSelectListField";
+import { RunProfileDeprecatedHandoversNotice } from "@/components/agents/DeprecatedHandoversNotice";
+import { useFlowAgentDeprecatedHandovers } from "@/hooks/api/useFlowApi";
 
 interface NodeConfigPanelProps {
   node: CanvasNode | null;
@@ -73,6 +75,8 @@ interface NodeConfigPanelProps {
   /** Node id → output name → shape (`useOutputShapes`), for typed paths. */
   outputShapes?: Map<string, Record<string, Shape>>;
   issues: FlowValidationIssue[];
+  /** The flow being edited: an agent node's warning is judged for the profile its runs act as. */
+  flowId?: string;
   readOnly?: boolean;
   onClose: () => void;
   onChangeLabel: (label: string) => void;
@@ -471,6 +475,12 @@ function ConfigFieldRow({
   );
 }
 
+/** An agent node's warning: the agent's deprecated handovers the flow's runs do not reach. */
+function AgentNodeDeprecatedHandovers({ flowId, agentId }: { flowId: string | undefined; agentId: string }) {
+  const { data } = useFlowAgentDeprecatedHandovers(flowId, agentId);
+  return <RunProfileDeprecatedHandoversNotice data={data} flow />;
+}
+
 export function NodeConfigPanel({
   node,
   kindDef,
@@ -480,6 +490,7 @@ export function NodeConfigPanel({
   kindsById,
   outputShapes,
   issues,
+  flowId,
   readOnly,
   onClose,
   onChangeLabel,
@@ -736,6 +747,9 @@ export function NodeConfigPanel({
           <>
             {/* Step 1 — pick an existing agent, or create one. */}
             {agentIdField && renderField(agentIdField)}
+            {agentPicked && node.data.config?.allow_handover !== false && (
+              <AgentNodeDeprecatedHandovers flowId={flowId} agentId={String(node.data.config?.agent_id)} />
+            )}
             <AgentNodeExtras
               // Keyed by node so the auto-map / deploy-prompt refs reset when
               // the drawer moves to another agent node.

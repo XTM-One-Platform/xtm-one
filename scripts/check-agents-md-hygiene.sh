@@ -18,8 +18,7 @@
 #
 # Usage: bash scripts/check-agents-md-hygiene.sh
 #
-# On a partial sandbox checkout (a .xtm-checkout record, or the legacy
-# .xtm-checkout.json, whose sub_paths name
+# On a partial sandbox checkout (a .xtm-checkout record, whose sub_paths name
 # the parts of the tree it holds), a dev-docs/ pointer outside those parts is
 # not judged: the checkout lacks it, CI checks the whole tree.
 
@@ -31,12 +30,9 @@ fail=0
 
 scope=()
 record=""
-for name in .xtm-checkout .xtm-checkout.json; do
-  if [[ -f "$name" ]]; then
-    record="$name"
-    break
-  fi
-done
+if [[ -f .xtm-checkout ]]; then
+  record=.xtm-checkout
+fi
 if [[ -n "$record" ]] && command -v python3 > /dev/null; then
   while IFS= read -r sub; do
     [[ -n "$sub" ]] && scope+=("$sub")

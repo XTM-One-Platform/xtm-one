@@ -977,7 +977,7 @@ def build_organization_context_write_tools(
                     "rows_format": {"type": "string", "enum": list(ROW_FORMATS)},
                     "include_owner": {
                         "type": "boolean",
-                        "description": "Device formats: the primary user as owner, only if the admin asked.",
+                        "description": "Device formats: the primary user as device_user, if the admin asked.",
                     },
                     "apply": _apply,
                 },

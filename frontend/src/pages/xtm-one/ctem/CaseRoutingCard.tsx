@@ -55,9 +55,9 @@ export const ROUTING_STEPS = CTEM_CASE_ROUTING_BASES.slice(0, 4) as readonly Cte
 function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
   switch (step) {
     case "asset_group":
-      return t("Asset group owner");
+      return t("CTEM owner of the asset group");
     case "primary_asset":
-      return t("Primary asset owner");
+      return t("CTEM owner of the primary asset");
     case "default":
       return t("Default case owner");
     default:
@@ -69,11 +69,11 @@ function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
 function stepSource(step: CtemCaseRoutingBasis, routing: CtemCaseRouting, t: Translate, list: (names: string[]) => string): string {
   switch (step) {
     case "asset_group":
-      return t("The owner of the asset group holding the most affected assets, set in CTEM > Inventory.");
+      return t("The CTEM owner of the asset group holding the most affected assets, set in CTEM > Inventory.");
     case "primary_asset":
-      return t("The owner of the primary asset the case reaches, set in CTEM > Inventory.");
+      return t("The CTEM owner of the primary asset the case reaches, set in CTEM > Inventory.");
     case "default":
-      return t("The account or team below, used when no asset group or primary asset has an owner.");
+      return t("The account or team below, used when no asset group or primary asset has a CTEM owner.");
     default:
       return routing.decide_groups.length === 1
         ? t("The group {name}, as a team: the only group that decides with notifications on, set in Administration > Users and groups > Groups.", { name: routing.decide_groups[0] })

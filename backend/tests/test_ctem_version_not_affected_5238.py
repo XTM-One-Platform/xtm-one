@@ -143,7 +143,8 @@ def test_a_fixed_version_closes_the_signal_not_affected() -> None:
     assert decision.record["reason_code"] == gate.VERSION_NOT_AFFECTED_CODE
     assert decision.record["reason_params"] == {"assets": 1}
     assert decision.record["reconcile"]["version_not_affected"] is True
-    assert decision.record["version_rule"] == gate.VERSION_RULE == 5238
+    # #5700 bumped the rule again (endpoint finding versions); a later rule only moves it forward.
+    assert decision.record["version_rule"] == gate.VERSION_RULE >= 5238
 
 
 def test_an_unknown_version_stays_unverified_with_its_reason() -> None:

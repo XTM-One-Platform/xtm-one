@@ -119,7 +119,7 @@ function fakeServer(answer: ReturnType<typeof sseStream>, me: Record<string, unk
     requests.push({ method, url, headers, body });
     if (url === `${API}/auth/me`) return json(me);
     if (url === `${API}/platform/config`)
-      return json({ platform_mode: "xtm_one", platform_name: "XTM One", platform_logo_url: null, platform_version: "test" });
+      return json({ platform_mode: "xtm_one", platform_name: "XTM One", platform_logo: null, platform_version: "test" });
     if (url === `${API}/web/chat/agents`) return json([{ id: "a1", name: "Writer", slug: "writer", icon: agentIcon, description: null }]);
     if (url === `${API}/web/chat/messages` && method === "POST") {
       stored.push({ id: "m1", role: "user", content: (body as { content: string }).content });

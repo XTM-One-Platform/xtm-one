@@ -70,7 +70,7 @@ def _tree(tmp_path: Path) -> Path:
     (co / "README.md").write_text("hi\n")
     (co / ".gitignore").write_text("ignored.txt\n")
     (co / "ignored.txt").write_text("no\n")
-    (co / ".xtm-checkout.json").write_text("{}\n")
+    (co / ".xtm-checkout").write_text("{}\n")
     (co / ".xtm").mkdir()
     (co / ".xtm" / "run.txt").write_text("out\n")
     (co / "web" / "node_modules" / "pkg").mkdir(parents=True)
@@ -91,7 +91,7 @@ def test_a_git_reading_script_sees_the_tracked_tree_and_the_repository_is_remove
     listed = done.stdout.split()
     assert {"README.md", "backend/app.py", ".gitignore"} <= set(listed) and "base-ok" in listed
     # .gitignore honoured; the checkout record, run outputs and installed trees never tracked.
-    for left_out in ("ignored.txt", ".xtm-checkout.json", ".xtm/run.txt", "web/node_modules/pkg/index.js"):
+    for left_out in ("ignored.txt", ".xtm-checkout", ".xtm/run.txt", "web/node_modules/pkg/index.js"):
         assert left_out not in listed
     assert not (co / ".git").exists()
 

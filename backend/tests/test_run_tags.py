@@ -236,14 +236,14 @@ async def _seed_search(session):
     session.add_all([agent, evaluation])
     await session.flush()
 
-    def _run(model, overall, tags=None, pinned=None):
+    def _run(model, quality, tags=None, pinned=None):
         return EvaluationRun(
             evaluation_id=evaluation.id,
             agent_id=agent.id,
             model_id=model,
             trigger_reason="manual",
             status="completed",
-            overall_score=overall,
+            quality_score=quality,
             tags=tags,
             pinned_dataset_versions=pinned,
         )
@@ -289,7 +289,7 @@ def _body(**over):
 @pytest.mark.parametrize(
     ("body", "visible", "expected"),
     [
-        (_body(scores=[SimpleNamespace(field="overall_score", op="gt", value=60.0)]), True, {0, 1}),
+        (_body(scores=[SimpleNamespace(field="quality_score", op="gt", value=60.0)]), True, {0, 1}),
         (_body(params={"temperature": "0.7"}), True, {0}),
         (_body(dataset_version=3), True, {0}),
         (_body(params={"does_not_exist": "x"}), True, set()),

@@ -114,7 +114,7 @@ while :; do
         fi
         g config --unset core.worktree >/dev/null 2>&1 || true
         mkdir -p "$t/info"
-        printf '%s\n' .xtm-checkout .xtm-checkout.json .xtm-history.bundle .xtm/ >>"$t/info/exclude"
+        printf '%s\n' .xtm-checkout .xtm-history.bundle .xtm/ >>"$t/info/exclude"
         g read-tree HEAD
         g ls-files -z --deleted | xargs -0 -r git update-index --skip-worktree --
         g update-index -q --refresh >/dev/null 2>&1 || true

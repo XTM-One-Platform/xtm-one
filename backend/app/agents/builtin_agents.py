@@ -36,7 +36,11 @@ from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_D
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, RETEST_RETIRED_INJECT_RULE
+from app.agents.retest_end_of_run import (
+    RETEST_END_OF_RUN_RULE,
+    RETEST_EXCLUDED_STEP_RULE,
+    RETEST_RETIRED_INJECT_RULE,
+)
 from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
@@ -586,9 +590,15 @@ _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
     "discovery": (_STAGE_PASSES_READ,),
 }
 #: The ``ctem`` reads a stage holds beside its previous assessment: the
-#: prioritization analyst reads the open cases before excluding a CVE (#5405).
+#: prioritization analyst reads the open cases before excluding a CVE (#5405);
+#: the stages the posture event refresh delegates with a closed case (a test
+#: run is validation, a fix or rule deployed is remediation) read that case
+#: (#5718). Reads only, never a case write.
+_CASE_READS: tuple[str, ...] = ("get_ctem_case", "list_ctem_cases")
 _STAGE_CTEM_EXTRA_READS: dict[str, tuple[str, ...]] = {
     "prioritization": ("list_ctem_cases",),
+    "validation": _CASE_READS,
+    "remediation": _CASE_READS,
 }
 
 
@@ -617,6 +627,17 @@ _STAGE_STORED_RULE = (
     "The JSON you return IS the stored assessment of this stage: the platform "
     "keeps it as is; no write tool exists or is needed. caveats[] holds only "
     "caveats about the data, never about saving."
+)
+
+#: A stage delegated a refresh naming a closed case reads that case itself
+#: (#5718): the brief is a hand-off, never the case's state.
+_CASE_REASON_RULE = (
+    "When the request names a CTEM case as the reason, read it once with "
+    "get_ctem_case (the case id, or list_ctem_cases to find it) before "
+    "assessing, and write its state as of that read. Its own records (a run, "
+    "an alert found by run, a decision) win over the brief and over a search "
+    "by date: a fact the case records is never a discrepancy. A case you "
+    "could not read goes to caveats with the error."
 )
 
 
@@ -660,6 +681,7 @@ def _stage_persona(d: dict) -> str:
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
+        + (f"7. {_CASE_REASON_RULE}\n" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -707,6 +729,7 @@ def _stage_prompt(d: dict) -> str:
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
+        + (f" {_CASE_REASON_RULE}" if "get_ctem_case" in _STAGE_CTEM_EXTRA_READS.get(d["key"], ()) else "")
         + " Output only the JSON object. "
         + _STAGE_STORED_RULE
     )
@@ -2587,7 +2610,9 @@ CTEM_FLEET_AGENTS: list[dict] = [
         "finalize_tool_ref": {"source": "builtin", "tool_name": "ctem_relevance_score"},
         "tags": ["builtin", "ctem", "fleet"],
         "handover_agent_slugs": ["opencti-threat-hunt-creator"],
-        "handover_type_slugs": {"opencti-threat-hunt-creator": "consult"},
+        # A hunt package is long and tool-heavy: delegated as a background task with its
+        # own budget, never a consult bounded by this run's remaining time (#5505).
+        "handover_type_slugs": {"opencti-threat-hunt-creator": "delegate"},
         "integration_template_bindings": ["opencti"],
     },
     {
@@ -2783,6 +2808,18 @@ CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
     "say so in your result: the lesson, its scope and the skill size."
 )
 
+#: How every CTEM agent classifies its own frictions (#5540): a member disposing in its run
+#: read a product 500 as transient and accepted it, so the defect never reached the gaps register.
+CTEM_FRICTION_CLASSIFICATION_RULE = (
+    "\n- Frictions: a tool error that is an HTTP 5xx, a server error, or a write reported failed "
+    "while it was applied is a product defect: dispose it harness, shared_state, ref the fleet's "
+    "gaps register key (ctem:loop:harness-gaps), after writing the gap there (without shared state "
+    "tools, leave it undisposed: the loop's sweep files it); never "
+    "platform_acceptable, never a memory telling later runs to work around it. platform_acceptable "
+    "is only a rollout or restart resume and the call's own wrong argument; an expected not-found "
+    "(a read-back after a delete) is accepted."
+)
+
 #: The guardrails every seeded CTEM agent carries (#1837, gap ctem-seed-agent-hygiene):
 #: facts the agent decides with, never a gate, an approval card or a refusal inside a run.
 _CTEM_SEED_GUARDRAILS_BASE = """\
@@ -2795,7 +2832,24 @@ what could not be read is said, never filled in.
 about how the organization runs its loop (what to propose, recommend, skip or route, and to whom) \
 is an organization lesson that applies to the later cases it covers.
 """
-CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
+#: One ticket path for every CTEM agent (#5541): guidance, never a tool block. The agents that act on a
+#: person's decision (move, re-route, adopt) carry it as well as the Remediation Coordinator.
+CTEM_TICKET_PATH_RULE = (
+    "\n- One ticket path: CTEM tickets are opened, synced, moved to another team (move_to) and adopted "
+    "from a ticket written elsewhere (adopt_url) only through sync_ctem_case_ticket, so every ticket "
+    "carries the xtm-ctem and correlation labels, the same Why / Evidence / Steps / Done when body and "
+    "the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
+    "tracker's own issue or comment tool (GitHub, Jira, ServiceNow). When the sync cannot do what the "
+    "person asked, say so on the case with the sync's answer and record it as a platform gap, instead "
+    "of writing the ticket by hand."
+)
+CTEM_SEED_GUARDRAILS = (
+    _CTEM_SEED_GUARDRAILS_BASE
+    + CTEM_OPERATOR_LEARNING_RULE
+    + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
+    + CTEM_FRICTION_CLASSIFICATION_RULE
+    + CTEM_TICKET_PATH_RULE
+)
 
 for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
@@ -2863,7 +2917,8 @@ stage whose last_at under refresh (keyed by stage name) is less than \
 3. For each remaining stage, in this order: (a) read its stored assessment \
 with get_ctem_stage_assessment (history=1) and note its generated_at; (b) \
 delegate a fresh assessment to its stage analyst in your fleet, naming the \
-case as the reason; (c) collect every task result; (d) only then read \
+case as the reason with its case id and the facts you read of it, each with \
+its as-of time (the analyst reads the case itself with get_ctem_case); (c) collect every task result; (d) only then read \
 get_ctem_stage_assessment again. {_STAGE_SAVED_EVIDENCE} The previous \
 assessment of a stage is read with get_ctem_stage_assessment, never asked of \
 a member.
@@ -3235,7 +3290,9 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "the case id) names the case, the platform parks the gate behind it with no card of its own, so the "
     "person answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
     "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
-    "whose payload names excluded_injectors re-runs without the injects of those injectors."
+    "whose payload names excluded_inject_ids re-runs without those injects (an accept excludes the "
+    "failed steps only, #5646), and one whose payload names excluded_injectors without the injects of "
+    "those injectors."
 )
 #: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
 #: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
@@ -3251,13 +3308,23 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
     "its card keeps your question and options."
 )
+#: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
+#: it, the recorded one leads the card instead of an unread warning.
+CTEM_RETEST_HEALTHCHECK_RULE = (
+    "Before filing the gate, read the scenario healthcheck with manage_openaev_scenario (action "
+    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: now in ISO 8601 "
+    "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
+    "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
+    "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
+)
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
 CTEM_RETEST_GATE_BLOCK_RULE = (
-    "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
+    CTEM_RETEST_HEALTHCHECK_RULE
+    + "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
     "Before ending, block this re-test item on the decision with update_work_item (status blocked, "
     "blocked_on its id): never leave it to go back to the queue while the gate waits; the answer "
-    "releases it. " + RETEST_END_OF_RUN_RULE
+    "releases it. " + RETEST_EXCLUDED_STEP_RULE + " " + RETEST_END_OF_RUN_RULE
 )
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
@@ -3400,7 +3467,7 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of the validation its "
             "validations list names as one decision item keyed `ctem:validation:` followed by the "
-            "case_id (what runs, with the ids of the injects it runs, also set as approved_inject_ids on its payload, on which targets: on a bounded case its own assets with no scope choice; "
+            "case_id (what runs, with the ids of the injects it runs, also set as approved_inject_ids on its payload with the scenario id as validation_scenario_id, on which targets: on a bounded case its own assets with no scope choice; "
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
@@ -3679,6 +3746,19 @@ CTEM_EXPOSURE_PROOF_RULE = (
 )
 
 
+#: #5564: the options are priced when a figure is at hand, never gated on the Risk step. A
+#: decision filed without pricing is accepted, and the card says the Risk step was skipped.
+CTEM_PRICE_OPTIONS_RULE = (
+    "Before decide_ctem_case_remediation, price the options when a figure is at hand; the Risk "
+    "step may be skipped. When an OpenCRQ figure is already read for the case (a risk record on "
+    "the case, a Risk Quantifier result, a scenario covering the case's primary asset), give each "
+    "option its expected loss before and after with its source; the Risk Quantifier delegation is "
+    "optional, never a precondition to filing the decision. Without a figure, file the decision "
+    "unpriced: the tool prices the recommended option from the case's own risk record when one "
+    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss."
+)
+
+
 #: #4834: a delegated read longer than the run is never waited out in-run. A child spawned
 #: from an assignment run inherits the run's budget, so a wait on it ends both at their
 #: deadline with nothing recorded; the next reminder collects it instead (#4785 timer path).
@@ -3707,8 +3787,11 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
     "'no case' without that read. Record every side finding in update_ctem_case side_findings "
-    "(subject, subject_kind, trigger_path, source, evidence), never only in a note: each becomes a "
-    "signal, and no close happens before it is recorded."
+    "(subject, subject_kind, trigger_path, source, evidence, cves), never only in a note: each becomes a "
+    "signal, and no close happens before it is recorded. A finding about a CVE carries its CVE ids in "
+    "cves, never only in the evidence text, so the device joins that CVE's case. A device every source "
+    "last saw under the stale threshold is offline, not a coverage gap: no blind_spot side finding for it; a "
+    "real sensor gap carries sensor_last_seen_at in its evidence."
 )
 
 
@@ -3829,6 +3912,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
+            + CTEM_PRICE_OPTIONS_RULE
+            + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_SIDE_FINDING_COVERAGE_RULE
@@ -3857,7 +3942,9 @@ CTEM_ARTEFACT_BY_VALUE_RULE = (
     "delegation brief, never a pointer to an earlier task, run or draft ('the KQL from task X', "
     "'the comment you drafted'): the delegate cannot read them. When neither holds the text, "
     "say so on the case and file the decision again with the artefact; never apply a text the "
-    "person did not see."
+    "person did not see. The drafts in its payload `folded_artefacts` are other cards' changes, never "
+    "approved by this answer unless it names them: the platform asks again the ones it did not decide "
+    "(#5611); never apply them or call them handled."
 )
 
 
@@ -3899,11 +3986,15 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "out). A validation gate whose payload names approved_inject_ids launches with inject_ids set to "
             "exactly those (minus any excluded below), whatever the scope chosen; the tool runs only approved "
             "injects, enables those built disabled for safety for that launch and refuses any other (#5431). "
+            "Never call manage_openaev_inject activation to prepare a launch: the tool refuses enabling an "
+            "inject of a case scenario, and the launch enables the approved ones for that launch only; after "
+            "the launch, list the scenario's injects and write in the case note that every activation "
+            "matches its state before the gate, naming any the launch restored (#5482). "
             "An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
-            "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
-            "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
-            "injectors, and says so on the case; "
+            "a validation gate whose payload names excluded_inject_ids or excluded_injectors (an "
+            "execution failure accepted, #4334, #5646) launches with inject_ids set to the scenario's "
+            "injects minus the excluded injects and those of the excluded injectors, and says so on the case; "
             "an inject refused for its platform is reported on the case, never retargeted. "
             + CTEM_ONE_OFF_ATOMIC_RULE
             + " Write the "
@@ -3919,7 +4010,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "needed. A deferred or not-validated answer never parks the case: write on the case with "
             "update_ctem_case when the question is asked again (the date or the condition the answer "
             "gives) and arm `ctem-loop-reminder:` followed by the case id for that date with arm_timer "
-            "(no date given: the case's due date, else three days). A re-plan answer on the review "
+            "(no date given: the case's due date, else three days; a stale-ticket decision's 'keep waiting', "
+            "or an answer on a case waiting on its ticket, arms `ticket_follow_up.window_days` from now, and a "
+            "free-text 'recheck in N days' arms N days, #5620). A re-plan answer on the review "
             "gate (`ctem:review:`): once the new package is "
             "drafted and attached to the case, complete the answered item and file the review "
             "decision again under the same key with the new draft link; a new draft is reviewed "
@@ -4226,7 +4319,7 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "followed by the case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of its validated scenario "
             "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, the ids of "
-            "the injects it runs, also set as approved_inject_ids on its payload, and what they will do to which targets, "
+            "the injects it runs, also set as approved_inject_ids on its payload with the scenario id as validation_scenario_id, and what they will do to which targets, "
             "the schedule; on a bounded case its own assets with no "
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
@@ -4262,8 +4355,6 @@ CTEM_F1_ASSIGNMENTS.append(_gate_answered_assignment(_F1_RUN, fleet_key=CTEM_F1_
 
 #: The one timer prefix the loop arms (#1574): its reminders reach its own listener, never another agent's.
 CTEM_LOOP_REMINDER_PREFIX = "ctem-loop-reminder:"
-#: Prefixes the loop armed before #1574: still heard, so a timer armed before the upgrade is not lost.
-CTEM_LOOP_LEGACY_TIMER_PREFIXES: tuple[str, ...] = ("ctem-gate-watch:", "ctem-loop-watch:")
 CTEM_LOOP_REMINDER = "Loop reminder due"
 CTEM_F1_ASSIGNMENTS.append(
     {
@@ -4281,7 +4372,7 @@ CTEM_F1_ASSIGNMENTS.append(
             "scope": "own",
             "filter": {
                 "correlation_key": {
-                    "starts_with": [CTEM_LOOP_REMINDER_PREFIX, *CTEM_LOOP_LEGACY_TIMER_PREFIXES],
+                    "starts_with": [CTEM_LOOP_REMINDER_PREFIX],
                 }
             },
             # Reminders of different cases side by side, one case's in order (#1923): the
@@ -4297,8 +4388,15 @@ CTEM_F1_ASSIGNMENTS.append(
             "A reminder you armed is due: the timer.due event below carries its correlation_key "
             "(`ctem-loop-reminder:CASE_ID`) and its payload. Read the case with "
             "get_ctem_case and its open gates. When a gate still waits on a person, remind that person "
-            "once on the gate's decision item (one note naming the decision and the SLA), and arm the "
-            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. "
+            "once, through whoever owns the gate's decision item (#5605). Read that item with "
+            "get_work_item: when you own it (no read-only line), add one note on it naming the decision "
+            "and the SLA. When another fleet member owns it (get_work_item says read-only for this agent "
+            "(fleet peer)), never write on it: file one create_work_item for that member (owner_agent_id "
+            "= the item's owner agent, correlation_key `ctem:f1:reminder:CASE_ID:DECISION_ITEM_ID`, "
+            "dedupe true, dedupe_by key, naming the decision item and the SLA), then add one note on the "
+            "case's own work item keyed `ctem:f1:case:` followed by the case id, naming the member "
+            "reminded and the decision item. Then arm the next reminder, always as "
+            "`ctem-loop-reminder:CASE_ID`; the SLA or a target date passing never stops it nor files a card (#5620). "
             "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
             "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "
             "else the case's next step as the case and its last notes state it (a launched validation: "
@@ -4307,9 +4405,25 @@ CTEM_F1_ASSIGNMENTS.append(
             "next state, and add a note to the case's own work item keyed `ctem:f1:case:` followed by "
             "the case id; then continue the loop from that step. When the step cannot finish yet (the "
             "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
-            "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
-            "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
-            "same. "
+            "with the same action. "
+            "A case waiting on its ticket (#5620): an indicative SLA or target date passing is never by "
+            "itself a reason for a needs_human item, whatever its key (`ctem:progress:`, `ctem:f1:progress:`, "
+            "`ctem:f1:ticket-status:`, `ctem:f1:ticket-overdue:` or any other `ctem:` key) or title. Each check "
+            "syncs the ticket with sync_ctem_case_ticket and reads the exposure, then writes at most one "
+            "compact progress note on the case. Read get_ctem_case `ticket_follow_up`: while its `stale` is "
+            "false, file nothing and arm the next reminder at its `next_check_at` (sooner, at most daily, only "
+            "for a step that waits on results). One needs_human `ctem:` item for the case owner inside the "
+            "window only on a new fact: the ticket closed, reopened, cancelled or detached; the exposure "
+            "grows; a new exploitation (KEV, in the wild); a re-test failed after the ticket closed. A device "
+            "count that moved only because the inventory match rule or the case's scope changed is never "
+            "'the exposure grows'. When `stale` is true (the ticket unchanged over the whole window and the "
+            "exposure not reduced), at most one stale-ticket decision per window: it states the ticket's status, "
+            "unchanged since when, the exposure count and the read it comes from; its 'keep waiting' option "
+            "re-arms at `next_check_at` (now plus the window), never the next day. A point the owner already "
+            "answered is never asked again unless the facts changed. A reminder armed before this change "
+            "counts the same. "
+            + CTEM_PRICE_OPTIONS_RULE
+            + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
@@ -4389,7 +4503,8 @@ CTEM_F1_ASSIGNMENTS.append(
             "Runs of your fleet ended with frictions undisposed: the trigger below lists them "
             "(run_id, agent_id, count, friction_ids). For each run, read its frictions with "
             "list_frictions (run_id, undisposed true). Classify each one: harness (a tool missing, "
-            "refused or wrong, a sandbox or integration failure; unclear is harness), procedure, "
+            "refused or wrong, an HTTP 5xx or a write reported failed, a sandbox or integration "
+            "failure; unclear is harness), procedure, "
             "knowledge, persona_prompt_trigger, or platform_acceptable. A harness friction goes to "
             f"the fleet's gaps register, shared state `{CTEM_LOOP_GAPS_KEY}`: read it first with "
             "get_shared_state (path `gaps`, where_json on the tool); a gap already listed for the "
@@ -4406,6 +4521,41 @@ CTEM_F1_ASSIGNMENTS.append(
 )
 
 BUILTIN_ASSIGNMENTS.extend(CTEM_F1_ASSIGNMENTS)
+
+#: The Threat Hunt Creator's inbox (#5505): a consult to it cut at its caller's deadline
+#: becomes a durable ask (``consult_watchdog.durable_consult_after_cut``) only when an
+#: inbox takes its queue. Seeded off like every fleet automation, switched on by Enable fleet.
+#: It takes the durable consult asks alone (``consult_watchdog.durable_consult_key``).
+CTEM_HUNT_CREATOR = "opencti-threat-hunt-creator"
+CTEM_HUNT_ASKS = "Hunt asks"
+CTEM_HUNT_ASKS_ASSIGNMENT: dict[str, Any] = {
+    "agent_slug": CTEM_HUNT_CREATOR,
+    **SEEDED_FLEET_OPT_IN,
+    "name": CTEM_HUNT_ASKS,
+    "description": (
+        "A hunt package an agent asked for and could not wait on (a consult cut at its caller's "
+        "deadline, filed as a durable ask keyed `consult:`): build it and answer with the result."
+    ),
+    "trigger_type": "work_item",
+    "trigger_config": {"correlation_prefix": "consult:"},
+    "ai_label": False,
+    "notify_on_complete": False,
+    "show_in_digest": False,
+    "max_iterations": 100,
+    "timeout_seconds": 1800,
+    "prompt": (
+        "A work item asks you for a hunt package: an agent's consult was cut before you answered and "
+        "the platform filed it as a durable ask (key `consult:`). Read it with get_work_item: the "
+        "description holds the question and the caller. Run your autonomous path (no person answers "
+        "in this run): the platform from "
+        "the question or the organization context, a new draft named after the threat, the Grouping "
+        "and the indicators created, and a `missing` list for any choice a person should make. Complete "
+        "the item with the WHOLE answer as its result: the caller reads the result, nothing else. When "
+        "the package cannot be finished, complete it with what was built, what was swept and what was "
+        "not, never a sweep count you did not read."
+    ),
+}
+BUILTIN_ASSIGNMENTS.append(CTEM_HUNT_ASKS_ASSIGNMENT)
 
 # Seeded switched off and left to an administrator: the seed never
 # re-applies their ``enabled`` (``seed.seed_builtin_assignments``), and an

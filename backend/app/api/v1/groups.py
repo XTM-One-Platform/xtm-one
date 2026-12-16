@@ -23,7 +23,7 @@ from app.services import capabilities as caps
 from app.services import ctem_access, group_ai_access
 from app.services.audit import log_audit
 from app.services.group_managers import managed_groups, team_member_clause
-from app.services.quota import legacy_quota_notices, read_override_config
+from app.services.quota import read_override_config
 
 router = APIRouter()
 
@@ -131,8 +131,6 @@ class GroupDetailResponse(BaseModel):
     member_count: int = 0
     created_by: str | None = None
     quota_config: dict | None = None
-    # quota_type -> notice code for a legacy value the next save would change.
-    quota_notices: dict[str, str] = {}
     ai_enabled: bool = True
     kind: str = "auto"
     auto_join: bool = False
@@ -375,7 +373,6 @@ async def get_group(
         member_count=member_count,
         created_by=str(group.created_by) if group.created_by else None,
         quota_config=read_override_config(group.quota_config),
-        quota_notices=await legacy_quota_notices(db, group.quota_config, tier="group"),
         ai_enabled=group_ai_access.group_ai_enabled(group),
         kind=group.kind or "auto",
         auto_join=bool(group.auto_join),
@@ -1033,6 +1030,9 @@ async def add_members(
         after_commit.add(
             invalidate_membership_quota_cache, [member.user_id for member in added]
         )
+        from app.services.fleets import refresh_handovers_of_members
+
+        await refresh_handovers_of_members(db, [uuid.UUID(m.user_id) for m in added])
         names = ", ".join(m.full_name for m in added)
         await log_audit(
             db,
@@ -1098,9 +1098,9 @@ async def remove_member(
     )
 
     await db.delete(member)
-    from app.services.agent_bindings import unlink_agents_shared_with_group
+    from app.services.fleets import refresh_handovers_of_members
 
-    await unlink_agents_shared_with_group(db, gid)
+    await refresh_handovers_of_members(db, [uid])
     await reroute_if_emptied(db, [gid], actor=admin, request=request, why="its group lost its last active member")
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()

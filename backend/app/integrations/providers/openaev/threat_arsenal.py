@@ -56,7 +56,7 @@ from ._common import (
     json_answer,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
-from .payload_repoint import old_action_report
+from .payload_repoint import old_action_report, usages_answer
 
 logger = logging.getLogger(__name__)
 
@@ -525,6 +525,42 @@ async def _written_action_view(
     return view
 
 
+#: Why a status passed outside create is not applied (xtm-one #5727).
+STATUS_NOT_APPLIED = (
+    "status: OpenAEV sets an action's status only at creation; no update input "
+    "carries it. To retire an action, revoke its payload in the OpenAEV UI or "
+    "delete the action."
+)
+
+
+def _status_refusal(action: str) -> str:
+    """The refusal of a status passed to an action other than create (xtm-one #5727)."""
+    if action in ("list", "list_non_tabletop"):
+        return (
+            "Refused: status does not filter the threat arsenal; OpenAEV's search "
+            "has no status filter, so the list would be identical to an unfiltered "
+            "one. List without status and read each action's status with "
+            "action='get'. Nothing was read."
+        )
+    return f"Refused: nothing was written. {STATUS_NOT_APPLIED}"
+
+
+def _update_not_applied(requested: dict[str, Any], stored: Any) -> list[str]:
+    """The requested scalar fields the action read back does not hold (xtm-one #5727).
+
+    Same rule as the payload update (``payload_update_outcome``): only a
+    string, number or boolean the read-back carries is compared, so a field
+    the GET does not project is never reported.
+    """
+    if not isinstance(stored, dict):
+        return []
+    return [
+        f"{key}: sent {value!r}, OpenAEV holds {stored.get(key)!r}"
+        for key, value in requested.items()
+        if isinstance(value, (str, int, float, bool)) and key in stored and stored.get(key) != value
+    ]
+
+
 def _merge_update_body(
     current: dict, changes: dict, *, require_domain: bool = True
 ) -> tuple[dict, str]:
@@ -757,6 +793,19 @@ def register(
                     return merge_err
                 providing_narrowed = True
 
+        # xtm-one #5727: OpenAEV stores a status only at creation. No update
+        # input carries one (the PUT drops it) and the arsenal search has no
+        # status filter, so anywhere but create the argument used to be ignored
+        # while the answer read as success. update applies the other fields and
+        # names status as not applied; every other action refuses it.
+        status_requested = bool(status) or "action_status" in extra
+        status_not_applied = False
+        if status_requested and action != "create":
+            if action != "update":
+                return _status_refusal(action)
+            status_not_applied = True
+            extra.pop("action_status", None)
+
         def _enum(value: str, allowed: list[str], label: str) -> tuple[str, str]:
             if not value:
                 return "", ""
@@ -880,7 +929,7 @@ def register(
                 if err:
                     return {}, err
                 body["action_source"] = value
-            if status:
+            if status and for_create:
                 value, err = _enum(status, _ACTION_STATUSES, "status")
                 if err:
                     return {}, err
@@ -1552,6 +1601,20 @@ def register(
                 return err
             return _fmt_arsenal_action(resp.json(), base_url, detailed=True)
 
+        if action == "usages":
+            if not action_id:
+                return "action_id is required for action 'usages'."
+            resp, err = await _api(
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/{action_id}/usages",
+                "read threat arsenal action usages",
+            )
+            if err:
+                return err
+            return usages_answer(action_id, resp.json() if resp is not None else None)
+
         if action == "create":
             body, berr = _body(for_create=True)
             if berr:
@@ -1680,6 +1743,8 @@ def register(
             body, berr = _body(for_create=False)
             if berr:
                 return berr
+            if not body and status_not_applied:
+                return _status_refusal(action)
             if not body:
                 return (
                     "Provide at least one field to update (name, description, "
@@ -1723,8 +1788,20 @@ def register(
                 _action_id(answered) if isinstance(answered, dict) else "",
                 bool(repoint_injects),
             )
+            not_applied = _update_not_applied(body, shown)
+            if status_not_applied:
+                not_applied.insert(0, STATUS_NOT_APPLIED)
+            if not_applied:
+                head = (
+                    "Updated threat arsenal action in part. Not applied by OpenAEV:\n- "
+                    + "\n- ".join(not_applied)
+                    + "\n"
+                )
+            else:
+                head = "Updated threat arsenal action.\n"
             return (
-                (f"{lead}\n{inventory}\n" if inventory else f"{lead}\n" if lead else "Updated threat arsenal action.\n")
+                (f"{lead}\n{inventory}\n" if inventory else f"{lead}\n" if lead else head)
+                + (head if lead and not_applied else "")
                 + _new_payload_version_line(current_action, answered, requested_id=str(action_id))
                 + _fmt_arsenal_action(shown, base_url, detailed=True)
             )
@@ -2070,7 +2147,7 @@ def register(
 
         return (
             f"Unknown action '{action}'. Valid actions: list, list_non_tabletop, "
-            "get, create, update, fork, duplicate, delete, bulk_delete, "
+            "get, usages, create, update, fork, duplicate, delete, bulk_delete, "
             "domain_counts, author_counts, facet_counts, argument_types, "
             "security_platforms, schemas."
         )
@@ -2088,7 +2165,10 @@ def register(
                 "authoring attack content. Actions: 'list' (search; "
                 "include_content=true also returns the contract content), "
                 "'list_non_tabletop' (technical actions only - excludes email, "
-                "SMS, challenges and media pressure), 'get', 'create', 'update', "
+                "SMS, challenges and media pressure), 'get', 'usages' (action_id: "
+                "the scenario injects, atomic tests and steps running it; "
+                "simulations keep their own inject copies, read them with "
+                "manage_openaev_inject list injector_contract_id), 'create', 'update', "
                 "'fork', 'duplicate', 'delete', 'bulk_delete' (scoped, NOT "
                 "atomic), 'domain_counts' / 'author_counts' / 'facet_counts' "
                 "(aggregates for a search scope), 'argument_types', "
@@ -2126,7 +2206,7 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "list_non_tabletop", "get", "create", "update",
+                            "list", "list_non_tabletop", "get", "usages", "create", "update",
                             "fork", "duplicate", "delete", "bulk_delete",
                             "domain_counts", "author_counts", "facet_counts",
                             "argument_types", "security_platforms", "schemas",
@@ -2194,7 +2274,7 @@ def register(
                     },
                     "execution_arch": {"type": "string", "enum": _ACTION_ARCHS},
                     "source": {"type": "string", "enum": _ACTION_SOURCES},
-                    "status": {"type": "string", "enum": _ACTION_STATUSES},
+                    "status": {"type": "string", "enum": _ACTION_STATUSES, "description": "Set at create only: OpenAEV cannot change it later and cannot filter list by it."},
                     "command_executor": {"type": "string", "enum": COMMAND_EXECUTORS},
                     "command_content": {"type": "string", "description": "Command to run (Command actions)."},
                     "dns_resolution_hostname": {"type": "string", "description": "Hostname to resolve (DnsResolution actions)."},

@@ -346,6 +346,26 @@ class AgentFleetRef(BaseModel):
     is_exposed: bool = False
 
 
+class RunProfileDeprecatedHandovers(BaseModel):
+    """The deprecated handovers an agent's runs do not reach, for the profile
+    an assignment or a flow runs as: counted, never named (the viewer may
+    not be allowed to open them)."""
+
+    #: The profile the runs act as; None for a run with no person.
+    profile_id: str | None = None
+    profile_name: str | None = None
+    count: int
+
+
+class DeprecatedHandoverAgent(BaseModel):
+    """An agent the caller may edit that holds deprecated handovers: the home page's notice."""
+
+    id: str
+    name: str
+    #: How many of its handovers are deprecated.
+    count: int
+
+
 class AgentResponse(BaseModel):
     id: str
     user_id: str | None = None
@@ -412,6 +432,15 @@ class AgentResponse(BaseModel):
     #: back or the binding is removed. Sent by ``GET /agents/{id}`` only;
     #: ``None`` on list responses.
     orphaned_integrations: list[dict] | None = None
+    #: The handover targets it keeps but no longer reaches, as stored: its
+    #: owner lost access to them, or, on a company-managed agent, they are no
+    #: longer company-managed. Deprecated: they grant nothing until shared back.
+    deprecated_handover_agent_ids: list[str] | None = None
+    #: The handover targets it holds that grant nothing ({id, name}): the
+    #: deprecated ones and those the fleet exposure rule refuses; the name
+    #: only for one the viewer may open. Sent by ``GET /agents/{id}`` to a
+    #: viewer who may edit it; ``None`` otherwise.
+    deprecated_handovers: list[dict] | None = None
     integration_template_bindings: list[str] | None = None
     mcp_server_ids: list[str] | None = None
     custom_tool_ids: list[str] | None = None

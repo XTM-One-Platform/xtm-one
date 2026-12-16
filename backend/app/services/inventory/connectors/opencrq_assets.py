@@ -117,7 +117,8 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
         "subcategory": subcategory,
         "criticality": criticality,
         "internet_facing": EXPOSURE.get(_text(source.get("exposure")).lower(), "unknown"),
-        "owner": _text((owner or {}).get("name")) or _text(source.get("linkedPerson")),
+        # OpenCRQ's owner is its asset owner (#5583); a name XTM One pushed there never becomes a CTEM owner suggestion.
+        "asset_owner": _text((owner or {}).get("name")) or _text(source.get("linkedPerson")),
         "tags": list(
             dict.fromkeys(_text(g.get("name"), 100) for g in groups if isinstance(g, Mapping) and g.get("name"))
         )[:50],

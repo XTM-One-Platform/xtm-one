@@ -56,6 +56,14 @@ ATOMIC_SCOPE = "atomic"
 #: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
 #: runs only those, enabling the approved ones built disabled for safety for that launch, and refuses any other.
 APPROVED_INJECTS_KEY = "approved_inject_ids"
+#: The payload key of a validation gate recording the activation of every inject of its scenario when it was filed
+#: (#5482): an inject filed disabled and found enabled at the launch was enabled out of band and is left disabled.
+FILED_ACTIVATIONS_KEY = "filed_inject_activations"
+#: The payload key of a validation gate naming the OpenAEV scenario it re-tests (#5639): on a merged case the newest
+#: ``scenario`` event may belong to another threat, so the card, its links and its healthcheck read this one.
+SCENARIO_ID_KEY = "validation_scenario_id"
+#: The first words of the card line saying the gate re-tests a scenario other than the case's newest (#5639).
+OTHER_SCENARIO_LEAD = "This gate re-tests"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -174,8 +182,13 @@ _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch", 
 _STOCK_NEED = {"L": -1, "V": 0, "C": 1, "R": 1.5, "B": 2, "A": 3}
 #: A letter an agent put before its label (``(C) Do not run``, ``B. Validate``): keys are rewritten by position.
 _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
-#: A sentence a shortened text keeps first: a figure or a request to the person deciding (#2749).
-_KEEP_SENTENCE = re.compile(r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b", re.I)
+#: A sentence a shortened text keeps first: a figure, a request to the person deciding (#2749), or a blocker
+#: naming the collector, the healthcheck, a precondition, unscored results or an ERROR (#5507).
+_KEEP_SENTENCE = re.compile(
+    r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b"
+    r"|\b(?:collectors?|healthchecks?|preconditions?|unscored)\b|\bERROR\b",
+    re.I,
+)
 #: Characters of a raw list a person should not read in the not-playable line (#2683).
 _RAW_LIST = re.compile(r"[\[\]{}\"]")
 #: ``playable/total[/incompatible][-disabled][+c][|tests][|inc=...;miss=...;dis=...]``, the ``from`` value of a
@@ -184,6 +197,8 @@ _RAW_LIST = re.compile(r"[\[\]{}\"]")
 _FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(?:-(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
 #: A MITRE ATT&CK technique id (#4817).
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+#: A CVE id, which a caller lists as not tested when no template covers it (#1458), kept as given (#5574).
+_CVE = re.compile(r"^CVE-\d{4}-\d+$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
 _MAX_FIGURES_CHARS = 300
 #: The first words of the card of a scenario that is playable in part (#4817).
@@ -1014,73 +1029,231 @@ _LAUNCH_ISSUE = "openaev:"
 def launch_of(events: list[Any], ref: str | None = None) -> dict[str, Any] | None:
     """The launch a validation refers to, as its window recorded it (pure, #5432); ``None`` when none.
 
-    The window whose simulation id is *ref*, else the newest one. ``{simulation_id, techniques,
-    plan_techniques, injects}``; ``techniques`` is ``None`` when the launch did not record what it ran
-    (a window written before #5432, or the simulation's injects not read).
+    #5574: the window whose simulation id is *ref*, else the newest one whose launched scenario is *ref*;
+    with a *ref* that matches no window, ``None`` (the played set is unknown), never the newest window of
+    another launch. Without a *ref*, the newest window. ``{simulation_id, techniques, plan_techniques,
+    injects}``; ``techniques`` is ``None`` when the launch did not record what it ran (a window written
+    before #5432, or the simulation's injects not read).
     """
     import json
 
-    rows = [row for row in events if row.kind == _LAUNCH_KIND and row.at is not None]
-    wanted = (ref or "").strip()
+    parsed: list[tuple[Any, dict[str, Any]]] = []
+    for row in events:
+        if row.kind != _LAUNCH_KIND or row.at is None:
+            continue
+        try:
+            data = json.loads(row.evidence or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        parsed.append((row, data if isinstance(data, dict) else {}))
+
+    def simulation_of(row: Any, data: Mapping[str, Any]) -> str:
+        return str(data.get("simulation_id") or str(row.issue or "").removeprefix(_LAUNCH_ISSUE)).strip()
+
+    wanted = (ref or "").strip().lower()
     if wanted:
-        exact = [row for row in rows if str(row.issue or "") == _LAUNCH_ISSUE + wanted]
-        rows = exact or rows
-    if not rows:
+        parsed = [p for p in parsed if simulation_of(*p).lower() == wanted] or [
+            p for p in parsed if str(p[1].get("launched_scenario_id") or "").strip().lower() == wanted
+        ]
+    if not parsed:
         return None
-    newest = max(rows, key=lambda row: row.at)
-    try:
-        data = json.loads(newest.evidence or "{}")
-    except (TypeError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
+    newest, data = max(parsed, key=lambda p: p[0].at)
     ran = data.get("techniques")
     plan = data.get("plan_techniques")
     return {
-        "simulation_id": data.get("simulation_id") or str(newest.issue or "").removeprefix(_LAUNCH_ISSUE) or None,
+        "simulation_id": simulation_of(newest, data) or None,
         "techniques": [str(t).upper() for t in ran] if isinstance(ran, list) else None,
         "plan_techniques": [str(t).upper() for t in plan] if isinstance(plan, list) else [],
         "injects": data.get("injects") if isinstance(data.get("injects"), list) else [],
     }
 
 
-def _launched_partial(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any] | None:
-    """What the recorded launch did not play of the scenario (pure, #5432); ``None`` when it played it all."""
-    total = int(found.get("techniques_total") or 0)
-    incompatible_ids = list(found.get("incompatible_ids") or [])
-    plan = list(
+def _mapped_untested(ids: list[Any] | None, launch: Mapping[str, Any] | None) -> list[str]:
+    """*ids* a caller lists as not tested, as technique ids (pure, #5574).
+
+    A technique id is kept (upper case); an inject id of the launch, matched case-insensitively, stands
+    for its techniques; a CVE id (a requested CVE with no template, #1458) is kept; any other id is
+    dropped, never stored raw next to the techniques.
+    """
+    techniques_of: dict[str, list[str]] = {}
+    for inject in (launch or {}).get("injects") or []:
+        if isinstance(inject, Mapping) and str(inject.get("id") or "").strip():
+            techniques_of[str(inject["id"]).strip().lower()] = [
+                str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())
+            ]
+    out: list[str] = []
+    for raw in ids or []:
+        value = str(raw).strip()
+        if _TECHNIQUE.match(value.upper()):
+            out.append(value.upper())
+        elif value.lower() in techniques_of:
+            out.extend(techniques_of[value.lower()])
+        elif _CVE.match(value):
+            out.append(value.upper())
+    return list(dict.fromkeys(out))
+
+
+def untested_of(events: list[Any], ref: str | None, ids: list[Any] | None) -> list[str]:
+    """The caller's untested *ids* of a scenario validation of *ref*, inject ids mapped (pure, #5574)."""
+    return _mapped_untested(ids, launch_of(events, ref))
+
+
+def unmapped_count(events: list[Any], ref: str | None, ids: list[Any] | None) -> int:
+    """How many of the caller's untested *ids* map to nothing for *ref* and are dropped (pure, #5574).
+
+    A dropped id was still listed as not tested: the caller keeps the validation non-conclusive and the
+    answer names the count (no recorded window, or a window with no injects, maps no inject id).
+    """
+    launch = launch_of(events, ref)
+    return sum(1 for raw in ids or [] if str(raw).strip() and not _mapped_untested([raw], launch))
+
+
+def _not_executed(
+    launch: Mapping[str, Any], executions: Mapping[str, Mapping[str, Any]]
+) -> tuple[set[str], list[dict[str, str]], list[str]]:
+    """#5720: the techniques the launch's injects executed, and those of the injects that did not (pure).
+
+    *executions* maps an inject id (lower case) to ``{status, played}`` as
+    :func:`app.services.ctem_validation_window.execution_of` reads it. An inject of the launch with no row
+    there never started (``NOT_STARTED``). A technique another inject executed is played, never listed.
+    The third part is the ids of the injects that did not execute.
+    """
+    played: set[str] = set()
+    failed: list[tuple[str, str]] = []
+    failed_injects: list[str] = []
+    for inject in launch.get("injects") or []:
+        if not isinstance(inject, Mapping):
+            continue
+        techniques = [str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())]
+        execution = executions.get(str(inject.get("id") or "").strip().lower()) or {}
+        if execution.get("played"):
+            played.update(techniques)
+        else:
+            status = str(execution.get("status") or "").strip().upper() or "NOT_STARTED"
+            failed += [(t, status) for t in techniques]
+            failed_injects.append(str(inject.get("id") or "").strip())
+    not_executed: dict[str, str] = {}
+    for technique, status in failed:
+        if technique not in played:
+            not_executed.setdefault(technique, status)
+    return played, [{"technique": t, "status": s} for t, s in not_executed.items()], [i for i in failed_injects if i]
+
+
+def _launched_partial(
+    found: Mapping[str, Any],
+    launch: Mapping[str, Any],
+    executions: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """What the recorded launch did not play of the scenario (pure, #5432); ``None`` when it played it all.
+
+    #5574: played and not tested come from one set: *played* the techniques of the injects the launch ran,
+    *not tested* the scenario's techniques (its inline plan, missing, disabled and incompatible ones) minus
+    those; the count printed is the length of that list, and the note names the launch.
+
+    #5720: with the simulation's *executions* read at record time, *played* keeps only the techniques of
+    the injects whose execution completed; the others are not tested and listed in ``not_executed`` with
+    their status (``ERROR``, ``TIMEOUT``, ``NOT_STARTED``...).
+    """
+    not_executed: list[dict[str, str]] = []
+    failed_injects: list[str] = []
+    if executions is not None:
+        ran, not_executed, failed_injects = _not_executed(launch, executions)
+    else:
+        ran = {t for t in launch["techniques"] or [] if _TECHNIQUE.match(t)}
+    incompatible_ids = [str(t).upper() for t in found.get("incompatible_ids") or []]
+    scenario = list(
         dict.fromkeys(
-            [
+            str(t).upper()
+            for t in [
                 *launch["plan_techniques"],
                 *(found.get("missing_ids") or []),
                 *(found.get("disabled_ids") or []),
                 *incompatible_ids,
+                # #5720: a launched technique that did not execute is not tested, plan or not.
+                *(row["technique"] for row in not_executed),
             ]
         )
     )
-    ran = set(launch["techniques"] or [])
-    # Every technique the launch ran belongs to the scenario it launched; the plan only names the rest.
-    played = min(len(ran), total)
-    not_played = total - played
-    if total <= 0 or not_played <= 0:
-        return None
-    ids = [t for t in plan if t not in ran]
-    incompatible = min(int(found.get("techniques_incompatible") or 0), not_played)
-    named = _ids_text(ids, not_played)
-    note = f"partial scenario: {played} of {total} techniques played; not tested: {not_played}"
+    ids = [t for t in scenario if _TECHNIQUE.match(t) and t not in ran]
+    simulation_id = launch.get("simulation_id")
+    of_launch = f" (launch {simulation_id})" if simulation_id else ""
+    if not ids:
+        reported = int(found.get("techniques_total") or 0)
+        if scenario or reported <= len(ran):
+            return None
+        # A window with no scenario plan: what it did not play is not known by id, so no count is printed.
+        return {
+            "note": f"partial scenario: {len(ran)} of {reported} techniques played{of_launch}; not tested: "
+            "unknown (the launch recorded no scenario plan).",
+            "ids": [],
+            "conclusive": False,
+            "played": len(ran),
+            "total": reported,
+            "simulation_id": simulation_id,
+        }
+    count = len(ids)
+    total = len(ran | set(ids))
+    incompatible = (
+        sum(1 for t in ids if t in set(incompatible_ids))
+        if incompatible_ids
+        else min(int(found.get("techniques_incompatible") or 0), count)
+    )
+    named = _ids_text(ids, count)
+    note = f"partial scenario: {len(ran)} of {total} techniques played{of_launch}; not tested: {count}"
     note += f" ({named})" if named else ""
     if incompatible:
         note += f", {incompatible} of them no scoped platform can run"
-    return {
+    if not_executed:
+        failed = ", ".join(f"{row['technique']} ({row['status']})" for row in not_executed[:_NOT_EXECUTED_NAMED])
+        more = len(not_executed) - _NOT_EXECUTED_NAMED
+        note += f"; not executed: {failed}" + (f" and {more} more" if more > 0 else "")
+    out: dict[str, Any] = {
         "note": note + ".",
         "ids": ids,
         # An emulable technique of the plan that this launch did not run: the pass is not the threat's.
-        "conclusive": False if not_played > incompatible else None,
-        "played": played,
+        # #5720: so is an emulable launched technique that did not execute.
+        "conclusive": False
+        if count > incompatible or any(r["technique"] not in incompatible_ids for r in not_executed)
+        else None,
+        "played": len(ran),
         "total": total,
+        "simulation_id": simulation_id,
     }
+    if not_executed:
+        out["not_executed"] = not_executed
+        # The injects that did not execute: their entries leave the played part of the run order.
+        out["not_executed_injects"] = failed_injects
+    return out
 
 
-def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, Any] | None:
+def played_run_order(run_order: list[Any] | None, partial: Mapping[str, Any] | None) -> list[str] | None:
+    """*run_order* without the steps that did not execute (pure, #5720).
+
+    A step naming an inject id or a technique of :func:`partial_validation`'s ``not_executed`` part is
+    dropped (case-insensitive), so the run order lists only what played.
+    """
+    if not isinstance(run_order, list):
+        return None
+    steps = [str(n) for n in run_order]
+    if not partial or not partial.get("not_executed"):
+        return steps
+    gone = {str(i).strip().lower() for i in partial.get("not_executed_injects") or []}
+    gone |= {str(r.get("technique") or "").strip().lower() for r in partial["not_executed"]}
+    gone.discard("")
+    return [s for s in steps if s.strip().lower() not in gone]
+
+
+#: Most not-executed techniques the partial-scenario note names with their status (#5720).
+_NOT_EXECUTED_NAMED = 10
+
+
+def partial_validation(
+    events: list[Any],
+    ref: str | None = None,
+    *,
+    executions: Mapping[str, Mapping[str, Any]] | None = None,
+    executions_unread: bool = False,
+) -> dict[str, Any] | None:
     """What a validation run of the case's scenario leaves untested, when it plays part of the threat (pure, #4817).
 
     ``{note, ids, conclusive, played, total}``: the summary of the untested part (the count, the ids and the
@@ -1094,27 +1267,65 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
     playable scenario played one technique. Without a launch record the note says the played set is
     unknown. ``None`` when the launch played every technique of the scenario (or, with no launch record,
     when the scenario plays every technique).
+
+    #5529: with the played set unknown, *played* is ``None`` and the note reads as unknown coverage (what
+    the scenario could play), never a played count: the scenario's playability is not what a launch ran.
+
+    #5720: *executions* are the launch's inject executions read at record time (inject id, lower case, to
+    ``{status, played}``): only completed executions count as played. *executions_unread* says that read
+    failed: the played set is unknown and never the launch-time list.
     """
     found = scenario_of(events)
     if found is None or found.get("techniques_total") is None:
         return None
     launch = launch_of(events, ref)
     if launch is not None and launch["techniques"] is not None:
-        return _launched_partial(found, launch)
-    if not is_partial(found):
+        if executions_unread:
+            return _executions_unread(found, launch)
+        return _launched_partial(found, launch, executions)
+    # #5574: a reference that matches no recorded launch never borrows another launch's figures.
+    unmatched = launch is None and bool((ref or "").strip()) and launch_of(events) is not None
+    if not unmatched and not is_partial(found):
         return None
     gap = untested(found)
+    why = f"no launch window matches {str(ref).strip()[:80]}" if unmatched else "the launch recorded no injects"
     note = (
-        "partial scenario: played set unknown (the launch recorded no injects); the scenario plays "
-        f"{found.get('techniques_playable')} of {found.get('techniques_total')} techniques; "
+        f"partial scenario: played set unknown ({why}), coverage unknown; the scenario "
+        f"could play {found.get('techniques_playable')} of {found.get('techniques_total')} techniques"
     )
-    note += f"not tested: {gap['text'] or gap['count']}."
+    note += f"; not playable: {gap['text'] or gap['count']}." if is_partial(found) else "."
     return {
         "note": note,
         "ids": gap["ids"],
-        "conclusive": None if not gap["emulable"] else False,
-        "played": found.get("techniques_playable"),
+        # #5574: with no launch of this reference, what ran is not known: never a validation of the threat.
+        "conclusive": False if unmatched or gap["emulable"] else None,
+        "played": None,
         "total": found.get("techniques_total"),
+    }
+
+
+def _executions_unread(found: Mapping[str, Any], launch: Mapping[str, Any]) -> dict[str, Any]:
+    """#5720: the launch's inject statuses could not be read at record time (pure).
+
+    What ran is not known: the note reads "played set unknown" (the #5529 wording), never the launch-time
+    list as played, and the result is never conclusive.
+    """
+    gap = untested(found)
+    simulation_id = launch.get("simulation_id")
+    of_launch = f" of launch {simulation_id}" if simulation_id else ""
+    note = (
+        f"partial scenario: played set unknown (the inject statuses{of_launch} were not read), coverage "
+        f"unknown; the scenario could play {found.get('techniques_playable')} of {found.get('techniques_total')} "
+        "techniques"
+    )
+    note += f"; not playable: {gap['text'] or gap['count']}." if is_partial(found) else "."
+    return {
+        "note": note,
+        "ids": gap["ids"],
+        "conclusive": False,
+        "played": None,
+        "total": found.get("techniques_total"),
+        "simulation_id": simulation_id,
     }
 
 
@@ -1721,6 +1932,160 @@ def approved_inject_ids(payload: object) -> list[str] | None:
     return list(dict.fromkeys(ids)) or None
 
 
+def filed_activations_of(payload: object) -> dict[str, bool] | None:
+    """``{inject id: enabled}`` a validation gate's *payload* recorded at its filing, else ``None`` (pure, #5482)."""
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get(FILED_ACTIVATIONS_KEY)
+    if not isinstance(raw, Mapping):
+        return None
+    out = {str(k).strip(): v for k, v in raw.items() if isinstance(k, str) and k.strip() and isinstance(v, bool)}
+    return out or None
+
+
+def gate_scenario_id(payload: object) -> str | None:
+    """The scenario id a validation gate's *payload* names in :data:`SCENARIO_ID_KEY`, else ``None`` (pure, #5639)."""
+    if not isinstance(payload, Mapping):
+        return None
+    raw = payload.get(SCENARIO_ID_KEY)
+    if not isinstance(raw, str):
+        return None
+    return raw.strip() or None
+
+
+def gate_scenario(events: list[Any], payload: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """``(the scenario the gate re-tests, the case's newest scenario when it is another one)`` (pure, #5639).
+
+    The gate's scenario is the newest ``scenario`` event of the id its *payload* names; a payload naming
+    none (a gate filed before #5639), or an id the case never recorded, reads the case's newest scenario
+    as before, and the second value is then ``None``.
+    """
+    newest = scenario_of(events)
+    wanted = gate_scenario_id(payload)
+    if not wanted or newest is None or str(newest.get("scenario_id") or "").casefold() == wanted.casefold():
+        return newest, None
+    rows = [
+        row
+        for row in events
+        if getattr(row, "kind", None) == SCENARIO_KIND
+        and str(row.to_value or "").strip().casefold() == wanted.casefold()
+    ]
+    own = scenario_of(rows) if rows else None
+    return (own, newest) if own is not None else (newest, None)
+
+
+def _scenario_ids(events: list[Any]) -> set[str]:
+    """The distinct scenario ids the case's ``scenario`` events record (pure, #5639)."""
+    return {
+        str(row.to_value).strip().casefold()
+        for row in events
+        if getattr(row, "kind", None) == SCENARIO_KIND and getattr(row, "to_value", None)
+    }
+
+
+def gate_package(events: list[Any], found: Mapping[str, Any] | None, latest: Mapping[str, Any] | None) -> Any:
+    """The threat package of the gate's scenario *found* (pure, #5639).
+
+    When the gate re-tests a scenario other than the case's newest (*latest* set), the threat package
+    recorded with it is the newest ``threat_package`` event at or before that scenario; else, or when
+    none precedes it, the case's newest package as before.
+    """
+    from app.services import ctem_cases_view as view_of
+
+    at = str((found or {}).get("at") or "")
+    if latest is None or not at:
+        return view_of.threat_package_of(events)
+    try:
+        cutoff = datetime.fromisoformat(at)
+    except ValueError:
+        return view_of.threat_package_of(events)
+    earlier = [row for row in events if getattr(row, "kind", None) == "threat_package" and row.at and row.at <= cutoff]
+    return view_of.threat_package_of(earlier) or view_of.threat_package_of(events)
+
+
+def other_scenario_line(found: Mapping[str, Any], latest: Mapping[str, Any]) -> str:
+    """The card line naming the re-tested scenario and the case's newest one (pure, #5639)."""
+    own = found.get("name") or found.get("scenario_id")
+    newest = latest.get("name") or latest.get("scenario_id")
+    return f"{OTHER_SCENARIO_LEAD} {own}, not the case's latest scenario {newest}."
+
+
+def _with_other_scenario(
+    ask: dict[str, Any], found: Mapping[str, Any] | None, latest: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """*ask* led by :func:`other_scenario_line` when the gate re-tests another scenario, once (pure, #5639)."""
+    from app.services.decision_ask import full_context, lead_full_context
+
+    if not found or not latest:
+        return ask
+    rest = full_context(ask)
+    if has_lead(rest, OTHER_SCENARIO_LEAD):
+        return ask
+    return lead_full_context(dict(ask), other_scenario_line(found, latest), rest, _MAX_CONTEXT_CHARS)
+
+
+def activations_of(rows: object) -> dict[str, bool]:
+    """``{inject id: enabled}`` of a GET /api/scenarios/{id}/injects answer, list or page (pure, #5482)."""
+    items = rows.get("content") if isinstance(rows, Mapping) else rows
+    if not isinstance(items, list):
+        return {}
+    return {
+        str(r["inject_id"]): r.get("inject_enabled") is not False
+        for r in items
+        if isinstance(r, Mapping) and r.get("inject_id")
+    }
+
+
+async def with_filed_activations(
+    db: AsyncSession, correlation_key: object, payload: dict[str, Any] | None, user_id: object = None
+) -> Any:
+    """*payload* with :data:`FILED_ACTIVATIONS_KEY` for a validation gate whose case names a scenario (#5482).
+
+    The activations of the case scenario's injects, read in OpenAEV as *user_id* when the gate is filed, are
+    the state the launch it approves restores. Any other key, a payload that already carries them, a case
+    with no scenario or an OpenAEV that does not answer: *payload* as given. Never fails the filing.
+    """
+    given = payload if isinstance(payload, dict) else {}
+    if FILED_ACTIVATIONS_KEY in given or not user_id:
+        return payload
+    from app.services import ctem_control_measurement as measurement
+
+    case_id = measurement.case_id_of(correlation_key)
+    if case_id is None or is_atomic_gate(given):
+        return payload
+    from app.services import ctem_cases_store as store
+
+    try:
+        events = (await store.events_of(db, [case_id])).get(case_id, [])
+        # #5639: the scenario the gate names, not the case's newest on a merged case.
+        found, _latest = gate_scenario(events, given)
+        scenario_id = (found or {}).get("scenario_id")
+        if not scenario_id:
+            return payload
+        if not gate_scenario_id(given) and len(_scenario_ids(events)) == 1:
+            # A one-scenario case: the gate records it, so a later merge never moves its card (#5639).
+            given = {**given, SCENARIO_ID_KEY: str(scenario_id)}
+            payload = given
+        from app.integrations.providers.openaev._common import _api
+        from app.services.ctem_metrics_collector import _user_creds
+
+        # release False: the work item write's transaction stays open under this read.
+        cred = await _user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
+        if cred is None:
+            return payload
+        base_url, headers = cred
+        resp, err = await _api(
+            base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "inject activations at gate filing"
+        )
+        if err or resp is None or not resp.content:
+            return payload
+        activations = activations_of(resp.json())
+    except Exception:  # the gate is filed whatever OpenAEV answers
+        logger.info("CTEM validation: activations of case %s not recorded at filing", case_id, exc_info=True)
+        return payload
+    return {**given, FILED_ACTIVATIONS_KEY: activations} if activations else payload
+
+
 def has_lead(context: str, lead: str) -> bool:
     """Whether a line of *context* starts with the platform *lead* (pure, #5302).
 
@@ -1728,6 +2093,21 @@ def has_lead(context: str, lead: str) -> bool:
     either order: a lead is found on any line, never on the first alone, so a re-completed card is unchanged.
     """
     return any(line.strip().startswith(lead) for line in str(context or "").splitlines())
+
+
+def _with_agent_question(ask: Mapping[str, Any], context: str) -> str:
+    """*context* with the agent's own question first, when the platform replaces it on the card (pure, #5507).
+
+    The partial and not-playable cards ask their stock question; the agent's, where it often states the
+    blocker, is kept first in the context (so in ``context_full``) and on the card when it fits. A stock
+    question, or one the context already holds on a line, adds nothing.
+    """
+    question = " ".join(str(ask.get("question") or "").split())
+    if not question or question in {PARTIAL_QUESTION, NOT_PLAYABLE_QUESTION}:
+        return context
+    if any(line.strip() == question for line in str(context or "").splitlines()):
+        return context
+    return f"{question}\n{context}" if context else question
 
 
 def complete_ask(
@@ -1775,6 +2155,9 @@ def complete_ask(
         # what will not be tested, and the completion is offered only while it can still add a payload.
         head = partial_line(found)
         rest = full_context(out)
+        if not has_lead(rest, PARTIAL_LEAD):
+            # #5507: the agent's question, where it states the blocker, is never lost to the stock one.
+            rest = _with_agent_question(ask, rest)
         out["question"] = PARTIAL_QUESTION
         if patch_case:
             out["options"], out["recommendation"] = _patch_options(
@@ -1789,6 +2172,8 @@ def complete_ask(
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
+            rest = _with_agent_question(ask, rest)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
             out["options"], out["recommendation"] = _patch_options(
@@ -1815,7 +2200,9 @@ async def complete_gate_ask(
     Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
     *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
     OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
-    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302).
+    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302); a
+    healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507);
+    when no reader resolves at all, the recommendation stays the agent's (#5643).
     """
     if not ask:
         return ask
@@ -1826,7 +2213,6 @@ async def complete_gate_ask(
         return ask
     from app.models.ctem_case import CtemCase
     from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view_of
 
     try:
         case = await db.get(CtemCase, case_id)
@@ -1836,8 +2222,10 @@ async def complete_gate_ask(
     except Exception:  # the card is written whatever the case answers
         logger.info("CTEM validation scenario unavailable for %s", case_id, exc_info=True)
         return ask
-    found = scenario_of(events)
-    package = view_of.threat_package_of(events)
+    # #5639: the scenario the gate re-tests (named on its payload) and the package recorded with it; on a
+    # merged case the newest scenario event may be another threat's.
+    found, latest = gate_scenario(events, payload)
+    package = gate_package(events, found, latest)
     if found is None and package is None:
         return ask
     atomic = is_atomic_gate(payload)
@@ -1862,7 +2250,17 @@ async def complete_gate_ask(
     )
     if atomic or not found or not found.get("scenario_id"):
         return out
+    out = _with_other_scenario(out, found, latest)
     from app.services import ctem_validation_healthcheck as healthcheck
 
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
-    return healthcheck.apply_errors(out, errors)
+    if errors is not None:
+        return healthcheck.apply_errors(out, errors, payload=payload)
+    # #5552: the platform could not read it; a healthcheck the filing agent read and recorded leads instead.
+    recorded = healthcheck.recorded_healthcheck(payload)
+    if recorded is not None:
+        failed, warned = recorded
+        return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned)
+    reason = healthcheck.last_unread_reason()
+    # #5643: the platform having no identity to read with is no evidence about the scenario: said, never moved.
+    return healthcheck.apply_errors(out, None, payload=payload, reason=reason, move=reason != healthcheck.NO_READER)

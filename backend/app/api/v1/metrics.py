@@ -173,25 +173,17 @@ async def _read_quota_total(
         db_res = await db.execute(query)
         user_totals = {str(row.user_id): row[1] or 0 for row in db_res.all()}
 
-        # B) Redis sum per user for the prefix.  Both the 5-segment ":_all"
-        # aggregate keys and the legacy 4-segment keys are scanned: counters
-        # written before the agent-attribution deploy live under the legacy
-        # shape until the first post-deploy increment folds them in, and the
-        # two shapes never overlap, so summing across patterns cannot
-        # double-count.
+        # B) Redis sum per user for the prefix: the 5-segment ":_all"
+        # per-user aggregate keys.
         redis_user_totals = {}
         scan_patterns = [
             f"quota:usage:*:{qt}:_total:{period_key}:_all",
-            f"quota:usage:*:{qt}:_total:{period_key}",
         ]
         if semantic == "monthly":
             scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??")
         elif semantic == "yearly":
             scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??-??:_all")
             scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??-??")
-            scan_patterns.append(f"quota:usage:*:{qt}:_total:{period_key}-??")
 
         for pattern in scan_patterns:
             async for key in redis.scan_iter(match=pattern, count=500):

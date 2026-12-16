@@ -17,7 +17,7 @@ without one has no distributor, and its syncs are not destinations. Pure but for
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -65,8 +65,10 @@ class RunStats:
     #: The findings the filters matched on the run, already in the destination or not (#4944): with
     #: ``pushed`` 0 it tells "nothing new" (matched > 0) from "nothing found" (matched 0). None: not counted.
     matched: int | None = None
-    #: The read stopped at its cap, so the run withdrew nothing (#4944).
+    #: The read stopped at its time budget, so the run withdrew nothing (#5533; the cap of #4944 is gone).
     partial: bool = False
+    #: #5533: the findings a cut read left for the next run (0 when the read was whole).
+    waiting: int = 0
     #: The findings the card's filters selected before the destination's own rules (#5062). None: not counted.
     in_scope: int | None = None
     #: Why a finding in scope stayed home, per reason (#5062): ``asset_not_pushed``, ``no_cve``... A run
@@ -79,6 +81,8 @@ class RunStats:
     bundles_failed: int | None = None
     bundle_errors: tuple[Mapping[str, str], ...] = ()
     volume: Mapping[str, Any] = field(default_factory=dict)
+    #: #5592: where a read cut by its time budget stopped (``"<last_seen_at>|<id>"``); the next run resumes there.
+    resume_cursor: str = ""
 
     @property
     def outcome(self) -> str:
@@ -107,7 +111,13 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         in_scope=int(in_scope) if isinstance(in_scope, int) else None,
         skipped=skip_counts(evidence.get("skipped")),
         partial=evidence.get("complete") is False,
+        waiting=_waiting(evidence.get("waiting")),
+        resume_cursor=str(evidence.get("cursor") or ""),
     )
+
+
+def _waiting(raw: Any) -> int:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
 def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
@@ -118,7 +128,8 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     error = str(getattr(plan, "error", "") or "")
     if octi.NOT_SUPPORTED in error:
         return RunStats("opencti", supported=False)
-    planned = len(getattr(plan, "findings", []) or [])
+    # #5592: a paged run keeps a sample of its findings and counts them all in ``findings_planned``.
+    planned = int(getattr(plan, "findings_planned", 0) or 0) or len(getattr(plan, "findings", []) or [])
     withdrawals = len(getattr(plan, "findings_delete", []) or [])
     total = int(getattr(plan, "bundles_total", 0) or 0)
     if error and not total:
@@ -146,8 +157,10 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         },
         matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
         partial=bool(getattr(plan, "findings_partial", False)),
+        waiting=_waiting(getattr(plan, "findings_waiting", 0)),
         in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
         skipped=skip_counts(getattr(plan, "findings_skipped", None)),
+        resume_cursor=str(getattr(plan, "findings_cursor", "") or ""),
     )
 
 
@@ -174,6 +187,8 @@ def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         skipped={k: v for k, v in skip_counts(skipped).items() if k != "rejected"},
         in_scope=int(in_scope) if isinstance(in_scope, int) else None,
         partial=evidence.get("complete") is False,
+        waiting=_waiting(evidence.get("waiting")),
+        resume_cursor=str(evidence.get("cursor") or ""),
     )
 
 
@@ -467,6 +482,7 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "rejected": stats.rejected,
         "matched": stats.matched,
         "partial": stats.partial,
+        "waiting": stats.waiting,
         "in_scope": stats.in_scope,
         "skipped": dict(stats.skipped),
         "error": stats.error,
@@ -475,8 +491,91 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "bundles_failed": stats.bundles_failed,
         "bundle_errors": [dict(e) for e in stats.bundle_errors],
         "volume": dict(stats.volume),
+        "resume_cursor": stats.resume_cursor,
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
+
+
+# --------------------------------------------------------------------------- paged read (#5592)
+
+#: A page reader: ``cursor -> (rows, next cursor)``, the next cursor ``None`` on the last page.
+PageFetch = Callable[[Any], Awaitable[tuple[list[dict[str, Any]], Any]]]
+
+
+class FindingPager:
+    """The findings of one destination run, one keyset page at a time (#5592).
+
+    #5536 removed the count caps of #4944 and read every page into one list before the push: with ~50K findings a
+    destination run held them all. The runners now read a page, plan and push it, and let it go before the next
+    one, so a run holds one page and its counters. Only the time budget, spent on the reads alone (never on the
+    pushes between them), stops a read early: :attr:`waiting` is then
+    the number of findings left and :attr:`cursor` where the next run resumes. A run that started from a resume
+    cursor (*start*) read the tail of the order alone, so :attr:`whole` is false and it withdraws nothing.
+    """
+
+    def __init__(
+        self,
+        fetch: PageFetch,
+        count_left: Callable[[Any], Awaitable[int]],
+        *,
+        budget_seconds: float,
+        start: Any = None,
+    ) -> None:
+        self._fetch = fetch
+        self._count_left = count_left
+        self._budget = budget_seconds
+        self.start = start
+        self.cursor: Any = None
+        self.waiting = 0
+        self.pages = 0
+        self.rows = 0
+
+    @property
+    def whole(self) -> bool:
+        """Whether the run read every finding from the first one: only then may it withdraw."""
+        return self.start is None and not self.waiting
+
+    async def pages_iter(self) -> AsyncIterator[list[dict[str, Any]]]:
+        import time
+
+        spent = 0.0
+        cursor = self.start
+        while True:
+            began = time.monotonic()
+            rows, next_cursor = await self._fetch(cursor)
+            spent += time.monotonic() - began
+            self.pages += 1
+            self.rows += len(rows)
+            yield rows
+            if next_cursor is None:
+                self.cursor = None
+                return
+            cursor = next_cursor
+            if spent >= self._budget:
+                self.cursor = cursor
+                self.waiting = max(await self._count_left(cursor), 1)
+                return
+
+
+def encode_cursor(cursor: Any) -> str:
+    """``(last_seen_at, id)`` as the ``"<iso>|<uuid>"`` text the sync row keeps; ``""`` for none (pure)."""
+    if not cursor:
+        return ""
+    at, last = cursor
+    return f"{at.isoformat()}|{last}"
+
+
+def resume_cursor(sync: Any) -> Any:
+    """The cursor the last run of *sync* stopped at (#5592), parsed; ``None`` when it read to the end."""
+    from app.services.exposure_findings import parse_cursor
+
+    last = getattr(sync, "last_result", None)
+    block = last.get("distribution") if isinstance(last, Mapping) else None
+    raw = block.get("resume_cursor") if isinstance(block, Mapping) else None
+    try:
+        return parse_cursor(str(raw)) if raw else None
+    except ValueError:
+        return None
 
 
 def observe(stats: RunStats, seconds: float) -> None:
@@ -488,6 +587,10 @@ def observe(stats: RunStats, seconds: float) -> None:
     if stats.rejected:
         FINDINGS_REJECTED.labels(destination=stats.destination).inc(stats.rejected)
     RUN_SECONDS.labels(destination=stats.destination, outcome=stats.outcome).observe(max(seconds, 0.0))
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
 
 
 def destination_view(sync: Any) -> dict[str, Any]:
@@ -508,6 +611,7 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "rejected": int(block.get("rejected") or 0),
         "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,
         "partial": bool(block.get("partial")),
+        "waiting": _waiting(block.get("waiting")),
         "in_scope": int(block["in_scope"]) if isinstance(block.get("in_scope"), int) else None,
         "skipped": skip_counts(block.get("skipped")),
         # #5136: why nothing was in scope (the layer total, then what each filter removed), when it was 0.
@@ -516,6 +620,14 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "error": str(block.get("error") or ""),
         # #5270: the card tells a slow OpenCTI from a wrong Base URL or token, and how many bundles failed.
         "error_kind": str(block.get("error_kind") or ""),
+        # #5592: a run a worker restart cut keeps the previous run's counts; the card says when, and the retry.
+        "interrupted_at": str(last.get("interrupted_at") or "") or None
+        if isinstance(last, Mapping) and last.get("interrupted")
+        else None,
+        "retry_at": _iso(getattr(sync, "next_run_at", None))
+        if isinstance(last, Mapping) and (last.get("interrupted") or block.get("state") == "error")
+        else None,
+        "failed_at": str(block.get("failed_at") or "") or None,
         "bundles_total": int(block["bundles_total"]) if isinstance(block.get("bundles_total"), int) else None,
         "bundles_failed": int(block["bundles_failed"]) if isinstance(block.get("bundles_failed"), int) else None,
         "bundle_errors": [

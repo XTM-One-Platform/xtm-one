@@ -1,8 +1,10 @@
 # Library feedback — XTM One integration of `@filigran/design-system`
 
-Every gap, defect and friction point found by adopting the design system in XTM
-One, in the form the library's own
-`process/PRODUCT-IMPLEMENTATION-PLAYBOOK.md` asks each pilot to file.
+The gaps, defects and friction points found by adopting the design system in
+XTM One, and the workarounds the code carries for them (`FDS-WORKAROUND #N`).
+A new gap is reported through a *Component gap* issue on the design system
+repository, one gap per issue; a new entry here links its issue. Existing
+entries are unchanged.
 
 - **Product:** XTM One (`XTM-One-Platform/xtm-one`)
 - **Pin:** npm `@filigran/design-system@1.4.0` (exact version, public registry; bumped from 1.2.0 on 2026-11-10, xtm-one #10533 slice 1)
@@ -1085,6 +1087,24 @@ same 4.26:1. The product falls back to `text-feedback-error-tertiary`
 (`--red-300`, 5.69:1 in dark, 9.86:1 in light) for the text and keeps the
 error primary on the icon; `frontend/tests_unit/ctem-cases-board-contrast.test.ts`
 holds the ratio.
+
+---
+
+### F50 — the `SnackbarViewport` placement of 1.17.0 covers the page's top-right action · minor
+
+Found in the UX review of xtm-one #5553 (round 2, 2026-12-14, advisory A2).
+Since design system 1.17.0 the viewport sits 24 px under the header, on the
+page title row. While a toast shows (4 to 5 s) it covers the page's top-right
+action: on /connections/variables at 1728 the toast spans x 1304-1704, y 92-132
+and "New Variable" sits at x 1563-1704, y 92-128; the same at 1080. With a
+dialog open at 1080 it also covers the dialog's Close button. Escape and
+Cancel stay reachable, and the toast leaves by itself, so nothing is blocked.
+
+It is not a product choice: every XTM One page renders the same
+`SnackbarViewport` (`frontend/src/components/ui/toast.tsx`), and the product
+does not override the library's placement. The ask: a placement that clears
+the page header row (an offset token for the title row, or a bottom-right
+default), and toasts kept out of an open dialog's header.
 
 ---
 

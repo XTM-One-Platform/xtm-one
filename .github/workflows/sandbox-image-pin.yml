@@ -27,8 +27,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   pin:
     name: Published image pin
+    if: github.repository == 'XTM-One-Platform/xtm-one'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -84,7 +86,7 @@ jobs:
       - name: Token of the release App
         if: steps.version.outputs.missing == '1'
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

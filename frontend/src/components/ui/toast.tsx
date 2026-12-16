@@ -13,13 +13,14 @@
  * `ToastProvider` is mounted once, in `main.tsx`.
  */
 
-import { useState, useCallback, createContext, useContext, useRef, useEffect } from "react";
+import { useState, useCallback, createContext, useContext, useRef, useEffect, type CSSProperties } from "react";
 import { Snackbar, SnackbarProvider, SnackbarViewport, type SnackbarSeverity } from "@filigran/design-system";
 import { useFormatter } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { registerGlobalToast, unregisterGlobalToast } from "@/lib/global-toast";
 import { forcedRemovalDelay } from "./toast-timing";
 import { showToast } from "./toast-list";
+import { HEADER_HEIGHT } from "@/components/layout/layout-metrics";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -141,9 +142,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             placeholder is handed through untouched. A notification is never
             part of what the page prints. `z-[100]` keeps it above dialogs
             (`z-50`), which portal after the viewport: at the library's
-            default layer a toast raised from a dialog lands under its scrim. */}
+            default layer a toast raised from a dialog lands under its scrim.
+            The viewport portals to the body, outside the layout that sets
+            `--fds-header-height`: it is given the header's height itself, so a
+            toast lands 24 px under the header (#5534). */}
         <SnackbarViewport
           label={t_i18n("Notifications ({hotkey})", { hotkey: "{hotkey}" })}
+          style={{ "--fds-header-height": `${HEADER_HEIGHT}px` } as CSSProperties}
           className="z-[100] print:hidden" />
       </SnackbarProvider>
     </ToastContext.Provider>

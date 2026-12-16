@@ -32,7 +32,7 @@ def _inventory(*records: tuple[str, dict[str, list[str]], str]) -> store.Identif
         for key in store._hostname_fqdns(identifiers):
             out.held.setdefault(("fqdn", key), set()).add(asset_id)
         out.by_name.setdefault(store._key(name), set()).add(asset_id)
-        out.assets[asset_id] = store.InventoryIdentity(id=asset_id, name=name, owner=owner, source="openaev")
+        out.assets[asset_id] = store.InventoryIdentity(id=asset_id, name=name, asset_owner=owner, source="openaev")
     return out
 
 

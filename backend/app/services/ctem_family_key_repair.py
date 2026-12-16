@@ -19,13 +19,17 @@ one (``linux 42f0d3d8aa (<c741433faa)``) or a placeholder version (``libexpat 0`
 (``... 2022 for x64-based systems (cu28)``) split are merged the same way.
 #4549: so are the siblings a Windows release id (``windows 10 version 1607``), an installation type
 (``windows server 2016 (server core installation)``) or an edition phrase split.
+#5677: so are the siblings a build tag split (``ggml llama.cpp b3309 (b3309)``).
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on every
 organization (one replica at a time, under an advisory lock).
 
 Dry run by default: it answers the counts and writes nothing. One call covers every row: it
-pages through the signals by key (:data:`REPAIR_SCAN_LIMIT` rows per page, keyset on
-``(dedupe_key, id)``), keeps only the rows whose key changes, and looks each corrected key up
-in the whole table, so a family signal on another page is merged into, never collided with.
+pages through the signals in the order of the unique index (:data:`REPAIR_SCAN_LIMIT` rows per page,
+keyset on ``(recorded_by, dedupe_key)``, #5677), keeps only the rows whose key changes, and looks
+each corrected key up in the whole table, so a family signal on another page is merged into, never
+collided with.
+At boot, an organization whose repair fails is logged and the next one runs; the marker is written
+only when every organization was repaired, so the next boot tries again (#5677).
 """
 
 from __future__ import annotations
@@ -46,8 +50,10 @@ logger = logging.getLogger(__name__)
 
 #: The key prefix of an OpenCTI (CVE, product family) signal (#3162).
 KEY_PREFIX = "new_vulnerability:opencti:"
-#: Rows one page reads; a call reads every page.
-REPAIR_SCAN_LIMIT = 20000
+#: Rows one page reads; a call reads every page. #5677: a page of 20,000 rows sorted on ``dedupe_key``
+#: alone (no index serves that order) hit the statement timeout on a large tenant; pages of 2,000 now
+#: follow the unique index ``(organization_id, recorded_by, dedupe_key)``.
+REPAIR_SCAN_LIMIT = 2000
 #: Corrected keys looked up per query.
 TARGET_LOOKUP_BATCH = 500
 #: The states this repair may merge away; anything else (``case_opened``) stays as it is.
@@ -55,10 +61,16 @@ MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate",
 #: #4367: the family rules the boot repair last ran for; a new rule bumps it so the next boot merges again.
 #: #4438: servicing branches (``(gdr)``, ``(cu28)``) and architecture phrases left the family.
 #: #4549: Windows release ids after ``version``, installation types and edition phrases left the family.
-UPGRADE_REPAIR_VERSION = "4549"
+#: #5677: build tags (``b3309``) and a token repeated in brackets (``b3309 (b3309)``) left the family.
+UPGRADE_REPAIR_VERSION = "5677"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-family-key-repair"
+#: #5703: the Redis key that records a boot repair was ATTEMPTED for this version, kept for
+#: :data:`UPGRADE_RETRY_SECONDS`: a worker restarted in that window (an OOMKilled loop) never starts
+#: the scan again; a failed attempt is retried after the window, not at every start.
+UPGRADE_ATTEMPT_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}:attempt"
+UPGRADE_RETRY_SECONDS = 6 * 3600
 
 
 def corrected_key(row: CtemSignal) -> str | None:
@@ -121,13 +133,15 @@ async def repair_split_family_keys(
     )
     groups: dict[tuple[str, str], list[CtemSignal]] = defaultdict(list)
     scanned = 0
-    after: tuple[str, uuid.UUID] | None = None
+    after: tuple[str, str] | None = None
     while True:
         query = select(CtemSignal).where(*scope)
         if after is not None:
-            last = tuple_(literal(after[0], CtemSignal.dedupe_key.type), literal(after[1], CtemSignal.id.type))
-            query = query.where(tuple_(CtemSignal.dedupe_key, CtemSignal.id) > last)
-        rows = list((await db.execute(query.order_by(CtemSignal.dedupe_key, CtemSignal.id).limit(page))).scalars())
+            last = tuple_(literal(after[0], CtemSignal.recorded_by.type), literal(after[1], CtemSignal.dedupe_key.type))
+            query = query.where(tuple_(CtemSignal.recorded_by, CtemSignal.dedupe_key) > last)
+        # #5677: the order of uq_ctem_signals_org_recorder_dedupe, unique within the organization.
+        order = (CtemSignal.recorded_by, CtemSignal.dedupe_key)
+        rows = list((await db.execute(query.order_by(*order).limit(page))).scalars())
         scanned += len(rows)
         for row in rows:
             new = corrected_key(row)
@@ -135,18 +149,24 @@ async def repair_split_family_keys(
                 groups[(row.recorded_by, new)].append(row)
         if len(rows) < page:
             break
-        after = (rows[-1].dedupe_key, rows[-1].id)
+        after = (rows[-1].recorded_by, rows[-1].dedupe_key)
     # The family signal a group merges into may sit on any page: read it from the table.
+    # #5677: per recorder, so the lookup is served by uq_ctem_signals_org_recorder_dedupe.
     by_key: dict[tuple[str, str], CtemSignal] = {}
-    wanted = sorted({new for _recorder, new in groups})
-    for start in range(0, len(wanted), TARGET_LOOKUP_BATCH):
-        found = await db.execute(
-            select(CtemSignal).where(
-                CtemSignal.organization_id == organization_id,
-                CtemSignal.dedupe_key.in_(wanted[start : start + TARGET_LOOKUP_BATCH]),
+    wanted_by: dict[str, set[str]] = defaultdict(set)
+    for recorder, new in groups:
+        wanted_by[recorder].add(new)
+    for recorder, keys in sorted(wanted_by.items()):
+        wanted = sorted(keys)
+        for start in range(0, len(wanted), TARGET_LOOKUP_BATCH):
+            found = await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.recorded_by == recorder,
+                    CtemSignal.dedupe_key.in_(wanted[start : start + TARGET_LOOKUP_BATCH]),
+                )
             )
-        )
-        by_key.update({(r.recorded_by, r.dedupe_key): r for r in found.scalars()})
+            by_key.update({(r.recorded_by, r.dedupe_key): r for r in found.scalars()})
     out: dict[str, Any] = {
         "dry_run": dry_run,
         "scanned": scanned,
@@ -220,6 +240,22 @@ async def _mark_upgrade_done() -> None:
         logger.warning("CTEM family key repair: marker not written (%s)", format_exception_message(exc))
 
 
+async def _claim_attempt() -> bool:
+    """Record this attempt; False when one was recorded within :data:`UPGRADE_RETRY_SECONDS`.
+
+    An unreadable Redis answers True: the advisory lock still keeps one replica at a time.
+    """
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        taken = await client.set(UPGRADE_ATTEMPT_KEY, datetime.now(UTC).isoformat(), nx=True, ex=UPGRADE_RETRY_SECONDS)
+        return bool(taken)
+    except Exception as exc:
+        logger.warning("CTEM family key repair: attempt not recorded (%s)", format_exception_message(exc))
+        return True
+
+
 async def run_upgrade_repair() -> dict[str, int]:
     """#4367: merge the split family signals of every organization once per repair version, at boot.
 
@@ -227,13 +263,25 @@ async def run_upgrade_repair() -> dict[str, int]:
     :data:`UPGRADE_REPAIR_VERSION` is skipped. The repair is idempotent, so a marker Redis could not
     read only costs a scan that finds nothing. Signals in a case, in ``case_opened`` or dismissed by a
     person are never merged away (:func:`_movable`). Never raises; answers the summed counts.
+
+    #5703: it runs on the maintenance engine (``maintenance_session``, no pool), never on the pool the
+    worker's jobs and runs wait on, so a pool timeout no longer fails it; and an attempt is recorded
+    (:func:`_claim_attempt`): a worker restarted while it is recorded skips it instead of starting the
+    whole scan again at every start.
     """
-    from app.core.database import async_session
+    from app.core.database import maintenance_session as async_session
     from app.models.organization import Organization
 
     totals: dict[str, int] = {"organizations": 0, "groups": 0, "merged": 0, "renamed": 0, "kept_held": 0}
     try:
         if await _upgrade_done():
+            return totals
+        if not await _claim_attempt():
+            logger.info(
+                "CTEM family key repair %s: attempted within the last %d s, not started again at this start",
+                UPGRADE_REPAIR_VERSION,
+                UPGRADE_RETRY_SECONDS,
+            )
             return totals
         async with async_session() as lock_db:
             taken = await lock_db.scalar(
@@ -243,10 +291,22 @@ async def run_upgrade_repair() -> dict[str, int]:
                 return totals
             try:
                 org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
+                failed = 0
                 for org_id in org_ids:
-                    async with async_session() as db:
-                        out = await repair_split_family_keys(db, org_id, dry_run=False)
-                        await db.commit()
+                    try:
+                        async with async_session() as db:
+                            out = await repair_split_family_keys(db, org_id, dry_run=False)
+                            await db.commit()
+                    except Exception as exc:
+                        # #5677: one organization's failure never stops the others nor marks the run done.
+                        failed += 1
+                        logger.error(
+                            "CTEM family key repair %s failed on organization %s: %s",
+                            UPGRADE_REPAIR_VERSION,
+                            org_id,
+                            format_exception_message(exc),
+                        )
+                        continue
                     totals["organizations"] += 1
                     if out.get("groups"):
                         # #4549: the effect of each repair on an organization's backlog, visible at boot.
@@ -259,7 +319,8 @@ async def run_upgrade_repair() -> dict[str, int]:
                         )
                     for name in ("groups", "merged", "renamed", "kept_held"):
                         totals[name] += int(out.get(name) or 0)
-                await _mark_upgrade_done()
+                if not failed:
+                    await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("CTEM #4367 family key repair at upgrade: %s", totals)

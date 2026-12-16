@@ -181,6 +181,63 @@ async def join_open_launch(
     return keeper
 
 
+#: The payload lists a launch approval names its injects in (#5684).
+INJECT_LISTS: tuple[str, ...] = ("inject_ids", "approved_inject_ids")
+
+
+def scenario_of(correlation_key: object) -> str | None:
+    """The scenario id of any desk launch key, the weekly scenario-only key included, else ``None`` (pure)."""
+    if not isinstance(correlation_key, str) or not correlation_key.startswith(LAUNCH_PREFIX):
+        return None
+    return correlation_key[len(LAUNCH_PREFIX) :].partition(":")[0].strip() or None
+
+
+def named_injects(payload: Mapping[str, Any] | None) -> list[str]:
+    """The inject ids a launch approval names, in order, no duplicate (pure)."""
+    if not isinstance(payload, Mapping):
+        return []
+    out: list[str] = []
+    for name in INJECT_LISTS:
+        value = payload.get(name)
+        if isinstance(value, list | tuple):
+            out += [str(v).strip() for v in value if isinstance(v, str) and v.strip()]
+    return list(dict.fromkeys(out))
+
+
+async def case_launch_refusal(correlation_key: object, payload: Mapping[str, Any] | None) -> str | None:
+    """#5684, #5685: why a desk launch approval can never run, else ``None``. Never raises.
+
+    A launch of a case's own validation scenario is a case launch (#4934) and runs only the injects
+    the case's re-run gate approved (#5431); a desk approval never widens that set. A card naming an
+    inject outside it would spend a person's approval on a launch the guard refuses, so it is refused
+    at filing with the case's own path: a re-run gate of the case scoped to those injects.
+    """
+    from app.services import ctem_copy_simulation as copies
+
+    scenario = scenario_of(correlation_key)
+    injects = named_injects(payload)
+    if scenario is None or not injects:
+        return None
+    cases = await copies.launching_cases(scenario)
+    if not cases:
+        return None
+    case_id = cases[0]
+    approved = await copies.approved_injects(case_id)
+    if approved is None:
+        return None
+    outside = [i for i in injects if i not in approved]
+    if not outside:
+        return None
+    owner = await copies.case_gate_owner(case_id)
+    return (
+        f"Refused: scenario {scenario} is the validation scenario of CTEM case {case_id}, so its launch is a "
+        f"case launch that runs only the injects the case's re-run gate approved ({', '.join(approved)}); "
+        f"inject(s) {', '.join(outside)} are outside that set and a desk launch approval never widens it. "
+        + copies.case_gate_request(case_id, scenario, outside, owner)
+        + " Nothing was filed."
+    )
+
+
 async def fold_open_launches(db: AsyncSession, *, now: datetime | None = None, limit: int = FOLD_BATCH) -> int:
     """Fold the open launch approvals sharing owner, scenario and asset into the oldest; how many. Idempotent.
 

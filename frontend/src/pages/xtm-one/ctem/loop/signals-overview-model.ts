@@ -6,7 +6,14 @@
  * lens, the busiest sources and trigger paths, and which routes a matrix checkbox reads and writes. Counts are plain
  * counts, never N/N.
  */
-import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalCountRow, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import type {
+  CtemAddedSource,
+  CtemCatalogProvider,
+  CtemRouteRef,
+  CtemSignalCountRow,
+  CtemSignalPath,
+  ExposureFindingDayRow,
+} from "@/hooks/api/useCtemSignalsApi";
 import { connectedProviders, sourceState } from "./signal-sources";
 import { addSourceRoutes } from "./signals-sources-model";
 
@@ -129,6 +136,71 @@ export function signalsByDay(rows: readonly CtemSignalCountRow[], now: number, d
 /** The total of each day, for the tile's sparkline. */
 export function dayTotals(days: readonly DayRow[]): number[] {
   return days.map((d) => d.inside + d.outside + d.world);
+}
+
+/** The kinds of finding, in the order the findings chart stacks them (#5598). */
+export const OVERVIEW_FINDING_KINDS = ["vulnerability", "code_flaw", "secret", "misconfiguration", "exposure"] as const;
+type OverviewFindingKind = (typeof OVERVIEW_FINDING_KINDS)[number];
+
+/** One day of the findings chart: its UTC date and the findings first seen that day, by kind. */
+export type FindingDayRow = { date: string } & Record<OverviewFindingKind, number>;
+
+/**
+ * The findings first seen per day by kind over the last `days` days (#5598), the same days as {@link signalsByDay},
+ * from the rows of `/exposure-findings/by-day`; `previous` sums the `days` days before. A row of a kind outside the
+ * five counts under Exposure, never dropped. `closed` counts the findings first seen in the window and no longer open
+ * (#5698), for the findings tile's context: first seen and closed reconcile with its open value.
+ */
+export function findingsByDay(
+  rows: readonly ExposureFindingDayRow[],
+  now: number,
+  days = 30,
+): { days: FindingDayRow[]; current: number; previous: number; closed: number } {
+  const first = utcDayStart(now, days - 1);
+  const out: FindingDayRow[] = [];
+  const index = new Map<string, FindingDayRow>();
+  for (let i = 0; i < days; i += 1) {
+    const date = new Date(first + i * DAY_MS).toISOString().slice(0, 10);
+    const row: FindingDayRow = { date, vulnerability: 0, code_flaw: 0, secret: 0, misconfiguration: 0, exposure: 0 };
+    out.push(row);
+    index.set(date, row);
+  }
+  const previousStart = first - days * DAY_MS;
+  let current = 0;
+  let previous = 0;
+  let closed = 0;
+  for (const r of rows) {
+    const day = r.day ? Date.parse(r.day) : Number.NaN;
+    if (Number.isNaN(day)) continue;
+    const row = index.get(new Date(day).toISOString().slice(0, 10));
+    if (row) {
+      const kind = (OVERVIEW_FINDING_KINDS as readonly string[]).includes(r.kind) ? (r.kind as OverviewFindingKind) : "exposure";
+      row[kind] += r.count;
+      current += r.count;
+      closed += r.closed ?? 0;
+    } else if (day >= previousStart && day < first) {
+      previous += r.count;
+    }
+  }
+  return { days: out, current, previous, closed };
+}
+
+/** The total of each day of the findings chart, for the findings tile's sparkline. */
+export function findingDayTotals(days: readonly FindingDayRow[]): number[] {
+  return days.map((d) => OVERVIEW_FINDING_KINDS.reduce((sum, k) => sum + d[k], 0));
+}
+
+/**
+ * The open findings of 30 days per source provider (#5598): the sum of the Sources table's Findings (30 days) per
+ * provider, so the Top sources panel, the tile and the table read the same figures.
+ */
+export function findingsBySource(sources: readonly Pick<CtemAddedSource, "provider" | "findings_30d">[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of sources) {
+    const provider = s.provider.toLowerCase();
+    out.set(provider, (out.get(provider) ?? 0) + (s.findings_30d ?? 0));
+  }
+  return out;
 }
 
 /** One row of a top list: what it names, its count, and the page it opens. */

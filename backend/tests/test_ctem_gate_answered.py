@@ -108,6 +108,8 @@ _DESKS = {
         openaev_detection_desk.LAUNCH_PREFIX,
         openaev_detection_desk.REMEDIATION_PREFIX,
         openaev_detection_desk.EXECUTION_FAILURE_PREFIX,
+        # One production change per detection rule, filed by the no_response gap (#5530).
+        openaev_detection_desk.RULE_CHANGE_PREFIX,
     ),
 }
 

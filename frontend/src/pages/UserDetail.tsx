@@ -1384,7 +1384,6 @@ function UserQuotasTab({ userId }: { userId: string }) {
         unlimitedLabel={t_i18n("Unlimited")}
         unlimitedHint={t_i18n("This user has no limit, whatever their group or the platform default.")}
         inheritPlaceholder={t_i18n("Inherit")}
-        notices={quotaInfo?.user_config_notices}
       />
     </div>
   );

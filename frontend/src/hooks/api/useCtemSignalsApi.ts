@@ -729,8 +729,10 @@ export interface DestinationRun {
   rejected: number;
   /** The findings the filters matched on the last run, already pushed or not (#4944); null when not counted. */
   matched?: number | null;
-  /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
+  /** The last run's read stopped at its time budget, so it withdrew nothing (#5533). */
   partial?: boolean;
+  /** #5533: the findings that read left for the next run (0 when it read them all). */
+  waiting?: number;
   /** #5062: the findings the card's filters selected before the module's own rules; null when not counted. */
   in_scope?: number | null;
   /** #5062: the findings in scope that stayed home, per reason (`asset_not_pushed`, `no_cve`, `not_a_case`...). */
@@ -752,6 +754,10 @@ export interface DestinationRun {
   volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
+  /** #5592: a run a worker restart cut, when; the counts above stay the last run that finished. */
+  interrupted_at?: string | null;
+  /** #5592: when the run cut by a restart, or a failed run, is tried again. */
+  retry_at?: string | null;
   purged_providers: string[];
   /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
   history?: DestinationRunPoint[];
@@ -786,6 +792,8 @@ export interface DestinationModuleView {
   destination: DestinationRun | null;
   /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
   run_status?: "queued" | "running" | null;
+  /** #5592: a queued run waits behind the run of this destination (its platform name), null when none runs. */
+  waiting_for?: string | null;
 }
 
 /** How often the cards are read again while a destination run is queued or running (#5058). */
@@ -978,6 +986,43 @@ export interface ExposureFindingRow {
   software?: string | null;
   cwes?: string[] | null;
   identity_keys?: string[] | null;
+  /** #5596: the inventory asset it sits on, else null (never the source's raw key). */
+  asset_id?: string | null;
+  asset_name?: string | null;
+  /** #5596: every case its signals joined (the finding page); `case` is the first of them. */
+  cases?: { id: string; title: string; state: string }[];
+  external_id?: string | null;
+  /** #5596: its page in OpenCRQ when a findings destination pushed it there (the finding page only). */
+  opencrq?: { url: string } | null;
+  /** Its page in OpenAEV when OpenAEV holds the same CVE finding on the same asset, read as the viewer. */
+  openaev?: { url: string } | null;
+}
+
+/** The page of one finding (#5596): `/ctem/findings/:id`. */
+export function findingPath(id: string): string {
+  return `/ctem/findings/${encodeURIComponent(id)}`;
+}
+
+/** One finding for its page (`GET /exposure-findings/{id}`, #5596): the row, its asset and every case. */
+export function useExposureFinding(id: string | undefined) {
+  return useQuery<ExposureFindingRow>({
+    queryKey: ["exposure-findings", "one", id],
+    queryFn: () => api.get(`/exposure-findings/${encodeURIComponent(id ?? "")}`),
+    enabled: !!id,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** The findings of one case (`GET /ctem-cases/{id}/findings`, #5596), open first. */
+export function useCaseFindings(caseId: string | undefined) {
+  return useQuery<{ findings: ExposureFindingRow[]; total: number }>({
+    queryKey: ["exposure-findings", "case", caseId],
+    queryFn: () => api.get(`/ctem-cases/${encodeURIComponent(caseId ?? "")}/findings`),
+    enabled: !!caseId,
+    retry: false,
+    throwOnError: false,
+  });
 }
 
 /** The query of one source's Findings table: its filter, its server sort and its page. */
@@ -1040,6 +1085,13 @@ export interface CtemAddedSource {
   state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
   /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
   kinds: string[];
+  /**
+   * #5598: the signals it delivered recorded in the last 30 days (the Overview's window and definition), absent from
+   * an older API; 0 when the caller reads no signal.
+   */
+  signals_30d?: number;
+  /** #5598: its newest signal's last sighting, null when none in 30 days. */
+  last_signal_at?: string | null;
   /** Its open findings seen in the last 30 days. */
   findings_30d: number;
   /** Its last sighting, null when none in 30 days. */
@@ -1349,6 +1401,29 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
     queryFn: () => api.get(`/ctem-signals/counts?${query}`),
     retry: ctemCasesRetry,
     refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
+  });
+}
+
+/**
+ * One row of `GET /exposure-findings/by-day` (#5598): the findings first seen on that UTC day, of one kind and provider;
+ * `closed` of them no longer open (#5698).
+ */
+export interface ExposureFindingDayRow {
+  day: string;
+  kind: string;
+  provider: string;
+  count: number;
+  closed?: number;
+}
+
+/** The findings first seen each UTC day since `since`, counts only (#5598, the signals configuration Overview). */
+export function useExposureFindingsByDay(since: string) {
+  return useQuery<{ rows: ExposureFindingDayRow[] }>({
+    queryKey: ["exposure-findings", "by-day", since],
+    queryFn: () => api.get(`/exposure-findings/by-day?since=${encodeURIComponent(since)}`),
+    retry: false,
     placeholderData: keepPreviousData,
     throwOnError: false,
   });

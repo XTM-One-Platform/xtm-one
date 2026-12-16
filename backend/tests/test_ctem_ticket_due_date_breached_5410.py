@@ -56,7 +56,7 @@ def test_a_breached_sla_gives_today_plus_the_lead_and_names_the_breach() -> None
     assert draft.due_date > NOW.date().isoformat()
     assert draft.due_breached
     original = case.sla_due_at.date().isoformat()
-    assert f"Due (SLA): {original} (breached)" in draft.description.splitlines()
+    assert f"Due (SLA): {original} (breached)" in draft.description.splitlines()[0].split(" | ")
 
 
 def test_the_lead_is_read_from_the_behaviour_and_counts_business_days() -> None:
@@ -72,7 +72,7 @@ def test_a_future_sla_is_unchanged() -> None:
     draft = tk.draft_of(case, TicketingSync(), now=NOW)
     original = (NOW + timedelta(hours=24)).date().isoformat()
     assert draft.due_date == original and not draft.due_breached
-    assert f"Due (SLA): {original}" in draft.description.splitlines()
+    assert f"Due (SLA): {original}" in draft.description.splitlines()[0].split(" | ")
     assert "breached" not in draft.description
 
 

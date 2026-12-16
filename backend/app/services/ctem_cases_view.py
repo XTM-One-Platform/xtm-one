@@ -51,6 +51,14 @@ from app.services import ctem_version_match as version_match
 
 logger = logging.getLogger(__name__)
 
+
+def _recorded_cves(events: list[Any]) -> dict[str, list[str]]:
+    """The CVEs the duplicate sweep recorded on a case it re-keyed (#5606)."""
+    from app.services import ctem_case_loop as loop
+
+    return loop.recorded_cves(events)
+
+
 #: How long one viewer's source read answers before it is read again.
 VIEW_TTL_SECONDS = 300
 #: How long the ids a viewer was shown decide visibility while a source is unreachable.
@@ -1715,7 +1723,135 @@ def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
 
     The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
     """
-    return sum(1 for gap in gaps if not gap.get("answer"))
+    return sum(1 for gap in gaps if not gap.get("answer") and gap.get("root_cause") not in PRODUCT_DEFECT_CAUSES)
+
+
+#: #5659: the root causes that say the detection fired and the collector did not attribute it to the
+#: inject: a product defect of the collector, never a missing control and never a person's fix.
+PRODUCT_DEFECT_CAUSES: tuple[str, ...] = ("matching_defect", "broken_collector")
+#: #5659: a detection the desk read from the security platform directly (the alert carrying the inject's
+#: run key, on the device, in the inject's time window), the source named in its evidence.
+DIRECT_DETECTION_KIND = "direct_detection"
+#: #5659: the collector's miss on one simulation, one event per root cause and simulation listing the
+#: techniques it missed; an event, never a decision.
+PRODUCT_DEFECT_KIND = "product_defect"
+
+
+def _evidence(row: Any) -> dict[str, Any]:
+    try:
+        found = json.loads(row.evidence or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+_COLLECTOR_SCORE = re.compile(r"[\s,;(]*\bcollector\s+(\d+)\s*/\s*(\d+)\)?", re.IGNORECASE)
+
+
+def parse_collector_score(text: object) -> tuple[tuple[int, int] | None, str]:
+    """The collector's ``(detected, total)`` a direct-read evidence names, and the source left (#5659). Pure.
+
+    The desk writes the alert it read (``edr alert 42``) and the collector's score of the simulation as
+    ``collector N/M``; the score is ``None`` when absent or impossible (N > M, M = 0).
+    """
+    raw = str(text or "")
+    found = _COLLECTOR_SCORE.search(raw)
+    source = (_COLLECTOR_SCORE.sub("", raw) if found else raw).strip(" ,;")
+    if not found:
+        return None, source
+    detected, total = int(found.group(1)), int(found.group(2))
+    return ((detected, total) if 0 <= detected <= total and total > 0 else None), source
+
+
+def product_defect_key(root_cause: str, simulation_id: str | None) -> str:
+    """The ``from_value`` of a case's product defect event (#5659): the cause, then the simulation. Pure."""
+    return f"{str(root_cause).strip()}:{str(simulation_id or '').strip() or 'unknown'}"[:200]
+
+
+def product_defects_of(events: Iterable[Any]) -> list[dict[str, Any]]:
+    """The collector misses recorded on the case (#5659), one per root cause and simulation, oldest first. Pure.
+
+    Each names the root cause, the simulation, the techniques, injects and assets the collector missed,
+    and the sources that proved the detection fired.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    rows = [e for e in events if e.kind == PRODUCT_DEFECT_KIND and e.from_value]
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        detail = _evidence(row)
+        key = str(row.from_value)
+        entry = out.setdefault(
+            key,
+            {
+                "key": key,
+                "root_cause": detail.get("root_cause") or row.to_value,
+                "simulation_id": detail.get("simulation_id"),
+                "techniques": [],
+                "injects": [],
+                "assets": [],
+                "sources": [],
+                "remediation": None,
+                "at": row.at.isoformat() if row.at else None,
+            },
+        )
+        # One miss per cause and simulation: each inject the desk recorded adds to it, never a second entry.
+        for listed, single in (
+            ("techniques", "technique"),
+            ("injects", "inject_id"),
+            ("assets", "asset_id"),
+            ("sources", "detected_by"),
+        ):
+            found = str(detail.get(single) or "").strip()
+            if found and found not in entry[listed]:
+                entry[listed].append(found)
+        entry["remediation"] = row.reason or entry["remediation"]
+    return list(out.values())
+
+
+def detection_coverage_of(events: Iterable[Any]) -> dict[str, Any] | None:
+    """The case's detection figure of its newest measured simulation (#5659), ``None`` when none. Pure.
+
+    The collector's score counts the detections it attributed; a detection the desk read from the
+    security platform directly (:data:`DIRECT_DETECTION_KIND`) on an inject the collector scored as
+    missed adds to it, its source named, so a collector miss never understates the coverage.
+    """
+    rows = list(events)
+    measured: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        if row.kind != PRODUCT_DEFECT_KIND:
+            continue
+        detail = _evidence(row)
+        total, collector = detail.get("injects_total"), detail.get("collector_detected")
+        if not isinstance(total, int) or total <= 0 or not isinstance(collector, int):
+            continue
+        simulation = str(detail.get("simulation_id") or "")
+        measured[simulation] = {"total": total, "collector": max(0, min(collector, total))}
+        if simulation in order:
+            order.remove(simulation)
+        order.append(simulation)
+    if not order:
+        return None
+    simulation = order[-1]
+    direct: dict[str, str] = {}
+    for row in rows:
+        if row.kind != DIRECT_DETECTION_KIND:
+            continue
+        detail = _evidence(row)
+        if str(detail.get("simulation_id") or "") != simulation:
+            continue
+        inject = str(detail.get("inject_id") or row.from_value or "")
+        direct.setdefault(inject, str(detail.get("detected_by") or ""))
+    figure = measured[simulation]
+    detected = min(figure["total"], figure["collector"] + len(direct))
+    return {
+        "simulation_id": simulation or None,
+        "detected": detected,
+        "total": figure["total"],
+        "collector_detected": figure["collector"],
+        "direct_detected": len(direct),
+        "direct_sources": sorted({s for s in direct.values() if s}),
+        "source": "collector and direct security-platform read" if direct else "collector",
+    }
 
 
 #: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
@@ -2269,6 +2405,8 @@ def hydrate(
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
+        # #5606: the CVEs the duplicate sweep re-keyed the case on, which its rows may not carry.
+        "recorded_cves": _recorded_cves(events),
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),

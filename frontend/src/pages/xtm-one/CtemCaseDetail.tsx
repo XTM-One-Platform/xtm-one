@@ -87,6 +87,7 @@ import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind 
 import { CaseRunningVersions } from "./ctem/CaseRunningVersions";
 import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
 import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
+import { CaseFindings } from "./ctem/CaseFindings";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
@@ -955,6 +956,9 @@ export default function CtemCaseDetail() {
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
       <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
+
+      {/* The exposure findings whose signal joined this case, each opening its own page (#5596). */}
+      <CaseFindings caseId={kase.id} />
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">

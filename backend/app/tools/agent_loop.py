@@ -7231,6 +7231,21 @@ def _terminal_tool_decision(
     )
 
 
+def _with_ctem_permission_note(tc: ToolCall, result: ToolResult, content: str) -> str:
+    """*content* with the CTEM permission guidance when a module answered 403 on this one action (#5518).
+
+    Only in a per-user CTEM stage run: the module is not refused for the run
+    (its other reads stay callable) and the model is told to ask an
+    administrator for the permission, never to have the member sign in.
+    """
+    if not (result.is_error or result.content.startswith("Error")):
+        return content
+    from app.services.ctem_module_preflight import permission_note
+
+    note = permission_note(tc.name, result.content)
+    return f"{content}\n\n{note}" if note else content
+
+
 def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None) -> None:
     """Log a tool result at the appropriate level.
 
@@ -18507,6 +18522,7 @@ async def run_agent_loop(
                     content = _truncate_tool_result(
                         result.content, max_tool_result_chars
                     )
+                    content = _with_ctem_permission_note(tc, result, content)
                     content = await _with_read_back(tc, result, content)
                     content = _with_receipts(content, _session_receipts.get(tc.id))
                     # Capture output files from the tool into FileContext
@@ -19109,6 +19125,7 @@ async def run_agent_loop(
                         content = _truncate_tool_result(
                             result.content, max_tool_result_chars
                         )
+                        content = _with_ctem_permission_note(tc, result, content)
                         content = await _with_read_back(tc, result, content)
                         content = _with_receipts(content, _session_receipts.get(tc.id))
                         # Capture output files from the tool into FileContext

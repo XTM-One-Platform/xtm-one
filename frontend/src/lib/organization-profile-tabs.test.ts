@@ -33,7 +33,7 @@ describe("organization profile tabs", () => {
     // The profile form still edits two tabs: Risk lives on CTEM > Cases > Configuration (Response beside it, #5151).
     expect(FORM_PROFILE_TABS).toEqual(["organization", "risk"]);
     expect(PROFILE_TAB_LABELS.organization).toBe("Organization");
-    expect(PROFILE_TAB_LABELS.risk).toBe("Risk");
+    expect(PROFILE_TAB_LABELS.risk).toBe("Validation & Risk");
     // No Knowledge and sources tab or page any more (#1975): its cards are on the Organization tab.
     expect((PROFILE_TABS as readonly string[]).includes("knowledge")).toBe(false);
     for (const tab of PROFILE_TABS) expect(PROFILE_TAB_LABELS[tab].split(" ").length).toBeLessThanOrEqual(3);
@@ -70,6 +70,7 @@ describe("organization profile tabs", () => {
     expect(tabOfField("pir_ids")).toBe("exposure");
     expect(profileFieldHref("pir_ids")).toBe("/ctem/cases/configuration?card=intelligence_policy");
     expect(tabOfField("accepted_risks")).toBe("exposure");
+    expect(PROFILE_FIELD_CARD.accepted_risks).toBe("accepted_risks");
     expect(tabOfField("enterprise_knowledge")).toBe("organization");
     expect(tabOfField("unknown_field")).toBeNull();
   });
@@ -98,13 +99,14 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("primary_assets")).toBe("/ctem/inventory/business?card=primary_assets");
     // The technology and exposure cards live on CTEM > Inventory (#1178).
     expect(profileFieldHref("prioritization_policy")).toBe("/ctem/cases/configuration?card=prioritization_policy");
-    expect(profileFieldHref("accepted_risks")).toBe("/ctem/cases/configuration?card=prioritization_policy");
+    // Accepted risks is its own card on Validation & Risk (#5511): CTEM Governance's action lands on it.
+    expect(profileFieldHref("accepted_risks")).toBe("/ctem/cases/configuration/validation-risk?card=accepted_risks");
     expect(profileFieldHref("assets_exposure")).toBe("/ctem/inventory?card=assets_exposure");
     expect(profileFieldHref("software")).toBe("/ctem/inventory/software?card=software");
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");
     expect(profileFieldHref("sector")).toBe("/settings/organization?card=identity");
     // Risk and response moved to CTEM > Cases > Configuration (#5131), split in Risk and Response (#5151).
-    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/risk?card=risk_appetite");
+    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/validation-risk?card=risk_appetite");
     expect(profileCardHref("ticketing_targets")).toBe("/ctem/cases/configuration/response?card=ticketing_targets");
     expect(RETIRED_RISK_PATH).toBe("/settings/organization/profile/risk");
     expect(profileFieldHref("enterprise_knowledge")).toBe("/settings/organization?card=enterprise_knowledge");

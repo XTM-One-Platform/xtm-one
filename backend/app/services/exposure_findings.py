@@ -699,6 +699,45 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     }
 
 
+async def findings_by_day(
+    db: AsyncSession, organization_id: uuid.UUID, *, since: datetime
+) -> list[dict[str, Any]]:
+    """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
+
+    One aggregate, no finding row: rows ``{day, kind, provider, count, closed}``, ``day`` the ISO UTC midnight. Every
+    state counts in ``count`` (a finding first seen then fixed was still new that day); ``closed`` counts those of
+    them no longer open (#5698), so the Overview's findings tile reconciles the findings first seen with its open
+    value (:func:`intake_counts`) instead of drawing their count as a delta of it. Read through
+    ``ix_exposure_findings_org_last_seen``: a finding first seen since *since* was last seen since then too.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    day = func.date_trunc("day", func.timezone("UTC", F.first_seen_at))
+    closed = func.count().filter(F.state != "open")
+    rows = (
+        await db.execute(
+            select(day, F.kind, F.source_provider, func.count(), closed)
+            .where(F.organization_id == organization_id, F.last_seen_at >= since, F.first_seen_at >= since)
+            .group_by(day, F.kind, F.source_provider)
+        )
+    ).all()
+    out = []
+    for at, kind, provider, number, gone in rows:
+        if at is None:
+            continue
+        stamp = at.replace(tzinfo=UTC) if at.tzinfo is None else at
+        out.append(
+            {
+                "day": stamp.isoformat(),
+                "kind": kind,
+                "provider": provider,
+                "count": int(number or 0),
+                "closed": int(gone or 0),
+            }
+        )
+    return out
+
+
 # ── demand ────────────────────────────────────────────────────────────────
 
 #: Source keys (``provider:kind``) a distribution destination asks to be read (S2 fills it at start).
@@ -1198,6 +1237,19 @@ async def list_findings(
     return answer
 
 
+async def count_after(
+    db: AsyncSession, organization_id: uuid.UUID, flt: FindingFilter, cursor: tuple[datetime, uuid.UUID] | None
+) -> int:
+    """How many findings of *flt* come after *cursor* in :func:`list_findings` order (#5533: what a cut read left)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    query = select(func.count()).select_from(F).where(*filter_clauses(organization_id, flt))
+    if cursor is not None:
+        at, last = cursor
+        query = query.where(or_(F.last_seen_at < at, and_(F.last_seen_at == at, F.id < last)))
+    return int((await db.execute(query)).scalar() or 0)
+
+
 # ── one source's findings (#5213, the source page) ─────────────────────────
 
 #: The sortable columns of the source page's Findings table (its column keys).
@@ -1282,6 +1334,18 @@ async def cases_of_findings(
     A finding is the same observation as the signal its reader recorded: same provider, and its ``external_id``
     is the signal's ``source_external_id``. Several signals in several cases: the most recently updated case.
     """
+    every = await all_cases_of_findings(db, organization_id, findings)
+    return {finding_id: cases[0] for finding_id, cases in every.items() if cases}
+
+
+async def all_cases_of_findings(
+    db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """#5596: finding id -> every case its signals joined, most recently updated first, each case once.
+
+    The match of :func:`cases_of_findings` (same provider, the finding's ``external_id`` is the signal's
+    ``source_external_id``), read at query time: a case opened before this read counts at once, no backfill.
+    """
     from sqlalchemy import tuple_
 
     from app.models.ctem_case import CtemCase as C
@@ -1295,7 +1359,7 @@ async def cases_of_findings(
         pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
         by_pair.setdefault(pair, []).append(str(finding["id"]))
     pairs = list(by_pair)
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     for start in range(0, len(pairs), CASE_MATCH_BATCH):
         batch = pairs[start : start + CASE_MATCH_BATCH]
         rows = await db.execute(
@@ -1310,8 +1374,99 @@ async def cases_of_findings(
         )
         for provider, external_id, case_id, title, state in rows.all():
             for finding_id in by_pair.get((str(provider), str(external_id)), []):
-                out.setdefault(finding_id, {"id": str(case_id), "title": title, "state": state})
+                held = out.setdefault(finding_id, [])
+                if all(c["id"] != str(case_id) for c in held):
+                    held.append({"id": str(case_id), "title": title, "state": state})
     return out
+
+
+async def asset_names(db: AsyncSession, organization_id: uuid.UUID, rows: Iterable[Any]) -> dict[uuid.UUID, str]:
+    """#5596: inventory asset id -> its name, for the linked assets of *rows* (``ExposureFinding`` rows)."""
+    from app.models.organization_asset import OrganizationAsset as A
+
+    ids = list({r.asset_id for r in rows if getattr(r, "asset_id", None)})
+    if not ids:
+        return {}
+    found = await db.execute(select(A.id, A.name).where(A.organization_id == organization_id, A.id.in_(ids)))
+    return {i: str(n or "") for i, n in found.all()}
+
+
+def with_asset(row: Any, names: Mapping[uuid.UUID, str]) -> dict[str, Any]:
+    """#5596: :func:`to_dict` plus the inventory asset it sits on (``asset_id``, ``asset_name``), else nulls.
+
+    An asset id whose asset left the inventory reads as unlinked, as :mod:`exposure_finding_assets` reads it.
+    """
+    linked = row.asset_id if getattr(row, "asset_id", None) in names else None
+    return to_dict(row) | {
+        "asset_id": str(linked) if linked else None,
+        "asset_name": names.get(linked) or None if linked else None,
+    }
+
+
+async def get_finding(db: AsyncSession, organization_id: uuid.UUID, finding_id: uuid.UUID) -> dict[str, Any] | None:
+    """#5596: one finding of *organization_id* for its page: :func:`with_asset`, ``cases`` (every case its signals
+    joined) and ``case`` (the first of them, the tables' column); ``None`` when no such finding."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    row = (
+        await db.execute(select(F).where(F.organization_id == organization_id, F.id == finding_id))
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    out = with_asset(row, await asset_names(db, organization_id, [row]))
+    cases = (await all_cases_of_findings(db, organization_id, [out])).get(out["id"], [])
+    out["cases"] = cases
+    out["case"] = cases[0] if cases else None
+    return out
+
+
+#: Most findings one case page lists.
+CASE_FINDINGS_MAX = 200
+
+
+async def findings_of_case(
+    db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID, *, limit: int = CASE_FINDINGS_MAX
+) -> dict[str, Any]:
+    """#5596: the findings of one case: those whose signal joined it (the :func:`all_cases_of_findings` match read
+    from the case side), open first, newest sighting first; ``{findings, total}``, each row :func:`with_asset`."""
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_signal import CtemSignal as S
+    from app.models.exposure_finding import ExposureFinding as F
+
+    pairs = (
+        await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id)
+            .where(
+                S.organization_id == organization_id,
+                S.case_id == case_id,
+                S.source_external_id.is_not(None),
+            )
+            .distinct()
+        )
+    ).all()
+    keys = [(str(p), str(e)) for p, e in pairs if p and e]
+    if not keys:
+        return {"findings": [], "total": 0}
+    rows: list[Any] = []
+    for start in range(0, len(keys), CASE_MATCH_BATCH):
+        batch = keys[start : start + CASE_MATCH_BATCH]
+        rows.extend(
+            (
+                await db.execute(
+                    select(F).where(
+                        F.organization_id == organization_id,
+                        tuple_(func.lower(F.source_provider), F.external_id).in_(batch),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    rows.sort(key=lambda r: (r.state != "open", -(r.last_seen_at.timestamp() if r.last_seen_at else 0.0), str(r.id)))
+    page = rows[: max(1, int(limit))]
+    names = await asset_names(db, organization_id, page)
+    return {"findings": [with_asset(r, names) for r in page], "total": len(rows)}
 
 
 async def list_source_findings(
@@ -1343,7 +1498,9 @@ async def list_source_findings(
         .scalars()
         .all()
     )
-    page = [to_dict(r) for r in rows]
+    # #5596: the Asset column names the inventory asset the finding sits on, never the source's raw key.
+    names = await asset_names(db, organization_id, rows)
+    page = [with_asset(r, names) for r in rows]
     cases = await cases_of_findings(db, organization_id, page)
     for finding in page:
         finding["case"] = cases.get(finding["id"])

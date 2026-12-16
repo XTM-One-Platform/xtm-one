@@ -188,21 +188,22 @@ async def test_a_recovered_healthcheck_drops_its_line(monkeypatch: pytest.Monkey
 
 
 async def test_scenario_errors_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #5507: a healthcheck that cannot be read is None (unread), never [] (healthy).
     from app.services import ctem_metrics_collector
 
-    assert await healthcheck.scenario_errors(None, None, _SCENARIO_ID) == []  # type: ignore[arg-type]
+    assert await healthcheck.scenario_errors(None, None, _SCENARIO_ID) is None  # type: ignore[arg-type]
 
     async def _boom(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("OpenAEV gone")
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _boom)
-    assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) == []  # type: ignore[arg-type]
+    assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]
 
     async def _no_access(*_a: Any, **_k: Any) -> Any:
         return None
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _no_access)
-    assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) == []  # type: ignore[arg-type]
+    assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]
 
 
 async def test_scenario_errors_reads_the_scenario_healthchecks(monkeypatch: pytest.MonkeyPatch) -> None:

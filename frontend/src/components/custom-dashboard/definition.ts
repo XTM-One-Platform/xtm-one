@@ -88,21 +88,6 @@ export const TYPE_TO_VIEW: Record<string, string | undefined> = {
   "xtm.answer": "text",
 };
 
-/**
- * The validation views XTM One drew before it reproduced its modules' own, and
- * the view each became (`dashboard_definition.LEGACY_TYPES`). The server
- * upgrades a stored definition on read, a platform widget to its module's own
- * view; this reader takes the plain replacement, for a definition that did not
- * come through it.
- */
-const LEGACY_TYPES: Readonly<Record<string, string>> = {
-  "xtm.validationgates": "xtm.exposureconsole",
-  "xtm.exposuregauge": "xtm.scoregauge",
-  "xtm.resiliencerings": "xtm.ringgauge",
-  "xtm.outcomecards": "xtm.domaincards",
-  "xtm.outcomegrid": "xtm.outcomematrix",
-};
-
 /** How often a source is read again, in seconds (`dashboard_definition.refresh_seconds`); 30 s at least. */
 export function refreshSeconds(value: unknown): number | undefined {
   if (typeof value !== "string") return undefined;
@@ -185,8 +170,7 @@ export function presentedOptions(options: Raw, view: string | undefined, present
 
 /** One visualization as a widget record, or `undefined` when it draws nothing a widget can. */
 function widgetRecord(vid: string, viz: Raw, sources: Raw, defaults: Raw): Raw | undefined {
-  const written = typeof viz.type === "string" ? viz.type : "";
-  const type = LEGACY_TYPES[written] ?? written;
+  const type = typeof viz.type === "string" ? viz.type : "";
   const options = mergedOptions(defaults, type, viz.options);
   const title = typeof viz.title === "string" ? viz.title : undefined;
   if (type.startsWith("xtm.") && !(type in TYPE_TO_VIEW)) {

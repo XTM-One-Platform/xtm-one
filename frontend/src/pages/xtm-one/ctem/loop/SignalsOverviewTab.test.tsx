@@ -3,13 +3,14 @@
 // five number tiles, the signals per day by lens, the busiest sources and trigger paths; the first-run state unchanged.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemAddedSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalsOverviewTab } from "./SignalsOverviewTab";
+import { Tile } from "../NumberTilesCard";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -51,6 +52,8 @@ const fedPath = (id: string, count: number): CtemSignalPath =>
     sources: [{ provider: "github", kind: "listener", event: "", bound: true }],
   }) as CtemSignalPath;
 
+let findingRows: (day: string) => unknown[] = () => [];
+
 function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations: unknown[] = []) {
   const today = new Date();
   const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())).toISOString();
@@ -61,6 +64,7 @@ function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations
     if (url === "/exposure-findings/destinations") return { destinations };
     if (url.includes("group_by=recorded_day")) return { total: 5, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: 5 }] };
     if (url.includes("group_by=source")) return { total: 5, group_by: ["source"], rows: [{ source: "github", count: 5 }] };
+    if (url.startsWith("/exposure-findings/by-day")) return { rows: findingRows(day) };
     return {};
   });
 }
@@ -77,6 +81,23 @@ describe("signals configuration Overview dashboard (#4786)", () => {
   beforeEach(() => {
     get.mockReset();
     auth.isAdmin = true;
+    findingRows = () => [];
+  });
+
+  it("draws the findings tile as one measure: open now, first seen and closed, no delta over the value (#5698)", async () => {
+    // A young platform: 7 first seen in the window, 3 of them closed, nothing before; 4 open on the Sources table.
+    findingRows = (day) => [{ day, kind: "vulnerability", provider: "github", count: 7, closed: 3 }];
+    serve([source("github", "gh-1", { findings_30d: 4 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const tile = await screen.findByTestId("ctem-number-tile-overview-findings");
+    expect(screen.getByTestId("ctem-number-tile-overview-findings-value").textContent).toBe("4");
+    expect(screen.queryByTestId("ctem-number-tile-overview-findings-delta")).toBeNull();
+    await waitFor(() => expect(tile.textContent).toContain("open now, 7 first seen, 3 of them closed"));
+    // UX B1 (#5701 round 1): the closed count ends the context line, which wraps instead of being cut in fr, es or ja.
+    const context = screen.getByTestId("ctem-number-tile-overview-findings-context");
+    expect(context.textContent).toMatch(/3 of them closed$/);
+    expect(context.dataset.wraps).toBe("true");
+    expect(screen.getByTestId("ctem-number-tile-overview-signals-context").dataset.wraps).toBeUndefined();
   });
 
   it("keeps the first-run state with no source added", async () => {
@@ -145,6 +166,37 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(await screen.findByTestId("ctem-signals-overview-tiles")).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-overview-needs-action")).toBeNull();
     expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
+  });
+
+  it("ties each tile definition to its link and keeps the switch with View all (#5598 UX r1 B2, B3)", async () => {
+    serve([source("github", "gh-1", { findings_30d: 4 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    for (const id of ["overview-signals", "overview-findings"]) {
+      const tile = await screen.findByTestId(`ctem-number-tile-${id}`);
+      const described = tile.getAttribute("aria-describedby");
+      expect(described).toBeTruthy();
+      expect(document.getElementById(described!)?.textContent).toBe(screen.getByTestId(`ctem-number-tile-${id}-definition`).textContent);
+    }
+    expect(screen.getByTestId("ctem-number-tile-overview-sources").getAttribute("aria-describedby")).toBeNull();
+    const actions = screen.getByTestId("ctem-signals-overview-top-sources-actions");
+    expect(within(actions).getByTestId("ctem-signals-overview-top-sources-measure")).toBeTruthy();
+    expect(within(actions).getByTestId("ctem-signals-overview-top-sources-view-all")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signals-overview-top-paths-actions")).toBeTruthy();
+  });
+
+  it("draws a delta of 1,000 or more compact, the exact figure read aloud (#5598 UX r1 B1)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <Tile id="t-big" title="Findings" value="144K" context="x" delta={26598} href="/" />
+        <Tile id="t-small" title="Findings" value="4" context="x" delta={-12} href="/" />
+      </MemoryRouter>,
+    );
+    const big = screen.getByTestId("ctem-number-tile-t-big-delta");
+    expect(big.textContent).toBe("+26.6K");
+    expect(big.getAttribute("aria-label")).toBe("+26,598 against the period before");
+    const small = screen.getByTestId("ctem-number-tile-t-small-delta");
+    expect(small.textContent).toBe("-12");
+    expect(small.getAttribute("aria-label")).toBe("-12 against the period before");
   });
 
   it("tells a CTEM viewer with no source only that none is added", async () => {

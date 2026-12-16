@@ -121,8 +121,8 @@ def test_intune_device_row_carries_identity_and_os() -> None:
     assert entry.mac == ["a1:b2:c3:d4:e5:f6"]
     assert (entry.os_family, entry.os_version) == ("Windows", "10.0.22631.4460")
     assert "compliance:compliant" in entry.tags and "ownership:company" in entry.tags
-    assert entry.owner == ""  # opt-in only
-    assert microsoft.intune_device_row(INTUNE_DEVICE, include_owner=True)["owner"] == "Jane Doe"
+    assert entry.device_user == "" and entry.asset_owner == ""  # opt-in only
+    assert microsoft.intune_device_row(INTUNE_DEVICE, include_owner=True)["device_user"] == "Jane Doe"
 
 
 def test_intune_device_row_drops_zero_device_id_and_unknown_date() -> None:
@@ -528,11 +528,12 @@ def test_defender_owner_is_the_user_whose_most_prevalent_machine_this_is() -> No
 
 def test_defender_machine_row_owner_only_when_asked() -> None:
     plain = microsoft.defender_machine_row(DEFENDER_MACHINE)
-    assert "owner" not in plain and not any(t.startswith("owner:") for t in plain["tags"])
+    assert "device_user" not in plain and not any(t.startswith("owner:") for t in plain["tags"])
     owned = AssetEntry.model_validate(microsoft.defender_machine_row(DEFENDER_MACHINE, owner="CORP\\jdoe"))
-    assert owned.owner == "CORP\\jdoe"
+    # The logged-on account is the device user (#5583), never the asset owner.
+    assert owned.device_user == "CORP\\jdoe" and owned.asset_owner == ""
     nobody = AssetEntry.model_validate(microsoft.defender_machine_row(DEFENDER_MACHINE, owner=""))
-    assert nobody.owner == "" and "owner:none_seen" in nobody.tags
+    assert nobody.device_user == "" and "owner:none_seen" in nobody.tags
 
 
 def _defender_client(logon: list[_Resp]) -> _Client:
@@ -548,21 +549,21 @@ def _defender_client(logon: list[_Resp]) -> _Client:
 def test_read_defender_without_the_switch_reads_no_logon_users() -> None:
     client = _defender_client([_Resp(200, {"value": LOGON_USERS})])
     read = asyncio.run(microsoft.read_defender("t", {}, limit=100, client=client))
-    assert "owner" not in read.rows[0] and read.owner_reasons == {}
+    assert "device_user" not in read.rows[0] and read.owner_reasons == {}
     assert not any("logonusers" in url for url in client.calls)
 
 
 def test_read_defender_with_the_switch_fills_the_owner() -> None:
     client = _defender_client([_Resp(200, {"value": LOGON_USERS})])
     read = asyncio.run(microsoft.read_defender("t", {"include_owner": True}, limit=100, client=client))
-    assert read.error is None and read.rows[0]["owner"] == "CORP\\jdoe"
+    assert read.error is None and read.rows[0]["device_user"] == "CORP\\jdoe"
     assert read.owner_unread == set() and read.owner_reasons == {}
 
 
 def test_read_defender_empty_logon_users_says_no_user_seen() -> None:
     client = _defender_client([_Resp(200, {"value": []})])
     read = asyncio.run(microsoft.read_defender("t", {"include_owner": True}, limit=100, client=client))
-    assert "owner" not in read.rows[0] and "owner:none_seen" in read.rows[0]["tags"]
+    assert "device_user" not in read.rows[0] and "owner:none_seen" in read.rows[0]["tags"]
     assert read.owner_reasons == {"f3e2-mde": "no user seen by the source"}
 
 
@@ -574,12 +575,12 @@ def test_read_defender_failed_logon_read_is_counted_never_fails_the_sync() -> No
     assert "User.Read.All" in read.owner_error
 
 
-def test_the_intune_owner_wins_over_the_defender_account_on_one_device() -> None:
+def test_the_intune_user_wins_over_the_defender_account_on_one_device() -> None:
     intune = identity.section_record("assets", microsoft.intune_device_row(INTUNE_DEVICE, include_owner=True))
     defender = identity.section_record("assets", microsoft.defender_machine_row(DEFENDER_MACHINE, owner="CORP\\admin2"))
     [asset] = identity.match_records([intune, defender])
-    assert identity.resolve_fields(asset.records)["owner"].value == "Jane Doe"
+    assert identity.resolve_fields(asset.records)["device_user"].value == "Jane Doe"
     # Defender's account is the fallback when the endpoint manager names nobody.
     bare = identity.section_record("assets", microsoft.intune_device_row(INTUNE_DEVICE))
     [alone] = identity.match_records([bare, defender])
-    assert identity.resolve_fields(alone.records)["owner"].value == "CORP\\admin2"
+    assert identity.resolve_fields(alone.records)["device_user"].value == "CORP\\admin2"

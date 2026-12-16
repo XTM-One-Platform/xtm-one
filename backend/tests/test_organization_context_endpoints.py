@@ -97,7 +97,7 @@ def test_servicenow_ci_maps_display_values_owner_and_environment() -> None:
     entry = AssetEntry.model_validate(endpoints.servicenow_ci_row(SN_CI))
     assert (entry.source, entry.external_id, entry.serial) == ("servicenow", "9a8b7c6d5e4f", "PF3ABCD1")
     assert (entry.hostname, entry.fqdn) == ("laptop-042", "laptop-042.corp.example")
-    assert (entry.owner, entry.environment) == ("Jane Doe", "production")
+    assert (entry.asset_owner, entry.environment) == ("Jane Doe", "production")
     assert "ci_class:cmdb_ci_computer" in entry.tags
 
 

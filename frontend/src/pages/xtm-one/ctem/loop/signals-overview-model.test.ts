@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import {
   dayTotals,
+  findingsByDay,
   findingsKept,
   matrixRoutable,
   matrixRouted,
@@ -64,6 +65,28 @@ describe("signals overview (#4686 slice 3c)", () => {
     expect(findingsKept(rows)).toBe(12);
     const fed = path("x", { sources: [{ provider: "github", kind: "listener", event: "", bound: true }] });
     expect(pathsFed([fed, path("y"), path("z")])).toEqual({ fed: 1, unfed: 2 });
+  });
+
+  it("reconciles the findings tile: open now, first seen, closed, never a delta over the value (#5698)", () => {
+    const NOW = Date.parse("2026-12-15T10:00:00Z");
+    // A young platform: nothing in the 30 days before, 232 first seen, 14 of them closed since.
+    const day = findingsByDay(
+      [
+        { day: "2026-12-14T00:00:00+00:00", kind: "vulnerability", provider: "defender", count: 229, closed: 14 },
+        // First seen with no integration: counted as first seen though the open value (by integration) leaves it out.
+        { day: "2026-12-13T00:00:00+00:00", kind: "secret", provider: "x", count: 3, closed: 0 },
+      ],
+      NOW,
+    );
+    expect(day.previous).toBe(0);
+    expect(day.current).toBe(232);
+    expect(day.closed).toBe(14);
+    // The open value comes from the Sources table: 218 open with an integration.
+    const open = findingsKept([added("defender", "d1", { findings_30d: 218 })]);
+    expect(day.current - day.closed).toBeGreaterThanOrEqual(open);
+    // A row of the window before counts in previous, never in closed; a row from an older backend has no closed.
+    const older = findingsByDay([{ day: "2026-11-01T00:00:00+00:00", kind: "vulnerability", provider: "d", count: 5, closed: 5 }, { day: "2026-12-15T00:00:00+00:00", kind: "vulnerability", provider: "d", count: 2 }], NOW);
+    expect(older).toMatchObject({ current: 2, previous: 5, closed: 0 });
   });
 
   it("fills every day of the 30-day window by lens and sums the 30 days before (#4786)", () => {

@@ -27,7 +27,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -566,9 +566,8 @@ class PlatformConfigResponse(BaseModel):
     platform_name: str
     # Resolved branding logo — the binary asset endpoint path
     # (``/api/v1/platform/branding/asset/logo``) when an image has been
-    # uploaded, a bundled static asset path, or the legacy
-    # ``platform_logo_url`` string for pre-migration installs. Never a raw
-    # base64 data URL — see ``platform_logo_hash``.
+    # uploaded, a bundled static asset path, or an absolute logo URL. Never a
+    # raw base64 data URL — see ``platform_logo_hash``.
     platform_logo: str | None = None
     # Short content hash for the uploaded logo, or ``None`` when unset /
     # not a data-URL upload. The frontend appends this as a ``?v=`` query
@@ -1608,9 +1607,9 @@ async def get_branding_asset(
     the browser cache them across navigations.
 
     ``kind`` must be one of ``logo``, ``favicon``, ``og-image``.  Returns
-    404 when the field is unset or holds a non-data-URL value (legacy
-    ``platform_logo_url`` or an absolute OG image URL — clients should
-    consume those from ``/platform/config`` directly).
+    404 when the field is unset or holds a non-data-URL value (an absolute
+    logo or OG image URL — clients should consume those from
+    ``/platform/config`` directly).
     """
     branding = await get_branding(db)
     asset = resolve_branding_asset(branding, kind)
@@ -5067,6 +5066,37 @@ class PlatformChatApprovalRequest(BaseModel):
     page_action: PlatformChatPageActionAnswer | None = None
 
 
+@router.get("/chat/conversations/{conversation_id}/events")
+async def stream_platform_chat_events(
+    conversation_id: str,
+    request: Request,
+    client_id: Annotated[str | None, Query()] = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> StarletteResponse:
+    """Follow one of the caller's conversations from the embedded chat (#5560).
+
+    The web chat's events stream (``GET /api/v1/web/chat/conversations/{id}/events``)
+    for the per-user token OpenCTI, OpenAEV and OpenCRQ mint: the snapshot
+    of the turn in flight, then every frame of the conversation's turns, each
+    naming its turn (``turn_id``), plus ``user_message``,
+    ``conversation_title``, ``reply_suggestion`` and ``approval_resolved``.
+    What ``client_id`` (or ``X-Chat-Client-Id``) sent itself is never sent
+    back to it. Another user's conversation answers 404.
+    """
+    from app.api.v1.chat_web_stream import CLIENT_ID_HEADER, client_id_or_new, conversation_events_response
+    from app.api.v1.helpers import owned_conversation
+
+    conv = await owned_conversation(db, user, conversation_id)
+    return await conversation_events_response(
+        db,
+        str(conv.id),
+        client_id=client_id_or_new(client_id or request.headers.get(CLIENT_ID_HEADER)),
+        user_id=user.id,
+        web_session=getattr(user, "web_session", None),
+    )
+
+
 @router.get("/chat/conversations/{conversation_id}/pending-approvals")
 async def get_platform_chat_pending_approvals(
     conversation_id: str,
@@ -6076,6 +6106,13 @@ async def send_platform_chat_message(
         ReasoningAccumulator,
         strip_reasoning_echoed_in_reply,
     )
+    from app.services.platform_chat_fanout import CLIENT_ID_HEADER, PlatformTurnFanout, request_client_id
+
+    # A client that follows the conversation's events stream names itself: its
+    # turn is fanned out to the conversation's other clients, never back to it.
+    _pf_fanout = PlatformTurnFanout(str(conv_id), request_client_id(request.headers.get(CLIENT_ID_HEADER)))
+    # The stored question reaches the conversation's viewers before its answer.
+    _pf_fanout.publish_user_message(_pf_user_msg)
 
     # Iterated after this route returned: the turn's known-secrets scope is the stream's own.
     @known_secrets_scoped()
@@ -6086,7 +6123,9 @@ async def send_platform_chat_message(
         from app.tools.agent_loop import drain_steering_queue
 
         bind_known_secrets(conv_id)
-        stream_q: asyncio.Queue[dict | None] = asyncio.Queue()
+        # Every frame the turn produces is offered to the conversation's events
+        # streams too, when the client named itself (#5560).
+        stream_q: asyncio.Queue[dict | None] = _pf_fanout.queue()
 
         # ── Mid-run steering bridge ──────────────────────────────────
         # Steer POSTs (possibly served by another uvicorn worker) RPUSH
@@ -6391,7 +6430,7 @@ async def send_platform_chat_message(
             try:
                 while True:
                     if _text.holding and _clock() >= _text.deadline:
-                        yield f"data: {json.dumps(redact_known_secrets_for_display(_text.flush()))}\n\n"
+                        yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(_text.flush())))}\n\n"
                         continue
                     try:
                         item = await asyncio.wait_for(
@@ -6422,10 +6461,10 @@ async def send_platform_chat_message(
                     if item is None:
                         _held = _text.flush()
                         if _held is not None:
-                            yield f"data: {json.dumps(redact_known_secrets_for_display(_held))}\n\n"
+                            yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(_held)))}\n\n"
                         break
                     for _event in _text.offer(item, _clock()):
-                        yield f"data: {json.dumps(redact_known_secrets_for_display(_event))}\n\n"
+                        yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(_event)))}\n\n"
             except (asyncio.CancelledError, GeneratorExit) as _cut_exc:
                 logger.warning(
                     "Platform chat stream interrupted for conv %s", conv_id
@@ -6640,8 +6679,10 @@ async def send_platform_chat_message(
                     done_payload["transfer_agent_name"] = _final_transfer_chain[-1]["agent_name"]
             if _final_transfer_chain:
                 done_payload["transfer_chain"] = _final_transfer_chain
+            # The viewers get the segment's end even when this stream is gone.
+            _pf_fanout.offer(done_payload, intermediate=not _is_final)
             if not _client_gone:
-                yield f"data: {json.dumps(redact_known_secrets_for_display(done_payload))}\n\n"
+                yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(done_payload)))}\n\n"
 
             if _is_final:
                 if body.supports_reply_suggestions and _pf_answered and _msg_id and not _client_gone:
@@ -6664,7 +6705,9 @@ async def send_platform_chat_message(
             # steering texts become the follow-up pass's user message
             # (the persisted steering messages stay in history: the
             # follow-up message is their joined text, not a stored row).
-            yield f"data: {json.dumps({'type': 'status', 'status': 'thinking'})}\n\n"
+            _pf_rearm: dict[str, Any] = {"type": "status", "status": "thinking"}
+            _pf_fanout.offer(_pf_rearm)
+            yield f"data: {json.dumps(_pf_fanout.named(_pf_rearm))}\n\n"
             try:
                 _seg_history = await get_conversation_history(db, conv_id)
             except Exception as e:
@@ -6684,8 +6727,27 @@ async def send_platform_chat_message(
             if _suggestion is not None:
                 yield f"data: {json.dumps(_suggestion)}\n\n"
 
+    async def _fanned_event_stream() -> AsyncIterator[str]:
+        # The turn takes the conversation's lock and is fanned out only for a
+        # client that follows the conversation (#5560); it ends, and gives the
+        # lock back, with this stream's turn: the inner stream is closed first,
+        # so a client that left still lets the turn finish and store its answer
+        # before its viewers are told it ended.
+        _inner = _event_stream()
+        try:
+            _turn_started = await _pf_fanout.open()
+            if _turn_started is not None:
+                yield f"data: {json.dumps(_turn_started)}\n\n"
+            async for _chunk in _inner:
+                yield _chunk
+        finally:
+            try:
+                await _inner.aclose()
+            finally:
+                await _pf_fanout.close()
+
     return StreamingResponse(
-        _event_stream(),
+        _fanned_event_stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

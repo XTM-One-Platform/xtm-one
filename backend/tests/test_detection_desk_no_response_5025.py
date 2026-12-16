@@ -70,7 +70,6 @@ async def test_answering_accept_unmet_silences_the_next_simulation(
     [
         ("no_rule", "Deploy the drafted detection rule?"),
         ("no_log", "Repair the missing log source?"),
-        ("broken_collector", "Repair the broken collector?"),
     ],
 )
 async def test_detection_absent_causes_keep_their_questions(
@@ -82,6 +81,16 @@ async def test_detection_absent_causes_keep_their_questions(
     answer = await _propose(validated, root_cause=cause, missing=["prevention", "detection"])
     assert isinstance(answer, dict) and answer["recorded"] == "detection_gap"
     assert filed[0]["ask"]["question"] == question
+
+
+async def test_a_broken_collector_gap_files_no_card(
+    validated: SimpleNamespace,  # noqa: F811
+    filed: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    """#5659: a collector miss is a product defect, never a person's card."""
+    refused = await _propose(validated, root_cause="broken_collector", missing=["prevention", "detection"])
+    assert isinstance(refused, str) and "no_rule or no_log" in refused
+    assert filed == []
 
 
 async def test_a_gap_without_missing_controls_offers_no_accept_option(

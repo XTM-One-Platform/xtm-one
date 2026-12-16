@@ -195,7 +195,14 @@ async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_val
     assert linked is not None and not linked.park_on
     assert link.GATE_ID_KEY not in linked.payload and linked.payload[link.NEXT_VALIDATION_KEY] is True
     assert "next validation" in linked.note and "re-run waits on this" not in linked.note
-    assert linked.report == {"case_id": CASE, link.GATE_ID_KEY: None, link.NEXT_VALIDATION_KEY: True}
+    # #5558: the report and the payload list every case the fault hits.
+    assert linked.report == {
+        "case_id": CASE,
+        link.CASE_IDS_KEY: [CASE],
+        link.GATE_ID_KEY: None,
+        link.NEXT_VALIDATION_KEY: True,
+    }
+    assert linked.payload[link.CASE_IDS_KEY] == [CASE]
     assert done_gate.status == "done" and done_gate.blocked_on is None
 
 
@@ -273,6 +280,7 @@ def test_the_keys_and_options_are_the_desk_s_own() -> None:
     assert set(link.RELEASING_ANSWERS) == {
         openaev_detection_desk.EXECUTION_FAILURE_FIXED,
         openaev_detection_desk.EXECUTION_FAILURE_ACCEPT,
+        openaev_detection_desk.EXECUTION_FAILURE_ACCEPT_INJECTOR,
     }
     assert link.injector_of(f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}") == INJECTOR
     assert link.gate_case(_gate_key()) == CASE and link.gate_case("ctem:validation:nope") is None
@@ -382,12 +390,15 @@ async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
     repair = await link.route_on_answer(db, failure, option="route", now=NOW)
     assert repair is not None and repair in db.rows
     assert repair.correlation_key == link.repair_key(failure.id)
-    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "open"
+    # #5486: the repair waits for a person, the fault card's recipient, never for an agent inbox.
+    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "blocked"
+    assert repair.needs_human is True and repair.user_id == failure.user_id
     assert repair.payload[link.REPAIR_OF_KEY] == str(failure.id) and repair.payload["case_id"] == CASE
     assert failure.blocked_on == [str(repair.id)] and link.is_waiting_repair(failure.blocked_reason)
     assert failure.payload[link.REPAIR_ITEM_KEY] == str(repair.id)
     assert failure.needs_human is True and failure.payload["answer"] == {"option": "route"}
-    assert str(repair.id) in failure.ask["context"]
+    # #5487: the id stays in blocked_reason; the card names the repair in words and links it.
+    assert str(repair.id) in failure.blocked_reason and str(repair.id) not in failure.ask["context"]
     assert failure.ask["links"][0]["url"].endswith(f"/tasks/work-items/{repair.id}")
     # The re-run stays parked until fixed or accept.
     assert link.is_parked(gate.blocked_reason)
@@ -412,7 +423,7 @@ async def test_the_card_comes_back_asking_when_the_repair_ends() -> None:
     assert await link.restore_after_repair(db, failure.id, note="repair done", now=NOW) is True
     assert failure.blocked_on is None and failure.blocked_reason is None and failure.needs_human is True
     assert "answer" not in failure.payload and failure.payload[link.ROUTED_ANSWER_KEY] == {"option": "route"}
-    assert "repair this fault waited on ended" in failure.ask["context"]
+    assert "The repair of the injector-nmap execution ended" in failure.ask["context"]
     # Not waiting on a repair: nothing to restore.
     assert await link.restore_after_repair(db, failure.id, note="x", now=NOW) is False
 
@@ -487,6 +498,281 @@ async def test_the_sweep_routes_a_fault_answered_before_the_routing_once(monkeyp
     # Routed once: the next tick leaves it alone.
     assert await link.route_unrouted_answers(now=NOW) == 0
     assert sum(1 for r in db.rows if r.correlation_key == link.repair_key(failure.id)) == 1
+
+
+# #5487: a routed card's context carried the repair item id and the raw injector id (decision_card_not_readable).
+_INJECTOR_UUID = "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a"
+
+
+def _uuid_routable(**fields: Any) -> SimpleNamespace:
+    return _routable(
+        correlation_key=f"{openaev_detection_desk.EXECUTION_FAILURE_PREFIX}{_INJECTOR_UUID}:{CASE}", **fields
+    )
+
+
+async def test_a_routed_card_context_holds_no_id_and_blocked_reason_keeps_it() -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    failure.ask = {**failure.ask, "context": "Two injects timed out."}
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    context = failure.ask["context"]
+    assert unreadable_reasons(context) == []
+    assert context.startswith("Waits for the repair of the injector's execution:")
+    assert "Two injects timed out." in context
+    assert str(repair.id) in failure.blocked_reason and link.is_waiting_repair(failure.blocked_reason)
+    assert any(str(repair.id) in x["url"] for x in failure.ask["links"])
+    # The repair is titled in words: no raw injector id, no case id.
+    assert _INJECTOR_UUID not in repair.title and CASE not in repair.title
+    assert repair.payload["injector_id"] == _INJECTOR_UUID
+
+
+async def test_the_injector_name_from_the_payload_names_the_card_and_the_repair() -> None:
+    failure = _uuid_routable(payload={"case_id": CASE, "answer": {"option": "route"}, "injector_name": "Nmap"})
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair.title == "Repair the execution of Nmap"
+    assert failure.ask["context"].startswith("Waits for the repair of the Nmap execution:")
+    assert link.injector_label(_routable()) == INJECTOR
+
+
+async def test_the_case_title_names_the_case_on_the_repair() -> None:
+    failure = _uuid_routable(payload={"case_id": CASE, "answer": {"option": "route"}, "injector_name": "Nmap"})
+    case = SimpleNamespace(id=uuid.UUID(CASE), correlation_key="", status="open", title="Exposed RDP on the web farm")
+    db: Any = _RouteDb([failure, case])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair.title == "Repair the execution of Nmap on the case Exposed RDP on the web farm"
+
+
+async def test_the_sweep_routes_with_the_same_id_free_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    db = _RouteDb([failure])
+
+    async def commit() -> None:
+        return None
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.route_unrouted_answers(now=NOW) == 1
+    assert unreadable_reasons(failure.ask["context"]) == []
+    assert link.is_waiting_repair(failure.blocked_reason)
+
+
+async def test_the_card_back_from_its_repair_stays_readable() -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable()
+    db: Any = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.restore_after_repair(db, failure.id, note=f"unblocked: {repair.id} done", now=NOW) is True
+    context = failure.ask["context"]
+    assert unreadable_reasons(context) == [] and context.startswith("The repair of the injector's execution ended")
+    # One repair line: the waiting line is replaced, not stacked.
+    assert "Waits for the repair" not in context
+    assert str(repair.id) in failure.description
+
+
+async def test_cards_routed_before_the_fix_are_reworded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    repair_id = uuid.uuid4()
+    old_line = (
+        f"Waits for the repair {repair_id} (Repair the execution of {_INJECTOR_UUID} on CTEM case {CASE}): "
+        "this card comes back when it ends, to answer fixed or accept."
+    )
+    waiting = _uuid_routable(
+        blocked_reason=old_line,
+        ask={"question": "?", "context": f"{old_line}\nTwo injects timed out.", "options": [{"key": "route"}]},
+    )
+    restored_line = (
+        f"The repair this fault waited on ended (unblocked: {repair_id} done): answer fixed if the injector "
+        "runs again, accept to re-run without it, or route again."
+    )
+    restored = _uuid_routable(
+        blocked_reason=None,
+        ask={"question": "?", "context": f"{restored_line}\n{old_line}\nKept.", "options": [{"key": "route"}]},
+    )
+    clean = _uuid_routable(ask={"question": "?", "context": "Readable.", "options": [{"key": "route"}]})
+    db = _RouteDb([waiting, restored, clean])
+    commits: list[int] = []
+
+    async def commit() -> None:
+        commits.append(1)
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.rewrite_routed_contexts() == 2
+    assert waiting.ask["context"] == (
+        "Waits for the repair of the injector's execution: this card comes back when it ends, "
+        "to answer fixed or accept.\nTwo injects timed out."
+    )
+    assert waiting.blocked_reason == old_line
+    assert restored.ask["context"].startswith("The repair of the injector's execution ended")
+    assert restored.ask["context"].endswith("\nKept.") and str(repair_id) not in restored.ask["context"]
+    assert clean.ask["context"] == "Readable."
+    assert commits == [1]
+    # Idempotent: nothing left to reword, nothing committed.
+    assert await link.rewrite_routed_contexts() == 0 and commits == [1]
+
+
+# #5486: the repair item a route answer filed was open, owned by an agent whose inboxes never take its
+# prefix: not_picked_up for good, the re-run parked forever. It is a decision for a person now.
+def test_the_repair_card_asks_a_person_whether_it_is_repaired() -> None:
+    failure = _routable(
+        ask={
+            "question": "Two Nuclei checks were refused: route, fix or accept?",
+            "context": "Refused.",
+            "options": [
+                {"key": "fixed", "label": "Fixed"},
+                {"key": "route", "label": "Route to the scenario owner", "effect": "The owner fixes the targeting"},
+            ],
+            "recommendation": "route",
+        }
+    )
+    ask = link.repair_ask(failure)
+    assert [o["key"] for o in ask["options"]] == [link.REPAIRED, link.CANNOT_REPAIR]
+    assert ask["kind"] == "attestation" and "recommendation" not in ask
+    assert "Two Nuclei checks were refused" in ask["context"] and "Route to the scenario owner" in ask["context"]
+    assert ask["links"][0]["url"].endswith(f"/tasks/work-items/{failure.id}")
+    # A card text a person should not read is left out, never refused.
+    keyed = _routable(ask={"question": f"Fault {uuid.uuid4()}?", "options": [{"key": "route", "label": "Route"}]})
+    assert "Fault" not in link.repair_ask(keyed)["context"]
+
+
+async def test_route_gives_the_repair_the_card_recipients_and_raises_its_card_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    person, group = uuid.uuid4(), str(uuid.uuid4())
+    failure = _routable(waits_for_user_id=person, waits_for_group_ids=[group])
+    repair = await link.route_on_answer(_RouteDb([failure]), failure, option="route", now=NOW)
+    assert repair.waits_for_user_id == person and repair.waits_for_group_ids == [group]
+    assert repair.blocked_reason.startswith(link.REPAIR_WAITS_LEAD) and repair.claimed_by_agent_id is None
+    published: list[tuple[str, dict[str, Any]]] = []
+
+    async def _publish_many(events: Any) -> None:
+        published.extend(events)
+
+    from app.services import platform_events
+
+    monkeypatch.setattr(platform_events, "publish_many", _publish_many)
+    await link.publish_waiting([repair])
+    assert [name for name, _ in published] == ["work_item.needs_human"]
+    assert published[0][1]["waits_for_user_id"] == str(person)
+
+
+@pytest.mark.parametrize(("answer", "status"), [("repaired", "done"), ("cannot_repair", "cancelled")])
+async def test_answering_the_repair_ends_it_and_the_fault_card_comes_back(answer: str, status: str) -> None:
+    failure = _routable(
+        ask={
+            "question": "Refused: route, fix or accept?",
+            "options": [{"key": "fixed"}, {"key": "accept"}, {"key": "route"}],
+            "recommendation": "route",
+        }
+    )
+    gate = _parked_gate([str(failure.id)])
+    db = _RouteDb([failure, gate])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    back = await link.end_repair_on_answer(db, repair, option=answer, now=NOW)
+    assert back is failure
+    assert repair.status == status and repair.needs_human is None and repair.completed_at == NOW
+    assert failure.needs_human is True and failure.blocked_on is None and "answer" not in failure.payload
+    assert failure.ask["recommendation"] == ("route" if answer == "repaired" else "accept")
+    # The re-run stays parked until the fault is answered fixed or accept.
+    assert link.is_parked(gate.blocked_reason) and gate.needs_human is None
+
+
+async def test_other_answers_and_other_items_leave_the_repair_as_it_is() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.end_repair_on_answer(db, repair, option="fixed", now=NOW) is None
+    assert repair.status == "blocked" and repair.needs_human is True
+    assert await link.end_repair_on_answer(db, failure, option="repaired", now=NOW) is None
+
+
+class _RepairDb(_RouteDb):
+    """Answers the repair sweep's select with the open repair items."""
+
+    async def execute(self, query: Any) -> _Result:
+        text = str(query.compile(compile_kwargs={"literal_binds": True}))
+        if "execution-repair" in text:
+            return _Result([r for r in self.rows if link.is_repair_item(r.correlation_key) and r.status == "open"])
+        return await super().execute(query)
+
+
+def _legacy_repair(failure: Any) -> SimpleNamespace:
+    """A repair item as filed before #5486: open, no person, no card."""
+    return _row(
+        link.repair_key(failure.id),
+        status="open",
+        needs_human=None,
+        ask=None,
+        user_id=None,
+        payload={link.REPAIR_OF_KEY: str(failure.id)},
+        created_at=NOW,
+        result=None,
+        completed_at=None,
+    )
+
+
+async def test_the_tick_carries_over_repairs_filed_before_the_fix_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = _routable(status="blocked")
+    stranded = _legacy_repair(failure)
+    failure.payload = {**failure.payload, link.REPAIR_ITEM_KEY: str(stranded.id)}
+    ended = _routable(status="done")
+    orphan = _legacy_repair(ended)
+    db = _RepairDb([failure, stranded, ended, orphan])
+
+    async def commit() -> None:
+        return None
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RepairDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+    from app.services import platform_events
+
+    published: list[Any] = []
+
+    async def _publish_many(events: Any) -> None:
+        published.extend(events)
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(platform_events, "publish_many", _publish_many)
+    assert await link.give_repairs_an_audience(now=NOW) == 2
+    assert stranded.status == "blocked" and stranded.needs_human is True and stranded.user_id == failure.user_id
+    assert stranded.ask["options"][0]["key"] == link.REPAIRED
+    assert orphan.status == "cancelled" and orphan.completed_at == NOW
+    assert [name for name, _ in published] == ["work_item.needs_human"]
+    # Idempotent: the next tick finds nothing to carry.
+    assert await link.give_repairs_an_audience(now=NOW) == 0
 
 
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
@@ -614,14 +900,17 @@ async def test_each_case_lists_its_own_fault_among_its_pending_decisions(monkeyp
     assert [p["work_item_id"] for p in await order.pending_decisions(CASE_B, user_id="u1")] == ["b"]
 
 
-def test_the_desk_files_one_fault_per_injector_and_case() -> None:
+def test_the_desk_files_one_fault_per_injector_and_asset() -> None:
     finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
         "prompt"
     ]
-    assert "at most one work item per injector and case" in finished
-    assert "same injector on another case is never a note on the first case's item" in finished
+    assert "at most one work item per injector and asset" in finished
+    assert "payload as asset_id" in finished and "case_ids" in finished
+    assert "never file a needs_human re-run card of your own for a case" in finished
     from pathlib import Path
 
     personas = Path(openaev_detection_desk.__file__).parent / "seed_data" / "agent_persona"
     persona = (personas / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
-    assert "per injector and case" in persona and "files its own item" in persona
+    assert "per injector and asset" in persona and "`asset_id`" in persona
+    assert "is its only re-run decision" in persona and "never file a `needs_human` re-run item" in persona
+    assert "propose a re-run or an agent fix" not in persona

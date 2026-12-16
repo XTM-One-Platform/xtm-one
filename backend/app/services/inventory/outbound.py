@@ -164,6 +164,8 @@ class OutboundPlan:
     #: OpenCRQ assets: ``(XTM One asset id, stored id)`` of each stored id OpenCRQ no longer holds; the asset
     #: is matched again (``linked`` or ``create``) instead of updated.
     missing: list[tuple[str, str]] = field(default_factory=list)
+    #: OpenCRQ assets (#5577): the supporting assets this run withdrew, in slices of at most 200 ids.
+    withdrawn: int = 0
     #: OpenCTI findings (#4648): ``(key, System key, finding)`` of each open vulnerability sent as a
     #: Vulnerability and a ``has`` from its System.
     findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
@@ -173,8 +175,14 @@ class OutboundPlan:
     markings: list[str] = field(default_factory=list)
     #: OpenCTI findings (#4944): the open vulnerabilities matching the filters on a pushed System, new or not.
     findings_matched: int = 0
-    #: OpenCTI findings (#4944): the read stopped at its cap, so no ``has`` is withdrawn by this run.
+    #: OpenCTI findings (#5533): the read stopped at its time budget, so no ``has`` is withdrawn by this run, and
+    #: how many findings it left for the next run.
     findings_partial: bool = False
+    findings_waiting: int = 0
+    #: #5592: a paged findings push keeps a sample in ``findings`` and counts here every finding it planned, and
+    #: where a read cut by its time budget stopped (the next run resumes there; "" for a read to the end).
+    findings_planned: int = 0
+    findings_cursor: str = ""
     #: OpenCTI findings (#5062): the open findings the card's filters selected, and why each one stayed home.
     findings_in_scope: int = 0
     findings_skipped: dict[str, int] = field(default_factory=dict)
@@ -219,6 +227,7 @@ class OutboundPlan:
                 {
                     "repointed": [{"asset_id": a, "from": o, ref: s} for a, o, s in self.repointed],
                     "missing_targets": [{"asset_id": a, ref: o} for a, o in self.missing],
+                    **({"withdrawn": self.withdrawn} if self.withdrawn else {}),
                 }
                 if self.platform == "opencrq"
                 else {}
@@ -232,7 +241,10 @@ class OutboundPlan:
                     "findings_create": [k for k, _, _ in self.findings],
                     "findings_delete": [k for k, _ in self.findings_delete],
                     "findings_matched": self.findings_matched,
+                    "findings_planned": self.findings_planned or len(self.findings),
                     "findings_partial": self.findings_partial,
+                    "findings_waiting": self.findings_waiting,
+                    "findings_cursor": self.findings_cursor,
                     "findings_in_scope": self.findings_in_scope,
                     "findings_skipped": dict(self.findings_skipped),
                     "finding_systems_create": [name for _, name in self.finding_systems],
@@ -643,8 +655,12 @@ async def _run_openaev_findings(
     headers: dict[str, str],
     *,
     apply: bool,
+    start: Any = None,
 ) -> tuple[Any, dict[str, str]]:
-    """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection."""
+    """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection.
+
+    *start*: the cursor a run cut by its read budget left (#5592), ``None`` to read from the first finding.
+    """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
     from app.services import exposure_distribution_openaev as aev_findings
@@ -671,6 +687,7 @@ async def _run_openaev_findings(
         previous=finding_ids,
         call=call,
         apply=apply,
+        start=start,
     )
 
 

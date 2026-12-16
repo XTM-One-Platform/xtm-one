@@ -28,8 +28,6 @@ function runDetail(id: string, model: string, score: number) {
     score,
     quality_score: null,
     performance_score: null,
-    speed_score: null,
-    overall_score: null,
     f1_score: null,
     scorer_selection: null,
     quality_source: "judge",

@@ -2,8 +2,7 @@
 
 The routes run every check as an admin on a scratch database, so the finding
 dismissed is one the audit really reports there; the notifier runs on the same
-database, with a Redis stand-in that only holds the lease and, for the upgrade,
-the notifier's memory of what it last reported.
+database; the notifier's memory is PostgreSQL's alone.
 
 ``integration``-marked and skips when PostgreSQL is unreachable, like its
 neighbours; the temporary database is the shared ``tests/scratch_database.py``.
@@ -11,7 +10,6 @@ neighbours; the temporary database is the shared ``tests/scratch_database.py``.
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -36,12 +34,6 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 pytestmark = pytest.mark.integration
 
 AUDIT = "/api/v1/security-audit"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_legacy_memory_check(monkeypatch):
-    """Each test is a new install: the once-per-process legacy check runs again."""
-    monkeypatch.setattr(notifications, "_legacy_memory_settled", False)
 
 
 def _scratch(prefix: str):
@@ -106,24 +98,6 @@ async def _audit_rows(session_factory: async_sessionmaker, finding_id: str) -> l
 async def _state(session_factory: async_sessionmaker, finding_id: str) -> SecurityAuditFindingState | None:
     async with session_factory() as db:
         return await db.get(SecurityAuditFindingState, finding_id)
-
-
-class _Redis:
-    def __init__(self, values: dict[str, str] | None = None):
-        self.values = dict(values or {})
-        self.expiries: dict[str, int] = {}
-
-    async def set(self, key, value, nx=False, ex=None):
-        if nx and key in self.values:
-            return None
-        self.values[key] = value
-        return True
-
-    async def get(self, key):
-        return self.values.get(key)
-
-    async def expire(self, key, seconds):
-        self.expiries[key] = seconds
 
 
 async def _notified_ids(session_factory: async_sessionmaker) -> list[list[str]]:
@@ -211,15 +185,14 @@ async def test_a_finding_reported_above_its_dismissal_re_opens_once_and_notifies
     async with _scratch("security_audit_reopen") as scratch:
         admin = await _admin(scratch.sessions)
         monkeypatch.setattr(notifications, "async_session", scratch.sessions)
-        redis = _Redis()
         async with _client(scratch.sessions, admin) as client:
             finding_id = _notifiable((await client.get(AUDIT)).json())
             # Told once, then dismissed.
-            assert await notifications.notify_new_findings(redis) >= 1
+            assert await notifications.notify_new_findings() >= 1
             assert (
                 await client.put(f"{AUDIT}/findings/{finding_id}/dismissal", json={"reason": "fine"})
             ).status_code == 200
-            assert await notifications.notify_new_findings(redis) == 0
+            assert await notifications.notify_new_findings() == 0
             # As if it had been dismissed while it was only an info.
             async with scratch.sessions() as db:
                 await db.execute(
@@ -232,8 +205,8 @@ async def test_a_finding_reported_above_its_dismissal_re_opens_once_and_notifies
             read_again = (await client.get(AUDIT)).json()
             # Reading the report writes nothing: the dismissal is still on the row.
             unrecorded = await _state(scratch.sessions, finding_id)
-            first = await notifications.notify_new_findings(redis)
-            second = await notifications.notify_new_findings(redis)
+            first = await notifications.notify_new_findings()
+            second = await notifications.notify_new_findings()
             recorded = (await client.get(AUDIT)).json()
         notified = await _notified_ids(scratch.sessions)
         rows = await _audit_rows(scratch.sessions, finding_id)
@@ -279,8 +252,8 @@ async def test_each_finding_is_notified_once_and_losing_redis_changes_nothing(mo
     async with _scratch("security_audit_notify_once") as scratch:
         await _admin(scratch.sessions)
         monkeypatch.setattr(notifications, "async_session", scratch.sessions)
-        first = await notifications.notify_new_findings(_Redis())
-        second = await notifications.notify_new_findings(_Redis())
+        first = await notifications.notify_new_findings()
+        second = await notifications.notify_new_findings()
         async with scratch.sessions() as db:
             states = await finding_states.load_states(db)
         notified = await _notified_ids(scratch.sessions)
@@ -297,7 +270,7 @@ async def test_a_dismissed_finding_is_never_notified(monkeypatch) -> None:
         async with _client(scratch.sessions, admin) as client:
             finding_id = _notifiable((await client.get(AUDIT)).json())
             assert (await client.put(f"{AUDIT}/findings/{finding_id}/dismissal")).status_code == 200
-        await notifications.notify_new_findings(_Redis())
+        await notifications.notify_new_findings()
         notified = await _notified_ids(scratch.sessions)
         state = await _state(scratch.sessions, finding_id)
 
@@ -305,36 +278,10 @@ async def test_a_dismissed_finding_is_never_notified(monkeypatch) -> None:
     assert state is not None and state.notified_at is None
 
 
-async def test_the_upgrade_carries_the_redis_memory_over(monkeypatch) -> None:
-    async with _scratch("security_audit_notify_upgrade") as scratch:
-        await _admin(scratch.sessions)
-        monkeypatch.setattr(notifications, "async_session", scratch.sessions)
-        # What the audit reports here, as the notifier remembered it.
-        async with scratch.sessions() as db:
-            report = await security_audit.build_security_audit_report(db)
-        told = {
-            finding.id: {"severity": finding.severity, "seen": 1.0}
-            for finding in report.findings
-            if finding.id and finding.severity in ("critical", "warning")
-        }
-        held_back = sorted(told)[0]
-        del told[held_back]
-        redis = _Redis({notifications.LEGACY_STATE_KEY: json.dumps({"run": 1.0, "findings": told})})
-        notified_count = await notifications.notify_new_findings(redis)
-        notified = await _notified_ids(scratch.sessions)
-        async with scratch.sessions() as db:
-            states = await finding_states.load_states(db)
-
-    # Only what the old memory did not hold.
-    assert notified_count == 1 and notified == [[held_back]]
-    assert {finding_id for finding_id, state in states.items() if state.notified_at} == {held_back, *told}
-    assert redis.expiries == {notifications.LEGACY_STATE_KEY: notifications.LEGACY_KEY_RETENTION_SECONDS}
-
-
 async def test_with_no_administrator_nothing_is_recorded(monkeypatch) -> None:
     async with _scratch("security_audit_notify_no_admin") as scratch:
         monkeypatch.setattr(notifications, "async_session", scratch.sessions)
-        assert await notifications.notify_new_findings(_Redis()) == 0
+        assert await notifications.notify_new_findings() == 0
         async with scratch.sessions() as db:
             states = await finding_states.load_states(db)
 

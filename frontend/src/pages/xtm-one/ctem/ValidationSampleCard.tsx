@@ -24,6 +24,9 @@ import { modulePivotUrl } from "@/lib/module-pivot";
 import { VALIDATION_SAMPLE_PLATFORMS } from "@/lib/organization-profile";
 import { NO_SAMPLE_GROUP as NONE, type SamplePlatform as Platform, openaevGroups, platformLabel, samplesOf } from "./validation-sample";
 
+/** The card's title icon, as the other cards of Validation & Risk (#5511 UX r1 A1). */
+const SampleIcon = ({ className }: { className?: string }) => <Icon name="flask-conical" size={16} className={className} aria-hidden />;
+
 export function ValidationSampleCard() {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
@@ -104,7 +107,8 @@ export function ValidationSampleCard() {
 
   return (
     <SettingsCard
-      data-testid="ctem-inventory.validation-sample"
+      data-testid="ctem-cases-configuration.validation-sample"
+      icon={SampleIcon}
       title={t_i18n("Validation sample groups")}
       description={t_i18n("The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.")}
       action={
@@ -115,7 +119,7 @@ export function ValidationSampleCard() {
             disabled={!context}
             aria-label={t_i18n("Edit {name}", { name: t_i18n("Validation sample groups") })}
             onClick={() => setDraft({ ...savedByPlatform })}
-            data-testid="ctem-inventory.validation-sample.edit"
+            data-testid="ctem-cases-configuration.validation-sample.edit"
           >
             <Icon name="pencil" size={16} aria-hidden /> {t_i18n("Edit")}
           </Button>
@@ -126,7 +130,7 @@ export function ValidationSampleCard() {
         <Spinner size="sm" label={t_i18n("Loading")} />
       ) : (
         <div className="space-y-4">
-          <dl className="divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle" data-testid="ctem-inventory.validation-sample.rows">
+          <dl className="divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle" data-testid="ctem-cases-configuration.validation-sample.rows">
             {VALIDATION_SAMPLE_PLATFORMS.map((platform) => {
               const current = savedByPlatform[platform];
               const labelId = `ctem-validation-sample-${platform}`;
@@ -160,7 +164,7 @@ export function ValidationSampleCard() {
             })}
           </dl>
           {draft && groupsQuery.isSuccess && groups.size === 0 && (
-            <p className="text-default-secondary" data-testid="ctem-inventory.validation-sample.no-groups">
+            <p className="text-default-secondary" data-testid="ctem-cases-configuration.validation-sample.no-groups">
               {t_i18n("The inventory holds no OpenAEV asset group yet. Refresh from OpenAEV to choose one.")}
             </p>
           )}
@@ -172,7 +176,7 @@ export function ValidationSampleCard() {
                 disabled={importGroups.isPending}
                 aria-busy={importGroups.isPending || undefined}
                 onClick={onRefresh}
-                data-testid="ctem-inventory.validation-sample.refresh"
+                data-testid="ctem-cases-configuration.validation-sample.refresh"
               >
                 {/* The visible text names the button while busy: the spinner carries no second label. */}
                 {importGroups.isPending && <Spinner size="sm" tone="inherit" />}

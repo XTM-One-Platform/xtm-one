@@ -267,6 +267,7 @@ ee:
   - frontend/src/pages/template-detail/**
 
   # --- Frontend: agentic components and hooks -----------------------------------
+  - frontend/src/components/agents/**
   - frontend/src/components/browser-profiles/**
   - frontend/src/components/budget/**
   - frontend/src/components/chat/**
@@ -346,6 +347,7 @@ ee:
   - frontend/src/pages/integration-detail/EventTriggersCard.tsx
   - frontend/src/pages/integration-detail/KBsUsingCard.tsx
   - frontend/src/pages/integration-detail/NovaRulesTab.tsx
+  - frontend/src/pages/xtm-one/DeprecatedHandoversAlert*.tsx
   - frontend/src/pages/xtm-one/KBHealthWarnings.tsx
   - frontend/src/components/auth/DesktopSignIn.tsx
   - frontend/src/components/feedback/ReactionFeedbackSettings.tsx
@@ -379,6 +381,7 @@ ee:
   - frontend/src/lib/channel-bindings.ts
   - frontend/src/lib/coordination-access.ts
   - frontend/src/lib/deck-revision.ts
+  - frontend/src/lib/deprecated-handovers*.ts
   - frontend/src/lib/desktop.ts
   - frontend/src/lib/element-scope.ts
   - frontend/src/lib/emergency-procedure.ts
@@ -636,6 +639,8 @@ ee:
   - frontend/src/hooks/api/useCtemFleetActivity.ts
   - frontend/src/lib/ask-assistant.ts
   - frontend/src/lib/ctem-fleet-*.ts
+  - frontend/src/lib/signal-provider-name.ts
+  - frontend/src/lib/provider-key*.ts
   - frontend/src/lib/work-item-*.ts
   - frontend/src/lib/workspace-hosted-fleets.ts
   - frontend/src/lib/workset-collection*.ts

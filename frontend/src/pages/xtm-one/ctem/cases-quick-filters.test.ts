@@ -15,7 +15,6 @@ import {
   caseQuickFilterCount,
   caseWaitFacet,
   isStalledCase,
-  migrateLegacyCaseToggles,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -55,9 +54,7 @@ describe("cases quick filters (#1503)", () => {
     expect(ids(applyCaseQuickFilters(CASES, "open", [], NOW, "me"))).toEqual(["a", "b", "c"]);
   });
 
-  it("reads a first-model state of a saved link as the open scope", () => {
-    expect(readCaseScope("needs_attention")).toBe("open");
-    expect(readCaseScope("in_progress")).toBe("open");
+  it("reads an unknown state of a link as the open scope", () => {
     expect(readCaseScope("bogus")).toBe("open");
     expect(readCaseScope("remediating")).toBe("remediating");
     expect(readCaseScope("closed")).toBe("closed");
@@ -205,24 +202,5 @@ describe("the toggles' URL key (#3319)", () => {
 
   it("stays under the table's prefix, so a saved view keeps it", () => {
     expect(CASE_TOGGLES_PARAM.startsWith(CASES_TABLE_URL_KEY)).toBe(true);
-  });
-
-  it("moves a legacy c_q made of toggle ids to the toggles and drops the search", () => {
-    const next = migrateLegacyCaseToggles(new URLSearchParams("state=all&c_q=critical_high,mine&c_sort=title:asc"));
-    expect(next?.get("c_q")).toBeNull();
-    expect(next?.get(CASE_TOGGLES_PARAM)).toBe("mine,critical_high");
-    expect(next?.get("state")).toBe("all");
-    expect(next?.get("c_sort")).toBe("title:asc");
-  });
-
-  it("merges a legacy c_q with toggles already set", () => {
-    const next = migrateLegacyCaseToggles(new URLSearchParams(`c_q=overdue&${CASE_TOGGLES_PARAM}=mine`));
-    expect(next?.get(CASE_TOGGLES_PARAM)).toBe("mine,overdue");
-  });
-
-  it("leaves a real search alone", () => {
-    expect(migrateLegacyCaseToggles(new URLSearchParams("c_q=nginx"))).toBeNull();
-    expect(migrateLegacyCaseToggles(new URLSearchParams("c_q=mine,nginx"))).toBeNull();
-    expect(migrateLegacyCaseToggles(new URLSearchParams("state=all"))).toBeNull();
   });
 });

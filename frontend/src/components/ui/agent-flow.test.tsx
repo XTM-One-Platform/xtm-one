@@ -72,6 +72,38 @@ describe("AgentFlowGraph edge scope", () => {
   });
 });
 
+describe("AgentFlowGraph deprecated handovers", () => {
+  it("draws a deprecated handover dotted and still, the others as before", () => {
+    const agents = [{ ...agent("a", ["b", "c"]), deprecated_handover_agent_ids: ["c"] } as Agent, agent("b"), agent("c")];
+    const { container } = renderWithProviders(<AgentFlowGraph agents={agents} />);
+    // Each drawn edge by its name, with whether it is dashed.
+    const dashedByName = Object.fromEntries(
+      [...container.querySelectorAll("path[data-edge-id][aria-label]")].map((p) => [
+        p.getAttribute("aria-label"),
+        p.getAttribute("data-edge-dashed"),
+      ]),
+    );
+    const named = (target: string) => Object.entries(dashedByName).find(([name]) => name.includes(`to ${target}`))?.[1];
+    expect(named("C")).toBe("true");
+    expect(named("B")).toBeNull();
+  });
+
+  it("keeps a deprecated handover to an agent the viewer cannot open, to an unreachable node that opens nothing", async () => {
+    const onNavigateToAgent = vi.fn();
+    // "hidden" is none of the agents the viewer gets.
+    const agents = [{ ...agent("a", ["b", "hidden"]), deprecated_handover_agent_ids: ["hidden"] } as Agent, agent("b")];
+    const { container } = renderWithProviders(<AgentFlowGraph agents={agents} onNavigateToAgent={onNavigateToAgent} />);
+    const edge = container.querySelector('path[data-edge-id][aria-label="Handover A to An agent you cannot open, all types"]');
+    expect(edge?.getAttribute("data-edge-dashed")).toBe("true");
+    const node = [...container.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label")?.startsWith("An agent you cannot open · Unreachable"));
+    expect(node).toBeTruthy();
+    fireEvent.click(node!);
+    // A single click is handled once the double-click window has passed.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(onNavigateToAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe("AgentFlowGraph fillHeight", () => {
   // A card taller than the canvas: the svg is drawn 1000 px wide and 700 px
   // tall, so the view must hold 980 units down (1.4 units per px), not 600.

@@ -241,7 +241,6 @@ def _platform_settings_row():
         id=uuid.uuid4(),
         platform_name="X",
         platform_logo=None,
-        platform_logo_url=None,
         platform_description="",
         platform_login_message=None,
         platform_theme_color=None,

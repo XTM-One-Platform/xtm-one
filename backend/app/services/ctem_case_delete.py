@@ -492,6 +492,183 @@ async def _cancel_past_due_cards(db: AsyncSession, items: list[Any], result: str
     return list(previous)
 
 
+#: The payload list naming every CTEM case a PIR desk draft card serves (#5627); ``ctem_case_id`` names the first.
+CASE_LIST_FIELD = "ctem_case_ids"
+#: The payload field a PIR desk draft card names the PIR standing case it also serves by (#5660).
+STANDING_CASE_FIELD = "standing_case_id"
+#: The payload list of the cases that closed while a kept PIR desk draft card served them (#5660).
+CLOSED_CASES_FIELD = "closed_ctem_case_ids"
+#: Who the platform's discard answer on a PIR desk draft card names (#5660).
+DRAFT_DISCARD_BY = "the platform"
+#: The discard option a draft card's ask is read for, by key or label (``opencti_pir_desk._DRAFT_APPROVAL``).
+DRAFT_DISCARD_OPTION = "discard"
+#: The text of the platform's discard answer on a draft card whose only case ended (#5660).
+DRAFT_DISCARD_TEXT = (
+    "CTEM case {case_id} was {ended} and this draft served no other case: discard it "
+    "(the PIR desk's discard path applies)."
+)
+#: The note on a draft card kept open for the other cases it serves (#5660).
+DRAFT_KEPT_NOTE = (
+    "CTEM case {case_id} was {ended}: its content in this draft is flagged for removal; the card stays "
+    "open for {others}."
+)
+
+
+def _served_cases(payload: object) -> list[str]:
+    """The CTEM case ids a PIR desk card's payload names, ``ctem_case_ids`` then ``ctem_case_id``, lower case, once each."""
+    if not isinstance(payload, dict):
+        return []
+    named: list[object] = []
+    listed = payload.get(CASE_LIST_FIELD)
+    if isinstance(listed, list):
+        named.extend(listed)
+    named.append(payload.get(CASE_LINK_FIELD))
+    return list(dict.fromkeys(str(v).strip().lower() for v in named if v and str(v).strip()))
+
+
+def is_pir_draft_card(item: Any) -> bool:
+    """Whether *item* is a PIR desk draft approval card waiting for a person (#5660)."""
+    from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX
+
+    return str(getattr(item, "correlation_key", None) or "").startswith(DRAFT_APPROVAL_PREFIX) and bool(
+        getattr(item, "needs_human", None)
+    )
+
+
+def _discard_option(ask: object) -> tuple[str, str]:
+    """The key and label of the discard option of a draft card's *ask*; ``discard`` when it lists none."""
+    options = ask.get("options") if isinstance(ask, dict) else None
+    for option in options or []:
+        if not isinstance(option, dict):
+            continue
+        key, label = str(option.get("key") or ""), str(option.get("label") or "")
+        if DRAFT_DISCARD_OPTION in key.casefold() or DRAFT_DISCARD_OPTION in label.casefold():
+            return key, label or key
+    return DRAFT_DISCARD_OPTION, "Discard"
+
+
+def _hand_draft_card(item: Any, case_id: str, *, ended: str, now: datetime) -> bool:
+    """Hand a PIR desk draft card of an ending case to the desk (#5660); ``True`` when it is answered discard.
+
+    The draft lives in OpenCTI, so cancelling its card strands it. A draft serving only
+    the ended case gets the platform's discard answer: the card reopens to the desk, whose
+    "Gate answered" run applies its discard path. A draft that also serves another case or
+    the PIR standing case keeps its card open, the ended case named as closed and its
+    content flagged for removal; ``ctem_case_id`` moves to a case still served.
+    """
+    from app.services.work_item import stamped_note
+
+    payload = dict(item.payload or {})
+    served = _served_cases(payload)
+    others = [c for c in served if c != case_id]
+    standing = str(payload.get(STANDING_CASE_FIELD) or "").strip()
+    item.last_activity_at = now
+    if others or standing:
+        payload[CASE_LIST_FIELD] = others
+        if others:
+            payload[CASE_LINK_FIELD] = others[0]
+        else:
+            payload.pop(CASE_LINK_FIELD, None)
+        payload[CLOSED_CASES_FIELD] = list(dict.fromkeys([*(payload.get(CLOSED_CASES_FIELD) or []), case_id]))
+        item.payload = payload
+        named = [f"CTEM case {c}" for c in others] + ([f"the PIR standing case {standing}"] if standing else [])
+        line = DRAFT_KEPT_NOTE.format(case_id=case_id, ended=ended, others=", ".join(named))
+        ask = dict(item.ask or {})
+        if ask:
+            context = str(ask.get("context") or "")
+            ask["context"] = f"{line}\n{context}" if context else line
+            item.ask = ask
+        note = stamped_note(line, now)
+        item.description = f"{note}\n\n{item.description}" if item.description else note
+        return False
+    key, label = _discard_option(item.ask)
+    words = DRAFT_DISCARD_TEXT.format(case_id=case_id, ended=ended)
+    answer: dict[str, Any] = {
+        "answered_at": now.isoformat(),
+        "option": key,
+        "label": label,
+        "text": words,
+        "answered_by": DRAFT_DISCARD_BY,
+        "actor": DRAFT_DISCARD_BY,
+    }
+    question = (item.ask or {}).get("question") if isinstance(item.ask, dict) else None
+    if question:
+        answer["question"] = question
+    payload["answer"] = answer
+    item.payload = payload
+    note = stamped_note(f"ANSWERED by {DRAFT_DISCARD_BY}: [{key}] {label}: {words}", now)
+    item.description = f"{note}\n\n{item.description}" if item.description else note
+    item.status = "open"
+    item.needs_human = None
+    item.ask = None
+    item.blocked_on = None
+    item.blocked_on_refs = None
+    item.blocked_reason = None
+    item.claimed_by_agent_id = None
+    item.claimed_by_run_id = None
+    item.claimed_at = None
+    return True
+
+
+def is_payload_linked_card(item: Any, case_id: str) -> bool:
+    """Whether *item* is a card waiting for a person that names *case_id* in its payload only (#5672).
+
+    A PIR desk card (a draft, a rule, an entity) is keyed on its own subject and names the cases it
+    serves in ``ctem_case_ids`` / ``ctem_case_id``; a case's own decision is keyed on the case.
+    """
+    if not getattr(item, "needs_human", None):
+        return False
+    if case_id in str(getattr(item, "correlation_key", None) or "").lower():
+        return False
+    return case_id in _served_cases(getattr(item, "payload", None))
+
+
+#: The note on a card handed to the survivor of a merge (#5672).
+MERGED_CARD_NOTE = "CTEM case {case_id} was merged into {survivor_id}: this card now serves the surviving case."
+
+
+def _hand_to_survivor(item: Any, case_id: str, survivor_id: str, *, now: datetime) -> None:
+    """Re-point a card of a merged-away case to the survivor (#5672): the survivor named once, in its place."""
+    from app.services.work_item import stamped_note
+
+    payload = dict(item.payload or {})
+    served = [survivor_id if c == case_id else c for c in _served_cases(payload)]
+    served = list(dict.fromkeys(served))
+    payload[CASE_LIST_FIELD] = served
+    payload[CASE_LINK_FIELD] = served[0]
+    item.payload = payload
+    item.last_activity_at = now
+    line = MERGED_CARD_NOTE.format(case_id=case_id, survivor_id=survivor_id)
+    note = stamped_note(line, now)
+    item.description = f"{note}\n\n{item.description}" if item.description else note
+
+
+def _publish_handed_cards(db: Any, answered: dict[Any, str]) -> None:
+    """Raise the answered status events of the discarded draft cards once the caller's commit lands (#5660)."""
+    if not answered:
+        return
+    session = getattr(db, "sync_session", None)
+    if session is None:
+        return
+    from sqlalchemy import event
+
+    pending = dict(answered)
+
+    async def _publish() -> None:
+        from app.services.work_item import publish_transition
+
+        for card_id, status in pending.items():
+            await publish_transition(card_id, previous_status=status, answered=True)
+
+    def _after_commit(_session: Any) -> None:
+        try:
+            asyncio.get_running_loop().create_task(_publish())
+        except RuntimeError:  # no loop: the answer is stored, only its event is lost
+            logger.debug("PIR desk draft card events not raised: no running loop")
+
+    event.listen(session, "after_commit", _after_commit, once=True)
+
+
 async def cancel_case_work(
     db: AsyncSession,
     case: Any,
@@ -502,6 +679,8 @@ async def cancel_case_work(
     keep_held: bool = False,
     count_decision: bool = False,
     filed_before: datetime | None = None,
+    ended: str | None = None,
+    survivor_id: Any = None,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
 
@@ -524,6 +703,15 @@ async def cancel_case_work(
     leaves an item an active flow run holds (its work-item trigger claims it with no run
     named on the item, #3560). *filed_before* (the cleanup of an earlier close, #3560): an
     item or a timer created after it is new work and stays.
+
+    *ended* (a close or a delete: how the case ended, e.g. ``moved to resolved``) hands every
+    PIR desk draft approval card of the case to the desk instead of cancelling it (#5660): the
+    draft lives in OpenCTI and a cancelled card strands it (:func:`_hand_draft_card`). Every
+    item it cancels has its ``blocked_reason`` cleared, so the page never shows a stale wait.
+
+    *survivor_id* (a merge, #5672): every card waiting for a person that names the case in its
+    payload only (a PIR desk draft or rule card, :func:`is_payload_linked_card`) is re-pointed to
+    the survivor and kept open instead of cancelled; the case's own decisions end as before.
     """
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
@@ -541,20 +729,38 @@ async def cancel_case_work(
             and (i.claimed_by_run_id is not None or str(i.id) in flow_held)
         )
     ]
-    for item in items:
-        item.status = "cancelled"
-        item.needs_human = False
-        item.completed_at = now
-        item.result = item_result.strip()
-    await _cancel_past_due_cards(db, items, item_result.strip(), now=now)
-    if count_decision:
-        await _record_decisions(db, items)
+    if survivor_id is not None:
+        case_id, survivor = str(case.id).strip().lower(), str(survivor_id).strip().lower()
+        handed = [i for i in items if is_payload_linked_card(i, case_id)]
+        for card in handed:
+            _hand_to_survivor(card, case_id, survivor, now=now)
+        items = [i for i in items if i not in handed]
+    if ended is not None:
+        case_id = str(case.id).strip().lower()
+        answered: dict[Any, str] = {}
+        for card in [i for i in items if is_pir_draft_card(i)]:
+            previous = card.status
+            if _hand_draft_card(card, case_id, ended=ended, now=now):
+                answered[card.id] = previous
+        items = [i for i in items if not is_pir_draft_card(i) and i.id not in answered]
+        _publish_handed_cards(db, answered)
+    # Read before the clear below: a grouped decision names its group in blocked_reason (#2816).
     groups = [
         str(g)
         for i in items
         if str(getattr(i, "blocked_reason", None) or "").startswith(GROUPED_REASON_LEAD)
         for g in (getattr(i, "blocked_on", None) or [])
     ]
+    for item in items:
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = now
+        item.result = item_result.strip()
+        # A cancelled item waits on nothing (#5660): its old wait never stays on the page.
+        item.blocked_reason = None
+    await _cancel_past_due_cards(db, items, item_result.strip(), now=now)
+    if count_decision:
+        await _record_decisions(db, items)
     if groups:
         await prune_groups(db, groups, now=now)
     timers = [t for t in await _armed_timers(db, case) if _filed_by(t, filed_before)]
@@ -913,6 +1119,8 @@ async def delete_cases(
             item_result=CANCELLED_ITEM_RESULT.format(case_id=case.id, actor=actor_name, reason=note),
             timer_outcome=CANCELLED_TIMER_OUTCOME.format(case_id=case.id),
             now=now,
+            # A PIR desk draft card goes to the desk, never cancelled with the case (#5660).
+            ended="deleted",
         )
         await log_audit(
             db,

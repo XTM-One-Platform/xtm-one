@@ -232,6 +232,27 @@ async def test_the_list_filters_on_fields_and_sources_and_the_facets_name_their_
     assert narrowed["category"] == [{"value": "host", "count": 1}]
 
 
+async def test_the_list_filters_on_the_asset_owner_and_the_device_user_and_facets_count_them_5583() -> None:
+    """#5583 UX r2 B3: the asset owner and the device user are facets and filters of the asset list."""
+    async with _database() as sessions, sessions() as session:
+        org = await _org(session, "A", primary=True)
+        await _save(
+            session,
+            org,
+            1,
+            [{**LAPTOP_INTUNE, "device_user": "Jane Doe"}, {**SERVER, "asset_owner": "Platform Team"}],
+        )
+        await store.ensure_built(session)
+        await session.commit()
+        facets = await store.asset_facets(session, org)
+        owned = await store.list_assets(session, org, filters={"asset_owner": ["platform team"]})
+        used = await store.list_assets(session, org, filters={"device_user": ["Jane Doe"]})
+    assert facets["asset_owner"] == [{"value": "Platform Team", "count": 1}]
+    assert facets["device_user"] == [{"value": "Jane Doe", "count": 1}]
+    assert [a["name"] for a in owned.items] == ["web-02"]
+    assert [a["name"].casefold() for a in used.items] == ["laptop-01"]
+
+
 async def test_a_lookup_finds_an_asset_by_any_identifier_a_platform_holds_and_never_another_organization() -> None:
     host = {
         "name": "db-01",
@@ -265,7 +286,7 @@ async def test_a_lookup_finds_an_asset_by_any_identifier_a_platform_holds_and_ne
         "category",
         "criticality",
         "internet_facing",
-        "owner",
+        "asset_owner",
         "matches",
         "match_kind",
         "ambiguous",

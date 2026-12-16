@@ -98,7 +98,7 @@ async def _world(session: Any, *, held: bool = False) -> dict[str, Any]:
         user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-loop-reminder:{source.id}", due_at=NOW
     )
     kept_timer = PlatformTimer(
-        user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-gate-watch:{target.id}", due_at=NOW
+        user_id=admin.id, agent_id=agent.id, correlation_key=f"ctem-loop-reminder:{target.id}", due_at=NOW
     )
     session.add_all([advisory, kept, timer, kept_timer])
     await session.commit()

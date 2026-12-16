@@ -112,11 +112,11 @@ function page(path = "/ctem/cases/configuration") {
 }
 
 describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
-  it("draws three tabs, Exposure policy, Risk then Response, with Back to Cases", async () => {
+  it("draws three tabs, Exposure policy, Validation & Risk then Response, with Back to Cases (#5511)", async () => {
     auth.isAdmin = false;
     page();
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Exposure policy", "Risk", "Response"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Exposure policy", "Validation & Risk", "Response"]);
     expect(screen.getByRole("tab", { name: "Exposure policy" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("button", { name: /Back to Cases/ })).toBeTruthy();
   });
@@ -131,9 +131,9 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     expect(screen.queryByRole("tab", { name: "Exposure policy" })).toBeNull();
   });
 
-  it("lands the former Settings Risk and response path on Risk, and the ticket behaviours card on Response (#5151, #5258)", async () => {
+  it("lands the former Settings Risk and response path on Validation & Risk, and the ticket behaviours card on Response (#5151, #5258)", async () => {
     page("/settings/organization/profile/risk?card=risk_appetite");
-    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/risk?card=risk_appetite"));
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/validation-risk?card=risk_appetite"));
     cleanup();
     page("/settings/organization/profile/risk?card=ticketing_targets");
     await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/response?card=ticketing_targets"));
@@ -201,10 +201,30 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     await waitFor(() => expect(card.querySelector("table")?.getAttribute("data-layout")).toBe("fixed"));
   });
 
-  it("shows a reader the Risk values read-only, never an administrators-only read", async () => {
+  it("draws Validation sample groups first, then Accepted risks, then Risk appetite and costs, with no Organization profile header (#5511)", async () => {
     auth.isAdmin = false;
+    page("/ctem/cases/configuration/validation-risk");
+    const panel = await screen.findByTestId("ctem-cases-configuration.panel-validation-risk");
+    await screen.findByTestId("settings.organization.risk");
+    const sample = within(panel).getByTestId("ctem-cases-configuration.validation-sample");
+    const risks = await within(panel).findByTestId("settings.organization.accepted-risks");
+    const risk = within(panel).getByTestId("settings.organization.risk");
+    expect(sample.compareDocumentPosition(risks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(risks.compareDocumentPosition(risk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(risks).getByText("No accepted risk: every finding that passes the rules is ranked.")).toBeTruthy();
+    expect(screen.queryByText("Organization profile")).toBeNull();
+    // The former path segment is no tab: it reads as the first tab.
+    cleanup();
     page("/ctem/cases/configuration/risk");
+    expect(await screen.findByText("Owned domains and outside lens")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-cases-configuration.panel-validation-risk")).toBeNull();
+  });
+
+  it("shows a reader the Validation & Risk values read-only, never an administrators-only read", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/validation-risk");
     expect(await screen.findByTestId("settings.organization.risk")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-cases-configuration.validation-sample.edit")).toBeNull();
     // No version line since the profile is one row (#5187).
     expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
     expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
@@ -220,10 +240,15 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     expect(screen.queryByText(/Pick the currency first/)).toBeNull();
   });
 
-  it("gives an administrator the profile's Edit on Risk, the one action (#5187)", async () => {
+  it("gives an administrator the profile's Edit inside the Risk appetite and costs card, the one action (#5187, #5511)", async () => {
     auth.isAdmin = true;
-    page("/ctem/cases/configuration/risk");
-    expect(await screen.findByTestId("settings.organization.edit")).toBeTruthy();
+    page("/ctem/cases/configuration/validation-risk");
+    const edit = await screen.findByTestId("settings.organization.edit");
+    const card = screen.getByText("Risk appetite and costs").closest("[data-anchor='card']");
+    expect(card?.contains(edit)).toBe(true);
+    // Accepted risks keeps its own Edit, inside its own card (#5511).
+    const risksEdit = await screen.findByTestId("settings.organization.edit-accepted_risks");
+    expect(screen.getByTestId("settings.organization.accepted-risks").contains(risksEdit)).toBe(true);
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     auth.isAdmin = false;
   });
@@ -236,6 +261,9 @@ describe("CTEM > Cases > Configuration, Exposure policy tab", () => {
     expect(await screen.findByText("Owned domains and outside lens")).toBeTruthy();
     expect(screen.getByText("Prioritization policy")).toBeTruthy();
     expect(screen.getByText("Evidence health")).toBeTruthy();
+    // Accepted risks moved to Validation & Risk (#5511).
+    expect(screen.queryByTestId("settings.organization.accepted-risks")).toBeNull();
+    expect(screen.queryByText("Accepted risks")).toBeNull();
     expect(screen.queryByText("Admin privileges required")).toBeNull();
     const called = get.mock.calls.map(([path]) => String(path));
     expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);

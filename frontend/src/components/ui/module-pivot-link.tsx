@@ -8,6 +8,8 @@
  * a widget row, with the action as its tooltip and accessible name. `href` is an
  * address already built for the object (a link its source delivered, #1357 on a
  * case signal row): it wins over the route built from `baseUrl` and `id`.
+ * An entity page header draws its counterparts icon-only too (the finding
+ * page, Sam 15 Dec 2026: no text button for a pivot).
  */
 import { Icon } from "@filigran/design-system";
 import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";

@@ -68,7 +68,7 @@ const FILTER_HELP = {
   compliance: { helper: "Only devices in these states. Empty: every state.", info: "The compliance state Intune gives the device against your policies." },
   ownership: { helper: "Only devices of this ownership. Empty: both.", info: "Whether Intune marks the device as owned by the company or by the person." },
   last_seen_days: { helper: "Only devices seen in this window. Empty: any time.", info: "The last time the source heard from the device: its last check-in or the last report of its sensor." },
-  include_owner: { helper: "Off: the device's user is not copied.", info: "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it." },
+  include_owner: { helper: "Off: the device's user is not copied.", info: "On: the primary user Intune names becomes the device user. Personal data: keep it off unless your policy allows it." },
   os_platform: { helper: "Only machines on these systems. Empty: every system.", info: "The OS platform Defender for Endpoint reports for the machine." },
   health_status: { helper: "Only machines in these states. Empty: every state.", info: "The health of the Defender sensor on the machine." },
   exposure_level: { helper: "Only machines at these levels. Empty: every level.", info: "The exposure level Defender Vulnerability Management gives the machine." },
@@ -212,7 +212,7 @@ const SNYK_FILTER_HELP = {
 const DEFENDER_FILTER_HELP = {
   include_owner: {
     helper: "Off: the machine's users are not copied.",
-    info: "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.",
+    info: "On: the account Defender most often sees logged on becomes the device user; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.",
   },
 } as const;
 

@@ -292,6 +292,7 @@ export function DecisionCard({
   answerError = null,
   onAnswerErrorSeen,
   sending = null,
+  initialChoice = null,
 }: {
   view: DecisionView;
   canAnswer: boolean;
@@ -318,10 +319,15 @@ export function DecisionCard({
    * answer sent (`label`, null for a free-text answer). The source clears it on a refusal, so the options come back.
    */
   sending?: { label: string | null } | null;
+  /**
+   * The option whose panel is open from the start (#5653): an answer link signed for an option that needs a typed value
+   * or a second look opens on that option's panel, never posts it bare.
+   */
+  initialChoice?: string | null;
 }) {
   const { t_i18n, intl } = useFormatter();
   const [text, setText] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialChoice);
   const [reason, setReason] = useState("");
   const [day, setDay] = useState("");
   const textId = useId();
@@ -485,6 +491,13 @@ export function DecisionCard({
             </Button>
           </div>
         </div>
+      )}
+
+      {/* A refusal with no option panel open (a free answer) is said above the text, never lost (#5653). */}
+      {answerError && !confirming && (
+        <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+          {answerError}
+        </p>
       )}
 
       {canAnswer &&

@@ -5,7 +5,8 @@
 - A partial scenario (16 techniques, 9 played, 7 untested of which 5 have no template) and a 400-character
   caller note: the entry keeps the whole caller note, and the untested ids in their own fields, in full.
 - No stored note ends partway through a token; a generated list too long ends in "and N more".
-- A caller note over the cap is cut at a whitespace and the tool answer says so (``note_truncated``).
+- #5496: a 650-character caller note is stored whole; the schema states the cap on ``note``; a note over the
+  cap is refused with the cap named and nothing is written.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ async def _no_publish(_pending: loop.PendingEvents) -> None:
 
 
 def _partial(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _fake(_events: list[Any], _ref: str | None = None) -> dict[str, Any]:
+    def _fake(_events: list[Any], _ref: str | None = None, **_kw: Any) -> dict[str, Any]:
         return {
             "note": "partial scenario: 9 of 16 techniques played; not tested: 7 without a payload ("
             + ", ".join(UNTESTED)
@@ -78,35 +79,60 @@ async def test_the_caller_note_stays_whole_on_a_partial_scenario(
 
 
 @pytest.mark.asyncio
-async def test_a_caller_note_over_the_cap_is_cut_at_a_word_and_reported(
+async def test_a_650_character_note_is_stored_whole(
     env: SimpleNamespace,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(loop, "publish_pending", _no_publish)
-    long_note = "verdict " + "detected-by-edr " * 60
+    note = ("**Inconclusive.** " + "expired, not detected on the sample; " * 17).strip()
+    note = note + " - Source: the collector read by the remediation agent."
+    assert len(note) >= 650
     body = json.loads(
         await env.call(
             "record_ctem_case_validation",
             case_id=str(env.case.id),
             provider="openaev",
-            ref="sim-5154-long",
+            ref="sim-5496-whole",
             result="failed",
-            note=long_note,
+            note=note,
         )
     )
-    stored = env.case.validations[-1]["note"]
-    assert len(stored) <= loop.VALIDATION_NOTE_MAX
-    assert stored.split()[-1] == "detected-by-edr"
-    assert body["note_truncated"] is True
-    assert body["note_kept_characters"] == len(stored)
-    assert body["note_total_characters"] == len(long_note.strip())
+    assert env.case.validations[-1]["note"] == note
+    assert "note_truncated" not in body
+
+
+@pytest.mark.asyncio
+async def test_a_caller_note_over_the_cap_is_refused_with_the_cap_named(
+    env: SimpleNamespace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(loop, "publish_pending", _no_publish)
+    before = list(env.case.validations or [])
+    long_note = "verdict " + "detected-by-edr " * 200
+    answer = await env.call(
+        "record_ctem_case_validation",
+        case_id=str(env.case.id),
+        provider="openaev",
+        ref="sim-5496-long",
+        result="failed",
+        note=long_note,
+    )
+    assert answer.startswith("Refused:")
+    assert str(loop.VALIDATION_NOTE_MAX) in answer and str(len(long_note.strip())) in answer
+    assert list(env.case.validations or []) == before
+
+
+def test_the_schema_states_the_note_cap(env: SimpleNamespace) -> None:  # noqa: F811
+    tool = next(d for d in env.defs if d.name == "record_ctem_case_validation")
+    note = tool.input_schema["properties"]["note"]
+    assert note["maxLength"] == loop.VALIDATION_NOTE_MAX
 
 
 def test_a_generated_list_too_long_ends_in_and_n_more() -> None:
     ids = [f"T{1000 + i}.{i:03d}" for i in range(80)]
-    composed = loop.compose_validation_note("x" * 300, [("not tested (no template)", ids)])
+    composed = loop.compose_validation_note("x" * 300, [("not tested (no template)", ids)], limit=500)
     note = composed["note"]
-    assert note.startswith("x" * 300) and len(note) <= loop.VALIDATION_NOTE_MAX
+    assert note.startswith("x" * 300) and len(note) <= 500
     last = note.splitlines()[-1]
     assert last.startswith("- not tested (no template): T1000.000") and " more." in last
     assert composed["truncated"] is False
@@ -114,8 +140,8 @@ def test_a_generated_list_too_long_ends_in_and_n_more() -> None:
 
 def test_no_cut_ever_lands_inside_a_token() -> None:
     text = " ".join(f"T1{i:03d}.{i:03d}" for i in range(200))
-    cut = loop.cut_whole(text, loop.VALIDATION_NOTE_MAX)
-    assert len(cut) <= loop.VALIDATION_NOTE_MAX
+    cut = loop.cut_whole(text, loop.VALIDATION_DETAIL_MAX)
+    assert len(cut) <= loop.VALIDATION_DETAIL_MAX
     assert text.startswith(cut) and text[len(cut)] == " "
     assert cut.split()[-1] in text.split()
 

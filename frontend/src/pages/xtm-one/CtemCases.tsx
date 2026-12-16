@@ -11,7 +11,7 @@
  * A List / Kanban switch (`/ctem/cases/kanban`) draws the same rows as status
  * columns, or CTEM phase columns when grouped by phase (CasesKanban).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useNow } from "@/hooks/useTick";
 import { caseDueFlags } from "./ctem/cases-due";
@@ -29,7 +29,6 @@ import {
   caseQuickFilterCount,
   caseWaitFacet,
   isStalledCase,
-  migrateLegacyCaseToggles,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -113,16 +112,9 @@ export default function CtemCases() {
       { replace: true },
     );
   // The scope is in the URL (`?state=`): the command center opens the list on a status, a saved view
-  // (CasesViewsPill) sets it; absent, an unknown or a first-model value, it is the open cases.
+  // (CasesViewsPill) sets it; absent or unknown, it is the open cases.
   const scope = readCaseScope(searchParams.get("state"));
-  // A link or saved view made before #3319 carries the toggles in the table's search (`?c_q=critical_high`):
-  // read them from the migrated params at once, and rewrite the URL once so the search box stays empty.
-  const migrated = migrateLegacyCaseToggles(searchParams);
-  const migratedQuery = migrated?.toString() ?? null;
-  useEffect(() => {
-    if (migratedQuery !== null) setSearchParams(new URLSearchParams(migratedQuery), { replace: true });
-  }, [migratedQuery, setSearchParams]);
-  const toggles = readCaseToggles((migrated ?? searchParams).get(CASE_TOGGLES_PARAM));
+  const toggles = readCaseToggles(searchParams.get(CASE_TOGGLES_PARAM));
   const [selected, setSelected] = useState<string[]>([]);
   const setScope = (next: CaseScope) => {
     setParam("state", next === "open" ? null : next);
@@ -297,7 +289,7 @@ export default function CtemCases() {
     },
     {
       key: "owner",
-      header: "Owner",
+      header: "CTEM owner",
       cell: (c) => (
         <span className="flex max-w-[10rem] min-w-0">
           <CaseOwner name={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} />
@@ -563,7 +555,7 @@ export default function CtemCases() {
           },
           {
             key: "owner",
-            label: "Owner",
+            label: "CTEM owner",
             // A team-owned case is assigned (#5271), as the Unassigned quick filter reads it.
             values: (c) => [c.owner_user_id || c.owner_group_id ? "assigned" : "unassigned"],
             options: [

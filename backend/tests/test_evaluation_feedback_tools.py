@@ -97,8 +97,6 @@ def _run(*, evaluation_id, agent_id, flow_id=None, status="completed", model_id=
         score=scores.get("score"),
         quality_score=scores.get("quality_score"),
         performance_score=scores.get("performance_score"),
-        speed_score=scores.get("speed_score"),
-        overall_score=scores.get("overall_score"),
         f1_score=scores.get("f1_score"),
         completed_entries=entries,
         total_entries=10,

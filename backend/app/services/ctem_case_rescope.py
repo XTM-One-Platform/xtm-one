@@ -52,6 +52,11 @@ excluded or out of scope. Such a case resolves ``not_relevant`` through the held
 decisions cancelled with the evidence line. A verdict that rests on doubt or on an exposure judgement
 (``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
 
+A ``stale_asset`` member whose record carries a ``device_id`` that another record of the organization
+(any source) carries with a sighting within the threshold no longer holds (#5625,
+``superseded_by_live_record``, a source-evidence verdict): the device was renamed or re-onboarded, it is
+not stale. The match is on the device id alone, never on a hostname or a MAC.
+
 ``dry_run`` (the default) writes nothing. The caller commits, then publishes ``pending``.
 """
 
@@ -90,6 +95,8 @@ EVIDENCE_LEAD = "re-scope (#4181)"
 SEEN_AGAIN = "seen_again"
 UNDER_THRESHOLD = "under_threshold"
 SYNC_RESTORED = "sync_restored"
+#: #5625: the record's device is live under another record of the same ``device_id`` (renamed, re-onboarded).
+SUPERSEDED_BY_LIVE_RECORD = "superseded_by_live_record"
 #: Why a case stays open.
 OTHER_MEMBER_HOLDS = "other_member_holds"
 STILL_STALE = "still_stale"
@@ -126,6 +133,8 @@ STILL_UNCOVERED = "still_uncovered"
 SIGNAL_SOURCE_NOT_INVENTORY = "signal_source_not_inventory"
 _SENSOR_GAP = "blind_spot:xtm_one:"
 _AGENT_GAP = "blind_spot:openaev-agent:"
+#: #5622: an agent-recorded gap that names its device by host (subject kind ``asset``, the default key shape).
+_ASSET_GAP = "blind_spot:asset:"
 #: Evidence fields an OpenAEV agent gap names its asset by.
 _AGENT_ID_FIELDS: tuple[str, ...] = ("openaev_asset_id", "asset_id")
 #: #4391: an agent gap of an organisation OpenAEV serves through another executor (an EDR executor):
@@ -192,6 +201,7 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         SEEN_AGAIN,
         UNDER_THRESHOLD,
         SYNC_RESTORED,
+        SUPERSEDED_BY_LIVE_RECORD,
         SENSOR_REPORTING,
         AGENT_REPORTING,
         SIGNAL_SOURCE_NOT_INVENTORY,
@@ -267,6 +277,9 @@ class CoverageContext:
     #: #4803: device key (``asset:<id>``, ``record:<id>``) or host name key -> ``((source, last_seen_at), ...)``,
     #: the latest sighting of the device per inventory source (every source: the rule leaves the gap's own out).
     device_seen: dict[str, tuple[tuple[str, datetime | None], ...]] = dc_field(default_factory=dict)
+    #: #5622: host name key of a ``blind_spot:asset:<host>`` gap -> the canonical asset keys (``asset:<id>``)
+    #: of the inventory records of that name (several: devices sharing a name, never decided on).
+    host_assets: dict[str, tuple[str, ...]] = dc_field(default_factory=dict)
 
 
 def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[str, ...]) -> dict[str, datetime]:
@@ -377,6 +390,53 @@ def _sensor_device(key: str) -> tuple[str, str]:
     return detail, device
 
 
+def _asset_host(key: str) -> str:
+    """#5622: the host a ``blind_spot:asset:<host>`` gap names (a CVE tail left out), else ``""``."""
+    if not key.startswith(_ASSET_GAP):
+        return ""
+    return key[len(_ASSET_GAP) :].split(":cve-")[0].strip()
+
+
+def _device_reported(dated: dict[str, datetime]) -> dict[str, datetime]:
+    """#5622: the sources whose sighting is the device itself: an identity provider's sign-in (a server-side
+    token refresh) is not the device reporting, so its date never counts as a sighting."""
+    from app.services.inventory.asset_identity import source_class
+
+    return {name: at for name, at in dated.items() if source_class(name) != "idp"}
+
+
+def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: datetime, stale_days: int) -> Verdict:
+    """#5622: a host-named gap judged by the #4803 comparison on its canonical inventory asset.
+
+    The sensor date is the device's EDR record when there is one, else its freshest dated device-reported
+    source. A host the inventory does not know, or a name several devices share, keeps the gap (never a
+    refusal or a close on a doubt); a source fresher than the sensor past the tolerance keeps it too.
+    """
+    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.inventory.rows import name_key
+
+    host_key = name_key(host)
+    assets = coverage.host_assets.get(host_key, ())
+    if len(assets) > 1:
+        return Verdict(True, NO_RULE)
+    dated = _device_reported(_other_sources(coverage, [host_key, *assets], ()))
+    if not dated:
+        return Verdict(True, NO_RULE)
+    edr = [(at, name) for name, at in dated.items() if name in EDR_SOURCES]
+    seen, source = max(edr) if edr else max((at, name) for name, at in dated.items())
+    # Every device-reported source, the sensor's own included: the freshest of them dates the silence.
+    offline = silent_everywhere(
+        seen,
+        dated,
+        now=limit + timedelta(days=stale_days),
+        stale_days=stale_days,
+        subject=f"asset {host}",
+        signal_id=getattr(signal, "id", None),
+        sensor_source=source,
+    )
+    return offline or Verdict(True, STILL_UNCOVERED)
+
+
 def _agent_refs(key: str, evidence: dict[str, Any]) -> tuple[list[str], str]:
     """The OpenAEV asset ids and the host an OpenAEV agent gap names; ``([], "")`` for another gap."""
     ids = [str(evidence.get(f) or "").strip() for f in _AGENT_ID_FIELDS]
@@ -428,8 +488,11 @@ def _decide_blind_spot(
         return Verdict(
             False,
             SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
-            f"device {device}: its EDR sensor reported {seen.isoformat()}, within the {stale_days}-day threshold",
+            f"device {device}: its EDR sensor sent activity {seen.isoformat()}, within the {stale_days}-day threshold",
         )
+    asset_host = _asset_host(key)
+    if asset_host:
+        return _decide_asset_gap(signal, asset_host, coverage, limit, stale_days)
     ids, host = _agent_refs(key, evidence)
     if not ids and not host:
         return Verdict(True, NO_RULE)
@@ -556,7 +619,7 @@ def _decide_by_executor(
 
 def _declared_line(asset: Any, by: str) -> str:
     parts = [f"source {getattr(asset, 'source', '') or 'manual'}"]
-    owner = str(getattr(asset, "owner", "") or "")
+    owner = str(getattr(asset, "asset_owner", "") or "")
     if owner:
         parts.append(f"owner {owner[:200]}")
     parts.append(f"matched on {by}")
@@ -700,10 +763,14 @@ def decide_member(
     coverage: CoverageContext | None = None,
     record_sources: tuple[str, ...] = (),
     validations: Any = None,
+    live: Any = None,
 ) -> Verdict:
     """Whether *signal* still holds today (pure): see the module rule.
 
     *validations* are the case's validation references, read by the declared drift rule (#4300).
+
+    *live* (#5625) is ``ctem_inventory_staleness.live_devices`` of the members' records: an unseen
+    record whose device is live under another record of the same ``device_id`` no longer holds.
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
     member holds (``no_rescope_rule``), so the case stays open.
@@ -727,7 +794,7 @@ def decide_member(
                 f"{named} is bound as a signal source, not an inventory source: what it sees and the "
                 "inventory lacks is no coverage gap (#4815)",
             )
-        if not _sensor_device(key)[0] and _agent_refs(key, evidence) == ([], ""):
+        if not _sensor_device(key)[0] and not _asset_host(key) and _agent_refs(key, evidence) == ([], ""):
             # OpenCRQ evidence health and every other coverage gap keep their own path.
             return Verdict(True, NO_RULE)
         if coverage is None:
@@ -758,6 +825,17 @@ def decide_member(
                 return Verdict(True, STILL_STALE)
             return Verdict(False, SYNC_RESTORED, f"{where}: its sync exists again")
         seen = _utc(record.last_seen_at)
+        if seen is not None and seen < limit:
+            from app.services.ctem_inventory_staleness import live_twin
+
+            twin = live_twin(record, live, limit)
+            if twin is not None:
+                return Verdict(
+                    False,
+                    SUPERSEDED_BY_LIVE_RECORD,
+                    f"{where} last seen {seen.isoformat()} ({(now - seen).days} days): its device is live under "
+                    f"record {twin.id} (source {twin.source}), seen {twin.last_seen_at.isoformat()}",
+                )
         if seen is None or seen < limit:
             return Verdict(True, STILL_STALE)
         return Verdict(
@@ -879,6 +957,15 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[C
     return {str(r.id): r for r in rows.scalars()}
 
 
+async def _live_devices(
+    db: AsyncSession, organization_id: uuid.UUID, records: dict[str, Any], at: datetime, stale_days: int
+) -> dict[str, Any]:
+    """#5625: the live record of each device the members' records name (``ctem_inventory_staleness.live_devices``)."""
+    from app.services.ctem_inventory_staleness import live_devices
+
+    return await live_devices(db, organization_id, list(records.values()), since=at - timedelta(days=stale_days))
+
+
 async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
     from app.models.ctem_surface_observation import CtemSurfaceObservation
 
@@ -955,12 +1042,13 @@ async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: 
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import EDR_SOURCES, latest_activity, sensor_activity
     from app.services.inventory.rows import name_key
 
     devices: set[str] = set()
     agent_ids: set[str] = set()
     hosts: set[str] = set()
+    asset_hosts: set[str] = set()
     for s in signals:
         if getattr(s, "trigger_path", "") != "blind_spot":
             continue
@@ -968,6 +1056,9 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         detail, device = _sensor_device(key)
         if detail:
             devices.add(device)
+            continue
+        if _asset_host(key):
+            asset_hosts.add(name_key(_asset_host(key)))
             continue
         ids, host = _agent_refs(key, s.evidence if isinstance(s.evidence, dict) else {})
         agent_ids.update(i.lower() for i in ids)
@@ -980,13 +1071,14 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         record_ids = [uuid.UUID(d[len("record:") :]) for d in devices if d.startswith("record:")]
         if record_ids:
             rows = await db.execute(
-                select(Rec.id, Rec.asset_id, Rec.source, Rec.last_seen_at).where(
+                select(Rec.id, Rec.asset_id, Rec.source, Rec.last_seen_at, Rec.fields).where(
                     Rec.organization_id == organization_id, Rec.id.in_(record_ids)
                 )
             )
-            for rid, asset_id, source, seen in rows.all():
+            for rid, asset_id, source, check_in, fields in rows.all():
                 if str(source or "").lower() in EDR_SOURCES:
-                    sensor_seen[f"record:{rid}"] = seen
+                    # #5617: the sensor's activity, never a silent sensor's check-in.
+                    sensor_seen[f"record:{rid}"] = sensor_activity(fields, check_in)[0]
                     if asset_id:
                         # #4803: its device's other sources are read through the canonical asset.
                         record_asset[f"record:{rid}"] = asset_id
@@ -996,15 +1088,14 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         asset_ids = {uuid.UUID(d[len("asset:") :]) for d in devices if d.startswith("asset:")} | set(asset_of.values())
         if asset_ids:
             rows = await db.execute(
-                select(Rec.asset_id, func.max(Rec.last_seen_at))
-                .where(
+                select(Rec.asset_id, Rec.fields, Rec.last_seen_at).where(
                     Rec.organization_id == organization_id,
                     Rec.asset_id.in_(list(asset_ids)),
                     func.lower(Rec.source).in_(EDR_SOURCES),
                 )
-                .group_by(Rec.asset_id)
             )
-            by_asset = {asset_id: seen for asset_id, seen in rows.all()}
+            # #5617: the latest sensor activity of the asset's EDR records, never a silent sensor's check-in.
+            by_asset, _silent = latest_activity(rows.all())
             for asset_id, seen in by_asset.items():
                 sensor_seen[f"asset:{asset_id}"] = seen
             for device, asset_id in asset_of.items():
@@ -1025,8 +1116,30 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             for record in rows.scalars():
                 agents[str(record.external_id or "").lower()] = record
                 agents.setdefault(str(record.name_key or ""), record)
+        host_assets: dict[str, tuple[str, ...]] = {}
+        if asset_hosts:
+            # #5622: the canonical assets a host-named gap's name resolves to.
+            rows = await db.execute(
+                select(Rec.name_key, Rec.asset_id)
+                .where(
+                    Rec.organization_id == organization_id,
+                    Rec.name_key.in_(sorted(asset_hosts)),
+                    Rec.asset_id.is_not(None),
+                )
+                .distinct()
+            )
+            found: dict[str, set[uuid.UUID]] = defaultdict(set)
+            for named, asset_id in rows.all():
+                found[str(named)].add(asset_id)
+            host_assets = {k: tuple(f"asset:{a}" for a in sorted(v, key=str)) for k, v in found.items()}
+            asset_ids |= {a for v in found.values() for a in v}
         device_seen = await _device_seen(
-            db, organization_id, asset_ids | set(record_asset.values()), {**asset_of, **record_asset}, hosts, agents
+            db,
+            organization_id,
+            asset_ids | set(record_asset.values()),
+            {**asset_of, **record_asset},
+            hosts | asset_hosts,
+            agents,
         )
     except Exception:
         logger.warning("CTEM re-scope: the coverage records of %s are unreadable", organization_id, exc_info=True)
@@ -1042,7 +1155,12 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             # An unreadable EDR inventory holds every agent gap (AGENT_NOT_IN_USE): never a close on a doubt.
             logger.warning("CTEM re-scope: the EDR records of %s are unreadable", organization_id, exc_info=True)
     return CoverageContext(
-        sensor_seen=sensor_seen, agents=agents, mode=mode, edr_by_host=edr_by_host, device_seen=device_seen
+        sensor_seen=sensor_seen,
+        agents=agents,
+        mode=mode,
+        edr_by_host=edr_by_host,
+        device_seen=device_seen,
+        host_assets=host_assets,
     )
 
 
@@ -1131,7 +1249,11 @@ async def refused_premises(
         if key
     ]
     signals = [
-        s for s in signals if _sensor_device(s.dedupe_key)[0] or _agent_refs(s.dedupe_key, s.evidence) != ([], "")
+        s
+        for s in signals
+        if _sensor_device(s.dedupe_key)[0]
+        or _asset_host(s.dedupe_key)
+        or _agent_refs(s.dedupe_key, s.evidence) != ([], "")
     ]
     if not signals:
         return {}
@@ -1405,6 +1527,7 @@ async def rescope(
     sync_ids = await _sync_ids(db)
     drift = await _drift_context(db, organization_id, profile) if "surface_drift" in paths else None
     coverage = await _coverage_context(db, organization_id, every) if "blind_spot" in paths else None
+    live = await _live_devices(db, organization_id, records, at, stale_days) if "stale_asset" in paths else {}
     pending = loop.PendingEvents()
     closing: list[str] = []
     proposing: list[str] = []
@@ -1436,6 +1559,7 @@ async def rescope(
                 coverage=coverage,
                 record_sources=record_sources,
                 validations=getattr(case, "validations", None),
+                live=live,
             )
             for s in mine
         ]

@@ -1426,7 +1426,6 @@ const TOOL_DISPLAY_NAMES = {
   // Notion
   search_notion: "Searching Notion",
   get_notion_page: "Reading Notion page",
-  read_notion_page: "Reading Notion page", // legacy alias (renamed to get_notion_page)
   list_notion_databases: "Listing Notion databases",
   query_notion_database: "Querying Notion database",
   upload_notion_file: "Uploading file to Notion",
@@ -1473,7 +1472,6 @@ const TOOL_DISPLAY_NAMES = {
   // Agent delegation
   consult_agent: "Consulting agent",
   transfer_to_agent: "Transferring to agent",
-  handover_to_agent: "Transferring to agent", // legacy alias
   spawn_background_task: "Delegating background task",
   check_task_status: "Checking task status",
   get_task_result: "Getting task result",
@@ -1545,10 +1543,6 @@ const TOOL_DISPLAY_NAMES = {
   runner_read_file: "Reading machine file",
   runner_write_file: "Writing machine file",
   runner_list_dir: "Listing machine folder",
-  // Former names, kept so older conversations keep their labels.
-  read_file: "Reading machine file",
-  write_file: "Writing machine file",
-  list_dir: "Listing machine folder",
   computer_screenshot: "Capturing the screen",
   computer_action: "Using the mouse and keyboard",
   browser_control: "Driving browser",
@@ -2032,11 +2026,8 @@ export function handoverTypeConfig(type: string): (typeof HANDOVER_TYPE_CONFIG)[
 export const GA_HANDOVER_TYPES = ["delegate", "consult", "transfer"] as const;
 export type GAHandoverType = (typeof GA_HANDOVER_TYPES)[number];
 
-/** Tool names that represent agent-to-agent delegation interactions.
- *  `handover_to_agent` is a legacy alias for `transfer_to_agent` (used by
- *  General Assistant before it was unified) — kept for backward compat
- *  with historical agentic step data. */
-export const DELEGATION_TOOL_NAMES = new Set(["consult_agent", "transfer_to_agent", "handover_to_agent", "spawn_background_task"]);
+/** Tool names that represent agent-to-agent delegation interactions. */
+export const DELEGATION_TOOL_NAMES = new Set(["consult_agent", "transfer_to_agent", "spawn_background_task"]);
 
 /** What a user can rate, in display order, with the label the agent
  *  Feedback tab and its filter use (i18n keys). */
@@ -3075,11 +3066,10 @@ export function ctemDeepLink(
   stage: string,
   product: string,
 ): { url: string; label: string } | null {
-  const canonical = product === "openbas" ? "openaev" : product;
-  const entry = CTEM_DEEP_LINKS[vertical]?.[stage]?.[canonical as "opencti" | "openaev"];
+  const entry = CTEM_DEEP_LINKS[vertical]?.[stage]?.[product as "opencti" | "openaev"];
   if (!baseUrl || !entry) return null;
   const base = baseUrl.replace(/\/+$/, "");
-  const productName = CTEM_PRODUCT_INFO[canonical]?.name ?? canonical;
+  const productName = CTEM_PRODUCT_INFO[product]?.name ?? product;
   return { url: `${base}${entry.path}`, label: `${entry.resource} in ${productName}` };
 }
 

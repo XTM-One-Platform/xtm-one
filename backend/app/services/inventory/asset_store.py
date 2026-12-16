@@ -923,7 +923,23 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_unfolded_publisher_record(db, organization_id)
         or await software_store.has_certificate_publisher_record(db, organization_id)
         or await has_conflicting_hostname_merge(db, organization_id)
+        or await has_legacy_owner_field(db, organization_id)
     )
+
+
+async def has_legacy_owner_field(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an asset still holds the retired ``owner`` field (#5583): a release before it wrote it after the migration.
+
+    One rebuild merges the records again into ``asset_owner`` and ``device_user`` (the records upgrade
+    their own ``owner`` as they are read, :func:`profile.upgrade_legacy_owner`).
+    """
+    return (
+        await db.scalar(
+            select(OrganizationAsset.id)
+            .where(OrganizationAsset.organization_id == organization_id, OrganizationAsset.fields.has_key("owner"))
+            .limit(1)
+        )
+    ) is not None
 
 
 async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid.UUID) -> bool:
@@ -1119,7 +1135,9 @@ def _summary(
         "subcategory": value("subcategory"),
         "criticality": value("criticality"),
         "internet_facing": value("internet_facing"),
-        "owner": value("owner"),
+        # The asset owner and the device user (#5583): informational, never the CTEM owner routing reads.
+        "asset_owner": value("asset_owner"),
+        "device_user": value("device_user"),
         "os_family": value("os_family"),
         "os_version": value("os_version"),
         "sources": sources,
@@ -1131,11 +1149,12 @@ def _summary(
 
 
 #: The asset fields the list filters on (``fields.<name>.value``), in the order the facets answer them.
-FILTER_FIELDS: tuple[str, ...] = ("category", "subcategory", "criticality", "internet_facing")
+#: The asset owner and the device user (#5583 UX r2 B3) are facets too, so the list filters on who is accountable.
+FILTER_FIELDS: tuple[str, ...] = ("category", "subcategory", "criticality", "internet_facing", "asset_owner", "device_user")
 #: Fields a list filters on with no facet in the sidebar: the agent read of the inventory (#1774).
 LIST_ONLY_FILTER_FIELDS: tuple[str, ...] = ("os_family", "status")
 #: The fields a free-text search reads besides the name (#2085): an OS family or a build number finds its hosts.
-TEXT_FIELDS: tuple[str, ...] = ("os_family", "os_version", "owner")
+TEXT_FIELDS: tuple[str, ...] = ("os_family", "os_version", "asset_owner", "device_user")
 #: The most values :func:`held_values` names per field.
 MAX_HELD_VALUES = 20
 
@@ -1639,15 +1658,60 @@ async def assets_of_records(
     return {record_id: asset_id for record_id, asset_id in rows}
 
 
+#: The identifiers a source record holds that a value names only when it is exactly that value
+#: (#5614): a device id, a serial and the record's own id at its source (its bare ``external_id``,
+#: as a signal writes it, never ``<source>:<external_id>``). Compared case-insensitively, never
+#: reshaped: ``web-02`` is never the serial ``WEB02``.
+EXACT_ID_TIERS: tuple[str, ...] = ("device_id", "serial", "external_id")
+#: A held value made of zeros alone (``00000000-0000-...``) names no machine.
+_ZEROS = re.compile(r"^[0\W_]*$")
+#: The shortest exact identifier read: a row number (``1``, ``42``) a source uses as its id names
+#: nothing a signal would write.
+_EXACT_MIN = 4
+
+
+def _exact_key(value: Any) -> str:
+    """*value* as an exact identifier compares (#5614): trimmed, lower case; ``""`` when it names nothing."""
+    text_value = str(value or "").strip().lower()[:300]
+    return "" if len(text_value) < _EXACT_MIN or _ZEROS.match(text_value) else text_value
+
+
+def _exact_identifiers(external_id: Any, identifiers: Mapping[str, Any] | None) -> set[tuple[str, str]]:
+    """The ``(kind, key)`` pairs of :data:`EXACT_ID_TIERS` one source record holds (#5614). Pure.
+
+    A serial firmware wrote as a placeholder (``0``, ``TOBEFILLEDBYOEM``) is never held.
+    """
+    out: set[tuple[str, str]] = set()
+    for kind in ("device_id", "serial"):
+        values = (identifiers or {}).get(kind) or []
+        if isinstance(values, str):
+            values = [values]
+        for raw in values:
+            if kind == "serial" and not identity.normalize_identifier("serial", raw):
+                continue
+            if key := _exact_key(raw):
+                out.add((kind, key))
+    if key := _exact_key(external_id):
+        out.add(("external_id", key))
+    return out
+
+
 def _lookup_keys(value: str) -> set[tuple[str, str]]:
-    """The (kind, normalised value) pairs *value* may be: an FQDN and its hostname, a MAC, an IP."""
-    return {(kind, key) for kind in LOOKUP_KINDS if (key := identity.normalize_identifier(kind, value))}
+    """The (kind, normalised value) pairs *value* may be: an FQDN and its hostname, a MAC, an IP,
+    and the exact identifiers of :data:`EXACT_ID_TIERS` (#5614)."""
+    keys = {(kind, key) for kind in LOOKUP_KINDS if (key := identity.normalize_identifier(kind, value))}
+    if exact := _exact_key(value):
+        keys |= {(kind, exact) for kind in EXACT_ID_TIERS}
+    return keys
 
 
 #: The readings of a value from the strongest to the weakest (#2803): a lookup answers the first
 #: tier that holds an asset, never the union of every reading. ``reference`` (a source reference or
 #: a source record id) is tried before these; ``name`` is the asset's exact name.
 MATCH_TIERS: tuple[str, ...] = ("fqdn", "name", "hostname", "ip", "mac")
+#: The tiers ``lookup_assets`` and the case reconcile read (#5614): :data:`MATCH_TIERS`, then the
+#: exact identifiers, last, so a value one of the first tiers answers is answered as before.
+LOOKUP_TIERS: tuple[str, ...] = (*MATCH_TIERS, *EXACT_ID_TIERS)
 #: The most possible matches named for a value no tier answered.
 MAX_POSSIBLE_MATCHES = 10
 
@@ -1676,22 +1740,31 @@ def _tiers(
     keys: set[tuple[str, str]],
     held: dict[tuple[str, str], set[uuid.UUID]],
     by_name: dict[str, set[uuid.UUID]],
+    tiers: tuple[str, ...] = MATCH_TIERS,
 ) -> tuple[str, set[uuid.UUID], set[uuid.UUID]]:
     """``(match_kind, ids, possible)``: the strongest reading of *value* that holds an asset.
 
     A value that reads as an FQDN stops after the name tier: its bare first label (the derived
     hostname) is another host's name as often as its own, so those assets are only possible matches.
+    The exact identifiers among *tiers* (#5614) are still read for it: an exact id is never a guess.
     """
-    is_fqdn = any(kind == "fqdn" for kind, _ in keys)
-    for kind in MATCH_TIERS:
+
+    def held_by(kind: str) -> set[uuid.UUID]:
         if kind == "name":
-            ids = set(by_name.get(_key(value), set()))
-        else:
-            ids = set()
-            for pair_kind, key in keys:
-                if pair_kind == kind:
-                    ids |= held.get((pair_kind, key), set())
+            return set(by_name.get(_key(value), set()))
+        ids: set[uuid.UUID] = set()
+        for pair_kind, key in keys:
+            if pair_kind == kind:
+                ids |= held.get((pair_kind, key), set())
+        return ids
+
+    is_fqdn = any(kind == "fqdn" for kind, _ in keys)
+    for kind in tiers:
+        ids = held_by(kind)
         if is_fqdn and kind == "hostname":
+            for exact in (t for t in tiers if t in EXACT_ID_TIERS):
+                if found := held_by(exact):
+                    return exact, found, set()
             return "", set(), ids
         if ids:
             return kind, ids, set()
@@ -1700,7 +1773,7 @@ def _tiers(
 
 @dataclass
 class InventoryIdentity:
-    """One merged asset as an identity match names it: its name, owner and first source (#4233).
+    """One merged asset as an identity match names it: its name, asset owner and first source (#4233, #5583).
 
     ``refs`` holds the ``(source, external_id)`` of each of its source records, so a caller can
     tell an asset held only by the record that raised a signal from one another source declares (#4371).
@@ -1710,7 +1783,7 @@ class InventoryIdentity:
 
     id: uuid.UUID
     name: str
-    owner: str = ""
+    asset_owner: str = ""
     source: str = ""
     refs: set[tuple[str, str]] = field(default_factory=set)
     ref_since: dict[tuple[str, str], datetime] = field(default_factory=dict)
@@ -1730,23 +1803,33 @@ class IdentifierIndex:
     by_name: dict[str, set[uuid.UUID]] = field(default_factory=dict)
     assets: dict[uuid.UUID, InventoryIdentity] = field(default_factory=dict)
 
-    def match(self, value: str) -> tuple[str, list[InventoryIdentity]]:
-        """``(match_kind, assets)`` of the strongest tier holding *value*, ordered by name; ``("", [])`` when none."""
+    def match(self, value: str, *, exact_ids: bool = False) -> tuple[str, list[InventoryIdentity]]:
+        """``(match_kind, assets)`` of the strongest tier holding *value*, ordered by name; ``("", [])`` when none.
+
+        *exact_ids* reads :data:`LOOKUP_TIERS` as ``lookup_assets`` does (#5614: device id, serial, bare
+        source id); without it the tiers of :data:`MATCH_TIERS` alone, as the scope gate and drift read.
+        """
         text_value = str(value or "").strip()
         if not text_value:
             return "", []
-        kind, ids, _possible = _tiers(text_value, _lookup_keys(text_value), self.held, self.by_name)
+        tiers = LOOKUP_TIERS if exact_ids else MATCH_TIERS
+        kind, ids, _possible = _tiers(text_value, _lookup_keys(text_value), self.held, self.by_name, tiers)
         found = sorted((self.assets[i] for i in ids if i in self.assets), key=lambda a: (_key(a.name), str(a.id)))
         return (kind, found) if found else ("", [])
 
 
-def owner_value(fields: Any) -> Any:
-    """The SQL text of the ``owner`` field's value in an asset's ``fields`` (``NULL`` when absent, #4152).
+def field_value(fields: Any, name: str) -> Any:
+    """The SQL text of the *name* field's value in an asset's ``fields`` (``NULL`` when absent, #4152).
 
-    ``fields->'owner'->>'value'``: a field stored as a ``FieldValue.as_dict`` object reads its value; a
+    ``fields->'<name>'->>'value'``: a field stored as a ``FieldValue.as_dict`` object reads its value; a
     bare scalar or a missing entry reads ``NULL``, as the Python read of the whole object answered.
     """
-    return fields["owner"]["value"].astext
+    return fields[name]["value"].astext
+
+
+def owner_value(fields: Any) -> Any:
+    """The SQL text of the asset owner's value in an asset's ``fields`` (#4152, #5583), ``NULL`` when absent."""
+    return field_value(fields, "asset_owner")
 
 
 async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
@@ -1772,6 +1855,8 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
                 out.held.setdefault((kind, key), set()).add(asset_id)
         for key in _hostname_fqdns(identifiers):
             out.held.setdefault(("fqdn", key), set()).add(asset_id)
+        for pair in _exact_identifiers(external_id, identifiers):
+            out.held.setdefault(pair, set()).add(asset_id)
     # #5144: when each source record was first written, three columns per record.
     since: dict[tuple[str, str], datetime] = {}
     for source, external_id, created_at in (
@@ -1797,7 +1882,7 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
         out.assets[asset_id] = InventoryIdentity(
             id=asset_id,
             name=str(name or ""),
-            owner=str(owner or ""),
+            asset_owner=str(owner or ""),
             source=sources.get(asset_id, ""),
             refs=refs.get(asset_id, set()),
             ref_since={ref: since[ref] for ref in refs.get(asset_id, set()) if ref in since},
@@ -1830,6 +1915,9 @@ def _held_identifiers(
         # A source that writes the full name in its hostname field holds that FQDN exactly too (#2803).
         for key in _hostname_fqdns(identifiers):
             held.setdefault(("fqdn", key), set()).add(asset_id)
+        # #5614: a device id, a serial and the bare id at its source, each matched exactly.
+        for pair in _exact_identifiers(external_id, identifiers):
+            held.setdefault(pair, set()).add(asset_id)
     return held, by_reference
 
 
@@ -1846,12 +1934,14 @@ async def match_assets_by_identifier(
     compares them, and as an exact asset name. The readings are ranked, never
     unioned (#2803): a source reference ``<source>:<external id>`` or a source
     record id (a bare UUID or ``record:<uuid>``, #2702) first, then
-    :data:`MATCH_TIERS` (exact FQDN, exact name, hostname, IP, MAC); the first
+    :data:`LOOKUP_TIERS` (exact FQDN, exact name, hostname, IP, MAC, then the
+    exact device id, serial and bare source id, #5614); the first
     tier holding an asset answers. A value that is an FQDN never falls back to
     its bare first label: when no asset holds the FQDN or that name, it is
     absent from ``found`` and the assets of the hostname are listed in
     ``possible``. Each found entry says its ``match_kind`` (``reference``,
-    ``fqdn``, ``name``, ``hostname``, ``ip``, ``mac``), ``matches`` the assets of
+    ``fqdn``, ``name``, ``hostname``, ``ip``, ``mac``, ``device_id``, ``serial``,
+    ``external_id``), ``matches`` the assets of
     that tier and ``ambiguous`` when several hold it (a shared IP): the first by
     name answers. The profile caps its rows at 5,000, so one scan of the records is bounded.
     """
@@ -1906,7 +1996,7 @@ async def match_assets_by_identifier(
         if exact:
             matched[value] = ("reference", exact)
             continue
-        kind, ids, possible = _tiers(value, keys, held, by_name)
+        kind, ids, possible = _tiers(value, keys, held, by_name, LOOKUP_TIERS)
         if ids:
             matched[value] = (kind, ids)
         elif possible:
@@ -1933,7 +2023,7 @@ async def match_assets_by_identifier(
                 "category": summary["category"],
                 "criticality": summary["criticality"],
                 "internet_facing": summary["internet_facing"],
-                "owner": summary["owner"],
+                "asset_owner": summary["asset_owner"],
                 "matches": len(found),
                 "match_kind": kind,
                 "ambiguous": len(found) > 1,

@@ -311,7 +311,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             if docker compose pull --quiet --ignore-buildable \
-              minio postgres redis scripted-llm; then
+              rustfs postgres redis scripted-llm; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -350,7 +350,7 @@ jobs:
           PLATFORM_MODE: ${{ matrix.project == 'evaluation' && 'copilot' || 'xtm_one' }}
         run: |
           docker compose up -d --no-build \
-            minio postgres redis scripted-llm platform worker
+            rustfs postgres redis scripted-llm platform worker
 
       - uses: actions/setup-node@v6
         with:
@@ -528,7 +528,7 @@ jobs:
         if: failure()
         run: |
           df -h /
-          for svc in postgres redis minio scripted-llm worker platform; do
+          for svc in postgres redis rustfs scripted-llm worker platform; do
             echo "::group::$svc"
             docker compose logs --no-color --tail 200 "$svc" || true
             echo "::endgroup::"

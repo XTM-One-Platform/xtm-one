@@ -61,7 +61,7 @@ def test_detail_gives_identity_keys_typed_over_observed() -> None:
         "high",
         "no",
     )
-    assert entry.owner == "Jane Doe"
+    assert entry.asset_owner == "Jane Doe"
 
 
 def test_identity_properties_and_url() -> None:

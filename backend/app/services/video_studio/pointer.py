@@ -27,9 +27,7 @@ viewer never sees the cursor touch the graph. A pointer step
   application filmed (:func:`locate_node`, ``node_locate``): the entry
   of the list the graph keeps for screen readers, its label read on the canvas
   by OCR, else the highlight it takes when that entry is made active. A miss
-  names the three closest entries. A page that still exposes the old demo hook
-  ``window.__xtmDemoLocate(label)`` (:data:`LOCATE_HOOK`) is read through it
-  for one more release, the log saying so. The recorder never reads the
+  names the three closest entries. The recorder never reads the
   application's internals.
 
 Either way the target is logged with the box the camera frames
@@ -58,24 +56,14 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-#: The page hook an application used to expose for the nodes of its graph canvas: read when a page still has it, for
-#: one release more, then dropped.
-LOCATE_HOOK = "__xtmDemoLocate"
-#: What the action log says of a node read through :data:`LOCATE_HOOK`.
-HOOK_SAID = "located through the application's hook"
 #: Milliseconds the cursor rests on a point or a node before a pointer action, moving over it, unless the step says.
 HOVER_MS = 250
 #: Seconds between two moves of the cursor while it rests on its target: each is a ``pointermove`` the page reads.
 HOVER_MOVE_SECONDS = 0.04
 #: CSS pixels the cursor moves by while it rests on its target: under one, never seen on a frame.
 HOVER_NUDGE = 0.6
-#: The side of the box logged around a point, and around a node whose size the hook does not give, in CSS pixels: what
-#: the automatic camera frames.
+#: The side of the box logged around a point, in CSS pixels: what the automatic camera frames.
 POINT_BOX = 56.0
-#: Seconds between two reads of the hook while a node is looked for, and the most its centre may move between two
-#: reads and be where the step acts (a graph's layout may still be settling).
-_NODE_POLL_SECONDS = 0.12
-_NODE_STILL = 1.0
 #: How long a ``right_click`` waits for the menu it opens when its step names no ``timeout``.
 MENU_WAIT_SECONDS = 2.0
 #: The most other points a ``right_click`` on a node tries when its menu names something else.
@@ -89,8 +77,6 @@ HOVER_BUDGET_SECONDS = 3.0
 #: The most menu entries logged, and the characters of a section title kept.
 _MENU_ITEMS = 40
 _MENU_TITLE_CHARS = 120
-#: The most labels a hook's answer is read for.
-_MAX_LABELS = 500
 #: A card the page shows while the cursor rests on a node is read within this many CSS px of the cursor: farther, an
 #: element shown meanwhile (a toast, a panel) is not what the cursor is on.
 HOVER_NEAR = 360.0
@@ -99,24 +85,6 @@ _MOST_SHOWN = 40
 #: How many labels a node step that finds none is told about.
 NEAREST_LABELS = 3
 
-_LOCATE_JS = """([hook, label]) => {
-  const locate = window[hook];
-  if (typeof locate !== 'function') return { hook: false };
-  let found = null;
-  try { found = locate(label); } catch (e) { return { hook: true, error: String((e && e.message) || e) }; }
-  if (found && Number.isFinite(found.x) && Number.isFinite(found.y)) {
-    const size = (v) => (Number.isFinite(v) && v > 0 ? v : null);
-    const r = size(found.r);
-    return { hook: true, found: { x: found.x, y: found.y, width: size(found.width) || (r && 2 * r),
-      height: size(found.height) || (r && 2 * r) } };
-  }
-  let labels = [];
-  try {
-    const all = locate();
-    if (Array.isArray(all)) labels = all.filter((x) => typeof x === 'string').slice(0, __MAX__);
-  } catch (e) { labels = []; }
-  return { hook: true, found: null, labels };
-}""".replace("__MAX__", str(_MAX_LABELS))
 #: The menu a right-click opened: the last ``role=menu`` shown, its entries' names, its box (CSS px) and its sections'
 #: titles in order - the name of each ``role=group`` (``aria-label``, ``aria-labelledby``) and the text it draws
 #: outside every entry, separator and hidden part: what an application heads a section with, the element it opened
@@ -302,61 +270,13 @@ def closest_labels(asked: str, labels: list[str], *, count: int = NEAREST_LABELS
     return found
 
 
-async def _read_node(page: Any, label: str) -> dict:
-    try:
-        read = await page.evaluate(_LOCATE_JS, [LOCATE_HOOK, label])
-    except Exception as exc:  # navigating: read again until the step's wait ends
-        return {"hook": None, "error": str(exc)}
-    return read if isinstance(read, dict) else {"hook": None}
-
-
 async def locate_node(page: Any, node: Any, *, viewport: tuple[int, int], wait: float) -> Target:
     """Where the node labelled ``node.label`` stands on *page*: by its label, in the stages of
-    ``node_locate.locate`` - or, on a page that still exposes the old demo hook (:data:`LOCATE_HOOK`), through it,
-    read until the node stands still between two reads (a graph's layout may still be settling), up to *wait*
-    seconds. A node off screen or not found fails the step (:class:`TargetNotFoundError`), a miss naming the closest
-    labels."""
-    label = node.label
-    read = await _read_node(page, label)
-    if read.get("hook") is not True:
-        from app.services.video_studio import node_locate
+    ``node_locate.locate``, up to *wait* seconds. A node off screen or not found fails the step
+    (:class:`TargetNotFoundError`), a miss naming the closest labels."""
+    from app.services.video_studio import node_locate
 
-        return await node_locate.locate(page, label, viewport=viewport, wait=wait)
-    deadline = time.monotonic() + wait
-    last: dict | None = None
-    while True:
-        found = read.get("found") if read.get("hook") else None
-        if isinstance(found, dict):
-            if last is not None and abs(found["x"] - last["x"]) <= _NODE_STILL and abs(found["y"] - last["y"]) <= _NODE_STILL:
-                break
-            last = found
-        else:
-            last = None
-        if time.monotonic() >= deadline:
-            if isinstance(found, dict):
-                break  # still moving at the end of its wait: acted on where it stands now
-            if read.get("error"):
-                raise TargetNotFoundError(f"the page's window.{LOCATE_HOOK} failed for {label!r}: {str(read['error'])[:200]}")
-            raise TargetNotFoundError(f"no node labelled {label!r} on the graph", closest_labels(label, read.get("labels") or []))
-        await asyncio.sleep(_NODE_POLL_SECONDS)
-        read = await _read_node(page, label)
-    x, y = float(found["x"]), float(found["y"])
-    if not _inside(x, y, viewport):
-        raise TargetNotFoundError(
-            f"the node {label!r} stands at ({x:.0f}, {y:.0f}), outside the window: bring it into view first (fit the "
-            "graph, or wheel / drag to it)"
-        )
-    width = float(found.get("width") or POINT_BOX)
-    height = float(found.get("height") or POINT_BOX)
-    box = {"x": round(x - width / 2, 1), "y": round(y - height / 2, 1), "width": round(width, 1), "height": round(height, 1)}
-    x, y = round(x, 1), round(y, 1)
-    return Target(
-        (x, y),
-        box,
-        {"node": label},
-        located={"by": "hook", "point": {"x": x, "y": y}, "said": HOOK_SAID},
-        names=(" ".join(label.split()),),
-    )
+    return await node_locate.locate(page, node.label, viewport=viewport, wait=wait)
 
 
 async def read_shown(page: Any) -> list[tuple[str, str, tuple[float, float, float, float]]]:

@@ -177,7 +177,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
     "wiz": "Wiz",
-    "defender": "Microsoft Defender for Endpoint",
+    "defender": "Microsoft Defender XDR",
     "tenable": "Tenable",
     "cloudflare": "Cloudflare",
     "qualys": "Qualys",
@@ -223,8 +223,31 @@ def provider_name(key: str | None) -> str:
     value = (key or "").strip()
     keys = provider_keys(value)
     if len(keys) > 1:
-        return ", ".join(PROVIDER_NAMES.get(k, k) for k in keys)
-    return PROVIDER_NAMES.get(value.lower(), value)
+        return ", ".join(PROVIDER_NAMES.get(canonical_provider(k), k) for k in keys)
+    return PROVIDER_NAMES.get(canonical_provider(value.lower()), value)
+
+
+def canonical_provider(value: str | None) -> str:
+    """#5629: the stored key of a written provider: its signal source key when it names one, else as written.
+
+    A vendor or product form (``microsoft_defender_tvm``, ``ms-defender``, ``mde``, "microsoft defender
+    vulnerability management") reads the key of the configured integration (``defender``) through
+    :func:`ctem_signal_sources.signal_provider_key`; each provider of a joined source (``shodan+censys``) is
+    read on its own; a string naming no source (``manual``, a webhook name) is kept, lower-cased. A form that
+    would read as a module (``opencti_feed``) is kept too: the module's own rules key on its exact name. Pure.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    def one(part: str) -> str:
+        key = signal_provider_key(part)
+        return key if key and (key == part or key not in MODULE_PROVIDERS) else part
+
+    parts = [p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)]
+    return PROVIDER_SEPARATOR.join(one(p) for p in parts if p)
+
+
+#: #5629: the providers whose own rules key on their exact name; a vendor form never becomes one of them.
+MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq", "xtm_one"})
 
 
 def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
@@ -244,6 +267,43 @@ def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
         for pattern in (f"{escaped}{sep}%", f"%{sep}{escaped}", f"%{sep}{escaped}{sep}%"):
             conditions.append(CtemSignal.source_provider.like(pattern, escape="\\"))
     return or_(*conditions) if conditions else CtemSignal.source_provider.is_(None)
+
+
+def stored_provider_keys(value: str | None) -> list[str]:
+    """#5629: the canonical keys of a stored source, in order and once each (UX round 1 B1 of #5638).
+
+    A row written before #5629 holds the provider as an agent wrote it (``microsoft_defender_tvm``); it
+    reads as the key of its configured integration (``defender``), so the Source facet lists one option
+    per integration. A joined source reads each provider on its own (#4013).
+    """
+    keys: list[str] = []
+    for part in provider_keys(value) or ([str(value)] if value else []):
+        key = canonical_provider(part) or part
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+async def _provider_forms(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, providers: list[str]
+) -> list[str]:
+    """#5629: *providers* plus every stored source value that names one of them under another spelling.
+
+    A filter on ``defender`` keeps the rows stored before #5629 as ``microsoft_defender_tvm`` or
+    "microsoft defender vuln management" (UX round 1 B1 of #5638): the distinct stored values of the
+    reader's signals are read once and kept when one of their canonical keys is wanted. No backfill.
+    """
+    if not providers:
+        return []
+    wanted = {canonical_provider(p) or p.strip().lower() for p in providers}
+    statement = _visible(
+        select(CtemSignal.source_provider).distinct(), organization_id=organization_id, recorded_by=recorded_by
+    )
+    forms = list(providers)
+    for (value,) in (await db.execute(statement)).all():
+        if value and value not in forms and wanted.intersection(stored_provider_keys(str(value))):
+            forms.append(str(value))
+    return forms
 
 
 class SignalError(ValueError):
@@ -302,9 +362,42 @@ def _clean(value: object, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def default_dedupe_key(trigger_path: str, provider: str, external_id: str | None, kind: str, ref: str) -> str:
-    """The same change seen again: one path, one source object (else one subject)."""
+#: A CVE id anywhere in a text (#5572), apart from the whole-id check ``_CVE_ID`` below.
+_CVE_IN_TEXT = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+#: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
+CVE_EVIDENCE_KEYS: tuple[str, ...] = ("cve", "cve_id", "cves")
+
+
+def evidence_cves(evidence: Any) -> list[str]:
+    """Every distinct CVE id the evidence names under its CVE keys, upper case, in order (#5572, pure)."""
+    if not isinstance(evidence, dict):
+        return []
+    values: list[object] = []
+    for name in CVE_EVIDENCE_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    found = [m.group(0).upper() for v in values if isinstance(v, str) for m in _CVE_IN_TEXT.finditer(v)]
+    return list(dict.fromkeys(found))
+
+
+def default_dedupe_key(
+    trigger_path: str,
+    provider: str,
+    external_id: str | None,
+    kind: str,
+    ref: str,
+    cves: list[str] | tuple[str, ...] = (),
+) -> str:
+    """The same change seen again: one path, one source object (else one subject, and its CVEs).
+
+    #5572: a subject key (no source object id) ends with the CVEs the sighting names that its
+    reference does not already hold (sorted, ``+`` joined), so one device seen for CVE X then CVE Y
+    is two signals; a sighting naming no CVE keeps the key it always had.
+    """
     tail = f"{provider}:{external_id}" if external_id else f"{kind}:{ref.lower()}"
+    extra = sorted({c.upper() for c in cves if c and c.upper() not in ref.upper()}) if not external_id else []
+    if extra:
+        tail = f"{tail}:{'+'.join(extra).lower()}"
     key = f"{trigger_path}:{tail}"
     if len(key) <= 200:
         return key
@@ -371,7 +464,10 @@ def normalize(inp: SignalInput) -> SignalInput:
     mismatch = subject_kind_error(inp.trigger_path, inp.subject_kind)
     if mismatch:
         raise SignalError(mismatch)
-    provider = _clean(inp.source_provider, 40).lower()
+    written = _clean(inp.source_provider, 40).lower()
+    # #5629: stored under the integration's key, so every reader draws its name and logo; the dedupe key
+    # keeps the written form, so a source seen again under its old spelling is never counted twice.
+    provider = canonical_provider(written)[:40]
     if not provider:
         raise SignalError("source_provider is required (the product or integration that saw it, or 'manual')")
     ref = _clean(inp.subject_ref, 300)
@@ -399,7 +495,7 @@ def normalize(inp: SignalInput) -> SignalInput:
     if observed is not None and observed.tzinfo is None:
         observed = observed.replace(tzinfo=UTC)
     key = _clean(inp.dedupe_key, 200) or default_dedupe_key(
-        inp.trigger_path, provider, external_id, inp.subject_kind, ref
+        inp.trigger_path, written, external_id, inp.subject_kind, ref, evidence_cves(evidence)
     )
     return SignalInput(
         trigger_path=inp.trigger_path,
@@ -553,6 +649,12 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[INTEGRATIONS_EVIDENCE] = integrations
     else:
         merged.pop(INTEGRATIONS_EVIDENCE, None)
+    # #5572: a CVE an earlier sighting named is never taken away by a later one naming another.
+    earlier = evidence_cves(before)
+    if earlier:
+        seen = list(dict.fromkeys([*earlier, *evidence_cves(incoming)]))
+        if seen != evidence_cves(incoming):
+            merged["cves"] = seen
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
@@ -1056,10 +1158,13 @@ async def list_signals(
     """
     paths = _values(trigger_path)
     _check_filters(state, paths, lens)
+    providers = await _provider_forms(
+        db, organization_id=organization_id, recorded_by=recorded_by, providers=_values(source_provider)
+    )
     base = _filtered(
         _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by),
         trigger_paths=paths,
-        source_providers=_values(source_provider),
+        source_providers=providers,
         lens=lens,
         case_id=case_id,
         since=since,
@@ -1222,8 +1327,10 @@ async def signal_facets(
     showed. Three GROUP BY queries, no row read: complete at first paint whatever the volume.
     """
     paths = _values(trigger_path)
-    providers = _values(source_provider)
     _check_filters(state, paths, lens)
+    providers = await _provider_forms(
+        db, organization_id=organization_id, recorded_by=recorded_by, providers=_values(source_provider)
+    )
 
     def grouped(
         column: Any,
@@ -1258,7 +1365,7 @@ async def signal_facets(
                 grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
             )
         ).all():
-            for key in provider_keys(str(value)) or [str(value)]:
+            for key in stored_provider_keys(str(value)) or [str(value)]:
                 out["source"][key] = 0
     for value, number in (
         await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
@@ -1269,7 +1376,8 @@ async def signal_facets(
     ).all():
         # A joined source counts once for each provider it names (#4013): picking Censys with
         # count N shows N rows, those Censys saw alone and those it saw with another provider.
-        for key in provider_keys(str(value)) or [str(value)]:
+        # A spelling stored before #5629 counts under its integration's key (UX round 1 B1 of #5638).
+        for key in stored_provider_keys(str(value)) or [str(value)]:
             out["source"][key] = out["source"].get(key, 0) + int(number)
     for value, number in (
         await db.execute(grouped(_counted_state_column(), with_paths=False, with_providers=False, with_table=False))
@@ -1370,7 +1478,10 @@ async def count_signals(
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
     if source_provider and source_provider.strip():
-        statement = statement.where(provider_condition([source_provider]))
+        forms = await _provider_forms(
+            db, organization_id=organization_id, recorded_by=recorded_by, providers=[source_provider]
+        )
+        statement = statement.where(provider_condition(forms))
     if reason_code and reason_code.strip():
         statement = statement.where(_reason_code_column() == reason_code.strip())
     if since is not None:
@@ -1479,6 +1590,67 @@ async def activity_by_source(
     out: dict[str, dict[str, dict[str, Any]]] = {}
     for path, source, number, last in (await db.execute(statement)).all():
         out.setdefault(path, {})[str(source)] = {"count_30d": int(number or 0), "last_signal_at": _iso(last)}
+    return out
+
+
+async def activity_by_integration(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Per ``(provider, integration id)``: the signals recorded since *since* and the newest sighting (#5598).
+
+    The same definition as the signals tile and the Top sources panel of the signals configuration Overview (created
+    at or after *since*, by ``source_provider``), split by the integration that delivered each signal
+    (:data:`INTEGRATION_EVIDENCE`, lower-cased; ``""`` when the signal names none), so the Sources table adds up to
+    them. Only the signals last seen since *since* are read (``ix_ctem_signals_org_last_seen``): a signal recorded in
+    the window was seen in it. ``signals_30d`` counts the recorded ones, ``last_signal_at`` the newest sighting.
+    """
+    integration = func.lower(func.coalesce(CtemSignal.evidence[INTEGRATION_EVIDENCE].as_string(), ""))
+    provider = func.lower(CtemSignal.source_provider)
+    statement = _visible(
+        select(
+            provider,
+            integration,
+            func.count().filter(CtemSignal.created_at >= since),
+            func.max(CtemSignal.last_seen_at),
+        ).where(CtemSignal.last_seen_at >= since),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+    ).group_by(provider, integration)
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for name, iid, number, last in (await db.execute(statement)).all():
+        if not name:
+            continue
+        out[(str(name), str(iid or ""))] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
+    return out
+
+
+def attribute_signals(
+    sources: list[tuple[str, str]], activity: dict[tuple[str, str], dict[str, Any]]
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The signals of each added source ``(provider, integration id)``, from :func:`activity_by_integration`. Pure.
+
+    A signal naming an integration counts under that source; a signal naming none (or an integration no longer added)
+    counts under its provider's source without an integration, else under the provider's only source, so the rows add
+    up to the provider's total whenever the provider has a source. Keys of *sources* compare lower-cased.
+    """
+    keys = [(p.lower(), (i or "").lower()) for p, i in sources]
+    out: dict[tuple[str, str], dict[str, Any]] = {k: {"signals_30d": 0, "last_signal_at": None} for k in keys}
+    by_provider: dict[str, list[tuple[str, str]]] = {}
+    for key in keys:
+        by_provider.setdefault(key[0], []).append(key)
+    for (provider, iid), seen in activity.items():
+        target: tuple[str, str] | None = (provider, iid) if (provider, iid) in out else None
+        if target is None:
+            mine = by_provider.get(provider, [])
+            bare = [k for k in mine if k[1] == ""]
+            target = bare[0] if bare else (mine[0] if len(mine) == 1 else None)
+        if target is None:
+            continue
+        row = out[target]
+        row["signals_30d"] += int(seen.get("signals_30d") or 0)
+        last = seen.get("last_signal_at")
+        if last and (row["last_signal_at"] is None or last > row["last_signal_at"]):
+            row["last_signal_at"] = last
     return out
 
 

@@ -334,7 +334,7 @@ spec:
        handovers: [{to: ctem-threat-relevance-analyst, type: delegate}, {to: openaev-scenario-creator, type: delegate},
                    {to: ctem-risk-quantifier, type: delegate}, {to: ctem-remediation-coordinator, type: delegate}]}
     - {key: ctem-threat-relevance-analyst, role_label: Relevance, parent: ctem-threat-response-orchestrator, exposed: false,
-       handovers: [{to: opencti-threat-hunt-creator, type: consult}]}
+       handovers: [{to: opencti-threat-hunt-creator, type: delegate}]}
     - {key: openaev-scenario-creator, role_label: Validation, parent: ctem-threat-response-orchestrator, exposed: false,
        handovers: [{to: openaev-payload-creator, type: consult}]}
     - {key: ctem-risk-quantifier, role_label: Risk, parent: ctem-threat-response-orchestrator, exposed: false}
@@ -2255,7 +2255,11 @@ decision): its accounts, IPs and hosts stay the signal's evidence and its decisi
 `to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that
 resolved an asset out of a new case), and joins when it is decided again with the case open.
 A discarded hits signal joins nothing. The desk counts a case under `cases_updated` only when
-the `record_ctem_signal` answer names its `case_id`.
+the `record_ctem_signal` answer names its `case_id`. The desk's own triage of the hits (#5525,
+when the hits triage gate runs without approval) is one more signal keyed
+`pir-desk:hits:<rule id>:triage`, which joins the same case the same way; its evidence names
+what was hit under `hostnames`, `ips`, `urls` and `accounts`. A `pir-desk:` key the gate does
+not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
 about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the
@@ -2370,9 +2374,18 @@ gate the same way. Each payload names the other (`execution_failure_item_ids`
 on the gate, `ctem_validation_gate_id` on the fault). The fault's options are
 `fixed` and `accept` (`EXECUTION_FAILURE_FIXED`, `EXECUTION_FAILURE_ACCEPT`):
 either answer gives the gate its card back (`release_on_answer`, in
-`answer_work_item`), and `accept` adds the injector to the gate's
-`excluded_injectors`, which the loop's **Gate answered** run leaves out of the
-re-run's `inject_ids`. A fault finished another way (done or cancelled
+`answer_work_item`). Since #5646 `accept` adds the failed steps alone (the
+fault's `failed_inject_ids`) to the gate's `excluded_inject_ids`, so the
+injector's other steps keep running; `accept_injector`
+(`EXECUTION_FAILURE_ACCEPT_INJECTOR`, and `accept` on a fault filed before
+#5646 that names no failed step) also adds the injector to
+`excluded_injectors`. The loop's **Gate answered** run leaves both out of the
+re-run's `inject_ids`. Each accept effect states how many injects it removes
+(`accept_effects_at_create`, counted against `scenario_inject_ids`); a gate
+with nothing left to run is cancelled with a `NOTHING_LEFT_LEAD` result, never
+offered. Every **Re-test due** prompt carries `RETEST_EXCLUDED_STEP_RULE`: a
+re-test never blocks on a gate that excludes its step. Tests:
+`tests/test_execution_failure_accept_by_step_5646.py`. A fault finished another way (done or cancelled
 unanswered) gives the card back through the dependency sweep
 (`restore_parked`). The stall sweep and `open_gate_item_keys` count a parked
 gate as a decision the case waits on, like a grouped one. Tests:
@@ -2383,12 +2396,19 @@ and `answer_work_item` calls `route_on_answer`, which files the repair item
 (key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
 fault's owner, payload `execution_failure_item_id`, `case_id`, `injector_id`;
 an open one is reused) and blocks the fault on it: `blocked_on` the repair,
-`blocked_reason` opening with `WAITS_REPAIR_LEAD`, the repair's title in the
-ask context and its link in the ask links, the payload naming it
-(`execution_repair_item_id`). The card shows "Still waiting for 1 other step
+`blocked_reason` opening with `WAITS_REPAIR_LEAD` (the repair id and title,
+for agents), the ask context opening with an id-free line naming the
+injector in words (`waits_repair_context`: the payload's `injector_name` the
+desk writes, else a readable injector key, else "the injector"; #5487) and
+the repair's link in the ask links, the payload naming it
+(`execution_repair_item_id`). The repair is titled "Repair the execution of
+<injector name>" and "on the case <case title>" when the case title reads as
+words, never by id. The card shows "Still waiting for 1 other step
 to finish" with that line. When the repair ends, the dependency sweep
 (`restore_after_repair`) moves the kept answer to `routed_answer` and the card
-is back on the person's lists asking `fixed`, `accept` or `route` again. The
+is back on the person's lists asking `fixed`, `accept` or `route` again, the
+waiting line of its context replaced by the id-free `repair_ended_context`
+(the sweep's note, ids included, goes to the description only). The
 case's re-run gate stays parked throughout. The repair item's brief
 (`repair_brief`) is worded from the fault's own card: its question, its
 context and the `route` option's label and effect, since the fix is not
@@ -2397,6 +2417,57 @@ asset group is fixed in the scenario's targeting). A fault answered `route`
 that names no repair item (answered before the routing shipped) is routed
 by the scheduler tick (`route_unrouted_answers`, before the kept-answer
 backstop of `human-gates.md`), through the same `route_on_answer`, once.
+What failed decides the card (#5724, `fault_card_at_create`, called from
+`create_work_item` after `accept_effects_at_create`): the desk classifies each
+execution failure from its trace and writes `fault_kind` in the payload,
+`executor` (the injector, agent or implant, EDR integration or its capacity)
+or `payload` (the payload's own command, arguments, run-as account, port or
+path; a fault carrying a drafted `payload_change` and no kind counts as one).
+A payload fault is repaired by the loop: the desk has the
+`openaev-payload-creator` draft the update (`payload_change`: `payload_id`,
+`payload_name`, `change`, `rollback`) under `ctem.production_change`; when the
+gate does not wait it is applied at once and no item is filed; when it waits,
+the card offers `repair_payload` (`EXECUTION_FAILURE_REPAIR_PAYLOAD`, added by
+the platform when the desk left it out) and recommends it, its context opens
+with the drafted change word for word (`DRAFTED_CHANGE_LEAD`), and `route` is
+dropped. `repair_payload` is not a releasing answer: the item reopens to the
+desk, whose **Gate answered** run applies the change, notes the rollback and
+completes the item, and the dependency sweep (`restore_parked`) gives the
+case's re-run gate its card back on the corrected payload. An executor fault
+keeps `route` only when it names its target in words: the injector name is
+added to its effect (`ROUTE_TARGET_LEAD`) when neither its label nor its
+effect says it; with no readable name the option is dropped, the context says
+why (`ROUTE_UNAVAILABLE_LINE`) and a `route` recommendation moves to `accept`.
+`recommendation_at_create` rewrites a `fixed` recommendation to
+`repair_payload` first, then `route`, then `accept`. Tests:
+`tests/test_execution_fault_payload_repair_5724.py`.
+
+A card routed or restored before #5487 carried the repair id and the raw
+injector id in its context (`decision_card_not_readable`): the next tick
+(`rewrite_routed_contexts`) replaces that line with the id-free line of the
+card's state; a card whose repair lines read as words is never written.
+
+Who acts on the repair item (#5486): a person, never an agent inbox (no
+work-item trigger of the desk takes the `execution-repair:` prefix, so a
+repair filed open was `not_picked_up` for good). The repair is filed
+`blocked` with `needs_human` and the fault card's recipients
+(`waits_for_user_id`, `waits_for_group_ids`, `user_id`), its `blocked_reason`
+opening with `REPAIR_WAITS_LEAD`, and an attestation ask (`repair_ask`, no
+recommendation): `repaired` or `cannot_repair` (confirmed), with the fault's
+question and the chosen `route` option in its context and the fault in its
+links. A `work_item.needs_human` event is raised after the commit
+(`publish_waiting`), so the recipients get the card within the tick.
+`answer_work_item` hands the answer to `end_repair_on_answer`: `repaired`
+ends the repair done, `cannot_repair` cancelled, and the fault card is given
+back at once (`restore_after_repair`) asking `fixed`, `accept` or `route`;
+after `cannot_repair` it recommends `accept`. The re-run gate stays parked
+until the fault is answered `fixed` or `accept`. Repair items filed before
+the fix (open, no `needs_human`) are carried over by the scheduler tick
+(`give_repairs_an_audience`, after `route_unrouted_answers`): one whose fault
+still waits gets the audience and the card, one whose fault ended is
+cancelled; a repair already waiting for a person is never touched. A `route`
+answered again on a fault whose open repair predates the fix carries it the
+same way.
 
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
@@ -2580,14 +2651,30 @@ work item it owns (`dispose_friction` refuses it, see
 `dev-docs/reference/frictions.md`).
 
 The Threat Hunt Creator has two paths (#1837): with a person (chat or a
-transfer) it asks for the platform and has its hunt plan approved; consulted
-or delegated by an agent (the relevance analyst, the PIR desk orchestrator),
+transfer) it asks for the platform and has its hunt plan approved; delegated
+or consulted by an agent (the relevance analyst, the PIR desk orchestrator),
 it runs its autonomous path: the platform from the caller or the organization
 context (Sigma when none is named), a new draft named after the threat, and an
 answer with the Grouping, the indicators created and a `missing` list. It
 never stops that run for a person: a choice a person should make goes back to
 the caller in `missing`, which files the decision between its steps.
 `tests/test_ctem_hunt_creator_autonomous_1837.py` pins it.
+
+The Hunt member is reached by delegation, never by consult (#5505): a hunt
+package runs several OpenCTI and EDR sweeps, longer than the relevance
+analyst's run has left, and a consult is cut at its caller's deadline. The
+analyst hands it over with `spawn_background_task` (own budget), records the
+task id, reads it with `get_task_result` before concluding, and marks the hunt
+evidence pending (task id) or unknown (error) when it has not returned, never a
+sweep count no finished hunt gave. The Hunt Creator also carries a seeded
+`work_item` inbox, "Hunt asks" (seeded off like every fleet automation,
+switched on by Enable fleet; an already enabled fleet lists it off until the
+administrator enables it): a consult to it cut at a caller's deadline then
+becomes a durable ask (`consult_watchdog.durable_consult_after_cut`) instead
+of the no-inbox answer. The inbox is narrowed to `correlation_prefix`
+`consult:` (the durable ask key), so it never drains the rest of the Hunt
+Creator's queue (`tests/test_seeded_fleet_guards.py`).
+`tests/test_ctem_hunt_delegation_5505.py` pins it.
 
 Agent hygiene of every seeded agent tagged `ctem` (#1837): the seed writes
 `guardrails` (`CTEM_SEED_GUARDRAILS`: sourced findings, no invented

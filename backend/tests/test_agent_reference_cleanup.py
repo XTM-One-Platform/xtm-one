@@ -86,6 +86,7 @@ async def test_purge_agent_references_scrubs_every_surface():
         handover_agent_ids=[aid, keep],
         handover_types={aid: "consult", keep: "delegate"},
         handover_conditions={aid: "when X happens"},
+        deprecated_handover_agent_ids=None,
     )
     # The agent being deleted is returned by the contains() pre-filter but must
     # be skipped (its row is removed by the FK delete anyway).
@@ -94,6 +95,7 @@ async def test_purge_agent_references_scrubs_every_surface():
         handover_agent_ids=[aid],
         handover_types={aid: "delegate"},
         handover_conditions=None,
+        deprecated_handover_agent_ids=None,
     )
     ga = SimpleNamespace(
         handover_agent_ids=[aid],
@@ -173,12 +175,14 @@ async def test_deleting_the_only_typed_target_keeps_the_other_targets_delegate()
         handover_agent_ids=[aid, keep],
         handover_types={aid: "consult"},
         handover_conditions=None,
+        deprecated_handover_agent_ids=None,
     )
     legacy_agent = SimpleNamespace(
         id=uuid.uuid4(),
         handover_agent_ids=[aid, keep],
         handover_types={},
         handover_conditions=None,
+        deprecated_handover_agent_ids=None,
     )
     ga = SimpleNamespace(
         handover_agent_ids=[aid, keep],

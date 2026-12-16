@@ -26,16 +26,14 @@ const ROUTES: Record<PivotModule, Partial<Record<PivotKind, (id: string, tenant:
   opencrq: { asset: (id, tenant) => (tenant ? `/${tenant}/assets/${id}` : null) },
 };
 
-/** The module a source key names (the pre-rename identifiers included), or null for a non-module source. */
+/** The module a source key names, or null for a non-module source. */
 export function pivotModuleOf(source: string | null | undefined): PivotModule | null {
   switch ((source ?? "").toLowerCase()) {
     case "opencti":
       return "opencti";
     case "openaev":
-    case "openbas":
       return "openaev";
     case "opencrq":
-    case "opengrc":
       return "opencrq";
     default:
       return null;
@@ -69,21 +67,18 @@ export interface ModuleRegistration {
 }
 
 /**
- * The base URLs read off the platform registrations (#1986): the active
- * registration of each module, the canonical identifier preferred over a legacy
- * one (openbas, opengrc) whatever the order, as the CTEM posture picks it. An
- * inactive or URL-less registration gives none. The registrations are a light
- * read the pages already hold, never the posture build.
+ * The base URLs read off the platform registrations (#1986): the first active
+ * registration of each module. An inactive or URL-less registration gives none.
+ * The registrations are a light read the pages already hold, never the posture
+ * build.
  */
 export function moduleBaseUrlsOf(registrations: readonly ModuleRegistration[] | null | undefined): ModuleBaseUrls {
   const out: ModuleBaseUrls = {};
-  const canonical = new Set<PivotModule>();
   for (const registration of Array.isArray(registrations) ? registrations : []) {
     if (registration.status !== "active" || !registration.platform_url) continue;
     const module = pivotModuleOf(registration.platform_identifier);
-    if (!module || canonical.has(module)) continue;
+    if (!module || out[module]) continue;
     out[module] = registration.platform_url;
-    if (registration.platform_identifier.toLowerCase() === module) canonical.add(module);
   }
   return out;
 }

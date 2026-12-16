@@ -74,7 +74,7 @@ def _record(org: uuid.UUID, asset: OrganizationAsset, source: str, owner: str) -
         asset_id=asset.id,
         name=asset.name,
         name_key=asset.name_key,
-        owner=owner,
+        asset_owner=owner,  # #5583: the attribute of the ``owner`` column
     )
 
 
@@ -157,15 +157,15 @@ async def test_a_suggestion_never_replaces_the_owner_a_person_set() -> None:
         await session.commit()
 
         # A suggestion on a free asset is applied; a later one updates it.
-        row = await owners.suggest_owner(session, org.id, "asset", "web-1", "Unknown Squad", source="openaev")
+        row = await owners.suggest_owner(session, org.id, "asset", "web-1", "Unknown Squad", source="servicenow")
         assert row is not None and row.unresolved == "Unknown Squad" and row.origin == owners.BY_SUGGESTION
-        row = await owners.suggest_owner(session, org.id, "asset", "web-1", infra.name, source="openaev")
+        row = await owners.suggest_owner(session, org.id, "asset", "web-1", infra.name, source="servicenow")
         assert row is not None and row.owner_group_id == infra.id and row.unresolved == ""
 
         # A person sets the owner: no suggestion replaces it, an empty text changes nothing.
         await owners.set_owner(session, org.id, "asset", "web-1", owners.OwnerRef(user_id=bob.id), actor="admin")
         for suggestion in (infra.name, "Unknown Squad", ""):
-            row = await owners.suggest_owner(session, org.id, "asset", "web-1", suggestion, source="openaev")
+            row = await owners.suggest_owner(session, org.id, "asset", "web-1", suggestion, source="servicenow")
             assert row is not None
             assert (row.owner_user_id, row.owner_group_id, row.origin) == (bob.id, None, owners.BY_PERSON)
         await session.commit()
@@ -273,8 +273,8 @@ async def test_the_unresolved_owners_are_paged_searched_filtered_and_list_only_l
             session,
             org.id,
             "asset",
-            [(a.canonical_key, f"Squad {i:02d}", "servicenow" if i % 2 else "openaev") for i, a in enumerate(assets)]
-            + [("gone-asset", "Ghost Squad", "openaev")],
+            [(a.canonical_key, f"Squad {i:02d}", "servicenow" if i % 2 else "qualys") for i, a in enumerate(assets)]
+            + [("gone-asset", "Ghost Squad", "qualys")],
         )
         await owners.suggest_owners(
             session,
@@ -289,7 +289,7 @@ async def test_the_unresolved_owners_are_paged_searched_filtered_and_list_only_l
         assert page["total"] == 6
         assert [r["text"] for r in page["items"]] == ["Infra Squad", "Squad 00"]
         assert page["facets"] == {
-            "source": {"openaev": 3, "servicenow": 2, "text owner": 1},
+            "source": {"qualys": 3, "servicenow": 2, "text owner": 1},
             "kind": {"asset": 5, "asset_group": 1},
         }
         group_row = page["items"][0]
@@ -322,7 +322,7 @@ async def test_the_owner_rows_of_gone_subjects_are_dropped_and_a_person_s_asset_
         session.add(live)
         await session.flush()
         await owners.suggest_owners(
-            session, org.id, "asset", [("live", "Squad", "openaev"), ("gone", "Squad", "openaev")]
+            session, org.id, "asset", [("live", "Squad", "servicenow"), ("gone", "Squad", "servicenow")]
         )
         await owners.set_owner(session, org.id, "asset", "held", owners.OwnerRef(group_id=infra.id), actor="admin")
         gone_group = str(uuid.uuid4())
@@ -357,7 +357,7 @@ async def test_a_dismissed_suggestion_leaves_the_list_until_its_text_changes_and
         session.add_all(assets)
         await session.flush()
         await owners.suggest_owners(
-            session, org.id, "asset", [(a.canonical_key, f"Squad {i:02d}", "openaev") for i, a in enumerate(assets)]
+            session, org.id, "asset", [(a.canonical_key, f"Squad {i:02d}", "servicenow") for i, a in enumerate(assets)]
         )
         await session.commit()
 
@@ -378,9 +378,9 @@ async def test_a_dismissed_suggestion_leaves_the_list_until_its_text_changes_and
         assert [r["text"] for r in dismissed["items"]] == ["Squad 00"]
 
         # The same text again keeps it dismissed; another text lifts the dismissal.
-        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "squad  00", "openaev")])
+        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "squad  00", "servicenow")])
         assert (await owners.unresolved_owners(session, org.id))["dismissed_total"] == 1
-        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "Squad 99", "openaev")])
+        await owners.suggest_owners(session, org.id, "asset", [(assets[0].canonical_key, "Squad 99", "servicenow")])
         await session.commit()
         assert (await owners.unresolved_owners(session, org.id))["total"] == 4
 

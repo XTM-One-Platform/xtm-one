@@ -7731,7 +7731,7 @@ _BRANDING_IMAGE_FIELD_TO_KIND: dict[str, str] = {
     "platform_og_image": "og-image",
 }
 
-# Cap for absolute-URL branding values (currently only ``platform_og_image``).
+# Cap for absolute-URL branding values (``platform_logo`` and ``platform_og_image``).
 _BRANDING_URL_MAX_LEN = 2048
 
 _HEX_COLOR_RE = _branding_re.compile(
@@ -7780,10 +7780,14 @@ def _validate_data_url(field: str, value: str) -> None:
         )
 
 
+#: The image fields an absolute http(s) URL may fill.
+_BRANDING_URL_IMAGE_FIELDS = frozenset({"platform_logo", "platform_og_image"})
+
+
 def _validate_branding_image(field: str, value: str) -> None:
-    """Validate an image field. ``platform_og_image`` also accepts http(s) URLs."""
+    """Validate an image field. ``platform_logo`` and ``platform_og_image`` also accept http(s) URLs."""
     value = _require_branding_string(field, value)
-    if field == "platform_og_image" and value.startswith(("http://", "https://")):
+    if field in _BRANDING_URL_IMAGE_FIELDS and value.startswith(("http://", "https://")):
         if len(value) > _BRANDING_URL_MAX_LEN:
             raise HTTPException(
                 status_code=400,
@@ -7835,9 +7839,7 @@ def _serialize_platform_settings(ps, app_settings) -> dict:
         # Return the stored override, not the resolved display name.  A NULL
         # value means "use the mode-aware default" in the runtime config.
         "platform_name": ps.platform_name,
-        # Prefer the new base64 column; expose the deprecated URL as a fallback.
         "platform_logo": ps.platform_logo,
-        "platform_logo_url": ps.platform_logo_url,
         "platform_description": ps.platform_description,
         "platform_login_message": ps.platform_login_message,
         "platform_theme_color": ps.platform_theme_color,
@@ -7944,9 +7946,6 @@ async def update_platform_settings_endpoint(
 
     Also accepts ``enterprise_license`` to install or remove the license PEM.
     Send ``null`` or ``""`` to remove the DB-stored license.
-
-    Uploading a new ``platform_logo`` clears the deprecated
-    ``platform_logo_url`` column so stale legacy values do not accumulate.
     """
     from app.api.v1.platform_settings_helpers import (
         get_platform_settings as _load_ps,
@@ -7968,17 +7967,6 @@ async def update_platform_settings_endpoint(
             else:
                 ps.platform_name = None
         branding_changed = True
-    if "platform_logo_url" in body:
-        raw_logo_url = body["platform_logo_url"]
-        if raw_logo_url in (None, ""):
-            ps.platform_logo_url = None
-        else:
-            ps.platform_logo_url = _require_branding_string(
-                "platform_logo_url",
-                raw_logo_url,
-            )
-        branding_changed = True
-
     for field in _BRANDING_IMAGE_FIELDS:
         if field not in body:
             continue
@@ -7987,10 +7975,6 @@ async def update_platform_settings_endpoint(
         if value is not None:
             _validate_branding_image(field, value)
         setattr(ps, field, value)
-        # Uploading a new logo supersedes the deprecated URL column so
-        # legacy values do not silently linger after a customer rebrand.
-        if field == "platform_logo" and value is not None:
-            ps.platform_logo_url = None
         branding_changed = True
 
     if "platform_description" in body:
@@ -8369,7 +8353,7 @@ async def get_platform_quotas(
         get_platform_settings as _load_ps,
     )
     from app.core.config import settings as app_settings
-    from app.services.quota import legacy_quota_notices, normalize_quota_config
+    from app.services.quota import normalize_quota_config
 
     ps = await _load_ps(db)
 
@@ -8386,7 +8370,6 @@ async def get_platform_quotas(
         # limit"; it is reported as null, the one spelling of uncapped.
         "quota_config": normalize_quota_config(ps.quota_config),
         "agentic_source": agentic_source,
-        "notices": await legacy_quota_notices(db, ps.quota_config, tier="platform"),
     }
 
 

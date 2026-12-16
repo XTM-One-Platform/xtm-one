@@ -17,7 +17,6 @@ import {
   partialCoverage,
   performanceHeadline,
   judgeNaNote,
-  legacyOverallNaNote,
   runJudged,
 } from "./evaluation-headlines";
 
@@ -45,9 +44,9 @@ describe("what a headline is", () => {
     expect(HEADLINE_NOTES.performance).toMatch(/Comparative within this evaluation/);
   });
 
-  it("says a legacy speed score is one, never that it is comparative", () => {
-    const legacy = performanceHeadline({ score: null, quality_score: null, performance_score: null, speed_score: 40 });
-    expect(legacy.note).toBe(HEADLINE_NOTES.legacySpeed);
+  it("reads an unmeasured Overall Performance as N/A, never as comparative", () => {
+    const unmeasured = performanceHeadline({ score: null, quality_score: null, performance_score: null });
+    expect([unmeasured.value, unmeasured.comparative, unmeasured.metricKeys]).toEqual([null, false, []]);
   });
 
   it("names every failed verdict when there were some, and nothing gradeable otherwise", () => {
@@ -111,17 +110,36 @@ describe("naReason for Overall Performance", () => {
   });
 });
 
-describe("legacyOverallNaNote", () => {
-  it("blames the judge only when its verdicts failed, else says the blended score is retired", () => {
-    expect(legacyOverallNaNote({ score: null, judge_failure_count: 2 })).toEqual([HEADLINE_NOTES.allVerdictsFailed, { count: 2 }]);
-    expect(legacyOverallNaNote({ score: null, judge_failure_count: 0, scorer_selection: [] })).toEqual([HEADLINE_NOTES.legacyOverallNotComputed]);
-    expect(legacyOverallNaNote({ score: 80, judge_failure_count: 0 })).toEqual([HEADLINE_NOTES.legacyOverallNotComputed]);
-  });
-});
-
 describe("naReason for Overall Quality", () => {
   it("names an empty selection as a cause, since the run cannot tell it apart from metrics that scored nothing", () => {
     expect(naReason("quality", "completed")).toMatch(/or none is selected under Overall Score Composition/);
+  });
+});
+
+describe("naReason for a run scored before the headlines existed", () => {
+  const legacy = {
+    id: "run-legacy",
+    score: 64,
+    quality_score: null,
+    performance_score: null,
+    predates_headlines: true,
+    performance_aggregation_excluded: [{ key: RUN_LEVEL_EXCLUSION_KEY, reason: "no_metric_selected", run_ids: [] }] as MetricExclusion[],
+  };
+
+  it("says the run predates Overall Quality, not that no metric is selected", () => {
+    expect(naReason("quality", "completed", legacy)).toBe(
+      "This run was scored before Overall Quality existed, so it has none. Re-running it would produce one.",
+    );
+  });
+
+  it("says the run predates Overall Performance, whatever the evaluation's disclosure", () => {
+    expect(naReason("performance", "completed", legacy)).toBe(
+      "This run was scored before Overall Performance existed, so it has none. Re-running it would produce one.",
+    );
+  });
+
+  it("keeps the current causes for a run without the flag", () => {
+    expect(naReason("quality", "completed", { ...legacy, predates_headlines: false })).toMatch(/or none is selected/);
   });
 });
 

@@ -9,9 +9,8 @@ now on (stamped ``rules_version``, see :func:`_saved`):
 * Unlimited is the explicit ``{"unlimited": True, "default": None}`` - still
   ``None`` on the wire, still the most permissive group.
 
-A value stored before keeps exactly the reading it always had: any non-empty
-type is a value at its tier (Unlimited when it holds no limit, whatever keys it
-has), and a group without a limit yields to a sibling group with a number.
+Every value stored before was stamped by the #5257 data migration
+(s5257quota1), so there is no legacy reading.
 """
 
 from __future__ import annotations
@@ -174,7 +173,7 @@ def test_write_normalisation_ignores_junk():
     assert normalize_override_for_write({"agentic": None, "llm_proxy": 3}) is None
 
 
-# -- Read: absent / emptied inherit, marker and legacy are Unlimited --------
+# -- Read: absent / emptied inherit, the marker is Unlimited ----------------
 
 
 def test_read_semantics_type_by_type():
@@ -185,24 +184,11 @@ def test_read_semantics_type_by_type():
     assert read_override_type_config(_saved({"default": 0})) == _saved({"default": 0})
 
 
-def test_a_legacy_value_reads_as_it_always_did():
-    legacy = {"default": None, "period": "monthly"}
-    assert read_override_type_config(legacy) == _UNLIMITED
-    assert "unlimited" not in legacy  # copy-on-write
-    # No limit and no ``default`` key: still a value, Unlimited at its tier.
-    assert read_override_type_config({"period": "daily"}) == {
-        "period": "daily",
-        "unlimited": True,
-        "default": None,
-    }
-    assert read_override_type_config({"default": 0}) == {"default": 0}
-
-
 def test_read_override_config_drops_what_inherits():
     assert read_override_config({"agentic": _saved({"period": "daily"})}) is None
     assert read_override_config(
-        {"agentic": {"default": None}, "llm_proxy": _saved({"period": "daily"})}
-    ) == {"agentic": {"unlimited": True, "default": None}}
+        {"agentic": _saved(_UNLIMITED), "llm_proxy": _saved({"period": "daily"})}
+    ) == {"agentic": _saved(_UNLIMITED)}
 
 
 @pytest.mark.asyncio
@@ -223,38 +209,25 @@ async def test_an_emptied_user_override_inherits_the_group(copilot_mode):
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_user_type_without_a_default_is_still_unlimited(copilot_mode):
-    """Written through the API before the update, it has always counted as
-    Unlimited at the user's tier: it does not start inheriting the group."""
-    resolved = await _resolve(
-        {"agentic": {"period": "daily"}},
-        [{"agentic": {"default": 20, "period": "daily"}}],
-    )
-
-    assert resolved["default"] is None
-    assert resolved["period"] == "daily"
-
-
-@pytest.mark.asyncio
-async def test_a_legacy_user_type_without_a_default_re_saved_as_is_stays_unlimited(copilot_mode):
-    """The same body sent again keeps its meaning, now stamped."""
+async def test_a_type_without_a_default_sent_through_the_api_is_saved_unlimited(copilot_mode):
+    """An API body with no limit and no ``unlimited`` key keeps meaning Unlimited."""
     re_saved = normalize_override_for_write({"agentic": {"period": "daily"}})
 
-    resolved = await _resolve(re_saved, [{"agentic": {"default": 20, "period": "daily"}}])
+    resolved = await _resolve(re_saved, [{"agentic": _saved({"default": 20, "period": "daily"})}])
 
     assert re_saved == {"agentic": _saved({"period": "daily", "unlimited": True, "default": None})}
     assert resolved["default"] is None
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_user_type_emptied_in_the_editor_inherits(copilot_mode):
-    """The current editor omits an emptied type: the current rule applies."""
+async def test_a_type_emptied_in_the_editor_inherits(copilot_mode):
+    """The editor omits an emptied type."""
     re_saved = normalize_override_for_write({"llm_proxy": {"default": 5}})
 
-    resolved = await _resolve(re_saved, [{"agentic": {"default": 20, "period": "daily"}}])
+    resolved = await _resolve(re_saved, [{"agentic": _saved({"default": 20, "period": "daily"})}])
 
     assert "agentic" not in re_saved
-    assert resolved == {"default": 20, "period": "daily"}
+    assert resolved == _saved({"default": 20, "period": "daily"})
 
 
 @pytest.mark.asyncio
@@ -269,26 +242,16 @@ async def test_an_unlimited_user_override_is_unlimited(copilot_mode):
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_empty_user_field_keeps_meaning_unlimited(copilot_mode):
-    """No silent change on upgrade: the row stored by the old editor."""
-    resolved = await _resolve(
-        {"agentic": {"default": None, "period": "monthly"}},
-        [{"agentic": {"default": 20, "period": "daily"}}],
-    )
-
-    assert resolved == _UNLIMITED
-
-
-@pytest.mark.asyncio
 async def test_the_overview_resolver_reads_overrides_the_same_way(copilot_mode):
     db = _db(
         _result(scalar={"agentic": _saved({"period": "monthly"})}),
-        _result(rows=[({"agentic": {"default": None}},)]),
+        _result(rows=[({"agentic": _saved(_UNLIMITED)},)]),
     )
 
     resolved, sources = await resolve_full_quota_info(db, MagicMock(), uuid.uuid4())
 
-    assert resolved["agentic"] == {"unlimited": True, "default": None}
+    assert resolved["agentic"]["unlimited"] is True
+    assert resolved["agentic"]["default"] is None
     assert sources["agentic"] == "group"
 
 
@@ -321,51 +284,6 @@ async def test_an_unlimited_group_beats_a_limited_one(copilot_mode, order):
     assert resolved == _saved(_UNLIMITED)
 
 
-# A group emptied before the update, and a sibling group limited to 50.
-_LEGACY_EMPTIED_GROUP = {"agentic": {"default": None, "period": "monthly"}}
-_LEGACY_GROUP_OF_50 = {"agentic": {"default": 50, "period": "monthly"}}
-
-
-@pytest.mark.parametrize("order", [1, -1])
-@pytest.mark.asyncio
-async def test_a_legacy_emptied_group_still_yields_to_a_group_of_50(copilot_mode, order):
-    """As on main: the 50 an admin relies on keeps applying after the upgrade."""
-    resolved = await _resolve(None, [_LEGACY_EMPTIED_GROUP, _LEGACY_GROUP_OF_50][::order])
-
-    assert resolved == {"default": 50, "period": "monthly"}
-
-
-@pytest.mark.parametrize("order", [1, -1])
-@pytest.mark.asyncio
-async def test_a_legacy_emptied_group_re_saved_as_unlimited_wins(copilot_mode, order):
-    """Saving the group as the editor shows it (Unlimited) applies the current rule."""
-    served = read_override_config(_LEGACY_EMPTIED_GROUP)
-    re_saved = normalize_override_for_write(served)
-
-    resolved = await _resolve(None, [re_saved, _LEGACY_GROUP_OF_50][::order])
-
-    assert resolved == _saved(_UNLIMITED)
-
-
-@pytest.mark.parametrize(
-    ("groups", "expected"),
-    [
-        # Legacy no-limit ranks as 0 against a current 50.
-        ([_LEGACY_EMPTIED_GROUP, {"agentic": _saved({"default": 50, "period": "monthly"})}], 50),
-        # A current Unlimited ranks above a legacy 50...
-        ([{"agentic": _saved(_UNLIMITED)}, _LEGACY_GROUP_OF_50], None),
-        # ...and above a legacy group without a limit.
-        ([_LEGACY_EMPTIED_GROUP, {"agentic": _saved(_UNLIMITED)}], None),
-    ],
-)
-@pytest.mark.parametrize("order", [1, -1])
-@pytest.mark.asyncio
-async def test_mixed_legacy_and_current_groups_rank_as_each_would(copilot_mode, groups, expected, order):
-    resolved = await _resolve(None, groups[::order])
-
-    assert resolved["default"] == expected
-
-
 @pytest.mark.asyncio
 async def test_a_user_with_only_emptied_groups_falls_back_to_the_platform(monkeypatch):
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
@@ -382,7 +300,7 @@ async def test_a_user_with_only_emptied_groups_falls_back_to_the_platform(monkey
 
 @pytest.mark.asyncio
 async def test_the_monitoring_view_reads_overrides_like_the_gate():
-    emptied_user, legacy_user = uuid.uuid4(), uuid.uuid4()
+    emptied_user, unlimited_user = uuid.uuid4(), uuid.uuid4()
 
     class _MonitoringDb:
         async def execute(self, stmt):
@@ -391,23 +309,23 @@ async def test_the_monitoring_view_reads_overrides_like_the_gate():
             if stmt.column_descriptions[0]["entity"] is GroupMember:
                 rows = [
                     SimpleNamespace(user_id=emptied_user, quota_config={"agentic": _saved({"period": "daily"})}),
-                    SimpleNamespace(user_id=emptied_user, quota_config={"agentic": {"default": 9}}),
+                    SimpleNamespace(user_id=emptied_user, quota_config={"agentic": _saved({"default": 9})}),
                 ]
             else:
                 rows = [
                     SimpleNamespace(id=emptied_user, quota_config={"agentic": _saved({"period": "monthly"})}),
-                    SimpleNamespace(id=legacy_user, quota_config={"agentic": {"default": None}}),
+                    SimpleNamespace(id=unlimited_user, quota_config={"agentic": _saved(_UNLIMITED)}),
                 ]
             result = MagicMock()
             result.all = MagicMock(return_value=rows)
             return result
 
     resolved = await quota_module._resolve_per_user_limits(
-        _MonitoringDb(), "agentic", [str(emptied_user), str(legacy_user)], 100
+        _MonitoringDb(), "agentic", [str(emptied_user), str(unlimited_user)], 100
     )
 
     assert resolved[str(emptied_user)] == 9
-    assert resolved[str(legacy_user)] is None
+    assert resolved[str(unlimited_user)] is None
 
 
 def test_the_platform_default_carries_no_unlimited_marker():
@@ -509,60 +427,6 @@ async def test_put_user_quotas_stores_unlimited_explicitly(monkeypatch, api_stub
         "llm_proxy": _saved(_UNLIMITED),
     }
 
-
-@pytest.mark.asyncio
-async def test_get_user_quotas_serves_a_legacy_field_as_unlimited(monkeypatch):
-    import app.core.redis as redis_module
-    from app.api.v1 import users as users_api
-
-    target = SimpleNamespace(
-        id=uuid.uuid4(),
-        quota_config={
-            "agentic": {"default": None, "period": "monthly"},
-            "llm_proxy": {"period": "daily"},
-        },
-    )
-    db = MagicMock()
-    db.get = AsyncMock(return_value=target)
-    monkeypatch.setattr(redis_module, "redis_client", AsyncMock(return_value=MagicMock()))
-    monkeypatch.setattr(quota_module, "resolve_full_quota_info", AsyncMock(return_value=({}, {})))
-    monkeypatch.setattr(quota_module, "get_user_quota_usage", AsyncMock(return_value=[]))
-
-    out = await users_api.get_user_quotas(target.id, _admin=MagicMock(), db=db)
-
-    agentic = out.user_config.agentic
-    assert agentic.unlimited is True
-    assert agentic.default is None
-    assert agentic.rules_version is None
-    # No ``default`` key: still Unlimited at the user's tier, as before.
-    assert out.user_config.llm_proxy.unlimited is True
-    # A user-level legacy Unlimited means the same under the current rules.
-    assert out.user_config_notices == {}
-
-
-@pytest.mark.parametrize(
-    ("stored", "expected"),
-    [
-        ({"agentic": {"default": 0, "period": "monthly"}}, {"agentic": quota_module.LEGACY_NOTICE_ZERO_UNDER_POOL}),
-        ({"agentic": _saved({"default": 0, "period": "monthly"})}, {}),
-    ],
-)
-@pytest.mark.asyncio
-async def test_get_user_quotas_flags_a_legacy_zero_under_the_license_pool(monkeypatch, stored, expected):
-    import app.core.redis as redis_module
-    from app.api.v1 import users as users_api
-
-    target = SimpleNamespace(id=uuid.uuid4(), quota_config=stored)
-    db = MagicMock()
-    db.get = AsyncMock(return_value=target)
-    monkeypatch.setattr(redis_module, "redis_client", AsyncMock(return_value=MagicMock()))
-    monkeypatch.setattr(quota_module, "resolve_full_quota_info", AsyncMock(return_value=({}, {})))
-    monkeypatch.setattr(quota_module, "get_user_quota_usage", AsyncMock(return_value=[]))
-    monkeypatch.setattr(quota_module, "license_pool_active", AsyncMock(return_value=True))
-
-    out = await users_api.get_user_quotas(target.id, _admin=MagicMock(), db=db)
-
-    assert out.user_config_notices == expected
 
 
 def _group(quota_config):
@@ -696,24 +560,10 @@ async def test_get_group_returns_its_override_read_like_the_resolver():
     always opened empty and a save overwrote the other quota type."""
     from app.api.v1 import groups as groups_api
 
-    group = _group({"agentic": {"default": None, "period": "monthly"}})
+    group = _group({"agentic": _saved(_UNLIMITED), "llm_proxy": _saved({"period": "daily"})})
     db = _db(_result(scalar=group), _result(count=2))
 
     out = await groups_api.get_group(str(group.id), admin=MagicMock(), db=db)
 
-    assert out.quota_config == {"agentic": _UNLIMITED}
-    # Legacy: it still yields to a sibling group with a number, which the
-    # current rule would change on the next save - the tab says so.
-    assert out.quota_notices == {"agentic": quota_module.LEGACY_NOTICE_GROUP_NO_LIMIT}
-
-
-@pytest.mark.asyncio
-async def test_get_group_has_no_notice_for_a_value_saved_now():
-    from app.api.v1 import groups as groups_api
-
-    group = _group({"agentic": _saved(_UNLIMITED)})
-    db = _db(_result(scalar=group), _result(count=2))
-
-    out = await groups_api.get_group(str(group.id), admin=MagicMock(), db=db)
-
-    assert out.quota_notices == {}
+    assert out.quota_config == {"agentic": _saved(_UNLIMITED)}
+    assert "quota_notices" not in groups_api.GroupDetailResponse.model_fields

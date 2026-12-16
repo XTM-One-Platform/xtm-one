@@ -54,6 +54,8 @@ _NOT_TOOLS = {
     "request_build",
     # A CTEM background decide pass (``ctem_background_passes``), named by the ``ctem_pass_stalled`` finding.
     "lookup_retry",
+    # A ``record_ctem_case_detection_gap`` answer (#5530): the production-change gate does not wait.
+    "apply_now",
 }
 
 

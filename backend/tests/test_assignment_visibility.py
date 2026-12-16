@@ -435,6 +435,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("services/builtin_tools/flow_builder.py", "_get_flow_examples"): "seeded examples",
     ("services/ctem_metrics_collector.py", "_user_creds"): "system credential lookup",
+    ("services/ctem_validation_healthcheck.py", "_configured_tenant"): (
+        "the Tenant field of the company-managed OpenAEV row _user_creds picks (#5552), ANDed with "
+        "integration_visible_filter for the item's user; a system credential lookup, lists nothing to a caller"
+    ),
     ("services/evaluation_engine.py", "_load_default_judge_prompt_from_skill"): ("seeded built-in skill"),
     ("services/agent_template_skills.py", "visible_skill_ids_by_slug"): (
         "seeded built-in skill: a template default names one by slug, and the "
@@ -554,6 +558,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/fleets.py", "grant_fleet_health_advisory"): (
         "finds the platform-seeded fleet-health-advisory skill by its slug tag to bind it "
         "to a fleet orchestrator during the fleet seed; answers no row to a caller, never a caller tier (#11700)"
+    ),
+    ("services/fleets.py", "handover_holder_reach_clause"): (
+        "whether a company-managed agent's configured handover still holds: its target "
+        "must be company-managed too, the binding rule; the agent's tier, never a caller's"
     ),
     ("services/builtin_learned_skill.py", "find_learned_skill"): (
         "finds a built-in agent's own learned skill, a company-managed skill by construction, by its "
@@ -683,10 +691,6 @@ _SHARE_COLUMNS = frozenset({"shared_group_ids", "shared_user_ids"})
 # author thought of: variable resolution matched ``shared_group_ids`` and never
 # ``shared_user_ids``.
 _SHARE_COLUMN_READS_ALLOWED: dict[tuple[str, str], str] = {
-    ("services/agent_bindings.py", "unlink_agents_shared_with_group"): (
-        "the agents granted to a group some members just left, to sweep the "
-        "references those members' agents hold; decides no visibility"
-    ),
     ("services/intent_binding_writes.py", "agent_shared_scope_filter"): (
         "whether an agent is shared at all, never with whom"
     ),

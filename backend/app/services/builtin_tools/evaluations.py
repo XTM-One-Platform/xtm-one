@@ -756,7 +756,7 @@ def build_evaluation_tools(
                     for label, run in (("baseline", baseline), ("candidate", candidate))
                     if run.quality_score is None
                     and run.performance_score is None
-                    and (run.speed_score is not None or run.overall_score is not None)
+                    and bool((run.headline_details or {}).get("legacy_scores"))
                 ]
                 if predating:
                     runs_label = "Both runs predate" if len(predating) == 2 else f"The {predating[0]} run predates"

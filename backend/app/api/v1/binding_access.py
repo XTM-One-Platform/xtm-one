@@ -503,6 +503,15 @@ async def assert_trace_supervision_additions_allowed(
 # --- Channel bots (agent and assignment ``channel_config``) -----------------
 
 
+def added_entries(value: list | None, baseline: list | None) -> list | None:
+    """The entries of ``value`` naming nothing ``baseline`` names, in the order
+    sent; ``None`` when there are none. A stored entry was put there by someone
+    allowed to, so re-sending it is not a new binding, whoever edits the row."""
+    known = {_key(entry) for entry in baseline or []}
+    added = [entry for entry in value or [] if entry and _key(entry) not in known]
+    return added or None
+
+
 def added_channel_entries(
     channel_config: dict | None,
     *,

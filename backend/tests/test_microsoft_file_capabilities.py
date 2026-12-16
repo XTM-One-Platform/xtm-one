@@ -1364,6 +1364,24 @@ def test_a_chat_message_names_each_pasted_image_and_its_download_call():
     assert f"chat_id={CHAT}, message_id=1695, hosted_content_id=aWQ9eF8w" in out
 
 
+def test_a_message_names_an_image_linked_from_outside_teams_and_skips_the_rest():
+    gif = "https://media1.giphy.com/media/abc/giphy.gif"
+    hosted = _img(f"chats/{CHAT}/messages/1695/hostedContents/aWQ9eF8w")
+    body = (
+        f'<p><img alt="Happy &amp; dance" src="{gif}" width="200"><img src="{gif}"></p>{hosted}'
+        '<img itemtype="http://schema.skype.com/Emoji" alt="x" src="https://media.giphy.com/e.png">'
+        '<img src="http://plain.example/a.gif">'
+    )
+    msg = {"body": {"contentType": "html", "content": body}}
+    out = ms._teams._format_message_attachments(msg)
+
+    assert ms._teams._external_image_refs(msg) == [{"url": gif, "alt": "Happy & dance"}]
+    assert f"Happy & dance <{gif}>" in out and out.count(gif) == 1
+    assert "download_microsoft_chat_message_image(" in out
+    # A GIF-only message is no longer taken for an empty one.
+    assert not ms._teams._looks_empty({"body": {"contentType": "html", "content": f'<img src="{gif}">'}})
+
+
 def test_a_channel_reply_names_its_thread_root():
     body = _img(f"teams/T1/channels/{CHANNEL}/messages/100/replies/200/hostedContents/HC%3D1")
     out = ms._teams._format_message_attachments({"body": {"contentType": "html", "content": body}})

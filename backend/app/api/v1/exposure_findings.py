@@ -102,6 +102,22 @@ async def list_exposure_findings(
     return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
 
 
+@router.get("/by-day")
+async def count_exposure_findings_by_day(
+    since: datetime = Query(..., description="The first UTC day counted"),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """The findings first seen each UTC day since *since*, by kind and provider (#5598), counts only.
+
+    The signals configuration Overview draws it beside the signals per day; every CTEM right reads it (#5130).
+    """
+    primary = await get_primary(db)
+    if primary is None:
+        return {"rows": []}
+    return {"rows": await findings.findings_by_day(db, primary.id, since=since)}
+
+
 @router.get("/by-source")
 async def list_source_findings(
     provider: str = Query(..., min_length=1, max_length=40, description="The source's provider"),
@@ -560,3 +576,31 @@ async def restore_exposure_source(
     )
     await db.commit()
     return distribution.destination_view(row)
+
+
+# Declared last: a static path above (``/intake``, ``/destinations``) is never read as a finding id.
+@router.get("/{finding_id}")
+async def get_exposure_finding(
+    finding_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """One finding for its page (#5596): every field of the row, the inventory asset it sits on (``asset_id``,
+    ``asset_name``), every case its signals joined (``cases``), when a destination pushed it to OpenCRQ its page
+    there (``opencrq``: ``{url}`` or ``None``) and, when OpenAEV holds the same CVE finding on the same asset, its
+    page there read as the viewer (``openaev``: ``{url}`` or ``None``). Read by every CTEM right,
+    organization-scoped."""
+    from app.services.exposure_finding_openaev_link import openaev_finding_url
+    from app.services.exposure_finding_opencrq_link import opencrq_finding_url
+
+    primary = await get_primary(db)
+    found = await findings.get_finding(db, primary.id, finding_id) if primary is not None else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    url = await opencrq_finding_url(db, found)
+    aev_url = await openaev_finding_url(db, found, str(user.id)) if user is not None else None
+    return {
+        **found,
+        "opencrq": {"url": url} if url else None,
+        "openaev": {"url": aev_url} if aev_url else None,
+    }

@@ -444,6 +444,25 @@ _INSTALLATION_TYPE = re.compile(r"\s*[(\[][a-z -]*\binstallation[)\]]")
 _EDITION_PHRASE = re.compile(r",\s*v?\d[0-9a-z.]*\s+edition\b")
 #: #4549: a release id written after the word ``version`` (``version 1607``, ``version 22h2``).
 _RELEASE_ID = re.compile(r"\d+(?:h\d+)?")
+#: #5677: a build tag a vendor feed names a version by (``ggml llama.cpp b3309``): ``b`` and 4 digits or more,
+#: so a 3-digit model name (``b200``) stays a product word.
+_BUILD_TAG = re.compile(r"b\d{4,}")
+
+
+def _bracketed_repeat(tokens: list[str]) -> bool:
+    """Whether the last token of *tokens* repeats the one before it in brackets: ``b3309 (b3309)`` (#5677).
+
+    OpenCTI names a software ``<name> <version> (<version>)``: the repeated token is the version, whatever
+    its form. It must hold a digit and not be a bare release integer (``2019 (2019)`` stays, #3162), and a
+    product word stays before it, so a name is never dropped.
+    """
+    if len(tokens) < 3:
+        return False
+    last = tokens[-1].rstrip(",")
+    if len(last) < 3 or last[0] not in "([" or last[-1] not in ")]":
+        return False
+    core = last[1:-1]
+    return core == tokens[-2].rstrip(",") and any(ch.isdigit() for ch in core) and not core.isdigit()
 
 
 def _commit_id(token: str) -> bool:
@@ -466,9 +485,12 @@ def _family_drops(token: str) -> bool:
     bracket around it (``bbe7bd72...``, ``(<c741433f...)``, ``(b8c56a3f11)``) and a placeholder version
     (``0``, ``0.0``, ``*``, ``-``) are dropped; a bare release integer (``2019``, ``11``) is kept.
     #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``, ``(sp3)``, ``(rtm)``) is dropped too.
+    #5677: a build tag (``b3309``, ``(b3309)``) is a version too.
     """
     core = _version_core(token)
     if core in PLACEHOLDER_VERSIONS or _SERVICING_BRANCH.fullmatch(token.rstrip(",")):
+        return True
+    if _BUILD_TAG.fullmatch(core):
         return True
     bound = core.lstrip("<>=!~^").strip()
     if _commit_id(bound):
@@ -521,6 +543,10 @@ def software_family(ref: str) -> str:
     itself, a bracketed installation type (``(server core installation)``) and an edition phrase
     (``, 23h2 edition``) are dropped: ``Windows 10 Version 1607`` and ``Windows 10 Version 22H2`` are
     ``windows 10``. A bare release integer not after ``version`` stays (``windows server 2019``).
+
+    #5677: a build tag (``b3309``) and any token repeated in brackets after itself (``r12 (r12)``,
+    OpenCTI's ``<name> <version> (<version>)``) are dropped: ``ggml llama.cpp b3309 (b3309)`` is
+    ``ggml llama.cpp``.
     """
     text = str(ref or "").strip()
     if is_placeholder_software(text):
@@ -538,6 +564,9 @@ def software_family(ref: str) -> str:
     while len(tokens) > 1:
         if _family_drops(tokens[-1]):
             tokens.pop()
+        elif _bracketed_repeat(tokens):
+            # #5677: ``<version> (<version>)``, whatever the version's form.
+            del tokens[-2:]
         elif len(tokens) > 2 and tokens[-2] == "version" and _RELEASE_ID.fullmatch(tokens[-1].rstrip(",")):
             # #4549: ``version 1607`` is a release id, never the bare release integer #3162 keeps.
             del tokens[-2:]
@@ -962,18 +991,34 @@ def names_product(ref: str, label: str) -> bool:
         return False
     if text.lower().startswith("cpe:"):
         return True
-    words = [w for w in _name_words(text)[0] if not w.isdigit()]
+    # #5792: the release number is part of an OS product name (``Windows 10`` is not ``Windows 11``),
+    # and a label whose OS words follow ``for`` (``Dell Command | Update for Windows 10``) never names the OS.
+    family = software_family(text)
+    os_ref = is_os_reference(family)
+    words = _TOKEN.findall(family) if os_ref else [w for w in _name_words(text)[0] if not w.isdigit()]
     if not words:
         return False
-    label_words = set(_TOKEN.findall(str(label).lower()))
+    label_text = label_before_for(str(label)) if os_ref else str(label)
+    label_words = set(_TOKEN.findall(label_text.lower()))
     if all(w in label_words for w in words):
         return True
-    if _label_names_reference(text, str(label)):
+    if _label_names_reference(text, label_text):
         return True
     lead, rest = words[0], words[1:]
     if not rest or not all(w in label_words for w in rest):
         return False
     return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
+_FOR_PHRASE = re.compile(r"\s+for\s+")
+
+
+def label_before_for(label: str) -> str:
+    """*label* cut before its first ``for`` (#5792): ``Dell Command | Update`` of ``Dell Command | Update for Windows 10``.
+
+    The words after ``for`` name the platform a third-party product is built for, never the product itself.
+    """
+    return _FOR_PHRASE.split(str(label or ""), maxsplit=1)[0]
 
 
 def _label_names_reference(ref: str, label: str) -> bool:
@@ -1118,6 +1163,9 @@ class Reacher:
     #: #4282: the full OS builds the device reports (``10.0.17763.9000``: Intune ``osVersion``, an endpoint's
     #: ``os_build``), so a bare family reference (``Windows``) is compared with the CVE's fix of its release line.
     os_builds: set[str] = field(default_factory=set)
+    #: #5700: CVE id (upper case) -> the running versions an endpoint source's open vulnerability finding on this
+    #: asset recorded (Defender ``installed_version``): a version below the CVE's fix verifies the hop.
+    cve_versions: dict[str, set[str]] = field(default_factory=dict)
     #: #2680 / #2685: a code repository record: a bare family reference never reaches it, and its
     #: SBOM dependencies never run a bare generic word (``client``).
     repository: bool = False
@@ -1155,6 +1203,7 @@ class PrimaryAssetIndex:
                     sorted(r.versioned),
                     sorted((label, sorted(found)) for label, found in r.versions.items()),
                     sorted(r.os_builds),
+                    sorted((cve, sorted(found)) for cve, found in r.cve_versions.items()),
                     r.repository,
                     sorted(
                         (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
@@ -1294,6 +1343,7 @@ class PrimaryAssetIndex:
         keys_only: bool = False,
         fixed_version: str | Sequence[str] | None = None,
         titles_by_word: bool = True,
+        cves: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1310,9 +1360,12 @@ class PrimaryAssetIndex:
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
         *titles_by_word* False (#3198, the threat path): a one-word label never reaches a multi-word
         title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
+        *cves* (#5700): the signal's CVE ids; a hop no installed row verified is verified ``below_fix`` by the
+        running version an endpoint source's finding on the same CVE and asset recorded below the CVE's fix.
         """
         if not self.reachers:
             return []
+        cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
@@ -1328,6 +1381,8 @@ class PrimaryAssetIndex:
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
+            if not basis and not family and matched not in generic:
+                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixed_version)
             verified = bool(basis)
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
@@ -1599,6 +1654,24 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
 
 
+def finding_version_basis(
+    reacher: Reacher, cves: Iterable[str], *, fixed_version: str | Sequence[str] | None = None
+) -> str:
+    """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
+
+    The running version a Defender (or another endpoint source's) vulnerability finding read on the device for
+    the same CVE is compared with the CVE's fix as :func:`below_fix` does for an installed row. A version at or
+    above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
+    """
+    if not reacher.cve_versions or not _fix_list(fixed_version):
+        return ""
+    for cve in cves:
+        versions = reacher.cve_versions.get(cve)
+        if versions and below_fix(versions, fixed_version):
+            return "below_fix"
+    return ""
+
+
 def running_version_not_affected(
     reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> bool:
@@ -1665,7 +1738,10 @@ def versions_not_affected(
             return False
         if not any(compare_versions(v, fix) is not None for fix in fixes):
             return False
-    return not below_fix(versions, fixes)
+    # #5792: an OS build on a line the OS reference does not name runs another release: not affected.
+    lines = os_reference_lines(ref)
+    kept = _on_lines(versions, lines) if bounds is not None else versions
+    return not below_fix(kept, fixes, os_lines=lines is not None)
 
 
 def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
@@ -1752,21 +1828,25 @@ def version_basis(
     """
     bounds = reference_versions(ref)
     from_fix = bounds is None
+    # #5792: an OS reference compares an OS build only with the fix of its own release line.
+    lines = os_reference_lines(ref)
+    os_lines = lines is not None
     if bounds is None:
         fixes = _fix_list(fixed_version)
         if not fixes:
             return ""
-        if len(fixes) > 1:
+        if len(fixes) > 1 or os_lines:
             # #2777: one fix per release branch (``2.43.7 ... 2.50.1``): each installed version is
             # compared with the fix of its own branch, never with the smallest fix of all.
+            # #5792: an OS build is compared with the fix of its own release line, even a single fix.
             if installed is None:
                 return "unread"
-            return "below_fix" if any(below_branch_fix(str(v), fixes) for v in installed) else ""
+            return "below_fix" if below_fix(installed, fixes, os_lines=os_lines) else ""
         bounds = (("<", fixes[0]),)
     if installed is None:
         return "unread"
     exact = all(op in {"=", "=="} for op, _ in bounds)
-    if len(bounds) == 1 and bounds[0][0] == "=" and contains_word(bounds[0][1].lower(), str(label or "").lower()):
+    if len(bounds) == 1 and bounds[0][0] == "=" and _label_is_release(label, bounds[0][1]):
         return "release_named"
     if any(all(_satisfies(str(v), op, version) for op, version in bounds) for v in installed):
         return "below_fix" if from_fix else ("exact" if exact else "range")
@@ -1774,21 +1854,119 @@ def version_basis(
     # ``google chrome 6.0.425.0``) that no installed version matches says nothing of the running
     # one: with the CVE's fix known, an installed version below it is the affected version.
     # #3162: the hop says so (``below_fix``), never as a match of the old reference's version.
-    if exact and below_fix(installed, fixed_version):
+    # #5792: an OS reference that names a release line (``10.0.17763.0``, ``Version 1809``) does say
+    # something: a build on another line does not run the referenced release, so it is never compared.
+    if exact and below_fix(_on_lines(installed, lines), fixed_version, os_lines=os_lines):
         return "below_fix"
     return ""
 
 
-def below_fix(installed: Iterable[str], fixed_version: str | Sequence[str] | None) -> bool:
-    """Whether one *installed* version is below the CVE's fix (#2747), each branch on its own fix (#2777)."""
+def _label_is_release(label: str, version: str) -> bool:
+    """Whether *label* is the referenced product itself, naming the release *version* (#3162, #5792).
+
+    ``Microsoft SharePoint Server 2019`` is ``SharePoint Server 2019``; a third-party label that only
+    mentions the release after ``for`` (``Dell Command | Update for Windows 10``) is never ``Windows 10``.
+    The product side is checked by :func:`names_product` before any version is compared.
+    """
+    return contains_word(version.lower(), label_before_for(str(label or "")).lower())
+
+
+#: #5792: the build of each Windows release id (``1809`` is ``10.0.17763``), per OS product. Windows 10 and
+#: Windows 11 share ``21h2`` and ``22h2`` on different builds, so the product decides.
+_WINDOWS_RELEASE_BUILDS: dict[str, dict[str, str]] = {
+    "windows 10": {
+        "1507": "10.0.10240",
+        "1511": "10.0.10586",
+        "1607": "10.0.14393",
+        "1703": "10.0.15063",
+        "1709": "10.0.16299",
+        "1803": "10.0.17134",
+        "1809": "10.0.17763",
+        "1903": "10.0.18362",
+        "1909": "10.0.18363",
+        "2004": "10.0.19041",
+        "20h2": "10.0.19042",
+        "21h1": "10.0.19043",
+        "21h2": "10.0.19044",
+        "22h2": "10.0.19045",
+    },
+    "windows 11": {
+        "21h2": "10.0.22000",
+        "22h2": "10.0.22621",
+        "23h2": "10.0.22631",
+        "24h2": "10.0.26100",
+    },
+}
+_RELEASE_ID_AFTER_VERSION = re.compile(r"\bversion\s+(\d{4}|\d{2}h\d)\b")
+
+
+def os_reference_lines(ref: str) -> set[tuple[str, ...]] | None:
+    """The OS release lines an OS reference names (#5792), ``None`` when *ref* is no OS reference.
+
+    A line is the first three numbers of a build: an exact build the reference closes with
+    (``Windows 10 Version 1809 10.0.17763.0`` is ``10.0.17763``) or a Windows release id after
+    ``version`` (``Version 1809``, ``Version 22H2``) mapped to its build. ``set()``: an OS reference
+    that names no line (``Windows 10``, a bare family ``Windows``).
+    """
+    text = str(ref or "").strip()
+    if not text or text.lower().startswith("cpe:"):
+        return None
+    family = software_family(text)
+    if not (is_os_reference(family) or is_family_word(family)):
+        return None
+    lines: set[tuple[str, ...]] = set()
+    for _op, version in reference_versions(text) or ():
+        if _OS_BUILD.fullmatch(version):
+            lines.add(_release_line(version))
+    product = family.removeprefix("microsoft ")
+    for release in _RELEASE_ID_AFTER_VERSION.findall(text.lower()):
+        build = _WINDOWS_RELEASE_BUILDS.get(product, {}).get(release)
+        if build:
+            lines.add(tuple(build.split(".")))
+    return lines
+
+
+def _on_lines(installed: Iterable[str], lines: set[tuple[str, ...]] | None) -> list[str]:
+    """The *installed* versions an OS reference's release *lines* keep (#5792): every one when it names none.
+
+    An OS build on another line does not run the referenced release; a version that is no OS build is kept.
+    """
+    versions = [str(v) for v in installed]
+    if not lines:
+        return versions
+    return [v for v in versions if not _OS_BUILD.fullmatch(v.strip()) or _release_line(v) in lines]
+
+
+def below_fix(installed: Iterable[str], fixed_version: str | Sequence[str] | None, *, os_lines: bool = False) -> bool:
+    """Whether one *installed* version is below the CVE's fix (#2747), each branch on its own fix (#2777).
+
+    #5792 *os_lines* (an OS reference): an OS build (four dotted numbers) is compared only with the fix of
+    its own three-number release line (``10.0.17763.6000`` with ``10.0.17763.7000``); a build on a line no
+    fix names (``10.0.19045.5371``) is not below the fix. Other versions keep the branch rule.
+    """
     from app.services.ctem_fixed_version import compare_versions
 
     fixes = _fix_list(fixed_version)
     if not fixes:
         return False
+    if os_lines:
+        builds = [str(v).strip() for v in installed]
+        others = [v for v in builds if not _OS_BUILD.fullmatch(v)]
+        if any(_below_line_fix(v, fixes) for v in builds if _OS_BUILD.fullmatch(v)):
+            return True
+        return bool(others) and below_fix(others, fixes)
     if len(fixes) > 1:
         return any(below_branch_fix(str(v), fixes) for v in installed)
     return any((compare_versions(str(v), fixes[0]) or 0) < 0 for v in installed)
+
+
+def _below_line_fix(build: str, fixes: Sequence[str]) -> bool:
+    """Whether OS *build* is below the fix of its own release line (#5792, as :func:`family_build_basis`)."""
+    from app.services.ctem_fixed_version import compare_versions
+
+    line = _release_line(build)
+    same = [f for f in fixes if _OS_BUILD.fullmatch(f) and _release_line(f) == line]
+    return any((compare_versions(build, f) or 0) < 0 for f in same)
 
 
 def _fix_list(fixed_version: Any) -> list[str]:
@@ -1951,6 +2129,7 @@ async def load_index(
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
         await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
+        _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
 
@@ -1988,6 +2167,55 @@ def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
             if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
                 owner.versioned.add(str(product))
                 owner.versions.setdefault(str(product), set()).add(str(version).strip())
+
+
+#: #5700: the endpoint finding versions :func:`load_index` reads at most (open CVE findings with a version).
+MAX_FINDING_VERSIONS = 20000
+
+
+def endpoint_finding_providers() -> frozenset[str]:
+    """#5700: the sources whose vulnerability findings read the running version on the device (``mdm``, ``edr``)."""
+    from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+
+    return frozenset(s for s, cls in BUILTIN_SOURCE_CLASSES.items() if cls in {"mdm", "edr"})
+
+
+async def _endpoint_finding_versions(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
+) -> list[Any]:
+    """#5700: ``(asset_id, cve, installed_version)`` of the open endpoint CVE findings on *asset_ids*."""
+    from app.models.exposure_finding import ExposureFinding
+
+    if not asset_ids:
+        return []
+    ef = ExposureFinding
+    rows = (
+        await db.execute(
+            select(ef.asset_id, ef.finding_key, ef.installed_version)
+            .where(
+                ef.organization_id == organization_id,
+                ef.asset_id.in_(asset_ids),
+                ef.kind == "vulnerability",
+                ef.state == "open",
+                ef.source_provider.in_(sorted(endpoint_finding_providers())),
+                ef.installed_version.is_not(None),
+                ef.finding_key.like("CVE-%"),
+            )
+            .distinct()
+            .limit(MAX_FINDING_VERSIONS)
+        )
+    ).all()
+    return list(rows)
+
+
+def _add_finding_versions(by_asset: dict[Any, Reacher], rows: list[Any]) -> None:
+    """#5700: the running versions endpoint findings recorded, added to their reachers by CVE, in place."""
+    for asset_id, cve, version in rows:
+        owner = by_asset.get(asset_id)
+        text = str(version or "").strip()
+        if owner is None or not cve or text.lower() in _UNKNOWN_VERSIONS:
+            continue
+        owner.cve_versions.setdefault(str(cve).strip().upper(), set()).add(text)
 
 
 #: Largest page of supporting assets one read answers.

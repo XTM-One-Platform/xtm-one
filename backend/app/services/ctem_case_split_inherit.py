@@ -132,16 +132,22 @@ def inherit(
     *,
     actor: str,
     now: datetime,
+    copy_events: bool = True,
 ) -> Inheritance:
     """Copy onto the new *case* the loop context its *sources* agree on; *history* is each source's events.
 
     The copies are added to *db*; the caller commits. Answers what was copied.
+
+    *copy_events* false (#5672 review): a source folds into *case* in the same transaction and brings
+    its own events (package, gate, scenario, plan, risk) through ``merge_cases``; an inherited event
+    part is the same on every source, so its copies are not written (no duplicate, no doubled risk
+    series). Tickets and validations, which the merge does not carry the same way, are still copied.
     """
     report = Inheritance(sources=[str(s.id) for s in sources])
     if not sources:
         return report
     chosen, report.not_inherited = decide([context_of(s, history.get(s.id, [])) for s in sources])
-    rows = sorted((row for part in chosen.values() for row in part.events), key=_at)
+    rows = sorted((row for part in chosen.values() for row in part.events), key=_at) if copy_events else []
     step = 0
     for row in rows:
         step += 1

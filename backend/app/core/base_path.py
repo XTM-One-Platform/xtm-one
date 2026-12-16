@@ -343,6 +343,27 @@ def with_base_path(path: str, base_path: str | None = None) -> str:
     return f"{base_path}{path}"
 
 
+def public_url(origin: str, path: str, base_path: str | None = None) -> str:
+    """The absolute public URL of the app route *path* on *origin* (#5688), ``""`` without an origin.
+
+    For the links the backend writes outside the app (a ticket, an e-mail): *origin* is the
+    deployment's public URL (``FRONTEND_URL``), with or without the base path; the base path is
+    added once when *origin* does not already end with it, never a literal prefix of its own.
+    ``base_path`` defaults to the configured setting.
+    """
+    base = (origin or "").strip().rstrip("/")
+    if not base:
+        return ""
+    if base_path is None:
+        from app.core.config import settings
+
+        base_path = settings.base_path
+    prefix = normalize_base_path(base_path)
+    if prefix and not base.endswith(prefix):
+        base = f"{base}{prefix}"
+    return f"{base}/{path.lstrip('/')}"
+
+
 class BasePathMiddleware:
     """Normalise every HTTP / WebSocket scope to the ASGI mounted-app shape.
 

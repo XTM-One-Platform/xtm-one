@@ -526,8 +526,7 @@ function RunSearchPanel() {
   const [tagValue, setTagValue] = useState("");
   const [baselineOnly, setBaselineOnly] = useState(false);
   const fieldId = useId();
-  // Defaults to a live headline: `overall_score` is null on every recent run, so
-  // filtering on it returns nothing.
+  // Defaults to the quality headline.
   const [scoreField, setScoreField] = useState<"quality_score" | "performance_score" | "score">("quality_score");
 
   const debouncedMinScore = useDebounce(minScore, 300);
@@ -677,22 +676,19 @@ function RunSearchPanel() {
                       h.value === null ? null : (
                         // Named, then defined: the number alone says nothing of which score it is.
                         // The dot says which headline it is, the number's colour its band.
-                        // A legacy speed is neither: it stays grey and unmarked, as on the other pages.
                         <InfoLabel
                           key={h.id}
                           content={`${t_i18n(h.label)}: ${headlineTip(h, t_i18n)}`}
                           className={cn(
                             "inline-flex items-center gap-1 font-mono-plex font-semibold",
-                            h.legacy ? "text-default-secondary" : headlineColorClass(h.value),
+                            headlineColorClass(h.value),
                           )}
                         >
-                          {!h.legacy && (
-                            <span
-                              aria-hidden
-                              className="inline-block w-2 h-2 rounded-full"
-                              style={{ backgroundColor: headlineDef(h.id).color }}
-                            />
-                          )}
+                          <span
+                            aria-hidden
+                            className="inline-block w-2 h-2 rounded-full"
+                            style={{ backgroundColor: headlineDef(h.id).color }}
+                          />
                           {h.value.toFixed(1)}
                         </InfoLabel>
                       ),

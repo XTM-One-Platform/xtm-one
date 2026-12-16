@@ -204,7 +204,14 @@ async def test_the_stall_sweep_treats_a_held_cancel_as_waiting_on_that_person() 
 
 
 def test_the_fact_kinds_are_written_by_the_loop() -> None:
-    assert set(loop.FACT_EVENT_KINDS) == {"validation", "signal", "issue_added", "issue_reopened", "retargeted"}
+    assert set(loop.FACT_EVENT_KINDS) == {
+        "validation",
+        "signal",
+        "issue_added",
+        "issue_reopened",
+        "retargeted",
+        "merge",  # a fold brings members (#5636)
+    }
     assert stall.REMEDIATION_KEY_PREFIX == "ctem:remediation:"
 
 

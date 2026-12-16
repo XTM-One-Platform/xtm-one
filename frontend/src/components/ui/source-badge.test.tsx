@@ -15,8 +15,8 @@ describe("SourceBadge", () => {
     expect(badge.querySelector("img")).not.toBeNull();
   });
 
-  it("reads a pre-rename identifier as its module", () => {
-    renderWithProviders(<SourceBadge source="openbas" />);
+  it("names OpenAEV under its identifier", () => {
+    renderWithProviders(<SourceBadge source="openaev" />);
     expect(screen.getByTestId("source-badge").textContent).toBe("OpenAEV");
   });
 
@@ -42,6 +42,19 @@ describe("SourceBadge", () => {
     expect(badge.getAttribute("data-unknown-source")).toBeNull();
     expect(badge.querySelector("img")).not.toBeNull();
   });
+
+  it.each(["microsoft_defender_tvm", "microsoft defender vulnerability management", "ms-defender", "mde", "mdatp"])(
+    "draws %s as the Defender integration's name and logo, never the raw string (#5629)",
+    (provider) => {
+      renderWithProviders(<SourceBadge source={provider} label={provider} markUnknown />);
+      const badge = screen.getByTestId("source-badge");
+      expect(badge.textContent).toBe("Microsoft Defender XDR");
+      expect(badge.getAttribute("data-source")).toBe("defender");
+      expect(badge.getAttribute("data-unknown-source")).toBeNull();
+      expect(badge.querySelector("img")).not.toBeNull();
+      expect(isUnknownSource(provider)).toBe(false);
+    },
+  );
 
   it("does not call manual an unknown source (#2971)", () => {
     renderWithProviders(<SourceBadge source="manual" label="Manual" markUnknown />);

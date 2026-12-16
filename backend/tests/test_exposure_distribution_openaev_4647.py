@@ -93,13 +93,21 @@ class FakeOpenAEV:
 def findings(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
 
-    async def read(db: Any, organization_id: Any, filters: Any) -> tuple[list[dict[str, Any]], bool]:
-        return list(rows), True
+    from app.services.exposure_distribution import FindingPager
+
+    def read(db: Any, organization_id: Any, filters: Any, **_k: Any) -> Any:
+        async def fetch(_cursor: Any) -> tuple[list[dict[str, Any]], Any]:
+            return list(rows), None
+
+        async def left(_cursor: Any) -> int:
+            return 0
+
+        return FindingPager(fetch, left, budget_seconds=3600)
 
     async def mark(*args: Any, **kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr(shared, "read_findings", read)
+    monkeypatch.setattr(shared, "finding_pages", read)
     monkeypatch.setattr(aev, "_mark_used", mark)
     return rows
 

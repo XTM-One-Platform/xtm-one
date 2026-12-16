@@ -35,7 +35,7 @@ TARGET_SEPARATOR = "-"
 #: Asset lines the ticket body lists before the rest goes to the attached CSV.
 INLINE_ASSET_LIMIT = 50
 #: The heading of the asset block on a ticket.
-ASSETS_HEADING = "Affected assets, by owner:"
+ASSETS_HEADING = "## Affected assets, by owner"
 #: The owner label of assets no team owns.
 NO_OWNER = "No owner"
 
@@ -52,6 +52,8 @@ class AssetFacts:
     finding_source: str = ""
     #: The repository (``owner/name``) the asset's finding is on, for a GitHub target in ``finding`` mode.
     repository: str = ""
+    #: The inventory asset id, so the ticket links the asset page (#5688); ``""`` when the inventory holds none.
+    asset_id: str = ""
 
 
 @dataclass
@@ -63,27 +65,45 @@ class Routed:
     assets: list[AssetFacts] = field(default_factory=list)
 
 
-def target_for(behaviors: TicketBehaviors, asset: AssetFacts) -> tuple[Behavior | None, str]:
-    """The one behaviour *asset* routes to and why: its owning team's configured behaviour, else the Default."""
-    if asset.owner_group:
-        owned = behaviors.for_team(asset.owner_group)
-        if owned is not None and owned.configured:
-            return owned, "owner"
+def _team_behavior(behaviors: TicketBehaviors, group_id: str) -> Behavior | None:
+    """The configured behaviour of the team *group_id*, else ``None``."""
+    owned = behaviors.for_team(group_id) if group_id else None
+    return owned if owned is not None and owned.configured else None
+
+
+def target_for(
+    behaviors: TicketBehaviors, asset: AssetFacts, case_owner_group: str = ""
+) -> tuple[Behavior | None, str]:
+    """The one behaviour *asset* routes to and why: its owning team's configured behaviour, else the Default.
+
+    #5541: an asset whose owner has no configured behaviour (or no owner at all) falls back to the
+    behaviour of the case owner's team, *case_owner_group*, before the Default.
+    """
+    owned = _team_behavior(behaviors, asset.owner_group)
+    if owned is not None:
+        return owned, "owner"
+    by_case = _team_behavior(behaviors, case_owner_group)
+    if by_case is not None:
+        return by_case, "case_owner"
     return behaviors.default(), "default"
 
 
-def route(behaviors: TicketBehaviors, assets: Sequence[AssetFacts]) -> list[Routed]:
+def route(behaviors: TicketBehaviors, assets: Sequence[AssetFacts], case_owner_group: str = "") -> list[Routed]:
     """The behaviours a case's *assets* route to, each with its assets, in first-routed order (one ticket each).
 
-    A case with no asset (an exposure on no listed member) takes the Default alone. An
-    asset no behaviour takes (no team behaviour and an empty Default) is left out.
+    A case with no asset (an exposure on no listed member) takes the case owner team's behaviour
+    (#5541), else the Default alone. An asset no behaviour takes (no team behaviour and an empty
+    Default) is left out.
     """
     if not assets:
+        by_case = _team_behavior(behaviors, case_owner_group)
+        if by_case is not None:
+            return [Routed(by_case, "case_owner")]
         default = behaviors.default()
         return [Routed(default, "default")] if default is not None else []
     out: dict[str, Routed] = {}
     for asset in assets:
-        chosen, reason = target_for(behaviors, asset)
+        chosen, reason = target_for(behaviors, asset, case_owner_group)
         if chosen is None:
             continue
         routed = out.setdefault(chosen.id, Routed(chosen, reason))
@@ -127,29 +147,34 @@ def assets_csv(assets: Iterable[AssetFacts]) -> str:
     return buf.getvalue()
 
 
-def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMIT) -> tuple[list[str], str]:
+def assets_block(
+    assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMIT, base_url: str = ""
+) -> tuple[list[str], str]:
     """The ticket's asset lines (grouped by owner) and the CSV to attach when more than *limit* assets are listed.
 
     Within the limit: every asset inline and no CSV. Past it: the first *limit*
     names inline, one line naming how many more are in the attached CSV, and the
-    CSV of every asset.
+    CSV of every asset. With *base_url* (#5688) each name the inventory knows links its asset page.
     """
-    groups = grouped_by_owner(assets)
+    from app.services.ctem_ticketing import asset_url, md_link
+
+    pages = {a.name: asset_url(base_url, a.asset_id) for a in assets if a.asset_id} if base_url else {}
+    groups = [(label, [md_link(n, pages.get(n, "")) for n in names]) for label, names in grouped_by_owner(assets)]
     total = sum(len(names) for _, names in groups)
     if total == 0:
         return [], ""
-    lines = [ASSETS_HEADING]
+    lines = [ASSETS_HEADING, ""]
     shown = 0
     for label, names in groups:
         room = limit - shown
         if room <= 0:
             break
         part = names[:room]
-        lines.append(f"- {label} ({len(names)}): " + ", ".join(part) + (" ..." if len(part) < len(names) else ""))
+        lines.append(f"- **{label}** ({len(names)}): " + ", ".join(part) + (" ..." if len(part) < len(names) else ""))
         shown += len(part)
     if total <= limit:
         return lines, ""
-    lines.append(f"{total - shown} more assets in the attached CSV ({total} in all).")
+    lines += ["", f"{total - shown} more assets in the attached CSV ({total} in all)."]
     return lines, assets_csv(assets)
 
 
@@ -276,6 +301,7 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
             owner_label=str(labels.get(ref_id) or "") if ref_id is not None else "",
             groups=tuple(sorted(groups.get(asset_id, ()))),
             asset_type=types.get(asset_id, base.asset_type),
+            asset_id=str(asset_id),
         )
     return list(out.values())
 
@@ -527,8 +553,18 @@ class GitHubIssuesAdapter:
         issue = await self._call("patch", self._issue_path(key), f"update {key}", json=body)
         return self._remote(issue if isinstance(issue, dict) else {"number": parse_key(key)[1]})
 
+    async def rewrite_body(self, key: str, draft: Any) -> None:
+        """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
+        await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
+
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})
+
+    async def add_labels(self, key: str, labels: Sequence[str]) -> None:
+        """Add *labels* to the issue *key*, its own labels kept (#5541: a ticket adopted onto a case)."""
+        wanted = [label for label in dict.fromkeys(labels) if label]
+        if wanted:
+            await self._call("post", f"{self._issue_path(key)}/labels", f"label {key}", json={"labels": wanted})
 
     async def attach(self, key: str, filename: str, text: str) -> None:
         """GitHub issues take no file through the API: the CSV is a comment, cut to the comment limit."""

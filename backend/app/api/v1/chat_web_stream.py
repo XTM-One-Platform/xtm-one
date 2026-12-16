@@ -70,20 +70,30 @@ logger = logging.getLogger(__name__)
 
 #: Where ``main.py`` mounts the router.
 WEB_CHAT_PREFIX = "/api/v1/web"
+#: Where ``main.py`` mounts the embedded chat's router (``platform.py``), which
+#: serves the same events stream (#5560).
+PLATFORM_CHAT_PREFIX = "/api/v1/platform"
 #: The two routes that stream for as long as a turn, or a conversation view, lasts.
 SEND_PATH = "/chat/messages"
 EVENTS_PATH = "/chat/conversations/{conversation_id}/events"
 
 
 def is_long_lived_stream(method: str, path: str) -> bool:
-    """Whether *method* *path* opens a send's stream (``POST``) or an events stream (``GET``)."""
-    if not path.startswith(WEB_CHAT_PREFIX):
-        return False
-    rest = path[len(WEB_CHAT_PREFIX) :]
-    if method == "POST":
-        return rest == SEND_PATH
+    """Whether *method* *path* opens a send's stream (``POST``) or an events stream (``GET``).
+
+    The web chat's send and events streams, and the embedded chat's events
+    stream (its send stream predates the drain rule and keeps its own).
+    """
     head, _, tail = EVENTS_PATH.partition("{conversation_id}")
-    return method == "GET" and rest.startswith(head) and rest.endswith(tail)
+    for prefix in (WEB_CHAT_PREFIX, PLATFORM_CHAT_PREFIX):
+        if not path.startswith(prefix):
+            continue
+        rest = path[len(prefix) :]
+        if method == "POST":
+            return prefix == WEB_CHAT_PREFIX and rest == SEND_PATH
+        return method == "GET" and rest.startswith(head) and rest.endswith(tail)
+    return False
+
 
 #: The header naming the browser tab a request comes from: its frames are never
 #: relayed back to its own events stream.
@@ -103,11 +113,15 @@ CLIENT_SEEN_REFRESH_SECONDS = chat_turn_guard.CLIENT_SEEN_TTL_SECONDS / 3
 CONTROL_UNAVAILABLE_DETAIL = "The running response cannot be reached right now. Try again shortly."
 
 
-def _client_id(value: str | None) -> str:
+def client_id_or_new(value: str | None) -> str:
+    """The client id a request names (``X-Chat-Client-Id`` or ``client_id``), or a new one."""
     value = (value or "").strip()
     if value and len(value) <= _CLIENT_ID_MAX_LENGTH and value.isprintable():
         return value
     return uuid.uuid4().hex
+
+
+_client_id = client_id_or_new
 
 
 async def web_chat_user(user: User = Depends(get_current_user)) -> User:
@@ -505,10 +519,32 @@ async def stream_web_chat_events(
     frames ``client_id`` produced itself are never sent back to it.
     """
     conv = await owned_conversation(db, user, conversation_id)
-    conversation_id = str(conv.id)
-    client_id = _client_id(client_id or request.headers.get(CLIENT_ID_HEADER))
-    web_session = user.web_session
-    user_id = user.id
+    return await conversation_events_response(
+        db,
+        str(conv.id),
+        client_id=_client_id(client_id or request.headers.get(CLIENT_ID_HEADER)),
+        user_id=user.id,
+        web_session=getattr(user, "web_session", None),
+    )
+
+
+async def conversation_events_response(
+    db: AsyncSession,
+    conversation_id: str,
+    *,
+    client_id: str,
+    user_id: object,
+    web_session: Any = None,
+) -> EventStreamResponse:
+    """The events stream of a conversation the caller was checked to own.
+
+    Shared by the web chat (``/api/v1/web``) and the embedded chat
+    (``/api/v1/platform``, #5560): the snapshot of the turn in flight, then
+    every frame the conversation's other clients produce, never those
+    *client_id* produced. A web session is checked again while the stream
+    lives; a platform token is checked at each reconnection, at most
+    :data:`EVENTS_MAX_LIFETIME_SECONDS` apart.
+    """
     with contextlib.suppress(Exception):
         await chat_turn_guard.mark_client_seen(conversation_id)
     await release_db_connection_before_loop(db)
@@ -544,7 +580,7 @@ async def stream_web_chat_events(
                 now = loop.time()
                 if now - started >= EVENTS_MAX_LIFETIME_SECONDS:
                     return
-                if now - session_checked >= SESSION_RECHECK_SECONDS:
+                if web_session is not None and now - session_checked >= SESSION_RECHECK_SECONDS:
                     session_checked = now
                     try:
                         web_session = await recheck_session(web_session)
@@ -566,7 +602,8 @@ async def stream_web_chat_events(
                     last_sent = loop.time()
                     continue
                 # Woken for the next session check too, so a quiet stream ends on time.
-                delay = min(delay, session_checked + SESSION_RECHECK_SECONDS - now)
+                if web_session is not None:
+                    delay = min(delay, session_checked + SESSION_RECHECK_SECONDS - now)
                 try:
                     frame = await asyncio.wait_for(queue.get(), timeout=delay)
                 except TimeoutError:

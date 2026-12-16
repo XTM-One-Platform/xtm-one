@@ -17,6 +17,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import type { IntlShape } from "react-intl";
 
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
+import { signalProviderName } from "@/lib/signal-provider-name";
 import type { HealthModule, HealthModuleCard, HealthOverview } from "@/types";
 
 /** Display names of the modules (catalog keys). */
@@ -60,7 +61,9 @@ export const HEALTH_CHECK_TITLES = {
   "opencti.queue_depth": "OpenCTI queue backlog",
   "opencti.search_disk": "OpenCTI search disk filling up",
   "opencti.search_engine": "OpenCTI search engine unhealthy",
+  "xtm_one.assignment_dispatch_lag": "Assignment queue waiting",
   "xtm_one.certificate_expiry": "Certificate expiring",
+  "xtm_one.ctem_source_unresolved": "CTEM source signals not resolved",
   "xtm_one.default_model": "No default model",
   "xtm_one.dependency_unreachable": "Dependency unreachable",
   "xtm_one.distribution_destination": "Findings destination failing",
@@ -81,6 +84,7 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.trace_backlog": "Trace backlog",
   "xtm_one.version_behind": "Version behind",
   "xtm_one.worker_absent": "Worker absent",
+  "xtm_one.worker_restarts": "Worker restarting",
 } as const;
 
 /**
@@ -110,6 +114,7 @@ const HEALTH_EVIDENCE_LABELS = {
   in_scope: "In scope",
   ingestion_lag_seconds: "Ingestion lag (seconds)",
   installed: "Installed version",
+  memory_used_percent: "Memory used at the last stop (%)",
   items: "Items",
   job: "Job",
   judged_runs_read: "Rated runs read",
@@ -127,6 +132,7 @@ const HEALTH_EVIDENCE_LABELS = {
   newer: "Newer version",
   oauth_status: "OAuth status",
   offline: "Offline",
+  oldest_age_seconds: "Oldest wait",
   overdue_since: "Overdue since",
   owner_active: "Owner active",
   period: "Period",
@@ -140,13 +146,17 @@ const HEALTH_EVIDENCE_LABELS = {
   provider: "Provider",
   pushed: "Findings pushed",
   queue_messages: "Queued messages",
+  queued: "Queued runs",
   rate: "Rate",
   ratings: "Ratings",
   rejected: "Findings rejected",
+  restarts: "Restarts in the last hour",
   running: "Running",
   runs: "Runs",
   schedule_resumed_at: "Last re-enabled",
   score: "Score",
+  signals: "Signals",
+  source: "Source",
   state: "State",
   status: "Status",
   // The tenant name of a per-tenant OpenAEV or OpenCRQ finding (#2992); its id is never shown.
@@ -157,6 +167,8 @@ const HEALTH_EVIDENCE_LABELS = {
   total: "Total",
   traces: "Traces",
   type: "Type",
+  unclean_stops: "Stops without shutdown",
+  unresolved: "Unresolved signals",
   updated_at: "Updated",
   used: "Runs used",
   validated: "Validated",
@@ -212,7 +224,10 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "opencti.queue_depth": "Add OpenCTI workers or slow the connectors that fill the queue.",
   "opencti.search_disk": "Free or add disk on the search engine nodes, or set retention rules in OpenCTI.",
   "opencti.search_engine": "Check the Elasticsearch or OpenSearch cluster health: unassigned shards or a lost node.",
+  "xtm_one.assignment_dispatch_lag": "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.",
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
+  "xtm_one.ctem_source_unresolved":
+    "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
   "xtm_one.default_model": "Choose a default model in Settings > Platform.",
   "xtm_one.dependency_unreachable": "Check that the dependency is up and reachable from the backend and the worker.",
   "xtm_one.distribution_destination": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
@@ -233,6 +248,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.trace_backlog": "Check the trace store: traces are queued until it accepts them again.",
   "xtm_one.version_behind": "Upgrade XTM One to the latest release; its release notes list what changed.",
   "xtm_one.worker_absent": "Start the worker deployment, or read its logs for why it stopped.",
+  "xtm_one.worker_restarts": "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.",
 } as const;
 
 /**
@@ -304,6 +320,42 @@ export function destinationEvidenceValue(key: string, value: unknown, t: (key: s
       : value;
   }
   return null;
+}
+
+/**
+ * An evidence value of the CTEM unresolved-source check (#5579) in words (UX round 1 B1 on #5588): the source by
+ * its name (Aikido Security, OpenCTI), never its provider key (null: not a source value).
+ */
+export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
+  if (key !== "source" || typeof value !== "string") return null;
+  return signalProviderName(value, t);
+}
+/** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
+const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag"]);
+
+/**
+ * A duration in seconds in the app language: "45 s", "10 min", "1 h 12 min", never a raw 4-digit number of
+ * seconds (UX round 1 B1 on #5711; null: not a number).
+ */
+export function durationEvidenceValue(value: unknown, t: (key: string, values?: Record<string, string | number>) => string): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const total = Math.max(0, Math.round(value));
+  if (total < 60) return t("{seconds} s", { seconds: total });
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (hours === 0) return t("{minutes} min", { minutes });
+  return minutes ? t("{hours} h {minutes} min", { hours, minutes }) : t("{hours} h", { hours });
+}
+
+/** An evidence value or threshold of a duration check as a duration (null: not such a check or value). */
+export function checkDurationEvidenceValue(
+  checkId: string,
+  key: string,
+  value: unknown,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string | null {
+  if (!DURATION_EVIDENCE_CHECKS.has(checkId) || (key !== "threshold" && !key.endsWith("_seconds"))) return null;
+  return durationEvidenceValue(value, t);
 }
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>

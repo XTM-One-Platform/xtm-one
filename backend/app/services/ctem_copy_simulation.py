@@ -115,6 +115,39 @@ async def launching_cases(scenario_id: str) -> list[str]:
     return [str(case_id) for case_id, state in owners if state in LAUNCH_STATES]
 
 
+async def _newest_gate_payload(case_id: str, why: str) -> Any:
+    """The payload of the newest validation gate item of *case_id*, else ``None``. Never raises."""
+    wanted = str(case_id or "").strip()
+    if not CASE_GUARD_ACTIVE or not wanted:
+        return None
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+
+    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            return (
+                await db.execute(
+                    select(WorkItem.payload)
+                    .where(WorkItem.correlation_key.in_(keys))
+                    .order_by(WorkItem.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("%s of CTEM case %s not read for the launch", why, wanted, exc_info=True)
+        return None
+
+
+async def filed_activations(case_id: str) -> dict[str, bool] | None:
+    """#5482: the inject activations the newest validation gate of *case_id* recorded at its filing. Never raises."""
+    from app.services.ctem_validation_scenario import filed_activations_of
+
+    return filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
+
+
 async def approved_injects(case_id: str) -> list[str] | None:
     """#5431: the inject ids the newest validation gate of *case_id* approved, else ``None``. Never raises.
 
@@ -146,6 +179,55 @@ async def approved_injects(case_id: str) -> list[str] | None:
         logger.warning("Approved injects of CTEM case %s not read for the launch (#5431)", wanted, exc_info=True)
         return None
     return approved_inject_ids(payload)
+
+
+async def case_gate_owner(case_id: str) -> str | None:
+    """#5684: the agent owning the newest validation gate of *case_id*, else ``None``. Never raises.
+
+    That agent runs the case's re-run: a re-test whose step the gate left out asks it for a new gate.
+    """
+    wanted = str(case_id or "").strip()
+    if not CASE_GUARD_ACTIVE or not wanted:
+        return None
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+
+    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            owner = (
+                await db.execute(
+                    select(WorkItem.owner_agent_id)
+                    .where(WorkItem.correlation_key.in_(keys))
+                    .order_by(WorkItem.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("Gate owner of CTEM case %s not read (#5684)", wanted, exc_info=True)
+        return None
+    return str(owner) if owner else None
+
+
+def case_gate_request(case_id: str, scenario_id: str, inject_ids: Iterable[str], owner: str | None) -> str:
+    """#5684: how to ask the case for a re-run of *inject_ids* its gate left out (pure).
+
+    The case's re-run gate is the only authority a case launch reads (#5431): a desk launch
+    approval never widens it, so the request goes through the gate, scoped to those injects.
+    """
+    injects = ", ".join(dict.fromkeys(str(i) for i in inject_ids if str(i).strip()))
+    who = (
+        f"owner_agent_id {owner} (the owner of the case's last re-run gate)"
+        if owner
+        else "owned by the agent that runs the case's validation"
+    )
+    return (
+        f"File the case's re-run gate instead: create_work_item correlation_key ctem:validation:{case_id}, "
+        f"needs_human, payload approved_inject_ids [{injects}], validation_scenario_id {scenario_id} and the "
+        f"re-test item ids as retest_ids, {who}; then block the re-test on that gate (#5684)."
+    )
 
 
 async def _connected_integrations(db: AsyncSession) -> list[str]:

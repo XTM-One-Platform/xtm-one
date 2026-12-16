@@ -292,8 +292,8 @@ def size_limit_refusal(old_size: int, new_value: object, kept_open: dict[str, in
     if new_size <= hard or new_size < old_size:
         return None
     head = (
-        f"the value would be {new_size} characters, over the hard limit of {hard} "
-        f"(largest keys: {_keys_line(new_value)}); nothing was written. "
+        f"the value would be {new_size} characters (stored now: {old_size}), over the hard "
+        f"limit of {hard} (largest keys: {_keys_line(new_value)}); nothing was written. "
     )
     held = {name: count for name, count in (kept_open or {}).items() if count}
     if held:
@@ -918,6 +918,12 @@ def compact_open_items(value: dict[str, Any], policy: dict[str, Any]) -> dict[st
 
 # At most this many overflow keys are read to resolve the pointers of one read.
 OVERFLOW_RESOLVE_MAX_KEYS = 10
+
+# At most this many overflow parts a spill tries before it is refused (#5710).
+# Independent of OVERFLOW_RESOLVE_MAX_KEYS: the older parts mostly hold fields
+# of items that left the list, so a live value names few parts at a time; the
+# read cap bounds the keys one value names, never how many parts may exist.
+OVERFLOW_MAX_PARTS = 100
 
 
 def overflow_part_key(base: str, part: int) -> str:
@@ -2927,6 +2933,8 @@ async def upsert_state(
     # The fields the policy's max_item_chars moved out of the items, per list and item (#12177).
     spilled_out: dict[str, dict[str, dict[str, Any]]] = {}
     spilled_answer: dict[str, Any] = {}
+    # The value's size as stored before this write, for the refusals (#5710).
+    stored_sizes: dict[str, int] = {}
     # What the policy rolls out of the lists in this write, per list.
     rolled_out: dict[str, list] = {}
     rolled_answer: dict = {}
@@ -3136,6 +3144,7 @@ async def upsert_state(
         rolled_out.clear()
         held_open.clear()
         spilled_out.clear()
+        stored_sizes["value"] = value_size(state.value)
         if policy and not archive and (new_value is not None or policy_set):
             if new_value is None:
                 new_value = dict(state.value or {})
@@ -3330,11 +3339,12 @@ async def upsert_state(
         if not base:
             return
         count = sum(len(fields) for items in spilled_out.values() for fields in items.values())
+        stored_size = stored_sizes.get("value", 0)
         # A part at the hard limit refuses the spill: it rolls to the next
         # part (BASE:part-2, ...) and the pointers this write made are
-        # re-pointed before the source commits, up to the read's key cap.
+        # re-pointed before the source commits, up to OVERFLOW_MAX_PARTS (#5710).
         target = base
-        for part in range(1, OVERFLOW_RESOLVE_MAX_KEYS + 1):
+        for part in range(1, OVERFLOW_MAX_PARTS + 1):
             target = overflow_part_key(base, part)
             side_workspace, side_home = _side_filing(state, target)
             try:
@@ -3354,8 +3364,20 @@ async def upsert_state(
                 )
                 break
             except ValueError as exc:
-                if "hard limit" not in str(exc) or part == OVERFLOW_RESOLVE_MAX_KEYS:
+                if "hard limit" not in str(exc):
                     raise
+                if part == OVERFLOW_MAX_PARTS:
+                    # #5710: the refusal is the overflow part's, not the source's:
+                    # say so, with the source's own sizes, never as if the source
+                    # value were over the limit.
+                    raise ValueError(
+                        f"the retention of {key!r} could not move {count} field(s) to its overflow key: "
+                        f"{base!r} and its parts up to {target!r} are all at the hard limit "
+                        f"(last refusal: {exc}). The value of {key!r} itself would be "
+                        f"{value_size(state.value)} characters (stored before this write: "
+                        f"{stored_size} characters); nothing was written. Free an overflow part "
+                        "(delete the fields of items no longer in the list) or set another overflow_key"
+                    ) from exc
         if target != base:
             moved = dict(state.value or {})
             repoint_spilled(moved, spilled_out, base, target, policy.get("item_key") or "id")

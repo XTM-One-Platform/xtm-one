@@ -21,6 +21,26 @@ ASSETS: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _pager(findings: list[dict[str, Any]], waiting: int = 0, *, size: int = 500) -> Any:
+    """A FindingPager over *findings*, *size* at a time; *waiting* > 0 cuts it after the first page (#5592)."""
+    from datetime import UTC, datetime
+
+    from app.services.exposure_distribution import FindingPager
+
+    seen = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+
+    # A keyset cursor ``(last_seen_at, offset)``: the offset stands in for the row id.
+    async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
+        at = cursor[1] if cursor else 0
+        nxt = (seen, at + size) if at + size < len(findings) or waiting else None
+        return findings[at : at + size], nxt
+
+    async def count_left(_cursor: Any) -> int:
+        return waiting
+
+    return FindingPager(fetch, count_left, budget_seconds=0 if waiting else 3600)
+
+
 def finding(
     fid: str, *, asset_key: str = REPO_KEY, key: str = "CVE-2026-1001", provider: str = "dependabot", **extra: Any
 ) -> dict[str, Any]:
@@ -111,11 +131,12 @@ async def _run(
     *,
     previous: dict[str, str],
     findings: list[dict[str, Any]],
+    waiting: int = 0,
 ) -> tuple[Any, dict[str, str], list[tuple[str, Any]]]:
     calls: list[tuple[str, Any]] = []
 
-    async def read(_db: Any, _org: Any, _filters: Any) -> tuple[list[dict[str, Any]], bool]:
-        return findings, True
+    def read(_db: Any, _org: Any, _filters: Any, **_k: Any) -> Any:
+        return _pager(findings, waiting)
 
     async def used(*_a: Any, **_k: Any) -> None:
         return None
@@ -124,7 +145,7 @@ async def _run(
         calls.append((procedure, body))
         return answers.pop(0) if answers else ({}, None)
 
-    monkeypatch.setattr(ev, "read_findings", read)
+    monkeypatch.setattr(ev, "finding_pages", read)
     monkeypatch.setattr(ev, "_mark_used", used)
     plan, ids = await ev.run_evidence(
         None,  # type: ignore[arg-type]
@@ -153,6 +174,63 @@ async def test_run_pushes_then_withdraws_and_keeps_only_what_opencrq_took(monkey
     assert calls[0][1]["origin"] == "xtm_one"
     assert ids == {"ev:dependabot:f1": "a-repo"}
     assert plan.error == ""
+
+
+@pytest.mark.asyncio
+async def test_a_run_above_the_old_50k_cap_pushes_every_finding_and_withdraws_a_fixed_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5533: the read has no page cap, so 50,001 findings all go and the one gone from the read is withdrawn."""
+    findings = [finding(f"f{i}") for i in range(50_001)]
+    plan, _ids, calls = await _run(
+        monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=findings
+    )
+    assert plan.summary()["push"] == 50_001 and plan.complete and plan.waiting == 0
+    # #5592: the run holds a sample of what it pushed, never the 50,001 findings.
+    assert len(plan.push) <= 20
+    assert plan.withdraw == ["ev:dependabot:fixed"]
+    assert calls[-1] == (
+        ev.EVIDENCE_WITHDRAW_PROCEDURE,
+        {"origin": "xtm_one", "findings": [{"source": "dependabot", "externalId": "fixed"}]},
+    )
+    assert plan.summary()["waiting"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_read_cut_by_its_time_budget_withdraws_nothing_and_counts_what_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, ids, calls = await _run(
+        monkeypatch, [], previous={"ev:dependabot:fixed": "a-repo"}, findings=[finding("f1")], waiting=12_400
+    )
+    assert not plan.complete and plan.withdraw == [] and plan.summary()["waiting"] == 12_400
+    assert [c[0] for c in calls] == [ev.EVIDENCE_PROCEDURE]
+    assert "ev:dependabot:fixed" in ids
+
+
+@pytest.mark.asyncio
+async def test_read_findings_pages_to_the_end_with_no_page_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import exposure_findings as ef
+
+    pages = 150  # past the former MAX_PAGES of 100
+    served: list[int] = []
+
+    async def list_findings(_db: Any, _org: Any, _flt: Any, *, limit: int, cursor: Any, with_total: bool) -> Any:
+        n = 0 if cursor is None else int(cursor)
+        served.append(n)
+        return {"findings": [finding(f"p{n}")], "next_cursor": str(n + 1) if n + 1 < pages else None}
+
+    monkeypatch.setattr(ef, "list_findings", list_findings)
+    monkeypatch.setattr(ef, "parse_cursor", lambda raw: raw)
+    rows, waiting = await ev.read_findings(None, ORG, {"findings": True})  # type: ignore[arg-type]
+    assert len(rows) == pages and waiting == 0
+
+    async def count_after(_db: Any, _org: Any, _flt: Any, cursor: Any) -> int:
+        return pages - int(cursor)
+
+    monkeypatch.setattr(ef, "count_after", count_after)
+    rows, waiting = await ev.read_findings(None, ORG, {"findings": True}, budget_seconds=0)  # type: ignore[arg-type]
+    assert len(rows) == 1 and waiting == pages - 1
 
 
 @pytest.mark.asyncio

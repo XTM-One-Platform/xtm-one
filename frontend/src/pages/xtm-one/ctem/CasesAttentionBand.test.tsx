@@ -72,7 +72,7 @@ describe("CasesAttentionBand (UX round 1 on #1182)", () => {
 
   it("opens the Assign owner control of the bulk actions for an unowned case (B3)", () => {
     band([kase({})]);
-    expect(screen.getByTestId("ctem-cases-single-assign").textContent).toBe("Assign owner");
+    expect(screen.getByTestId("ctem-cases-single-assign").textContent).toBe("Assign CTEM owner");
   });
 
   it("opens Set due date for an owned case with no due date (B3)", () => {

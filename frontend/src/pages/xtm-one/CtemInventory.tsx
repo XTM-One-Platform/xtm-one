@@ -42,7 +42,6 @@ import { AssetGroupsTab, BULK_ACTION, type AddRequest } from "./ctem/InventoryPr
 import { deletableRows, recordRefs, type RowRef } from "./ctem/inventory-entries";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
 import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySourcesCard";
-import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
 import { UnresolvedOwnersCard } from "./ctem/UnresolvedOwnersCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
@@ -173,10 +172,30 @@ function AssetsTab({ add }: { add: AddRequest }) {
     },
     {
       key: "owner",
-      header: "Owner",
+      header: "CTEM owner",
       cell: (a) => <OwnerCell effective={owners.data?.items[a.id]} failed={owners.isError} />,
       csv: (a) => ownerName(owners.data?.items[a.id]?.owner, t_i18n),
       hideable: true,
+      hideBelow: "6xl",
+    },
+    // The asset owner and the device user (#5583 UX r2 B3): informational, off by default, each with its facet.
+    // Plain text: the row is one link to the asset page, which links each name to its identity.
+    {
+      key: "asset_owner",
+      header: "Asset owner",
+      cell: (a) => <span className="block truncate">{a.asset_owner ?? ""}</span>,
+      csv: (a) => a.asset_owner ?? "",
+      hideable: true,
+      defaultHidden: true,
+      hideBelow: "6xl",
+    },
+    {
+      key: "device_user",
+      header: "Device user",
+      cell: (a) => <span className="block truncate">{a.device_user ?? ""}</span>,
+      csv: (a) => a.device_user ?? "",
+      hideable: true,
+      defaultHidden: true,
       hideBelow: "6xl",
     },
     {
@@ -401,7 +420,6 @@ export default function CtemInventory() {
         <AssetMatchingCard />
         {/* Administrators only, drawn when a source suggested owners nobody matched (#5152). */}
         <UnresolvedOwnersCard />
-        <ValidationSampleCard />
       </div>
     );
   }

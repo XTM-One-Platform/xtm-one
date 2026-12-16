@@ -106,6 +106,7 @@ from app.services.assignment_helpers import (
     _warn_unresolved_placeholders,
     assignment_memory_scope,
     resolve_assignment_kb_access,
+    run_ctem_vertical,
     select_best_result_summary,
     store_assignment_agent_memory,
 )
@@ -6397,6 +6398,7 @@ async def execute_assignment_run(
                 resolved_skills=_resolved_skills,
                 templated_sections=_templated_sections,
                 organization_summary=_organization_summary,
+                ctem_vertical=run_ctem_vertical(run),
             )
             for _section, _section_text in _templated_sections:
                 await _warn_unresolved_placeholders(
@@ -6448,6 +6450,8 @@ async def execute_assignment_run(
             composite = CompositeToolExecutor()
             mcp_manager = None
             integration_notice = ""
+            # The agent's deprecated handovers: the run goes without them and says so.
+            deprecated_notice = ""
             # Auth failures of the run's integration calls, and the refusal of
             # a credential already rejected in this run (#1454).
             from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
@@ -7695,6 +7699,12 @@ async def execute_assignment_run(
                         # rule kept: a peer the run's person may not open is
                         # still reached through the tool of its type.
                         _granted = await configured_handover_reach(db, agent.id, h_uuids) if run.user_id else set()
+                        from app.services.fleets import run_deprecated_handovers_notice
+
+                        # Best effort: never raises, so the handover tools stay.
+                        deprecated_notice = await run_deprecated_handovers_notice(
+                            db, agent, run.user_id, agent.output_format or "markdown"
+                        )
                         _ho_query = (
                             select(Agent)
                             .where(Agent.id.in_(h_uuids), Agent.enabled.is_(True))
@@ -9606,6 +9616,10 @@ async def execute_assignment_run(
                     if run.result_summary
                     else integration_notice
                 )
+            if deprecated_notice and agent.output_format != "json":
+                run.result_summary = (
+                    f"{run.result_summary}\n\n{deprecated_notice}" if run.result_summary else deprecated_notice
+                )
             # A run whose integration calls failed authentication is degraded,
             # never a plain success: the record names the integrations, and
             # the result says which data it had (#1454).
@@ -11013,6 +11027,13 @@ def _execution_identity(
     if triggered_by_user_id is None and is_health_agent(agent):
         return None
     return triggered_by_user_id or assignment.run_as_user_id or assignment.user_id
+
+
+def scheduled_run_identity(assignment: Assignment, agent: Agent | None) -> _uuid.UUID | None:
+    """The ``user_id`` a run of *assignment* nobody started takes
+    (:func:`_execution_identity` with no trigger): its run-as user, else its
+    owner, and no person for a Platform Health fleet agent."""
+    return _execution_identity(assignment, None, agent)
 
 
 def _delegated_turn_identity(effective_user_id: Any) -> tuple[str, bool]:

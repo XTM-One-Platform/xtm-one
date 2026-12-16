@@ -9,16 +9,17 @@
  * (`GET /ctem-signals/counts`). Certificates and internet-facing services are
  * not read by the loop today, so no tile shows them.
  */
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { Link } from "react-router-dom";
 
 import { Card, CardContent } from "@/components/ui/card";
+import { Tip } from "@/components/ui/tooltip";
 import { CTEM_OPEN_CASE_STATES, useCtemCases, useCtemCasesOverview } from "@/hooks/api/useCtemCasesApi";
 import { useCtemSignalCounts } from "@/hooks/api/useCtemSignalsApi";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
-import { formatCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
 import { caseDueFlags, casesListHref } from "./cases-due";
@@ -39,33 +40,54 @@ export function Tile({
   title,
   value,
   context,
+  contextWraps,
   delta,
   goodWhenDown,
   segments,
   spark,
   href,
+  hint,
 }: {
   id: string;
   title: string;
+  /** What the figure counts, on hover of the title (#5598: the signals and findings tiles define themselves). */
+  hint?: string;
   value: string;
   context: string;
+  /** The context line wraps instead of being cut (#5698 UX B1: the closed count at its end must stay visible in every language). */
+  contextWraps?: boolean;
   delta?: number | null;
   goodWhenDown?: boolean;
   segments?: Segment[];
   spark?: number[];
   href: string;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
+  const hintId = useId();
   const total = segments?.reduce((a, s) => a + s.value, 0) ?? 0;
   const max = spark && spark.length ? Math.max(1, ...spark) : 1;
+  // A delta of 1,000 or more is compact ("+26.6K"), its exact figure on hover and read aloud.
+  const signed = (v: number, text: string) => (v > 0 ? `+${text}` : text);
+  const deltaShort = delta == null ? "" : delta === 0 ? "±0" : signed(delta, formatCount(intl.locale, delta));
+  const deltaExact = delta == null ? "" : signed(delta, exactCount(intl.locale, delta));
   return (
+    <>
     <Link
       to={href}
       className={cn("flex min-w-0 flex-col gap-2 rounded-sm border border-elevation-subtle-soft p-4 hover:bg-elevation-hover", BUTTON_ROLE_FOCUS_RING)}
+      aria-describedby={hint ? hintId : undefined}
       data-testid={`ctem-number-tile-${id}`}
     >
       <div className="flex items-center gap-2">
-        <span className="truncate content-compact text-default-secondary">{title}</span>
+        {hint ? (
+          <Tip content={hint}>
+            <span className="truncate content-compact text-default-secondary underline decoration-dotted underline-offset-2" data-testid={`ctem-number-tile-${id}-hint`}>
+              {title}
+            </span>
+          </Tip>
+        ) : (
+          <span className="truncate content-compact text-default-secondary">{title}</span>
+        )}
         {delta != null && (
           <span
             className={cn(
@@ -76,17 +98,23 @@ export function Tile({
                   ? "bg-feedback-success-primary/15 text-feedback-success-primary"
                   : "bg-feedback-error-primary/15 text-feedback-error-primary",
             )}
-            aria-label={t_i18n("{delta} against the period before", { delta: delta > 0 ? `+${delta}` : String(delta) })}
+            aria-label={t_i18n("{delta} against the period before", { delta: deltaExact })}
             data-testid={`ctem-number-tile-${id}-delta`}
           >
-            {delta > 0 ? `+${delta}` : delta === 0 ? "±0" : delta}
+            {deltaShort !== deltaExact && delta !== 0 ? <Tip content={t_i18n("{delta} against the period before", { delta: deltaExact })}><span>{deltaShort}</span></Tip> : deltaShort}
           </span>
         )}
       </div>
       <span className="text-3xl font-semibold tabular-nums" data-testid={`ctem-number-tile-${id}-value`}>
         {value}
       </span>
-      <span className="truncate content-caption text-default-secondary">{context}</span>
+      <span
+        className={cn("content-caption text-default-secondary", contextWraps ? "break-words" : "truncate")}
+        data-wraps={contextWraps ? "true" : undefined}
+        data-testid={`ctem-number-tile-${id}-context`}
+      >
+        {context}
+      </span>
       {segments && total > 0 && (
         <>
           <div className="flex h-1.5 overflow-hidden rounded-full bg-elevation-hover" aria-hidden="true">
@@ -112,6 +140,13 @@ export function Tile({
         </div>
       )}
     </Link>
+    {/* The definition reaches a keyboard and a screen reader through the tile link itself (#5598 UX B3); outside the link so it is not read twice as its name. */}
+    {hint && (
+      <span id={hintId} className="sr-only" data-testid={`ctem-number-tile-${id}-definition`}>
+        {hint}
+      </span>
+    )}
+    </>
   );
 }
 

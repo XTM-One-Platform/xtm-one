@@ -43,7 +43,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { STATUS_CONFIG, runStatusConfig } from "@/lib/constants";
 import { runHeldReason } from "@/lib/held";
-import { runErrorIsNeutral, runErrorText } from "@/lib/run-error-text";
+import { runErrorIsNeutral, runErrorText, runReasonCode, runReasonIsSummary } from "@/lib/run-error-text";
 import { formatInZone, viewerTimeZone } from "@/lib/scheduled-work-items";
 import { cn, formatCompactNumber, formatDurationShort, pluralize } from "@/lib/utils";
 import { summaryPreview } from "@/pages/chat/answerMarkers";
@@ -69,7 +69,13 @@ export function assignmentRunTitle(run: AssignmentRunDetail, t_i18n: Translate):
   return run.agent_name;
 }
 
-/** The line under the title: what the run waits for, else its error, else its result. */
+/** The reason line of a run with an `error`: a skipped run's summary, previewed like a result; else the error as written. */
+function reasonLine(run: AssignmentRunDetail | FlowRunSummary, t_i18n: Translate): string {
+  const text = runErrorText(run, t_i18n);
+  return runReasonIsSummary(run) ? summaryPreview(text, 160) : text;
+}
+
+/** The line under the title: what the run waits for, else its reason (a skip's summary, an error), else its result. */
 export function assignmentRunLine(
   run: AssignmentRunDetail,
   t_i18n: Translate,
@@ -79,7 +85,7 @@ export function assignmentRunLine(
   if (isFreeTextPending && run.human_input_question) {
     return { text: summaryPreview(run.human_input_question, 160), tone: "warning" };
   }
-  if (run.error) return { text: runErrorText(run, t_i18n), tone: runErrorIsNeutral(run) ? "neutral" : "error" };
+  if (run.error) return { text: reasonLine(run, t_i18n), tone: runErrorIsNeutral(run) ? "neutral" : "error" };
   const summary = run.result_summary ? summaryPreview(run.result_summary, 160) : "";
   return summary ? { text: summary, tone: "neutral" } : null;
 }
@@ -103,7 +109,7 @@ export function assignmentRunFacts(
   if (run.assignment_name) facts.push({ label: t_i18n("Assignment"), value: run.assignment_name });
   if (run.parent_agent_name) facts.push({ label: t_i18n("Delegated from"), value: run.parent_agent_name });
   if (run.error && line?.tone !== "warning") {
-    facts.push({ label: t_i18n("Error"), tone: runErrorIsNeutral(run) ? undefined : "warning", value: runErrorText(run, t_i18n) });
+    pushReasonFacts(facts, run, t_i18n, 400);
   } else if (run.result_summary && line?.tone !== "warning") {
     facts.push({ label: t_i18n("Result"), value: summaryPreview(run.result_summary, 400) });
   }
@@ -152,12 +158,32 @@ export function ExecutionStatusBadge({ run, kind }: { run: AssignmentRunDetail |
   );
 }
 
+/**
+ * The reason facts of a run with an `error`: a skipped run reads its summary
+ * as its Reason and keeps the machine code as a Reason code fact for support
+ * (#5708); a cancel or a failure reads its Error.
+ */
+function pushReasonFacts(
+  facts: OpsFact[],
+  run: AssignmentRunDetail | FlowRunSummary,
+  t_i18n: Translate,
+  max: number,
+): void {
+  if (runReasonIsSummary(run)) {
+    facts.push({ label: t_i18n("Reason"), value: summaryPreview(runErrorText(run, t_i18n), max) });
+    const code = runReasonCode(run);
+    if (code) facts.push({ label: t_i18n("Reason code"), value: <span className="font-mono">{code}</span> });
+    return;
+  }
+  facts.push({ label: t_i18n("Error"), tone: runErrorIsNeutral(run) ? undefined : "warning", value: runErrorText(run, t_i18n) });
+}
+
 /** Every fact of a flow run, in the contract's order. Pure. */
 export function flowRunFacts(run: FlowRunSummary, t_i18n: Translate, formatTime: (iso: string) => string): OpsFact[] {
   const facts: OpsFact[] = [{ label: t_i18n("Status"), value: t_i18n(FLOW_RUN_STATUS_LABELS[run.status]) }];
   facts.push({ label: t_i18n("Trigger"), value: t_i18n(run.trigger_type.replace("_", " ")) });
   facts.push({ label: t_i18n("Version"), value: String(run.flow_version_number) });
-  if (run.error) facts.push({ label: t_i18n("Error"), tone: runErrorIsNeutral(run) ? undefined : "warning", value: run.error });
+  if (run.error) pushReasonFacts(facts, run, t_i18n, 400);
   else if (run.result_summary) facts.push({ label: t_i18n("Result"), value: summaryPreview(run.result_summary, 400) });
   facts.push({ label: t_i18n("Run"), value: <span className="font-mono">{run.id}</span> });
   facts.push({ label: t_i18n("Created"), value: formatTime(run.created_at) });
@@ -374,6 +400,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
   const facts = flowRunFacts(run, t_i18n, formatTime);
   const summary = run.result_summary ? summaryPreview(run.result_summary, 160) : "";
   const errorTone = runErrorIsNeutral(run) ? "neutral" : "error";
+  const errorLine = run.error ? reasonLine(run, t_i18n) : "";
   // The row shows the status, the trigger, the line and the run id; "+N" counts the rest.
   const hiddenFacts = Math.max(0, facts.length - 3 - (run.error || summary ? 1 : 0));
   const href = `/flows/library/${run.flow_id}?run=${run.id}`;
@@ -428,7 +455,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
                   data-testid="execution-summary"
                   data-tone={run.error ? errorTone : "neutral"}
                 >
-                  {run.error || summary}
+                  {errorLine || summary}
                 </div>
               </>
             }

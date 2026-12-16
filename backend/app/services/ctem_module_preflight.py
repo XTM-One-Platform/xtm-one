@@ -268,12 +268,21 @@ def module_of_tool(tool_name: str, modules: Sequence[str] = ("opencti", "openaev
 # ---------------------------------------------------------------------------
 
 #: Lower-cased substrings of a module tool's error meaning the member has no
-#: account there: the 401 / 403 wording of ``integrations.http.format_http_error``
+#: account there: the 401 wording of ``integrations.http.format_http_error``
 #: and OpenCTI's ``AUTH_REQUIRED`` GraphQL answer. A capability denial
-#: (OpenCTI ``FORBIDDEN_ACCESS``, "not allowed to do this") is not one of them.
+#: (OpenCTI ``FORBIDDEN_ACCESS``, OpenAEV's 403 "access denied" on one action)
+#: is not one of them: the account exists, it lacks a permission (#5518). Only
+#: the identity read (:func:`classify_status`) reads a 403 as no account.
 _ACCOUNT_REFUSAL_MARKERS: Final[dict[str, tuple[str, ...]]] = {
     "opencti": ("opencti authentication failed", "you must be logged in", "auth_required"),
-    "openaev": ("openaev authentication failed", "openaev access denied"),
+    "openaev": ("openaev authentication failed",),
+}
+
+#: Lower-cased substrings of a module tool's error meaning the member's account
+#: may not use that one action (#5518): the module stays callable in the run.
+_PERMISSION_DENIAL_MARKERS: Final[dict[str, tuple[str, ...]]] = {
+    "opencti": ("forbidden_access", "opencti access denied"),
+    "openaev": ("openaev access denied",),
 }
 
 #: The modules that refused the member during the current per-user CTEM stage
@@ -314,6 +323,35 @@ def note_tool_refusal(tool_name: str, content: str | None) -> str | None:
     return module
 
 
+def is_permission_denial(module: str, content: str | None) -> bool:
+    """Whether a *module* tool's error *content* says the account lacks a permission for that action."""
+    text = (content or "").lower()
+    if is_account_refusal(module, content):
+        return False
+    return any(marker in text for marker in _PERMISSION_DENIAL_MARKERS.get(module, ()))
+
+
+def permission_note(tool_name: str, content: str | None) -> str | None:
+    """The guidance a per-user CTEM stage run's model reads after a permission denial, else ``None``.
+
+    A 403 on one action means the member's account exists but may not use that
+    action: the module is not marked refused, its other reads stay callable,
+    and the advice is to ask an administrator, never to sign in (#5518).
+    """
+    if _refused.get() is None:
+        return None
+    module = module_of_tool(tool_name)
+    if module is None or not is_permission_denial(module, content):
+        return None
+    name = MODULE_LABELS.get(module, module)
+    return (
+        f"Permission missing for this action: the member has a {name} account but may not use "
+        f"{tool_name}. Do not retry it; the other {name} tools stay callable, continue with them. "
+        f"If this data matters, say the member should ask a {name} administrator for the permission "
+        "(never that they must sign in)."
+    )
+
+
 def refused_module(tool_name: str) -> str | None:
     """The module of *tool_name* when it already refused the member in this run, else ``None``."""
     refused = _refused.get()
@@ -344,9 +382,11 @@ __all__ = [
     "forget",
     "guarding_module_accounts",
     "is_account_refusal",
+    "is_permission_denial",
     "module_of_tool",
     "needed_modules",
     "note_tool_refusal",
+    "permission_note",
     "preflight",
     "probe_identity",
     "read_states",

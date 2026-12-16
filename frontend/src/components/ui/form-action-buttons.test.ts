@@ -50,7 +50,9 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
   });
 
   it.each([
-    ["Organization profile", ["pages", "settings", "OrganizationSection.tsx"], "{!reader && !editing && (", "</Tip>"],
+    // The whole form's Edit (formEdit): drawn in the Organization profile header in Settings and in the
+    // Risk appetite and costs card header on the Validation & Risk tab (#5511).
+    ["Organization profile", ["pages", "settings", "OrganizationSection.tsx"], "!reader && !editing ? (", "</Tip>"],
     ["Departments", ["pages", "settings", "DepartmentsSection.tsx"], '<div className="ml-4 flex shrink-0 gap-2">', "</div>"],
     ["General Assistant", ["pages", "settings", "GeneralAssistantSection.tsx"], "{!gaEditing ? (", ")}\n"],
   ])("%s section header buttons at default size", (_name, path, start, end) => {
@@ -64,7 +66,7 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
     const src = read("pages", "settings", "OrganizationSection.tsx");
     expect(src).not.toContain("<OverflowMenu");
     expect(src).not.toContain("settings.organization.draft-open");
-    const header = slice(src, "{!reader && !editing && (", "</Tip>");
+    const header = slice(src, "const formEdit = ", "</Tip>");
     expect(header).toContain('data-testid="settings.organization.edit"');
   });
 

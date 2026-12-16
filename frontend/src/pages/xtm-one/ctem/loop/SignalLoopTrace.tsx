@@ -19,13 +19,13 @@ import { ctemCaseClosedLine } from "@/hooks/api/useCtemCasesApi";
 import { signalShownState, useCtemSignal, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, sourceKeys } from "@/components/ui/source-badge";
+import { SourceBadge } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
 import { isNotFoundError } from "@/lib/api";
 import { formatDayIntl, formatShortDateTimeIntl } from "@/lib/relative-time";
-import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { signalProviderName } from "@/lib/signal-provider-name";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { criticalityFigure, DecisionInputs, DecisionReason, decisionSentence, gateStep, levelLabel, nextStepSentence } from "./DecisionReason";
@@ -124,18 +124,8 @@ export function signalRuleFacts(
   return facts;
 }
 
-/**
- * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
- * integration's own name (Aikido Security), else the free text the source was recorded with.
- */
-export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
-  // Several providers saw it in one pass (#4013): each by its name, never "shodan+censys".
-  const keys = sourceKeys(provider);
-  if (keys.length > 1) return keys.map((k) => signalProviderName(k, t_i18n)).join(", ");
-  const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
-  if (builtIn) return t_i18n(builtIn);
-  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
-}
+/** The name of a signal's source; it lives in a lib so Platform Health reads it too (UX round 1 B1 on #5588). */
+export { signalProviderName };
 
 /**
  * The chip phrase of a built-in source on the case page (#2972, UX round 1 B1): "Manual" is a
@@ -522,6 +512,35 @@ function freshnessFactRow(t_i18n: ReturnType<typeof useFormatter>["t_i18n"]) {
   return { label: t_i18n("Freshness"), value: t_i18n("Stale: not seen by OpenAEV past the tenant's threshold") };
 }
 
+/** The evidence keys a silent sensor fact says, left out of the raw evidence list (#5617). */
+const SENSOR_ROW_KEYS = ["sensor_status", "check_in_at", "sensor_last_seen_at"] as const;
+
+/** What a blind spot signal says of a silent EDR sensor (#5617): its last check-in and its last activity, when known. */
+export type SensorFact = { checkIn: string | null; activeAt: string | null };
+
+/**
+ * A blind spot signal of the EDR coverage pass (`sensor_coverage_gap`) whose sensor is silent: the EDR still
+ * sees the device check in, but the sensor sends no activity (Defender `NoSensorData`). Any other signal: null.
+ */
+export function sensorFacts(evidence: Record<string, unknown> | null | undefined): SensorFact | null {
+  if (!evidence || evidence.event !== "sensor_coverage_gap" || evidence.sensor_status !== "silent") return null;
+  return { checkIn: text(evidence.check_in_at), activeAt: text(evidence.sensor_last_seen_at) };
+}
+
+/** The rows of a silent sensor fact: the plain sentence, then the check-in date. */
+function sensorFactRows(fact: SensorFact, t_i18n: ReturnType<typeof useFormatter>["t_i18n"], when: (iso: string) => string) {
+  const rows: { label: string; value: string }[] = [
+    {
+      label: t_i18n("EDR sensor"),
+      value: fact.activeAt
+        ? t_i18n("The EDR still sees this device check in, but its sensor has sent no activity since {date}.", { date: when(fact.activeAt) })
+        : t_i18n("The EDR still sees this device check in, but its sensor sends no activity."),
+    },
+  ];
+  if (fact.checkIn) rows.push({ label: t_i18n("Last check-in"), value: when(fact.checkIn) });
+  return rows;
+}
+
 /** A rule fact as a row of the signal facts: a label that never says "triggered" unless the rule matched. */
 function ruleFactRow(fact: SignalRuleFact, t_i18n: ReturnType<typeof useFormatter>["t_i18n"]) {
   if (fact.key === "pir") {
@@ -601,7 +620,9 @@ function useSignalFacts(signal: CtemSignal) {
   const health = evidenceHealthFacts(signal.evidence);
   const surface = surfaceFacts(signal.evidence);
   const staleFacts = freshnessFacts(signal.source.provider, signal.evidence);
+  const sensor = sensorFacts(signal.evidence);
   const shownKeys: string[] = [
+    ...(sensor ? SENSOR_ROW_KEYS : []),
     ...ruleFacts.map((fact) => fact.key),
     ...(findingFacts.length > 0 ? AIKIDO_ROW_KEYS : []),
     ...(staleFacts.length > 0 ? FRESHNESS_ROW_KEYS : []),
@@ -655,6 +676,7 @@ function useSignalFacts(signal: CtemSignal) {
       { id: "health", title: t_i18n("Evidence coverage"), rows: health ? evidenceHealthRows(health, t_i18n, day) : [] },
       { id: "surface", title: t_i18n("Surface change"), rows: surface ? surfaceFactRows(surface, t_i18n, day) : [] },
       { id: "freshness", title: t_i18n("Inventory freshness"), rows: staleFacts.map(() => freshnessFactRow(t_i18n)) },
+      { id: "sensor", title: t_i18n("Sensor coverage"), rows: sensor ? sensorFactRows(sensor, t_i18n, (iso) => formatShortDateTimeIntl(intl, iso)) : [] },
     ] as { id: string; title: string; rows: FactRow[] }[],
     evidence,
   };

@@ -28,6 +28,7 @@ describe("safelist tokens", () => {
     "bg-[#0F1A2B]",
     "@md:flex-row",
     "p-4!",
+    "top-[calc(var(--fds-header-offset,calc(var(--spacing)*0))+var(--fds-header-height,--spacing(17))+--spacing(6))]",
   ])("keeps the class %s", (token) => {
     expect(plausibleClass(token)).toBe(true);
   });
@@ -52,5 +53,13 @@ describe("safelist tokens", () => {
     const tokens = [...block.matchAll(/@source inline\("([^"]+)"\)/g)].flatMap(([, list]) => list.split(/\s+/).filter(Boolean));
     expect(tokens.length).toBeGreaterThan(0);
     expect(tokens.filter((token) => !plausibleClass(token))).toEqual([]);
+  });
+
+  it("the committed safelist places the snackbar viewport under the header", async () => {
+    // Without it every toast falls to the bottom edge of the window, out of sight (#5534).
+    const entry = await readFile(path.join(FRONTEND, "src/index.css"), "utf8");
+    expect(entry).toContain(
+      "top-[calc(var(--fds-header-offset,calc(var(--spacing)*0))+var(--fds-header-height,--spacing(17))+--spacing(6))]",
+    );
   });
 });
