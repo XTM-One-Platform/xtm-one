@@ -99,106 +99,42 @@ from app.services.context_usage import (
 )
 from app.services.ctem_module_preflight import refusal_answer as ctem_refusal_answer
 from app.services.ctem_module_preflight import refused_module as ctem_refused_module
-from app.services.langfuse_tracing import (
-    FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY,
-)
-from app.services.langfuse_tracing import (
-    USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY,
-)
-from app.services.langfuse_tracing import (
-    end_generation as _lf_end_generation,
-)
-from app.services.langfuse_tracing import (
-    end_span as _lf_end_span,
-)
-from app.services.langfuse_tracing import (
-    end_tool_span as _lf_end_tool_span,
-)
-from app.services.langfuse_tracing import (
-    enrich_trace_metadata as _lf_enrich_trace_metadata,
-)
-from app.services.langfuse_tracing import (
-    get_current_trace_ctx as _lf_get_ctx,
-)
-from app.services.langfuse_tracing import (
-    make_retry_attempt_observer as _lf_make_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    mark_first_output as _lf_mark_first_output,
-)
-from app.services.langfuse_tracing import (
-    reset_current_retry_observer as _lf_reset_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    reset_current_trace_ctx as _lf_reset_ctx,
-)
-from app.services.langfuse_tracing import (
-    serialize_file_refs as _lf_serialize_file_refs,
-)
-from app.services.langfuse_tracing import (
-    set_current_retry_observer as _lf_set_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    set_current_trace_ctx as _lf_set_ctx,
-)
-from app.services.langfuse_tracing import (
-    start_continuation_generation as _lf_start_continuation_gen,
-)
-from app.services.langfuse_tracing import (
-    start_direct_generation as _lf_start_direct_gen,
-)
-from app.services.langfuse_tracing import (
-    start_empty_response_retry_generation as _lf_start_empty_retry_gen,
-)
-from app.services.langfuse_tracing import (
-    start_finalize_delivery_span as _lf_start_finalize_delivery_span,
-)
-from app.services.langfuse_tracing import (
-    start_iteration_span as _lf_start_iter_span,
-)
-from app.services.langfuse_tracing import (
-    start_llm_generation as _lf_start_llm_gen,
-)
-from app.services.langfuse_tracing import (
-    start_loop_span as _lf_start_loop_span,
-)
-from app.services.langfuse_tracing import (
-    start_tool_span as _lf_start_tool_span,
-)
-from app.services.langfuse_tracing import (
-    update_iteration_span_tools as _lf_update_iter_tools,
-)
-from app.services.langfuse_tracing import (
-    update_trace_input_tools as _lf_update_trace_tools,
-)
-from app.services.langfuse_tracing import (
-    usage_convention as _lf_usage_convention,
-)
-from app.services.langfuse_tracing import (
-    usage_parts as _lf_usage_parts,
-)
-from app.services.langfuse_tracing import (
-    usage_parts_needed as _lf_usage_parts_needed,
-)
+from app.services.langfuse_tracing import FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY
+from app.services.langfuse_tracing import USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY
+from app.services.langfuse_tracing import end_generation as _lf_end_generation
+from app.services.langfuse_tracing import end_span as _lf_end_span
+from app.services.langfuse_tracing import end_tool_span as _lf_end_tool_span
+from app.services.langfuse_tracing import enrich_trace_metadata as _lf_enrich_trace_metadata
+from app.services.langfuse_tracing import get_current_trace_ctx as _lf_get_ctx
+from app.services.langfuse_tracing import make_retry_attempt_observer as _lf_make_retry_observer
+from app.services.langfuse_tracing import mark_first_output as _lf_mark_first_output
+from app.services.langfuse_tracing import reset_current_retry_observer as _lf_reset_retry_observer
+from app.services.langfuse_tracing import reset_current_trace_ctx as _lf_reset_ctx
+from app.services.langfuse_tracing import serialize_file_refs as _lf_serialize_file_refs
+from app.services.langfuse_tracing import set_current_retry_observer as _lf_set_retry_observer
+from app.services.langfuse_tracing import set_current_trace_ctx as _lf_set_ctx
+from app.services.langfuse_tracing import start_continuation_generation as _lf_start_continuation_gen
+from app.services.langfuse_tracing import start_direct_generation as _lf_start_direct_gen
+from app.services.langfuse_tracing import start_empty_response_retry_generation as _lf_start_empty_retry_gen
+from app.services.langfuse_tracing import start_finalize_delivery_span as _lf_start_finalize_delivery_span
+from app.services.langfuse_tracing import start_iteration_span as _lf_start_iter_span
+from app.services.langfuse_tracing import start_llm_generation as _lf_start_llm_gen
+from app.services.langfuse_tracing import start_loop_span as _lf_start_loop_span
+from app.services.langfuse_tracing import start_tool_span as _lf_start_tool_span
+from app.services.langfuse_tracing import update_iteration_span_tools as _lf_update_iter_tools
+from app.services.langfuse_tracing import update_trace_input_tools as _lf_update_trace_tools
+from app.services.langfuse_tracing import usage_convention as _lf_usage_convention
+from app.services.langfuse_tracing import usage_parts as _lf_usage_parts
+from app.services.langfuse_tracing import usage_parts_needed as _lf_usage_parts_needed
 from app.services.output_schema_validation import output_schema_errors, output_schema_validator, raw_json_schema
 from app.services.schema_guard import LOCAL_SCHEMA_REFS_ONLY as _LOCAL_SCHEMA_REFS_ONLY
-from app.services.tool_classification import (
-    READ_OVERRIDES,
-    READ_VERBS,
-    WRITE_OVERRIDES,
-    WRITE_TOKENS,
-    infer_tool_type,
-)
+from app.services.tool_classification import READ_OVERRIDES, READ_VERBS, WRITE_OVERRIDES, WRITE_TOKENS, infer_tool_type
 from app.services.tracing.cost_calculator import input_output_tokens
 from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
 from app.services.tracing.turn_stages import mark_current as _turn_stage_mark
 from app.tools import read_back as write_read_back
 from app.tools import send_guard
-from app.tools.artifact_stream import (
-    ArtifactStreamTracker,
-    bind_tool_call_delta_sink,
-    reset_tool_call_delta_sink,
-)
+from app.tools.artifact_stream import ArtifactStreamTracker, bind_tool_call_delta_sink, reset_tool_call_delta_sink
 from app.tools.base import (
     TOOL_NOT_AVAILABLE_SENTINEL,
     CompositeToolExecutor,
@@ -227,12 +163,8 @@ from app.tools.base import (
     tool_retention_key,
     visible_aliases,
 )
-from app.tools.base import (
-    is_error_shaped_result as _is_error_shaped_result,
-)
-from app.tools.base import (
-    looks_like_tool_error as _looks_like_tool_error,
-)
+from app.tools.base import is_error_shaped_result as _is_error_shaped_result
+from app.tools.base import looks_like_tool_error as _looks_like_tool_error
 from app.tools.run_budget import (
     MIN_OUTPUT_TOKENS,
     BudgetDimension,
@@ -241,12 +173,7 @@ from app.tools.run_budget import (
     CallReservation,
     RunBudget,
 )
-from app.tools.tool_events import (
-    TOOL_PROGRESS_STATUS,
-    ToolEventSink,
-    bind_tool_event_sink,
-    reset_tool_event_sink,
-)
+from app.tools.tool_events import TOOL_PROGRESS_STATUS, ToolEventSink, bind_tool_event_sink, reset_tool_event_sink
 from app.tools.tool_gating import (
     CORE_OVERFLOW_GROUP_ID,
     LOAD_TOOLS_TOOL_NAME,
@@ -278,10 +205,7 @@ from app.tools.wait_policy import (
     format_wait_duration,
     parse_until_task_ids,
 )
-from app.tools.write_coalescing import (
-    coalesce_write_calls,
-    format_coalesced_answer,
-)
+from app.tools.write_coalescing import coalesce_write_calls, format_coalesced_answer
 
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
