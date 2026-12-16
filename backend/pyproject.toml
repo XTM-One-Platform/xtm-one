@@ -150,7 +150,7 @@ dependencies = [
   "jsonschema==4.26.0",
 
   # Filigran
-  "pycti==7.260529.0",
+  "pycti==7.261210.0",
 
   # Evaluation metric suite (vendored). The suite itself lives at
   # app/evaluation_metrics/; these are the third-party packages it imports.
