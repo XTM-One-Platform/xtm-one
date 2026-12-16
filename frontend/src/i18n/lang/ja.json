@@ -24953,7 +24953,6 @@
   "Finding not found": "検出事項が見つかりません",
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
-  "Device with no name": "名前のないデバイス",
   "Sensor coverage": "センサーのカバレッジ",
   "Last check-in": "最終チェックイン",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
@@ -24988,5 +24987,7 @@
   "{seconds} s": "{seconds} 秒",
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
   "Drafted rule": "作成済みルール",
-  "Drafted rules": "作成済みルール"
+  "Drafted rules": "作成済みルール",
+  "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}": "{count, plural, other {{sources} の # 件のシグナルはデバイスを ID でのみ示しています}}",
+  "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}": "{count, plural, other {# 件のシグナルはデバイスを ID でのみ示しています}}"
 }
