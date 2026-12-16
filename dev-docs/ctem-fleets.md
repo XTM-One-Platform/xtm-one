@@ -2417,6 +2417,31 @@ asset group is fixed in the scenario's targeting). A fault answered `route`
 that names no repair item (answered before the routing shipped) is routed
 by the scheduler tick (`route_unrouted_answers`, before the kept-answer
 backstop of `human-gates.md`), through the same `route_on_answer`, once.
+What failed decides the card (#5724, `fault_card_at_create`, called from
+`create_work_item` after `accept_effects_at_create`): the desk classifies each
+execution failure from its trace and writes `fault_kind` in the payload,
+`executor` (the injector, agent or implant, EDR integration or its capacity)
+or `payload` (the payload's own command, arguments, run-as account, port or
+path; a fault carrying a drafted `payload_change` and no kind counts as one).
+A payload fault is repaired by the loop: the desk has the
+`openaev-payload-creator` draft the update (`payload_change`: `payload_id`,
+`payload_name`, `change`, `rollback`) under `ctem.production_change`; when the
+gate does not wait it is applied at once and no item is filed; when it waits,
+the card offers `repair_payload` (`EXECUTION_FAILURE_REPAIR_PAYLOAD`, added by
+the platform when the desk left it out) and recommends it, its context opens
+with the drafted change word for word (`DRAFTED_CHANGE_LEAD`), and `route` is
+dropped. `repair_payload` is not a releasing answer: the item reopens to the
+desk, whose **Gate answered** run applies the change, notes the rollback and
+completes the item, and the dependency sweep (`restore_parked`) gives the
+case's re-run gate its card back on the corrected payload. An executor fault
+keeps `route` only when it names its target in words: the injector name is
+added to its effect (`ROUTE_TARGET_LEAD`) when neither its label nor its
+effect says it; with no readable name the option is dropped, the context says
+why (`ROUTE_UNAVAILABLE_LINE`) and a `route` recommendation moves to `accept`.
+`recommendation_at_create` rewrites a `fixed` recommendation to
+`repair_payload` first, then `route`, then `accept`. Tests:
+`tests/test_execution_fault_payload_repair_5724.py`.
+
 A card routed or restored before #5487 carried the repair id and the raw
 injector id in its context (`decision_card_not_readable`): the next tick
 (`rewrite_routed_contexts`) replaces that line with the id-free line of the
