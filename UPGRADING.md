@@ -267,7 +267,7 @@ Where to set it:
 
 **No migration, no action required.**
 
-- **Images**: the platform and worker images install `libmagic1t64`, which pycti needs as soon as it is imported, and their build fails without it. Before, pycti could not load in any image: the STIX bundle validator gave the objects it repaired an id of its own, which OpenCTI does not recognise as an object it already holds, and logged nothing. A self-built image needs `libmagic` too.
+- **Images**: the platform and worker images install `libmagic1t64`, which pycti needs as soon as it is imported, and their build fails without it. Before, pycti could not load in any image: the STIX bundle validator gave the objects it repaired an id of its own, which OpenCTI does not recognise as an object it already holds, and logged nothing. A self-built image needs `libmagic` too, until pycti 7.261210.0 (#5841), which no longer imports python-magic; the images still install it.
 - **Ids**: an id the validator gives an object is now pycti's standard id. An object repaired before keeps the id it got, since the validator never rewrites a well-formed id, so the same object repaired before and after the upgrade can carry two different ids, and OpenCTI can hold it twice.
 - **Logs**: when pycti cannot give an object its standard id, a `WARNING` says why, once an hour per cause.
 
