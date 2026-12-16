@@ -240,23 +240,77 @@ def test_the_tripwire_lets_the_accessor_and_writes_through(source):
     assert _raw_reads(_parsed(source)) == []
 
 
+def _is_accessor_of(node: ast.AST | None) -> bool:
+    """``EvaluationOverrides.of(...)``."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "of"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "EvaluationOverrides"
+    )
+
+
+def _accessor_names(function: Function) -> set[str]:
+    """The names that hold an accessor in a function: a parameter typed
+    ``EvaluationOverrides``, or a name assigned from ``EvaluationOverrides.of(...)``."""
+    arguments = function.args
+    names = {
+        arg.arg
+        for arg in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+        if isinstance(arg.annotation, ast.Name) and arg.annotation.id == "EvaluationOverrides"
+    }
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign) and _is_accessor_of(node.value):
+            names |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+        elif isinstance(node, ast.AnnAssign) and _is_accessor_of(node.value) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
+
+
 def _accessor_keys_read(sources: Iterable[tuple[str, ast.Module]]) -> set[str]:
-    """The keys read as ``<...>overrides.get("key")`` / ``.has("key")`` on an accessor."""
+    """The keys read with ``.get("key")`` / ``.has("key")`` on an accessor, never on a
+    plain mapping that happens to share its name."""
     keys: set[str] = set()
     for _path, module in sources:
-        for node in ast.walk(module):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in {"get", "has"}
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id.endswith("overrides")
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-            ):
-                keys.add(node.args[0].value)
+        for function in ast.walk(module):
+            if not isinstance(function, Function):
+                continue
+            names = _accessor_names(function)
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"get", "has"}
+                    and (
+                        _is_accessor_of(node.func.value)
+                        or (isinstance(node.func.value, ast.Name) and node.func.value.id in names)
+                    )
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    keys.add(node.args[0].value)
     return keys
+
+
+@pytest.mark.parametrize(
+    ("source", "read"),
+    [
+        (
+            "def turn(raw):\n    overrides = EvaluationOverrides.of(raw, evaluation_mode=True)\n"
+            "    return overrides.get('persona')\n",
+            {"persona"},
+        ),
+        ("def turn(raw):\n    return EvaluationOverrides.of(raw, evaluation_mode=True).has('persona')\n", {"persona"}),
+        ("def cap(overrides: EvaluationOverrides):\n    return overrides.has('max_iterations')\n", {"max_iterations"}),
+        ("def turn(run_overrides):\n    return run_overrides.get('persona')\n", set()),
+        ("def turn(overrides: dict):\n    return overrides.get('persona')\n", set()),
+    ],
+    ids=["assigned", "inline", "typed-parameter", "plain-dict", "dict-parameter"],
+)
+def test_only_an_accessor_counts_as_reading_a_key(source, read):
+    assert _accessor_keys_read(_parsed(source)) == read
 
 
 def test_every_override_key_is_read_through_the_accessor():

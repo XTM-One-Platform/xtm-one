@@ -71,9 +71,6 @@ class EvaluationOverrides:
     def get(self, key: str) -> object | None:
         return self._values.get(_known(key))
 
-    def __bool__(self) -> bool:
-        return bool(self._values)
-
     def __repr__(self) -> str:
         return f"EvaluationOverrides({sorted(self._values)})"
 
