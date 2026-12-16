@@ -340,12 +340,12 @@ function SeriesLegend({
  */
 const PAGE_NOTES = {
   leader:
-    "The best value on this score among each agent and model's latest scored run, from the evaluation's 100 most recent runs; placebo comparison runs are left out. It ignores the chart range.",
+    "The best value on this score among each agent and model's latest scored run, from the evaluation's 100 most recent runs; placebo comparison runs, variant runs and repeated trials are left out. It ignores the chart range.",
   top10:
-    "The ten best agent and model pairs on this score, each by its latest scored run among the evaluation's 100 most recent runs; placebo comparison runs are left out. It ignores the chart range.",
+    "The ten best agent and model pairs on this score, each by its latest scored run among the evaluation's 100 most recent runs; placebo comparison runs, variant runs and repeated trials are left out. It ignores the chart range.",
   chartRange:
     "Applies to the three trend charts together. The correlation charts always use each pair's latest run, and the Leader and Top 10 cards ignore the range.",
-  shownRuns: "The completed runs launched in the selected range, out of all completed runs; placebo comparison runs are left out.",
+  shownRuns: "The completed runs launched in the selected range, out of all completed runs; placebo comparison runs, variant runs and repeated trials are left out.",
   runOptions: "Choose the models to run on, or run a placebo comparison.",
   runInProgress: "A launch of this evaluation is still running: wait for it to finish, or cancel it in the Activity tab.",
   familyMissing: "Set an output family in the Configuration tab before running this evaluation.",
