@@ -36,6 +36,8 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { StatCard } from "@/components/ui/stat-card";
 import { InfoTip } from "@/components/ui/info-tip";
+import { AiLockedFooter } from "@/components/ui/enterprise-upsell";
+import { useAiLockReason } from "@/hooks/useAiLockReason";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { ModuleAnalysisSummary, analysisRowFor } from "@/components/health/ModuleAnalysisSummary";
 import { ANALYST_MODULES, AnalystRecommendationBlock, ModuleAnalystBlock } from "@/components/health/ModuleAnalystParts";
@@ -165,10 +167,13 @@ type LostRunOutcome = { kind: "rerun" } | { kind: "refused" } | { kind: "failed"
  * correlation key, or its end time when it has none, never the run id; and a Re-run action that replays it
  * once with its own trigger payload (#5738). Only a 409 is a refusal; any other failure names its reason and
  * keeps Re-run to retry. The row being re-run shows its own pending state (UX round 1 B1 to B5 on #5825).
+ * A re-run starts an agent run, so it is an AI affordance: when AI cannot run the rows stay listed with no
+ * Re-run, and one locked footer under the list says why (UX round 4 B1 on #5825).
  */
-function LostRunsList({ runs }: { runs: LostRun[] }) {
+export function LostRunsList({ runs }: { runs: LostRun[] }) {
   const { t_i18n, intl } = useFormatter();
   const rerun = useRerunLostRun();
+  const aiLock = useAiLockReason();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<Record<string, LostRunOutcome>>({});
   const otherTrigger = t_i18n("Other trigger");
@@ -212,7 +217,7 @@ function LostRunsList({ runs }: { runs: LostRun[] }) {
                   </>
                 ) : null}
               </span>
-              {outcome?.kind === "rerun" ? (
+              {aiLock ? null : outcome?.kind === "rerun" ? (
                 <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
               ) : outcome?.kind === "refused" ? (
                 <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
@@ -254,6 +259,7 @@ function LostRunsList({ runs }: { runs: LostRun[] }) {
           );
         })}
       </ul>
+      <AiLockedFooter reason={aiLock} />
     </div>
   );
 }
