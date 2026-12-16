@@ -4093,9 +4093,8 @@ async def _maintain_channel_subscription(
         # A record that holds no usable clientState compares with nothing: its
         # notifications are refused in every mode, so keeping it only keeps the
         # channel on catch-ups. Replaced whatever the setting is (#5257).
-        if await _replace_channel_subscription(
-            redis, sub_key, record, team_id, channel_id, tenant_id, graph_token
-        ):
+        replaced = await _replace_channel_subscription(redis, sub_key, record, team_id, channel_id, tenant_id, graph_token)
+        if replaced:
             return actions + 1
         # It could not be deleted, so no other can exist: it keeps notifying,
         # and the next pass tries again.

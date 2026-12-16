@@ -216,7 +216,7 @@ async def reconcile(
     conflicts: list[PathMerge] = []
     blobs: dict[str, bytes] = {}
 
-    async def blob(side: _Side, path: str) -> bytes | None | str:
+    async def blob(side: _Side, path: str) -> bytes | str | None:
         entry = side.entries.get(path)
         if entry is None:
             return None

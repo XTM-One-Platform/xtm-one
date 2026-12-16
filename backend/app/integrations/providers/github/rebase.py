@@ -284,7 +284,7 @@ async def _resolved(
     merged: PathMerge,
     ours: _Entry | None,
     theirs: _Entry | None,
-) -> bytes | None | str:
+) -> bytes | str | None:
     """The bytes a resolution writes, ``None`` to delete the path, or an error.
 
     A written text (``content`` or ``keep: both``) of a path with a parser (Python, JSON, YAML, TOML) that both

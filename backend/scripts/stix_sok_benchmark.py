@@ -143,7 +143,7 @@ def fetch(folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / "datasets.zip"
     if not archive.exists():
-        urllib.request.urlretrieve(ZENODO, archive)  # noqa: S310 - fixed https URL
+        urllib.request.urlretrieve(ZENODO, archive)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if digest != ZENODO_SHA256:
         sys.exit(f"datasets.zip digest {digest} is not the registered {ZENODO_SHA256}")
@@ -155,7 +155,7 @@ def fetch(folder: Path) -> None:
         z.extractall(folder)
     attack = folder / "enterprise-attack-20.1.json"
     if not attack.exists():
-        urllib.request.urlretrieve(ATTACK, attack)  # noqa: S310 - fixed https URL
+        urllib.request.urlretrieve(ATTACK, attack)
     digest = hashlib.sha256(attack.read_bytes()).hexdigest()
     if digest != ATTACK_SHA256:
         sys.exit(f"{attack.name} digest {digest} is not the registered {ATTACK_SHA256}")
