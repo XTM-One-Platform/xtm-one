@@ -2793,10 +2793,12 @@ async def _decide_rows(
                     mark_gate_attempt(row, at)
                     counts["failed"] = counts.get("failed", 0) + 1
                     continue
-                # #5949: the row ran past its limit: rolled back, counted deferred, rotated by the caller.
+                # #5949: the row ran past its limit: rolled back and counted deferred. Only a row cut at its
+                # own limit is charged an attempt and rotated by the caller; a row the decision bound cut
+                # first (the pass ran out of time) keeps its place and its attempts, like a deferred row.
                 logger.info("CTEM scope gate: signal %s decision cut after %.1fs", row_id, limit)
                 counts["deferred"] = counts.get("deferred", 0) + 1
-                if cut is not None:
+                if cut is not None and row_seconds is not None and limit >= row_seconds:
                     cut.append((row, previous))
                 continue
             except Exception as exc:

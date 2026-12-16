@@ -158,6 +158,27 @@ async def test_an_always_slow_row_leaves_the_retry_at_the_attempts_max(
     assert head.decision["lookup_retry"] == "exhausted"
 
 
+async def test_a_row_the_pass_deadline_cuts_is_not_charged_an_attempt(
+    no_io: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The row's own limit is longer than the time left: the decision bound cuts it, not its own limit.
+    monkeypatch.setattr(store, "LOOKUP_RETRY_ROW_SECONDS", 30.0)
+    monkeypatch.setattr(store, "DECIDE_FLOOR_SECONDS", 0.1)
+    monkeypatch.setattr(store, "DECIDE_RESERVE_SECONDS", 0.1)
+    rows = [_row(n) for n in range(3)]
+    head = rows[0]
+    before = dict(head.decision)
+    stamp = head.updated_at
+    db = _Db(rows)
+    monkeypatch.setattr(store, "evaluate", _deciding(db, head.id, [0]))
+
+    run = store.recheck_lookup_failed(db, now=NOW, batch=3, deadline=time.monotonic() + 0.3)  # type: ignore[arg-type]
+    counts = await asyncio.wait_for(run, timeout=8)
+    assert counts.get("deferred") == 3 and db.decided == []
+    # Neither charged nor rotated: it keeps its attempts and its place for the next pass.
+    assert head.decision == before and head.updated_at == stamp
+
+
 def test_a_cut_on_a_decision_without_attempts_counts_the_first_one() -> None:
     row = SimpleNamespace(decision={"reason_code": "version_not_verified"}, updated_at=None, gate_attempted_at=None)
     store.mark_lookup_cut(row, row.decision, NOW)
