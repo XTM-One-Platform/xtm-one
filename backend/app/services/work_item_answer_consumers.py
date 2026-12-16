@@ -505,7 +505,12 @@ async def apply_unapplied_answers(
                     f"started a run of {name} to apply it (attempt {attempt} of {FALLBACK_MAX_ATTEMPTS}).",
                     now,
                 )
-                item.description = f"{note}\n\n{item.description}" if item.description else note
+                # The ANSWERED note stays the first line (#2891 reads it there): the stamp follows it.
+                if item.description:
+                    head, _, tail = item.description.partition("\n")
+                    item.description = f"{head}\n\n{note}" + (f"\n{tail}" if tail else "")
+                else:
+                    item.description = note
                 item.last_activity_at = now
                 await db.commit()
                 by = answer.get("answered_by")

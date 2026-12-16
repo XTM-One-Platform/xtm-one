@@ -148,7 +148,23 @@ async def test_an_answer_nothing_takes_starts_one_run_of_the_owner_as_the_person
     answer = item.payload["answer"]
     assert answer["unapplied"] is False and answer["fallback"]["attempts"] == 1
     assert "ANSWER SENT to Office Assistant" in item.description
+    # The ANSWERED note stays the first line (#2891 reads it there); the stamp follows it.
+    assert item.description.splitlines()[0] == "ANSWERED by Sam: [A] Go"
     assert db.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_a_retry_stamp_keeps_the_answered_note_first(wired: SimpleNamespace) -> None:
+    started_at = (datetime.now(UTC) - consumers.FALLBACK_RETRY_AFTER).isoformat()
+    item = _item(_flagged(unapplied=False, fallback={"attempts": 1, "started_at": started_at}))
+    item.description = "ANSWERED by Sam: [A] Go\n\nANSWER SENT to A: attempt 1\n\nThe brief."
+    wired.use(_Db([item], SimpleNamespace(name="A", enabled=True)))
+    out = await consumers.apply_unapplied_answers(item_ids=[item.id])
+    assert out["started"] == [item.id]
+    lines = item.description.splitlines()
+    assert lines[0] == "ANSWERED by Sam: [A] Go"
+    assert "attempt 2 of" in lines[2]
+    assert item.description.endswith("The brief.")
 
 
 @pytest.mark.asyncio
