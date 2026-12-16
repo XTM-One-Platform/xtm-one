@@ -1188,6 +1188,7 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
         release_work_item_claim,
         waits_on_items,
     )
+    from app.services.work_item_launcher import work_item_launcher
 
     async with async_session() as db:
         item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
@@ -1265,6 +1266,7 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
             run_id = await trigger_assignment(
                 assignment=assignment,
                 agent=agent,
+                triggered_by_user_id=await work_item_launcher(db, (serialized or {}).get("origin_run_id"), assignment),
                 payload={
                     "trigger_type": "work_item",
                     "work_item_id": str(item_id),
