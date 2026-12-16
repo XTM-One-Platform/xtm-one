@@ -16,7 +16,7 @@ dependencies = [
   # Dependabot raises security updates for this project and never proposes
   # MkDocs 2 (see .github/dependabot.yml).
   "mkdocs==1.6.1",
-  "mkdocs-material==9.7.7",
+  "mkdocs-material==9.8.2",
   "mkdocs-git-committers-plugin-2==2.5.0",
   "mkdocs-git-revision-date-localized-plugin==1.6.0",
   "mkdocs-glightbox==0.5.2",
