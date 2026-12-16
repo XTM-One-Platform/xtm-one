@@ -896,13 +896,6 @@ async def case_read_extra(
         state=getattr(case, "state", None),
         fixed_version=getattr(case, "fixed_version", None),
     )
-    # #5740: with no gate waited, ``waiting_on`` names the open decisions, as the case page reads it.
-    if not (rendered.get("waiting_on") or {}).get("gate") and extra["pending_decisions"]:
-        extra["waiting_on"] = ctem_gate_order.decisions_wait(
-            rendered.get("waiting_on"),
-            [{**p, "waiting": True, "asked_at": None} for p in extra["pending_decisions"]],
-            getattr(case, "owner_user_id", None),
-        )
     from app.services import ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
@@ -2966,6 +2959,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                     )
                     await db.commit()
+                    # #5741: a folded change re-filed before this apply was recorded is not asked again.
+                    from app.services.work_item_case_decision_fold import settle_refiled_after_answer
+
+                    await settle_refiled_after_answer(case.id, now=now)
                     refreshed = await _shown(db, wanted, org_id, vertical)
                     gaps = (refreshed[2] if refreshed else {}).get("detection_gaps") or []
                     return _dump({"case_id": str(case.id), "gap": next((g for g in gaps if g["key"] == gap_key), None)})

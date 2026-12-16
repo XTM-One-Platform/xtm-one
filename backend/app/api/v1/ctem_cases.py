@@ -1376,18 +1376,6 @@ async def get_ctem_case(
     body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
     # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355).
     await view_of.with_scoping_pir(db, body)
-    # #5740: every open decision card of the case keyed outside ``ctem:<x>:<case id>`` (an execution fault, a PIR
-    # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
-    # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
-    # With no gate waited, ``waiting_on`` names the cards still waiting for a person.
-    async with view_of.timed("decisions"):
-        from app.services import ctem_gate_order
-
-        decisions = await ctem_gate_order.case_decisions(
-            str(case.id), user_id=str(user.id), state=case.state, fixed_version=getattr(case, "fixed_version", None)
-        )
-        body["case_decisions"] = decisions
-        body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
@@ -1553,6 +1541,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # a row with no product reading says when each source last saw the asset.
             case_versions.set_apart_unaffected(affected)
             await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
+            # #5772: the members still affected, so a header can say "N members, 0 affected".
+            affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
         return {
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
