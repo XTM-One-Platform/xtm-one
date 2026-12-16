@@ -73,7 +73,7 @@ dependencies = [
   # Windows) and needs NO system libraries — the same constraint that picked
   # resvg-py over the Cairo-backed renderers. PyMuPDF was avoided on purpose (AGPL)
   # and pdf2image too (it shells out to a poppler binary this image does not ship).
-  "pypdfium2==5.13.0",
+  "pypdfium2==5.15.2",
   "python-docx==1.2.0",
   "python-pptx==1.0.2",
   "openpyxl==3.1.5",
