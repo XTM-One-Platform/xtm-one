@@ -162,7 +162,7 @@ dependencies = [
   # Agent interoperability (A2A inbound server)
   # Imported only from app/a2a/protocol.py and app/a2a/client/sdk.py - see
   # tests/test_a2a_client_sdk_containment.py.
-  "a2a-sdk==1.1.2",
+  "a2a-sdk==1.4.1",
 ]
 
 [dependency-groups]
