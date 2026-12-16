@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_agentic_ai
 from app.api.v1.helpers import get_user_group_ids
 from app.core.database import get_db
 from app.models.health_check import (
@@ -652,10 +652,11 @@ async def rerun_lost_run(
     run_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
 ) -> LostRunRerunResponse:
     """Re-run, once, a run the ``xtm_one.runs_lost_unstarted`` finding lists, with its own trigger payload
     (administrators, audited; #5738). 409 when the run is not lost (already re-run, never lost) or its
-    assignment or agent no longer runs."""
+    assignment or agent no longer runs. A re-run starts an agent run, so AI off refuses it."""
     if not user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrators only")
     from app.services import lost_runs
