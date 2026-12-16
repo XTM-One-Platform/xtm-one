@@ -24964,6 +24964,5 @@
   "{seconds} s": "{seconds} 秒",
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
   "Drafted rule": "作成されたルール",
-  "Drafted rules": "作成されたルール",
-  "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}": "{count, plural, other {承認待ちの作成済みルール # 件}}"
+  "Drafted rules": "作成済みルール"
 }
