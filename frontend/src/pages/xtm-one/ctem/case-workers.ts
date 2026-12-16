@@ -22,7 +22,7 @@
  * worker, so a case only an observer hears reads "off" or "none", never
  * "Worked by".
  */
-import type { CtemCaseGateRecord, CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseDecisionCard, CtemCaseGateRecord, CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import type { CaseCatchUp } from "./case-catch-up";
 
 /** The fields of an assignment the reader needs. */
@@ -273,10 +273,17 @@ export function caseWork(input: {
   return { kind: "on", automations: enabled, last: newest };
 }
 
+/** The anchor key of an open decision card on the case page (#5740), so the Worked-by row can point to it. */
+export function caseDecisionAnchor(workItemId: string): string {
+  return `card-${workItemId}`;
+}
+
 /** What the loop waits on for a case it owns while no run works it. */
 export type CaseLoopWait =
   /** A gate waits for a person: its key and the decision item, when one was filed. */
   | { kind: "gate"; gate: string; workItemId: string | null; title?: string | null }
+  /** No gate is open, but open decision cards of the case wait for a person (#5740): how many, and the oldest. */
+  | { kind: "decisions"; count: number; workItemId: string | null }
   /** No gate is open: the stage the case reached. */
   | { kind: "stage"; state: CtemCaseState }
   /** A New case waiting in the catch-up backlog, or whose asks are spent (#2811). */
@@ -296,12 +303,16 @@ export function caseLoopWait(input: {
   otherDecisions?: readonly CtemCaseGateRecord[];
   /** The catch-up reading of a New case (`caseCatchUp`, #2811): what the loop waits on before it starts. */
   catchUp?: CaseCatchUp;
+  /** The open decision cards keyed outside the gate catalog (#5740): named when no gate waits. */
+  caseDecisions?: readonly CtemCaseDecisionCard[];
 }): CaseLoopWait {
   const waiting = [...(input.gates ?? []), ...(input.otherDecisions ?? [])].filter((g) => g.status === "waiting");
   if (waiting.length > 0) {
     const gate = waiting.reduce((a, b) => ((a.asked_at ?? "") >= (b.asked_at ?? "") ? a : b));
     return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null };
   }
+  const cards = (input.caseDecisions ?? []).filter((d) => d.waiting);
+  if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null };
   if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };
   return input.state ? { kind: "stage", state: input.state } : { kind: "unknown" };
 }

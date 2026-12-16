@@ -306,6 +306,8 @@ export default function CtemCaseDetail() {
         otherDecisions: kase?.other_decisions,
         // A New case's place in the catch-up backlog, or its spent asks (#2811).
         catchUp: kase ? caseCatchUp(kase) : undefined,
+        // The open cards keyed outside the gate catalog, named when no gate waits (#5740).
+        caseDecisions: kase?.case_decisions,
       }),
     [kase],
   );
@@ -1016,6 +1018,7 @@ export default function CtemCaseDetail() {
           gates={kase.gates}
           rules={kase.detection_rules}
           personName={personName}
+          decisions={kase.case_decisions}
         />
 
         {/* The decisions no other section owns, scoping's and the end-of-loop closes, in one card (#2798, #5128). */}

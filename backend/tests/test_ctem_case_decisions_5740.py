@@ -26,7 +26,7 @@ OTHER = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 
 def _cards(case: str, *, answered: str | None = None) -> list[dict[str, Any]]:
     """One open card of each of the four families for *case*; *answered* names the key answered (needs_human false)."""
-    cards = [
+    cards: list[dict[str, Any]] = [
         {
             "id": "fault",
             "correlation_key": "openaev:detection-desk:execution-failure:inj-1:asset:host-1",
