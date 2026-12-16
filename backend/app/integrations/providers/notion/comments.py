@@ -336,12 +336,14 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         discussion_id: str = "",
         mentions: list[str] | None = None,
         rich_text_json: str | list[_Run] | None = None,
+        block_id: str = "",
     ) -> str:
-        """Add a page-level comment OR reply into an existing discussion thread.
+        """Add a page-level or block-level comment OR reply into a discussion thread.
 
-        Provide ``text`` (or ``rich_text_json``) plus EITHER ``page_id``
-        (start a new page-level comment) OR ``discussion_id`` (reply into an
-        existing inline/thread discussion — get the discussion_id from
+        Provide ``text`` (or ``rich_text_json``) plus ONE of ``page_id``
+        (start a new page-level comment), ``block_id`` (start a comment on
+        that block) or ``discussion_id`` (reply into an existing
+        inline/thread discussion — get the discussion_id from
         ``list_notion_comments``).
 
         ``mentions`` (Notion user ids or emails) are written as user mention
@@ -351,6 +353,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         """
         page_id = (page_id or "").strip()
         discussion_id = (discussion_id or "").strip()
+        block_id = (block_id or "").strip()
         if isinstance(mentions, str):
             mentions = [part for part in re.split(r"[,\s]+", mentions) if part]
         wanted: list[str] = []
@@ -378,16 +381,22 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             return (
                 f"Error: a comment mentions at most {_MAX_MENTIONS} people ({len(wanted)} given); nothing was posted."
             )
-        if not page_id and not discussion_id:
+        targets = [
+            name
+            for name, value in (("page_id", page_id), ("block_id", block_id), ("discussion_id", discussion_id))
+            if value
+        ]
+        if not targets:
             return (
-                "Error: provide page_id (new page-level comment) or "
-                "discussion_id (reply to an existing thread)."
+                "Error: provide page_id (new page-level comment), block_id "
+                "(new comment on a block) or discussion_id (reply to an "
+                "existing thread)."
             )
-        if page_id and discussion_id:
+        if len(targets) > 1:
             return (
-                "Error: provide EITHER page_id OR discussion_id, not both "
-                "(page_id starts a new comment; discussion_id replies to a "
-                "thread)."
+                "Error: provide only one of page_id, block_id or discussion_id "
+                "(page_id and block_id start a new comment; discussion_id "
+                "replies to a thread)."
             )
         async with _client() as client:
             people: dict[str, tuple[str, str]] = {}
@@ -406,6 +415,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             body: dict[str, Any] = {"rich_text": rich_text}
             if discussion_id:
                 body["discussion_id"] = discussion_id
+            elif block_id:
+                body["parent"] = {"block_id": block_id}
             else:
                 body["parent"] = {"page_id": page_id}
             _, err, status_code, error_code = await _throttled_request_with_error_metadata(
@@ -425,7 +436,11 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     error_code=error_code,
                 )
             target = (
-                f"discussion {discussion_id}" if discussion_id else f"page {page_id}"
+                f"discussion {discussion_id}"
+                if discussion_id
+                else f"block {block_id}"
+                if block_id
+                else f"page {page_id}"
             )
             if people:
                 names = ", ".join(name for _user_id, name in people.values())
@@ -461,8 +476,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ToolDefinition(
             name="add_notion_comment",
             description=(
-                "Add a comment to Notion. Provide text plus EITHER page_id (a new "
-                "page-level comment) OR discussion_id (reply into an existing "
+                "Add a comment to Notion. Provide text plus ONE of page_id (a new "
+                "page-level comment), block_id (a new comment on that block) or "
+                "discussion_id (reply into an existing "
                 "inline/thread discussion - get the discussion_id from "
                 "list_notion_comments). mentions notifies people with real "
                 "@mentions; an unknown one refuses the call, nothing posted."
@@ -474,7 +490,14 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         "type": "string",
                         "description": (
                             "Notion page ID for a new page-level comment "
-                            "(mutually exclusive with discussion_id)."
+                            "(mutually exclusive with block_id and discussion_id)."
+                        ),
+                    },
+                    "block_id": {
+                        "type": "string",
+                        "description": (
+                            "Notion block ID for a new comment on that block "
+                            "(mutually exclusive with page_id and discussion_id)."
                         ),
                     },
                     "discussion_id": {
@@ -482,7 +505,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         "description": (
                             "Existing discussion/thread ID to reply into "
                             "(from list_notion_comments; mutually exclusive "
-                            "with page_id)."
+                            "with page_id and block_id)."
                         ),
                     },
                     "text": {
