@@ -34,7 +34,7 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.services.ctem_primary_assets import (
@@ -599,6 +599,80 @@ def _account_disabled(evidence: dict[str, Any]) -> bool:
 
 #: #1505: the subject kinds a hostname names, matched to the owned domains it sits under.
 HOST_SUBJECT_KINDS: frozenset[str] = frozenset({"asset"})
+#: #5777: the ``reason_code`` of a signal whose host subject no inventory source has seen past the stale threshold.
+ASSET_NOT_SEEN_CODE = "asset_not_seen"
+#: #5777: the default of ``attack_surface.stale_after_days`` (``ctem_inventory_staleness.DEFAULT_STALE_DAYS``).
+DEFAULT_STALE_DAYS = 14
+
+
+def naming_keys(facts: SignalFacts) -> set[str]:
+    """The keys that name the machines a signal is about, and so narrow its reach (#2701, #5777; pure).
+
+    The asset values its evidence names, and the subject itself when it is a host (``HOST_SUBJECT_KINDS``):
+    a host side finding whose evidence names no host is about that host, never every device running the
+    product its CVE names. A CVE, software or threat subject names no machine and keeps the product reach.
+    """
+    out = {k for k in (stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)) if k}
+    if facts.subject_kind in HOST_SUBJECT_KINDS and stable_key(facts.subject_ref):
+        out.add(stable_key(facts.subject_ref))
+    return out
+
+
+def _seen_on(value: str) -> date | None:
+    """The day of an ISO 8601 ``last_seen`` (``2026-11-01T08:00:00Z`` or ``2026-11-01``), else ``None`` (pure)."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+    except ValueError:
+        try:
+            return date.fromisoformat(text[:10])
+        except ValueError:
+            return None
+
+
+def unseen_subject(
+    profile: OrganizationProfile, facts: SignalFacts, resolution: Resolution, today: date
+) -> dict[str, str | int] | None:
+    """#5777: the evidence of a host subject no inventory source has seen past the stale threshold, else ``None``.
+
+    Only a host subject (``HOST_SUBJECT_KINDS``) on a path that is not a coverage gap (``stale_asset`` is that
+    fact's own path). The records the subject names among the resolved assets must all carry a ``last_seen``
+    older than ``attack_surface.stale_after_days``; a record with no date, or one seen within the threshold,
+    keeps the signal live. A record of the same ``device_id`` seen within the threshold under another name or
+    source (#5625) keeps it live too. Pure: the profile and the evidence inventory are already read.
+    """
+    if facts.subject_kind not in HOST_SUBJECT_KINDS or is_coverage_path(facts):
+        return None
+    subject = stable_key(facts.subject_ref)
+    if not subject:
+        return None
+    named = [a for a in resolution.assets if subject in inventory_asset_names(a)]
+    if not named:
+        return None
+    surface = getattr(profile, "attack_surface", None)
+    days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+    limit = today - timedelta(days=days)
+    seen = [_seen_on(a.last_seen) for a in named]
+    if any(s is None or s >= limit for s in seen):
+        return None
+    devices = {a.device_id.strip().lower() for a in named if a.device_id.strip()}
+    if devices:
+        for other in (*profile.assets_exposure, *(facts.evidence_inventory or ())):
+            if other.device_id.strip().lower() in devices:
+                other_seen = _seen_on(other.last_seen)
+                if other_seen is not None and other_seen >= limit:
+                    return None
+    newest = max(s for s in seen if s is not None)
+    lead = next(a for a, s in zip(named, seen, strict=True) if s == newest)
+    return {
+        "asset": lead.name,
+        "source": lead.source,
+        "last_seen": newest.isoformat(),
+        "days": (today - newest).days,
+        "stale_after_days": days,
+    }
 
 
 @dataclass
@@ -1072,7 +1146,8 @@ def resolve(
     out = Resolution()
     # #4671: the profile's asset keys are read from its index, built once per profile, never per signal.
     index = profile_keys(profile)
-    evidence_keys = {k for k in (stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)) if k}
+    # #5777: a host subject names its machine as an evidence asset does, so it narrows the reach the same way.
+    evidence_keys = set(naming_keys(facts))
     keys = [stable_key(facts.subject_ref), stable_key(facts.source_external_id)]
     keys += [stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)]
     # #3509: an OpenAEV asset's MACs and external reference name the machine another source holds.
@@ -1081,7 +1156,7 @@ def resolve(
     keys = [k for k in dict.fromkeys(keys) if k]
     out.keys = keys
     wanted = set(keys)
-    # #2701: whether an asset, group or primary asset was named by the evidence itself (not the subject).
+    # #2701: whether an asset, group or primary asset was named by the evidence itself, or (#5777) by a host subject.
     narrow = False
     identified = False
     for position in index.assets_named(wanted, identity_keys):
@@ -1954,6 +2029,18 @@ def decide(
             f"excluded by the policy ({exclusion['kind']} {exclusion['value']})",
             code="excluded_by_policy",
             params={"kind": str(exclusion["kind"]), "value": str(exclusion["value"])},
+        )
+    unseen = unseen_subject(profile, facts, resolution, today)
+    if unseen is not None:
+        # #5777: a host no inventory source has seen past the stale threshold is no live exposure: closed, never
+        # a remediation decision for a person; the store decides it again once the record is seen (re-sighting
+        # or the parked recheck after the inventory sync saves the profile).
+        return done(
+            "discarded",
+            f"not relevant: {unseen['asset']} not seen by {unseen['source']} since {unseen['last_seen']}"
+            f" ({unseen['days']} days, threshold {unseen['stale_after_days']})",
+            code=ASSET_NOT_SEEN_CODE,
+            params=unseen,
         )
     if facts.subject_kind == "identity" and _account_disabled(facts.evidence):
         # CTEM-29: a leaked credential of a disabled account is no way in.
