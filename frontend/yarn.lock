@@ -2234,14 +2234,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@revealjs/react@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@revealjs/react@npm:0.2.1"
+"@revealjs/react@npm:0.2.2":
+  version: 0.2.2
+  resolution: "@revealjs/react@npm:0.2.2"
   peerDependencies:
     react: ">=18"
     react-dom: ">=18"
     reveal.js: ">=5"
-  checksum: 10c0/1e6bc0cff5bf4d553fd833d8368e8e0d1bfd340e845172efc20ab9a07151e306e313e2ba758e5e2b9815a96938455bed2c9d5c22ed7eb8f930fa9bd365d034c4
+  checksum: 10c0/5765e0d27212659f1f8da2a4d5440a5a9bb3243faff728bc511d49385b7afebda2d3a221c54252e02d904f03039fb0c25230729e25dae7ccf46a48762ec4f207
   languageName: node
   linkType: hard
 
@@ -8190,7 +8190,7 @@ __metadata:
     "@playwright/test": "npm:1.63.0"
     "@radix-ui/react-dialog": "npm:1.1.23"
     "@radix-ui/react-tooltip": "npm:1.2.16"
-    "@revealjs/react": "npm:0.2.1"
+    "@revealjs/react": "npm:0.2.2"
     "@tailwindcss/postcss": "npm:4.3.0"
     "@tanstack/query-core": "npm:5.100.11"
     "@tanstack/react-query": "npm:5.100.11"
