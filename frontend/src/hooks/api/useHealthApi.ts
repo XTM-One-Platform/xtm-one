@@ -408,6 +408,16 @@ export function useHealthModuleChecks(module: HealthModule, options: { enabled?:
   });
 }
 
+/** Re-run, once, a run the lost runs finding lists, with its own trigger payload (administrators; #5738). */
+export function useRerunLostRun() {
+  const refresh = useRefreshHealth();
+  return useMutation({
+    mutationFn: ({ runId }: { runId: string }) =>
+      api.post<{ run_id: string; rerun_as: string }>(`/health/lost-runs/${encodeURIComponent(runId)}/rerun`, {}),
+    onSuccess: refresh,
+  });
+}
+
 /** Bring dismissed findings back to the open list (Restore, Restore all). */
 export function useRestoreHealthFindings() {
   const refresh = useRefreshHealth();

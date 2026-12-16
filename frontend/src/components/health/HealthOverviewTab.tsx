@@ -45,6 +45,7 @@ import {
   useHealthFindings,
   useHealthHistory,
   useHealthOverview,
+  useRerunLostRun,
   useRestoreHealthFindings,
 } from "@/hooks/api/useHealthApi";
 import { useFormatter } from "@/i18n";
@@ -143,6 +144,56 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
   if (threshold !== undefined && threshold !== null)
     lines.push([evidenceLabel("threshold", t), checkDurationEvidenceValue(finding.check_id, "threshold", threshold, t) ?? evidenceValue(threshold, t)]);
   return lines;
+}
+
+/** One run the lost runs finding lists (#5738). */
+type LostRun = { run_id: string; trigger?: string | null; reference?: string | null };
+
+/**
+ * The runs the lost runs finding names, each with its trigger and correlation key, and a Re-run action
+ * that replays it once with its own trigger payload (#5738). A run re-run shows as such; one refused
+ * (no longer lost, assignment or agent gone) names why.
+ */
+function LostRunsList({ runs }: { runs: LostRun[] }) {
+  const { t_i18n } = useFormatter();
+  const rerun = useRerunLostRun();
+  const [done, setDone] = useState<Record<string, "rerun" | "refused">>({});
+  return (
+    <div className="space-y-1" data-testid="health-lost-runs">
+      <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Lost runs")}</h4>
+      <ul className="space-y-1 content-compact">
+        {runs.map((run) => (
+          <li key={run.run_id} className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <TruncatedText text={[run.trigger, run.reference ?? run.run_id].filter(Boolean).join(" · ")} />
+            </span>
+            {done[run.run_id] === "rerun" ? (
+              <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
+            ) : done[run.run_id] === "refused" ? (
+              <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={rerun.isPending}
+                onClick={() =>
+                  rerun.mutate(
+                    { runId: run.run_id },
+                    {
+                      onSuccess: () => setDone((prev) => ({ ...prev, [run.run_id]: "rerun" })),
+                      onError: () => setDone((prev) => ({ ...prev, [run.run_id]: "refused" })),
+                    },
+                  )
+                }
+              >
+                {t_i18n("Re-run")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** A cell's text: one line, ended with an ellipsis when cut and then named whole by the design-system tooltip. */
@@ -267,6 +318,10 @@ function FindingDetail({
 }) {
   const { t_i18n, intl } = useFormatter();
   const lines = evidenceLines(finding, intl, t_i18n);
+  const lostRuns =
+    finding.check_id === "xtm_one.runs_lost_unstarted" && finding.status === "open" && Array.isArray(finding.evidence?.runs)
+      ? (finding.evidence.runs as LostRun[])
+      : [];
   return (
     <div className="space-y-3 px-1 py-2" data-testid="health-finding-detail">
       {finding.recommendation ? (
@@ -291,6 +346,7 @@ function FindingDetail({
           </dl>
         </div>
       ) : null}
+      {lostRuns.length ? <LostRunsList runs={lostRuns} /> : null}
       <p className="content-compact text-default-secondary">
         {t_i18n("Check: (health check id)")} <span className="font-mono-plex">{finding.check_id}</span>
       </p>
