@@ -244,42 +244,47 @@ async def close_unaffected_patch_cases(
     """Resolve the open patch cases no member of which is exposed (#5772); how many were resolved.
 
     The caller commits and publishes *events* (a ``ctem_case_loop.PendingEvents``). With *deadline*
-    (a ``time.monotonic()`` value) the pass stops before the next case past it.
+    (a ``time.monotonic()`` value) the pass stops before the next case past it. The cases are read in
+    id order, PASS_BATCH at a time, each batch after the last id read (as #4335 does for the retired
+    close), so the cases a pass leaves open never hide the ones past the first batch.
     """
     from app.services import ctem_case_loop as loop
 
     now = now or datetime.now(UTC)
-    cases = list(
-        (
-            await db.execute(
-                select(CtemCase)
-                .where(
-                    CtemCase.remediation_kind == "patch",
-                    CtemCase.state.in_(OPEN_STATES),
-                    CtemCase.demo.is_(False),
-                    CtemCase.validation_plan.is_(False),
-                )
-                .order_by(CtemCase.id)
-                .limit(PASS_BATCH)
-            )
-        )
-        .scalars()
-        .all()
-    )
     resolved = 0
     cache: dict[uuid.UUID, int] = {}
-    for case in cases:
-        if loop._past_deadline(deadline):
-            logger.info("CTEM unaffected close: the sweep reached its deadline; the cases left wait for the next sweep")
-            break
-        try:
-            async with db.begin_nested():
-                done = await _settle_case(db, case, events=events, now=now, cache=cache)
-        except Exception:  # one case never stops the pass
-            logger.warning("CTEM unaffected close of case %s failed", case.id, exc_info=True)
-            continue
-        resolved += 1 if done else 0
-    return resolved
+    after: uuid.UUID | None = None
+    while True:
+        cases = await _case_batch(db, after)
+        for case in cases:
+            if loop._past_deadline(deadline):
+                logger.info(
+                    "CTEM unaffected close: the sweep reached its deadline; the cases left wait for the next sweep"
+                )
+                return resolved
+            try:
+                async with db.begin_nested():
+                    done = await _settle_case(db, case, events=events, now=now, cache=cache)
+            except Exception:  # one case never stops the pass
+                logger.warning("CTEM unaffected close of case %s failed", case.id, exc_info=True)
+                continue
+            resolved += 1 if done else 0
+        if len(cases) < PASS_BATCH:
+            return resolved
+        after = cases[-1].id
+
+
+async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCase]:
+    """One batch of open non-demo patch cases, in id order after *after*."""
+    query = select(CtemCase).where(
+        CtemCase.remediation_kind == "patch",
+        CtemCase.state.in_(OPEN_STATES),
+        CtemCase.demo.is_(False),
+        CtemCase.validation_plan.is_(False),
+    )
+    if after is not None:
+        query = query.where(CtemCase.id > after)
+    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
 
 
 async def _settle_case(

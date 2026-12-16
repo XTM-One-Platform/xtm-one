@@ -112,3 +112,35 @@ def test_the_affected_count_matches_the_members_still_affected() -> None:
     answer = {"version_source": "inventory", "assets": everyone_apart, "asset_count": 2, "exposed_count": 2}
     versions.set_apart_unaffected(answer)
     assert answer["exposed_count"] == 0 and answer["not_affected_count"] == 2
+
+
+async def test_the_pass_pages_past_the_cases_it_leaves_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cases left open in the first batch never hide the ones after it: every batch goes on after the last id."""
+    import uuid
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    cases = [SimpleNamespace(id=uuid.UUID(int=i)) for i in range(1, 6)]
+    afters: list[uuid.UUID | None] = []
+    settled: list[uuid.UUID] = []
+
+    async def batch(_db: Any, after: uuid.UUID | None) -> list[Any]:
+        afters.append(after)
+        rest = [c for c in cases if after is None or c.id > after]
+        return rest[: close.PASS_BATCH]
+
+    async def settle(_db: Any, case: Any, **_kw: Any) -> bool:
+        settled.append(case.id)
+        return bool(case.id == cases[-1].id)
+
+    @asynccontextmanager
+    async def nested() -> Any:
+        yield
+
+    monkeypatch.setattr(close, "PASS_BATCH", 2)
+    monkeypatch.setattr(close, "_case_batch", batch)
+    monkeypatch.setattr(close, "_settle_case", settle)
+    db: Any = SimpleNamespace(begin_nested=nested)
+    assert await close.close_unaffected_patch_cases(db) == 1
+    assert settled == [c.id for c in cases]
+    assert afters == [None, cases[1].id, cases[3].id]
