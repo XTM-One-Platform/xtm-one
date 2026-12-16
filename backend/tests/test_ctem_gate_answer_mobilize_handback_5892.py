@@ -21,8 +21,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_gate_order
 from app.services import ctem_gate_answer as answer
+from app.services import ctem_gate_order
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -90,7 +90,9 @@ def _answered_gate(case: CtemCase, at: datetime, gate: str = MOBILIZE) -> CtemCa
     )
 
 
-def _request(case: CtemCase, state: str, at: datetime, reader: str | None = None, what: str = "the package version") -> Any:
+def _request(
+    case: CtemCase, state: str, at: datetime, reader: str | None = None, what: str = "the package version"
+) -> Any:
     return CtemCaseEvent(
         case_id=case.id,
         actor="agent",
@@ -106,7 +108,9 @@ def _item(case: CtemCase) -> Any:
     return SimpleNamespace(correlation_key=f"ctem:f2:mobilize:{case.id}", status="open", result=None)
 
 
-async def _answer(case: CtemCase, events: list[Any], *, option: str = "", label: str | None = None, text: str | None = None) -> _Session:
+async def _answer(
+    case: CtemCase, events: list[Any], *, option: str = "", label: str | None = None, text: str | None = None
+) -> _Session:
     db = _Session(case, events)
     await answer.apply_answer(
         cast(AsyncSession, db), _item(case), option=option, label=label, by=PERSON, now=NOW, text=text
