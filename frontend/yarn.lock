@@ -6814,20 +6814,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-grid-layout@npm:2.3.0":
-  version: 2.3.0
-  resolution: "react-grid-layout@npm:2.3.0"
+"react-grid-layout@npm:2.4.0":
+  version: 2.4.0
+  resolution: "react-grid-layout@npm:2.4.0"
   dependencies:
     clsx: "npm:^2.1.1"
     fast-equals: "npm:^4.0.3"
-    prop-types: "npm:^15.8.1"
     react-draggable: "npm:^4.4.6"
     react-resizable: "npm:^3.2.0"
-    resize-observer-polyfill: "npm:^1.5.1"
   peerDependencies:
     react: ">= 16.3.0"
     react-dom: ">= 16.3.0"
-  checksum: 10c0/7b9b960e17857868f729ecb20a4d8538295b923bd5c9ed105cd0808fb50c89a32469f454b9cf6b549bbaedce6fb1c3242847dfeebfbf08725d4c2fcf55ed8116
+  checksum: 10c0/ddfbb5e25bb4e51162111f6f46605cde28f560130d8818db136079ffc105f16b2a71ee74aef95856bd057f5fae17dc9f69c0aa3ea957f4107dfa2d282181da82
   languageName: node
   linkType: hard
 
@@ -7127,13 +7125,6 @@ __metadata:
   version: 5.1.1
   resolution: "reselect@npm:5.1.1"
   checksum: 10c0/219c30da122980f61853db3aebd173524a2accd4b3baec770e3d51941426c87648a125ca08d8c57daa6b8b086f2fdd2703cb035dd6231db98cdbe1176a71f489
-  languageName: node
-  linkType: hard
-
-"resize-observer-polyfill@npm:^1.5.1":
-  version: 1.5.1
-  resolution: "resize-observer-polyfill@npm:1.5.1"
-  checksum: 10c0/5e882475067f0b97dc07e0f37c3e335ac5bc3520d463f777cec7e894bb273eddbfecb857ae668e6fb6881fd6f6bb7148246967172139302da50fa12ea3a15d95
   languageName: node
   linkType: hard
 
@@ -8231,7 +8222,7 @@ __metadata:
     react: "npm:19.2.6"
     react-diff-viewer-continued: "npm:4.2.2"
     react-dom: "npm:19.2.6"
-    react-grid-layout: "npm:2.3.0"
+    react-grid-layout: "npm:2.4.0"
     react-intl: "npm:10.1.16"
     react-is: "npm:19.2.6"
     react-markdown: "npm:10.1.0"
