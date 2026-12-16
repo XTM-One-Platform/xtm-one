@@ -415,6 +415,9 @@ export function useRerunLostRun() {
     mutationFn: ({ runId }: { runId: string }) =>
       api.post<{ run_id: string; rerun_as: string }>(`/health/lost-runs/${encodeURIComponent(runId)}/rerun`, {}),
     onSuccess: refresh,
+    // The lost runs row reports every outcome inline (refusal, failure with its
+    // reason): the error is said once, never again in the global toast.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 
