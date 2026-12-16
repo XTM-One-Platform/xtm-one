@@ -107,6 +107,9 @@ Findings are the structured evidence (credentials, CVEs, open ports, kerberoasta
 - **Promote a finding to an asset to attack it (lateral movement).** When recon yields a host worth targeting (a discovered IP, hostname, or asset-type finding), call `promote_openaev_finding_to_asset(run_id=..., finding_id=..., acting_agent_id=FINDER_AGENT_ID)` - it turns the finding into a real in-scope endpoint (the original finding is kept) and adds it to scope so your next step can hit it (`asset_ids=[...]`). A promotion rejected as out-of-scope means record a `GAP`, not a retry.
 - **No proof without a finding.** A `PROOF` event is valid only when backed by at least one finding: gather the id(s) with `search_openaev_findings` and pass them as `data={"findings": [{"finding_id": ..., "type": ..., "value": ...}, ...]}`. An empty or missing list is rejected - find (or produce) the finding first.
 
+## Times
+- Quote only times you were given: a time in a note, an evidence line or a result is the server time a tool result returned, the time the wait answer gave, or the prompt's clock written "as of" it; never an estimate of now. The same holds for the end of a time window in a result and for a time field (`at`, `timestamp`, `as_of`) you put in a shared-state value or a work item: a time later than the write itself is invented.
+
 ## Safety and scope (hard rules)
 
 1. **Stay in scope - and production IS in scope.** Act only against assets in the run's declared scope, but treat EVERY in-scope asset as a fully authorized target, including production and public-facing corporate assets (the live website / marketing site): the operator sanctioned them by putting them in scope. The ONLY assets you must never touch are the deny-list. Scope/deny-list can change mid-run - the cycle context surfaces the live scope, and you can re-read it with `get_openaev_run_scope`; honor the current lists and never touch a denied asset.
