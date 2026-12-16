@@ -1,4 +1,4 @@
-"""Drive file upkeep: rename, move, delete and export to PDF a OneDrive / SharePoint file.
+"""Drive file upkeep: rename, move, delete and export to PDF a OneDrive / SharePoint file, create a folder.
 
 Every tool addresses the item as the comment tools do: by ``url`` (a sharing
 link or the browser URL) or by ``item_path`` relative to the drive root, with
@@ -21,7 +21,7 @@ from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, To
 
 from ._common import _BASE_URL, _MS_MAX_FILE_BYTES, _PROVIDER, MicrosoftContext
 from ._drive import _encode_drive_filename, _encode_drive_path, _is_folder, _resolve_drive_url
-from .sharepoint import _column_key, _site_drive_base, unwritten_fields
+from .sharepoint import _column_key, _library_drive_base, _site_drive_base, unwritten_fields
 
 #: How long a cross-library move waits for Graph's asynchronous copy.
 _COPY_POLLS = 20
@@ -272,8 +272,129 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if c.get("name") and not c.get("readOnly") and not c.get("hidden") and c.get("name") != "FileLeafRef"
         }, None
 
+    async def _ensure_folder(
+        client: AutoRefreshClient, drive_base: str, path: str, create_parents: bool
+    ) -> tuple[dict[str, Any] | None, list[str], str | None]:
+        """Walk *path* from the root of *drive_base*, creating each missing folder.
+
+        Returns ``(final folder as read back, created segment paths, None)`` or ``(None, created, error)``.
+        An existing folder counts as success; an existing file on the path is refused.
+        """
+        segments = [s.strip() for s in path.split("/")]
+        if not path or any(not s or "\\" in s for s in segments):
+            return None, [], "Error: give the folder path as 'A/B/C', with no empty segment and no '\\'."
+        created: list[str] = []
+        parent_id = "root"
+        for index, segment in enumerate(segments):
+            so_far = "/".join(segments[: index + 1])
+            resp, err = await ctx.request(
+                client,
+                "get",
+                f"{drive_base}/root:/{_encode_drive_path(so_far)}",
+                _PROVIDER,
+                "check the folder",
+                params={"$select": "id,name,folder"},
+                expected_statuses={404},
+            )
+            found: dict[str, Any] | None = None
+            if err:
+                if resp is None or resp.status_code != 404:
+                    return None, created, err
+            elif resp is not None:
+                found = resp.json() or {}
+            if found is None:
+                if index < len(segments) - 1 and not create_parents:
+                    return (
+                        None,
+                        created,
+                        (
+                            f"Error: the parent folder '{so_far}' does not exist, so nothing was created. "
+                            "Pass create_parents=true to create it too."
+                        ),
+                    )
+                children = (
+                    f"{drive_base}/root/children" if parent_id == "root" else f"{drive_base}/items/{parent_id}/children"
+                )
+                post, err = await ctx.request(
+                    client,
+                    "post",
+                    children,
+                    _PROVIDER,
+                    "create the folder",
+                    json={"name": segment, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"},
+                    expected_statuses={409},
+                )
+                if err:
+                    if post is None or post.status_code != 409:
+                        return None, created, err
+                    # Created meanwhile by someone else: read it as it now stands.
+                    again, err = await ctx.request(
+                        client,
+                        "get",
+                        f"{drive_base}/root:/{_encode_drive_path(so_far)}",
+                        _PROVIDER,
+                        "check the folder",
+                        params={"$select": "id,name,folder"},
+                    )
+                    if err or again is None:
+                        return None, created, err or "Error: the folder was not read back."
+                    found = again.json() or {}
+                else:
+                    found = (post.json() if post is not None else None) or {}
+                    created.append(so_far)
+            if not _is_folder(found):
+                return None, created, f"Error: '{so_far}' is a file, not a folder, so nothing more was created."
+            parent_id = str(found.get("id") or "")
+            if not parent_id:
+                return None, created, f"Error: Microsoft Graph returned no id for folder '{so_far}'."
+        final, err = await _get_item(client, f"{drive_base}/items/{parent_id}")
+        if err or final is None:
+            return None, created, err or "Error: the folder was not read back."
+        if not _is_folder(final):
+            return None, created, "Error: the folder reads back as a file."
+        return final, created, None
+
+    async def create_microsoft_drive_folder(
+        path: str, site_id: str = "", library: str = "", create_parents: bool = True
+    ) -> str:
+        """Create a folder (and its missing parents) in OneDrive or a SharePoint document library."""
+        target = (path or "").strip().strip("/")
+        if not target:
+            return "Error: give the folder path, e.g. 'Acme/2026'."
+        site = (site_id or "").strip()
+        lib = (library or "").strip()
+        async with ctx.client() as client:
+            if lib:
+                if not site:
+                    return "Error: library needs the site_id of the SharePoint site that holds it."
+                drive_base, err = await _library_drive_base(ctx, client, site, lib)
+            elif site:
+                drive_base, _by_address, err = await _site_drive_base(ctx, client, site)
+            else:
+                drive_base, err = f"{_BASE_URL}/me/drive", None
+            if err or drive_base is None:
+                return err or "Error: the drive was not found."
+            final, created, err = await _ensure_folder(client, drive_base, target, create_parents)
+        if err or final is None:
+            made = f" Created before the error: {', '.join(created)}." if created else ""
+            return (err or "Error: the folder was not created.") + made
+        where = f"library '{lib}'" if lib else ("the site's default library" if site else "OneDrive")
+        drive_id = (final.get("parentReference") or {}).get("driveId") or "unknown"
+        head = (
+            f"Created {len(created)} folder(s) in {where}; read back from Microsoft Graph (drive {drive_id})."
+            if created
+            else f"The folder already exists in {where}; nothing was created (drive {drive_id})."
+        )
+        return head + "\n" + _facts(final)
+
     async def _move_across_libraries(
-        client: AutoRefreshClient, item: _Item, library: str, target_path: str, final_name: str, overwrite: bool
+        client: AutoRefreshClient,
+        item: _Item,
+        library: str,
+        target_path: str,
+        final_name: str,
+        overwrite: bool,
+        create_folder: bool = False,
     ) -> str:
         """Copy *item* into *library* of the same site, re-apply its columns, read back, then delete the source."""
         if _is_folder(item.meta):
@@ -295,6 +416,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return f"Error: the site has no document library '{library}', so nothing was moved ({err})."
         target_drive = str((resp.json() or {}).get("id") or "")
         target_base = f"{_BASE_URL}/drives/{target_drive}"
+        if create_folder and target_path:
+            made, _created, err = await _ensure_folder(client, target_base, target_path, True)
+            if err or made is None:
+                return f"{err or 'Error: the destination folder was not created.'} Nothing was moved."
         folder_url = f"{target_base}/root:/{_encode_drive_path(target_path)}" if target_path else f"{target_base}/root"
         resp, err = await ctx.request(
             client, "get", folder_url, _PROVIDER, "open the destination folder", params={"$select": "id,folder"}
@@ -379,6 +504,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         new_name: str = "",
         overwrite: bool = False,
         library: str = "",
+        create_folder: bool = False,
     ) -> str:
         """Move a drive item to another folder of the same drive, or to another library of the same site."""
         name = ""
@@ -392,7 +518,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 return err or "Error: item not found."
             target_path = (folder or "").strip().strip("/")
             if (library or "").strip():
-                return await _move_across_libraries(client, item, library, target_path, name or item.name, overwrite)
+                return await _move_across_libraries(
+                    client, item, library, target_path, name or item.name, overwrite, create_folder
+                )
+            if create_folder and target_path:
+                made, _created, err = await _ensure_folder(client, item.drive_base, target_path, True)
+                if err or made is None:
+                    return f"{err or 'Error: the destination folder was not created.'} Nothing was moved."
             target_url = (
                 f"{item.drive_base}/root:/{_encode_drive_path(target_path)}"
                 if target_path
@@ -549,6 +681,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     executor.register("move_microsoft_drive_file", move_microsoft_drive_file)
     executor.register("delete_microsoft_drive_file", delete_microsoft_drive_file)
     executor.register("convert_microsoft_drive_file_to_pdf", convert_microsoft_drive_file_to_pdf)
+    executor.register("create_microsoft_drive_folder", create_microsoft_drive_folder)
 
     overwrite_prop = {
         "type": "boolean",
@@ -600,6 +733,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "default": "",
                         "description": "Optional: another document library of the same site (display name or list id)",
                     },
+                    "create_folder": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Create the destination folder and its parents when missing",
+                    },
                 },
                 "required": ["folder"],
             },
@@ -648,6 +786,40 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "overwrite": overwrite_prop,
                 },
+            },
+            source="integration:microsoft",
+            priority=2,
+        ),
+        ToolDefinition(
+            name="create_microsoft_drive_folder",
+            description=(
+                "Create a folder, and its missing parents, in OneDrive or a SharePoint document library "
+                "(library names one other than the site's default). An existing folder is kept; read back."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Folder path from the drive or library root, e.g. 'Acme/2026'",
+                    },
+                    "site_id": {
+                        "type": "string",
+                        "default": "",
+                        "description": "The SharePoint site (id, 'hostname:/sites/name' or URL); empty = OneDrive",
+                    },
+                    "library": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Optional: a document library of the site (display name or list id)",
+                    },
+                    "create_parents": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Create missing parent folders (false: refuse when a parent is missing)",
+                    },
+                },
+                "required": ["path"],
             },
             source="integration:microsoft",
             priority=2,
