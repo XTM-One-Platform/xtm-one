@@ -293,6 +293,7 @@ async def test_a_refiled_card_is_not_folded_and_never_refiled_twice(monkeypatch:
         # A card filed again under the key while the re-filed one is open is not folded either.
         again = await _gap_card(world, "T1003.001", "no_response")
         assert "folded_into" not in again
+        assert again["id"] != str(refiled.id), "create_work_item does not dedupe by key unless asked"
 
         # Even if the key reached another ended decision (an older fold), it is never re-filed a second time.
         async with sessions() as session:
@@ -330,7 +331,9 @@ async def test_a_refiled_card_is_not_folded_and_never_refiled_twice(monkeypatch:
                 .scalars()
                 .all()
             )
+            # One open card for the key: the second card (or the existing one, if a dedupe returned it).
             assert [c.id for c in count] == [uuid.UUID(again["id"])]
+            assert refiled.id not in {c.id for c in count}
 
 
 @pytest.mark.integration
