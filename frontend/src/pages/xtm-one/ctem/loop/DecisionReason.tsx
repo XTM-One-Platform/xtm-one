@@ -95,6 +95,8 @@ const REASON_SENTENCE = {
   joined_open_case: "Joined an open case already covering it",
   // #5618: a passive sighting that adds nothing to a case resolved on the same key.
   resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
+  // #5902: a signal that adds nothing to a fix scoping settled below the relevance bar.
+  settled_not_relevant: "Seen again with nothing new since its case was closed as not relevant to your organization",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -156,6 +158,8 @@ const NEXT_STEP = {
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
+  settled_not_relevant:
+    "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
