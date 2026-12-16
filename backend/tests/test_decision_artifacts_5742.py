@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from app.api.v1 import decisions as decisions_api
 from app.services import decision_artifacts as artifacts
 from app.services import work_item_case_decision_fold as fold
 from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_CONTEXT_CHARS, normalize_ask
@@ -155,3 +156,37 @@ def test_a_refiled_card_refers_to_its_artifact_and_keeps_a_plain_note_as_text() 
     assert "nmap.exe" not in whole and "shown as an artifact on this card" in ask["context"]
     plain = fold._refiled_ask({"key": "k", "technique": "T1046", "text": "Block the port."}, decision, "answered [A]")
     assert "Block the port." in f"{plain['context']}\n{plain.get(FULL_CONTEXT_FIELD) or ''}"
+
+
+class _ItemDb:
+    """The one read the link page makes for the artifacts: the decision's work item by id."""
+
+    def __init__(self, item: object | None) -> None:
+        self.item = item
+        self.reads: list[object] = []
+
+    async def get(self, _model: object, ident: object) -> object | None:
+        self.reads.append(ident)
+        return self.item
+
+
+async def test_the_answer_link_page_carries_the_artifacts_its_context_refers_to() -> None:
+    item = SimpleNamespace(
+        payload={"folded_artefacts": [{"key": "gap:a:T1046:no_rule", "rule_draft": KQL, "rule_language": "kql"}]},
+        title="Production change",
+        description="brief",
+    )
+    item_id = uuid.uuid4()
+    db = _ItemDb(item)
+    row = SimpleNamespace(source_type="work_item", source_id=item_id, status="open")
+    [shown] = await decisions_api._link_artifacts(db, row)  # type: ignore[arg-type]
+    assert (shown["key"], shown["code"]) == ("gap:a:T1046:no_rule", KQL)
+    assert db.reads == [item_id]
+    # A closed decision, another source or a missing item read nothing more and show none.
+    for other in (
+        SimpleNamespace(source_type="work_item", source_id=item_id, status="answered"),
+        SimpleNamespace(source_type="run", source_id=item_id, status="open"),
+    ):
+        assert await decisions_api._link_artifacts(db, other) == []  # type: ignore[arg-type]
+    assert db.reads == [item_id]
+    assert await decisions_api._link_artifacts(_ItemDb(None), row) == []  # type: ignore[arg-type]

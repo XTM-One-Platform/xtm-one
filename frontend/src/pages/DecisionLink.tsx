@@ -80,6 +80,8 @@ function linkDecisionView(view: DecisionLinkView, t_i18n: Translate): DecisionVi
     question: ask.question?.trim() || t_i18n("An agent waits for your decision."),
     context: ask.context ?? null,
     fullContext: ask.context_full ?? null,
+    // The drafted rules the context references, as on the in-app card (#5742).
+    artifacts: view.artifacts ?? [],
     options: linkOptions(view, t_i18n),
     recommendation: ask.recommendation ?? null,
     deadline: view.deadline ?? ask.deadline ?? null,
