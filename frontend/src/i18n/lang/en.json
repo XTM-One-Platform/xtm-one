@@ -25019,5 +25019,10 @@
   "Other trigger": "Other trigger",
   "Re-running": "Re-running",
   "Could not re-run this run: {reason}": "Could not re-run this run: {reason}",
-  "Ended {time}": "Ended {time}"
+  "Ended {time}": "Ended {time}",
+  "Partner task": "Partner task",
+  "External reference": "External reference",
+  "This work item could not be shown.": "This work item could not be shown.",
+  "A tag releases it once a matching tag carries the change.": "A tag releases it once a matching tag carries the change.",
+  "A partner task releases it once it ends.": "A partner task releases it once it ends."
 }

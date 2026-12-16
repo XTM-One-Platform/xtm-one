@@ -38,9 +38,11 @@ import {
   GitPullRequestClosed,
   Hand,
   History,
+  Handshake,
   Link2,
   Lock,
   MessageSquare,
+  Tag,
   User,
   Workflow,
   Zap,
@@ -57,6 +59,7 @@ import { endedLabel } from "@/lib/work-item-holding-run";
 import {
   BADGE_TIP_FOCUS,
   blockedRefLabel,
+  blockedRefParts,
   PICKUP_LABELS,
   PICKUP_TONE,
   VISIBILITY_LABELS,
@@ -304,6 +307,8 @@ const REF_ICONS: Record<WorkItemBlockedRef["kind"], ElementType> = {
   issue: CircleDot,
   deployment: GitMerge,
   workflow_run: Workflow,
+  tag: Tag,
+  a2a_task: Handshake,
 };
 /** The kind of a reference, the prefix of its accessible name. Read by `t_i18n(REF_KIND_LABELS[kind])`. @i18n-keys */
 const REF_KIND_LABELS = {
@@ -311,7 +316,19 @@ const REF_KIND_LABELS = {
   issue: "Issue",
   deployment: "Deployment",
   workflow_run: "Workflow run",
+  tag: "Tag",
+  a2a_task: "Partner task",
 } as const satisfies Record<WorkItemBlockedRef["kind"], string>;
+/** A kind this build does not know: a neutral chip, never a pull request icon nor a throw (#5983). @i18n-keys */
+const UNKNOWN_REF_KIND = { label: "External reference" } as const;
+/** The icon and the untranslated kind of a reference, a neutral pair for an unknown kind. */
+function refKindOf(kind: string): { Icon: ElementType; label: string } {
+  if (Object.prototype.hasOwnProperty.call(REF_KIND_LABELS, kind)) {
+    const known = kind as WorkItemBlockedRef["kind"];
+    return { Icon: REF_ICONS[known], label: REF_KIND_LABELS[known] };
+  }
+  return { Icon: Link2, label: UNKNOWN_REF_KIND.label };
+}
 /** Read by `t_i18n(PULL_REQUEST_STATE_TIPS[state])`. @i18n-keys */
 const PULL_REQUEST_STATE_TIPS = {
   open: "Open pull request",
@@ -425,18 +442,11 @@ export function WorkItemBlockedWhy({
         // On one line the repository shows as `name` (as WorkItemPullRequestChips
         // does) and only it truncates: `#N`, the part that tells the references
         // apart, always stays whole.
-        const repoText = nowrap ? ref.repo.split("/").pop() || ref.repo : ref.repo;
-        const Icon = REF_ICONS[ref.kind] ?? GitPullRequest;
-        const kind = t_i18n(REF_KIND_LABELS[ref.kind] ?? REF_KIND_LABELS.pull_request);
-        // The part that tells references apart, never truncated: #N, @sha or the workflow.
-        const tail =
-          ref.kind === "workflow_run"
-            ? `: ${ref.workflow ?? ""}`
-            : ref.number != null
-              ? `#${ref.number}`
-              : ref.sha
-                ? `@${ref.sha.slice(0, 7)}`
-                : "";
+        // A partner (A2A) task has no repository (#5983): its head is empty
+        // and its tail is the short task id.
+        const { head: repoText, tail } = blockedRefParts(ref, nowrap);
+        const { Icon, label: kindKey } = refKindOf(ref.kind);
+        const kind = t_i18n(kindKey);
         return (
           <span
             key={`${ref.kind}:${label}`}

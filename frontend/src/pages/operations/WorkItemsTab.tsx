@@ -67,6 +67,7 @@ import {
   WorkItemPickupBadge, WorkItemVisibilityBadge, WorkItemBlockedWhy, WorkItemNoReasonChip, pickupWording,
 } from "@/components/work-items/WorkItemContextParts";
 import { WorkItemCloseDialog } from "@/components/work-items/WorkItemCloseDialog";
+import { WorkItemRowBoundary } from "@/components/work-items/WorkItemRowBoundary";
 import { useWorkItemActions } from "@/components/work-items/useWorkItemActions";
 import { askPending, offersAskTheAgent, sendTarget, useAskTheAgent } from "@/components/work-items/WorkItemAskAgent";
 import { STALE_REASON_LABELS, staleBadgeText } from "@/lib/work-item-effects";
@@ -1396,7 +1397,21 @@ export default function WorkItemsTab({
                 <div className="space-y-2">
                   {/* No page-level select row above the cards (Sam, 14 Nov 2026): the page box
                       belongs in the DataTable toolbar row (item dev:data-table-grid-select-in-toolbar). */}
-                  {gridRows.map(renderItem)}
+                  {/* One row that fails to render falls back alone; the list stays (#5983). */}
+                  {gridRows.map((item) => (
+                    <WorkItemRowBoundary
+                      key={item.id}
+                      render={() => renderItem(item)}
+                      fallback={
+                        <Card data-testid="work-item-row-failed" data-work-item-id={item.id} className={cn(OPS_ROW_CARD, OPS_ROW_HEIGHT)}>
+                          <CardContent className="flex h-full min-w-0 flex-col justify-center px-4 py-2.5">
+                            <TruncatedText text={item.title} className="font-medium" />
+                            <span className="content-compact text-default-secondary">{t_i18n("This work item could not be shown.")}</span>
+                          </CardContent>
+                        </Card>
+                      }
+                    />
+                  ))}
                 </div>
               )
             : graphView

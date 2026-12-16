@@ -90,7 +90,9 @@ def test_the_ci_jobs_run_the_shipped_storage_image():
 
     for workflow in ("ci.yml", "deploy.yml"):
         text = (REPO_ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
-        assert f"            {image}\n" in text, workflow
+        # The jobs pull the same upstream image through Google's Docker Hub cache
+        # (#5993): anonymous Docker Hub pulls fail on its rate limit.
+        assert f"            mirror.gcr.io/{image}\n" in text, workflow
         assert "            -e RUSTFS_OBS_LOG_DIRECTORY= \\\n" in text, workflow
         assert "            -e RUSTFS_CHECK_UPDATE=false \\\n" in text, workflow
         assert "pgsty/silo" not in text, workflow
