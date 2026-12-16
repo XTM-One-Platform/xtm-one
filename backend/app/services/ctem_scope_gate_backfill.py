@@ -521,7 +521,9 @@ async def apply(
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
 #: #4644: the cases proposed before it get the close option on their open decision at the next boot.
 #: #4876: the cases opened on a signal whose recorder inferred the version close at the next boot.
-UPGRADE_REPAIR_VERSION = "4876"
+#: #5723: the side findings an agent recorded under its own id, held ``score_missing``, are decided again with the
+#: evaluator / fallback reader at the next boot.
+UPGRADE_REPAIR_VERSION = "5723"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"

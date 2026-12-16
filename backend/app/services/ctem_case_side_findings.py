@@ -265,6 +265,7 @@ async def record(
     now: datetime,
     recorded_via: str = "listener",
     agent_id: str | None = None,
+    recorded_by: str | None = None,
     pending: list[Any] | None = None,
     held: Any | None = None,
 ) -> tuple[Any, str | None]:
@@ -275,6 +276,11 @@ async def record(
     *pending* collects the case events to raise after the caller's commit. *held* is the finding's
     :data:`UNRECORDED` event a retry starts from: a retry that fails again refreshes its reason instead
     of adding one more event, so a held close retried daily keeps one event per finding.
+
+    *recorded_by* (#5723) is the person the signal is recorded for (the user an agent's tool acts for),
+    whose OpenCTI and OpenCRQ access the scope gate reads with; *actor* (the agent) stays the actor of the
+    history event and *agent_id* goes to ``recorded_by_agent_id``. Without it the signal is recorded for
+    *actor*, as before.
     """
     from app.services import ctem_cases as rules
     from app.services import ctem_scope_gate_store
@@ -291,7 +297,7 @@ async def record(
                 organization_id=case.organization_id,
                 signal=signal_input(finding, case_id=case.id),
                 recorded_via=recorded_via,
-                recorded_by=actor or rules.SYSTEM_ACTOR,
+                recorded_by=recorded_by or actor or rules.SYSTEM_ACTOR,
                 now=now,
                 recorded_by_agent_id=agent_id,
             )
@@ -361,17 +367,35 @@ def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
 
 
 async def record_pending_before_close(
-    db: AsyncSession, case: Any, *, actor: str, now: datetime, pending: list[Any] | None = None
+    db: AsyncSession,
+    case: Any,
+    *,
+    actor: str,
+    now: datetime,
+    pending: list[Any] | None = None,
+    recorded_by: str | None = None,
+    agent_id: str | None = None,
 ) -> list[str]:
     """The close guard (#4994): record every side finding of *case* not recorded yet; the ones that still fail.
 
     Answers one line per finding that could not be recorded: the caller holds the close on it
     (a person's or an agent's close is refused with the lines, the sweep proposes the close).
+    *recorded_by* and *agent_id* as :func:`record` (#5723): an agent's close records for its user.
     """
     waiting = _held(await history_of(db, case.id))
     failed: list[str] = []
     for finding, held in waiting:
-        _, why = await record(db, case, finding, actor=actor, now=now, pending=pending, held=held)
+        _, why = await record(
+            db,
+            case,
+            finding,
+            actor=actor,
+            now=now,
+            pending=pending,
+            held=held,
+            recorded_by=recorded_by,
+            agent_id=agent_id,
+        )
         if why:
             failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
     return failed

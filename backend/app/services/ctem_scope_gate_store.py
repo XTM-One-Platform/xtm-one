@@ -230,7 +230,7 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
         )
         .limit(100)
     )
-    if not await recorder_reads_all(db, row.recorded_by):
+    if not recorded_by_its_agent(row) and not await recorder_reads_all(db, row.recorded_by):
         statement = statement.where(CtemSignal.recorded_by == row.recorded_by)
     others = (await db.execute(statement)).scalars().all()
     return [
@@ -260,15 +260,29 @@ def _scenario_criticality(scenario: dict[str, Any]) -> str:
     return "low"
 
 
+def recorded_by_its_agent(row: Any) -> bool:
+    """#5723: a signal whose recorder is the agent that recorded it, not a person.
+
+    Before #5723 a side finding written through ``update_ctem_case`` was recorded with the agent id as
+    ``recorded_by`` (and in ``recorded_by_agent_id``): no OpenCTI or OpenCRQ access is minted for an
+    agent id, so every score read failed and the signal held ``score_missing``. Such a row is read like
+    a ``system`` signal: with the evaluator, else the fallback reader.
+    """
+    recorder = str(getattr(row, "recorded_by", "") or "")
+    agent = str(getattr(row, "recorded_by_agent_id", "") or "")
+    return bool(recorder) and recorder == agent
+
+
 def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUID | None:
     """Whose OpenCRQ connection reads the risk scenarios of *row* (#933): its recorder's own.
 
     A ``system`` signal (read by administrators only) uses the evaluating
-    administrator's; a recorder id that is no user reads nothing.
+    administrator's, and so does a signal its own agent recorded (#5723); a
+    recorder id that is no user reads nothing.
     """
     from app.services.ctem_signals import SYSTEM_ACTOR
 
-    if not row.recorded_by or row.recorded_by == SYSTEM_ACTOR:
+    if not row.recorded_by or row.recorded_by == SYSTEM_ACTOR or recorded_by_its_agent(row):
         return evaluator_id
     try:
         return uuid.UUID(str(row.recorded_by))
