@@ -1780,6 +1780,12 @@ async def open_from_signal(
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
+    # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
+    from app.services.ctem_accepted_device import hold_on_accepted
+
+    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
+        return None
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
