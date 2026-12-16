@@ -24,7 +24,12 @@ from app.services.ctem_signal_listeners import OPENCTI_EXTENSION
 
 
 class _Table:
-    """The live inbox rows; a claim takes the oldest rows no other worker holds."""
+    """The inbox rows; a claim takes the oldest live rows under a lease, as ``SKIP LOCKED`` does.
+
+    A row leaves the inbox only when deleted. A claimed row stays under its lease (``leased``) until
+    it is deleted, given back (live again) or retried (held under the retry backoff, ``held``); a row
+    still under its claim lease once a pass ended was left for its lease.
+    """
 
     def __init__(self, count: int) -> None:
         self.rows = [
@@ -40,21 +45,37 @@ class _Table:
             )
             for i in range(count)
         ]
+        self.leased: dict[Any, Any] = {}
+        self.held: dict[Any, Any] = {}
+        self.dead: dict[Any, Any] = {}
         self.deleted: list[Any] = []
-        self.given_back: list[Any] = []
 
     def depth(self) -> int:
+        """The live rows, claimable again."""
         return len(self.rows)
+
+    def total(self) -> int:
+        """Every row still in the inbox: live, under a lease, held for a retry or dead-lettered."""
+        return len(self.rows) + len(self.leased) + len(self.held) + len(self.dead)
 
     async def claim(self, _db: Any, limit: int, **_k: Any) -> list[Any]:
         taken, self.rows = self.rows[:limit], self.rows[limit:]
+        self.leased.update((row.id, row) for row in taken)
         return taken
 
     async def delete(self, row_id: Any) -> None:
+        del self.leased[row_id]
         self.deleted.append(row_id)
 
     async def give_back(self, row_ids: list[Any]) -> None:
-        self.given_back.extend(row_ids)
+        back = [self.leased.pop(row_id) for row_id in row_ids]
+        self.rows = sorted(self.rows + back, key=lambda row: row.created_at)
+
+    async def retry(self, row_id: Any, _error: str) -> None:
+        self.held[row_id] = self.leased.pop(row_id)
+
+    async def dead_letter(self, row_id: Any, _error: str) -> None:
+        self.dead[row_id] = self.leased.pop(row_id)
 
 
 class _Session:
@@ -79,6 +100,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any, workers:
     monkeypatch.setattr(inbox, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=table.delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
+    monkeypatch.setattr(inbox, "_retry", table.retry)
+    monkeypatch.setattr(inbox, "_dead_letter", table.dead_letter)
     monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
     monkeypatch.setattr(inbox, "DRAIN_WORKERS", workers)
     monkeypatch.setattr(inbox, "_record_seconds", inbox.INITIAL_RECORD_SECONDS)
@@ -130,9 +153,11 @@ async def test_four_workers_drain_a_slow_backlog_faster_than_one(monkeypatch: py
         monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
         totals = await inbox.drain_within(limit=50, deadline=time.monotonic() + 0.5)
         drained[workers] = totals["recorded"]
-        # Nothing lost: every claimed row is recorded and deleted, or given back.
-        assert totals["recorded"] + totals["deferred"] + table.depth() == 5000
+        # Nothing lost: a row leaves the inbox only recorded and deleted; one whose recording timed out (a
+        # loaded runner) is held for its retry, the rest are live again; none is left under its claim lease.
         assert len(table.deleted) == totals["recorded"]
+        assert len(table.held) == totals["retried"] and not table.dead and not table.leased
+        assert totals["recorded"] + table.total() == 5000
     assert drained[4] > 2 * drained[1] > 0
 
 
@@ -147,11 +172,18 @@ async def test_the_backlog_depth_falls_at_every_pass(monkeypatch: pytest.MonkeyP
     _patch(monkeypatch, table, record, workers=4)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
     depths = [table.depth()]
+    recorded = [0]
     while table.depth():
-        await inbox.drain_within(limit=200, deadline=time.monotonic() + 0.2)
+        totals = await inbox.drain_within(limit=200, deadline=time.monotonic() + 0.2)
         depths.append(table.depth())
+        recorded.append(totals["recorded"])
         assert len(depths) < 200, "the backlog stopped falling"
-    assert all(later < earlier for earlier, later in itertools.pairwise(depths))
+    # A pass starved of time (a loaded runner) claims nothing or gives its rows back: the depth never rises.
+    assert all(later <= earlier for earlier, later in itertools.pairwise(depths))
+    # A pass that records shrinks the backlog, the rows it deferred live again.
+    passes = zip(itertools.pairwise(depths), recorded[1:], strict=True)
+    assert all(later < earlier for (earlier, later), count in passes if count)
+    assert sum(recorded) + len(table.held) == 20_000 and not table.leased
 
 
 def _opencti(row_id: Any, object_id: str, created_at: Any) -> tuple[Any, ...]:

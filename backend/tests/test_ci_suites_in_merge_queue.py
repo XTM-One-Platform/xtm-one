@@ -217,7 +217,10 @@ def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_ru
     assert step["env"]["BASE"] == "${{ inputs.base }}"
     # The input only reaches the script through the environment, never the script text.
     assert "${{" not in step["run"]
-    assert ".merge_base_commit.sha" in step["run"] and "git fetch --no-tags --depth=1" in step["run"]
+    assert ".merge_base_commit.sha" in step["run"] and "fetch --no-tags --depth=1" in step["run"]
+    # A private repository refuses an anonymous fetch: the base is fetched with the job's token.
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "http.https://github.com/.extraheader=AUTHORIZATION: basic" in step["run"]
 
 
 def test_the_required_checks_report_even_a_cancelled_run():

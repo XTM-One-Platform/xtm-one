@@ -178,12 +178,12 @@ async def _group_deciders(db: Any, group_id: uuid.UUID | None) -> list[uuid.UUID
 
 
 async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
-    from sqlalchemy import select
-
+    """Whether *group_id* carries a role with ``ctem.cases.decide`` (#5157: a role capability, not a group field)."""
     from app.models.group import Group
+    from app.services.ctem_access import decide_groups_query
 
-    access = (await db.execute(select(Group.ctem_access).where(Group.id == group_id))).scalar_one_or_none()
-    return bool(access == "decide")
+    row = (await db.execute(decide_groups_query().where(Group.id == group_id))).first()
+    return row is not None
 
 
 async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallback:
