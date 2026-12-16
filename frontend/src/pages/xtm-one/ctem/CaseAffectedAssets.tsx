@@ -83,10 +83,12 @@ const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
  * Asset is the primary name column, so it takes the free width of the table (design standards s.3, #5911): the stacked
  * card at 1728 gave about 500 px to the icon-only Sources column while Asset stayed at 88 px. Its cell is a block cut
  * with its tooltip at the width the other columns leave, above a 9.5rem floor (a 20-character host name, as the case
- * Findings table), so 1080 never scrolls sideways in fr, es or ja; a 50-character FQDN draws whole at 1728.
+ * Findings table) from a 4xl card up; a 50-character FQDN draws whole at 1728. Below 4xl (the stacked card at 1080)
+ * the floor is off: held at 152 px it pushed the table past its 796 px box in es and fr with Other name (UX r1 B1 on
+ * #5916), so the name cuts with its tooltip instead and 1080 never scrolls sideways.
  */
 const ASSET_NAME_CELL = "block";
-const ASSET_NAME_FLOOR = "min-w-[9.5rem]";
+const ASSET_NAME_FLOOR = "@4xl:min-w-[9.5rem]";
 /**
  * The Other name cap (#5869): a short hostname fits, a longer list cuts with its tooltip so the table never scrolls
  * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874).
@@ -345,7 +347,8 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             header: "Sources",
             // The same marks as the Running versions card next to it: one implementation per pattern (UX r2 B1 on #1324).
             cell: (a: CtemCaseAffectedAsset) => (
-              <span className="flex items-center gap-1.5">
+              // w-max: the column sizes to every mark, so three sources never draw past the card (UX r1 B2 on #5916).
+              <span className="flex w-max items-center gap-1.5">
                 {(a.sources ?? []).map((s) => (
                   <SourceMark key={s} source={s} />
                 ))}

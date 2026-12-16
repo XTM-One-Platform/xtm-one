@@ -179,6 +179,17 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(sourcesHeader).toHaveAttribute("data-fill", "fit");
   });
 
+  it("draws every mark of an asset seen by three sources in its one Sources cell (UX r1 B2 on #5916)", () => {
+    draw({
+      ...FROM_INVENTORY,
+      assets: [{ ...FROM_INVENTORY.assets[0], sources: ["intune", "sbom", "defender"] }],
+    });
+    const row = screen.getByTestId("ctem-case-affected-asset-row");
+    const marks = within(row).getAllByTestId("ctem-case-version-source");
+    expect(marks).toHaveLength(3);
+    expect(marks[0].parentElement).toBe(marks[2].parentElement);
+  });
+
   // A patch case (#3885): the exposed assets by default, the fixed ones behind a switch, the version's reading named.
   const PATCH_CASE: CtemCaseAffectedAssets = {
     version_source: "inventory",
