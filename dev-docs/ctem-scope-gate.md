@@ -396,7 +396,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    resolves its tenant inside its timeout, and the pass stops itself
    `LOOKUP_RETRY_STOP_SECONDS` (5 s) past its budget, inside the grace: its run is
    kept `partial`, the rows committed counted and the rest `deferred`, never
-   cancelled at the hard limit. On its own background pass (`lookup
+   cancelled at the hard limit. #5949: one row's decision is cut past
+   `LOOKUP_RETRY_ROW_SECONDS` (4 s) or the decision bound, its savepoint rolled
+   back, and the row is rotated with its attempt counted (`mark_lookup_cut`:
+   `lookup_attempts` + 1, `lookup_cut_at`, exhausted at the cap), like the rows
+   the prefetch stopped at: one slow head row no longer holds the selection run
+   after run (0 decided, 500 deferred, `ctem_pass_stalled`), and the rows behind
+   it are decided in the same run. A bulk CVE read that answered nothing says
+   why in the phases (`bulk_unanswered_no_access`, `_no_reader`, `_failed`).
+   On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
    `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
