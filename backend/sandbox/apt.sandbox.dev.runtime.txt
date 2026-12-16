@@ -8,6 +8,8 @@
 #      purpose, as sandbox-python-rules names it for GitPython.
 # libxmlsec1-openssl, libxml2, libxslt1.1: xmlsec (python3-saml) at import time.
 # libmagic1t64: python-magic, imported by pycti at import time.
+# libatomic1: the Playwright driver (node) loads libatomic.so.1; the builder
+#      stage has it only as a compiler dependency, which this stage lacks.
 # ca-certificates: the system bundle the eMudhra check reads; no
 #      network reaches it from a sandbox.
 # python-dev also installs Playwright's headless Chromium and its OS
@@ -19,3 +21,4 @@ libxmlsec1-openssl
 libxml2
 libxslt1.1
 libmagic1t64
+libatomic1
