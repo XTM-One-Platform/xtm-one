@@ -22,7 +22,7 @@
  * worker, so a case only an observer hears reads "off" or "none", never
  * "Worked by".
  */
-import type { CtemCaseDecisionCard, CtemCaseGateRecord, CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { isCaseDecisionCard, type CtemCaseDecisionCard, type CtemCaseGateRecord, type CtemCaseRun, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import type { CaseCatchUp } from "./case-catch-up";
 
 /** The fields of an assignment the reader needs. */
@@ -311,7 +311,8 @@ export function caseLoopWait(input: {
     const gate = waiting.reduce((a, b) => ((a.asked_at ?? "") >= (b.asked_at ?? "") ? a : b));
     return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null };
   }
-  const cards = (input.caseDecisions ?? []).filter((d) => d.waiting);
+  // #5875: a PIR desk filing card decides a filing outside cases: it never names what the case waits on.
+  const cards = (input.caseDecisions ?? []).filter((d) => d.waiting && isCaseDecisionCard(d));
   // The backend lists them oldest first: the row names that one (UX round 1 on #5834, B4).
   if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null, title: cards[0].title ?? null };
   if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };

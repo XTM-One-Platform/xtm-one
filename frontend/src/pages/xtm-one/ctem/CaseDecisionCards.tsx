@@ -15,6 +15,10 @@
  * written only when its item carries no question of its own. An answered card reads "Being applied" until its
  * item is done or cancelled, when the backend stops listing it.
  * The artifacts of a decision (a drafted rule, an approved artefact) are #5742's: the tab leaves them to it.
+ *
+ * A PIR desk hunt draft card is a decision of its hunting case, drawn like the others (#5875). A PIR desk filing
+ * card decides an OpenCTI filing outside cases: `CaseRelatedIntelligence` lists it apart, by title with an Open
+ * card link, with no wait, deadline or answer.
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -37,7 +41,7 @@ import { caseDecisionAnchor } from "./case-workers";
 /** What each family asks, when its card holds no question of its own. */
 const FAMILY_ASKS: Record<string, string> = {
   execution_fault: "Whether the failed execution is fixed or accepted, before the case's next re-run",
-  pir_desk: "Whether the drafted intelligence change is approved",
+  pir_desk: "Whether the hunt package for this threat goes to the live graph",
   detection_gap: "How to close the detection gap the case found",
   rule_change: "Whether the detection rule goes to production",
 };
@@ -121,6 +125,33 @@ function DecisionCardPanel({ card }: { card: CtemCaseDecisionCard }) {
         </span>
       )}
     </div>
+  );
+}
+
+/** The PIR desk filing cards linked to the case: related intelligence, outside cases (#5875 C). */
+export function CaseRelatedIntelligence({ cards }: { cards: readonly CtemCaseDecisionCard[] | undefined }) {
+  const { t_i18n } = useFormatter();
+  const navigate = useNavigate();
+  const openDecision = useOpenCaseDecision();
+  const list = cards ?? [];
+  if (list.length === 0) return null;
+  const open = (id: string) => (openDecision ? openDecision(id) : navigate(workItemPath(id)));
+  return (
+    <section className="flex min-w-0 flex-col gap-2" aria-label={t_i18n("Related intelligence")} data-testid="ctem-case-related-intelligence">
+      <span className="font-medium">{t_i18n("Related intelligence")}</span>
+      <span className="text-default-secondary">{t_i18n("Intelligence drafts linked to this case. They are not decisions of the case.")}</span>
+      <ul className="flex min-w-0 flex-col gap-2">
+        {list.map((card) => (
+          <li key={card.work_item_id} className="flex min-w-0 items-center gap-2" data-testid="ctem-case-related-intelligence-row">
+            <span className="min-w-0 flex-1 break-words">{card.title || t_i18n("Intelligence draft")}</span>
+            <Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => open(card.work_item_id)} data-testid="ctem-case-related-intelligence-open">
+              <Icon name={openDecision ? "maximize-2" : "external-link"} size={16} aria-hidden />
+              {t_i18n("Open card")}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

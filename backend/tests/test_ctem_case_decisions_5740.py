@@ -2,9 +2,11 @@
 
 """#5740: the case page lists every open decision card of a case, not only ``ctem:<x>:<case id>`` keys.
 
-``ctem_gate_order.case_decisions`` reads the four readers ``pending_decisions`` merges (an execution
-fault, a PIR desk card, a detection gap card, a rule's production change) with the viewer's own
-visibility; an answered card stays listed (``waiting`` false, "being applied") until its item is done
+``ctem_gate_order.case_decisions`` reads the three readers ``pending_decisions`` merges (an execution
+fault, a detection gap card, a rule's production change) plus the PIR desk cards linked to the case,
+with the viewer's own visibility. A PIR desk card carries ``scope`` (#5875): a hunt draft card is a
+decision of its hunting case, counted in ``pending_decisions`` and ``decisions_wait``; a filing card (or a
+legacy card with no ``draft_scope``) is neither; an answered card stays listed (``waiting`` false, "being applied") until its item is done
 or cancelled; another case's card is never listed. ``decisions_wait`` names the open cards when no
 gate waits, and ``case_ids_of`` links each card back to its case.
 """
@@ -87,7 +89,61 @@ async def test_one_card_of_each_family_is_listed_and_matches_pending_decisions(l
     assert all(r["waiting"] for r in rows)
     assert all(r["title"] for r in rows)
     pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
-    assert {p["work_item_id"] for p in pending} == {r["work_item_id"] for r in rows}
+    # Every decision of the case, the PIR desk filing card excepted (#5875): it decides a filing, never the case.
+    assert rows[1]["scope"] == "filing"
+    assert {p["work_item_id"] for p in pending} == {r["work_item_id"] for r in rows if r["family"] != "pir_desk"}
+
+
+async def test_a_hunt_draft_card_is_a_decision_of_its_hunting_case(listed: dict[str, Any]) -> None:
+    # #5875 A and F: one draft per hunted threat, its card a decision of the case its hunt opened or joined.
+    hunt = {
+        "id": "hunt",
+        "correlation_key": "opencti:pir-desk:approval:draft:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+        "title": "Approve the hunt package for APT-X",
+        "payload": {"ctem_case_id": CASE, "draft_scope": "hunt", "threat_id": "threat--x"},
+        "created_at": "2026-12-15T09:00:00Z",
+        "needs_human": True,
+    }
+    listed["items"] = [hunt, *[c for c in _cards(CASE) if c["id"] == "pir"]]
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert [(r["work_item_id"], r["scope"]) for r in rows] == [("hunt", "hunt"), ("pir", "filing")]
+    assert [p["work_item_id"] for p in await ctem_gate_order.pending_decisions(CASE, user_id="viewer")] == ["hunt"]
+    wait = ctem_gate_order.decisions_wait(None, rows, "owner")
+    assert wait == {"gate": None, "by": "owner", "since": "2026-12-15T09:00:00Z", "decisions": 1}
+    # Another case never lists the hunt card (#5875 acceptance 3).
+    assert await ctem_gate_order.case_decisions(OTHER, user_id="viewer") == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param({"draft_scope": "hunt"}, "hunt", id="hunt"),
+        pytest.param({"draft_scope": "HUNT "}, "hunt", id="hunt-loose"),
+        pytest.param({"draft_scope": "filing"}, "filing", id="filing"),
+        pytest.param({}, "filing", id="legacy"),
+        pytest.param(None, "filing", id="no-payload"),
+    ],
+)
+def test_pir_card_scope_reads_hunt_only_when_the_card_says_so(payload: Any, expected: str) -> None:
+    assert ctem_gate_order.pir_card_scope(payload) == expected
+
+
+async def test_a_filing_card_alone_is_never_what_the_case_waits_on(listed: dict[str, Any]) -> None:
+    # #5875 acceptance 7: a case whose only open card is a filing card, no gate open, waits on nothing.
+    listed["items"] = [c for c in _cards(CASE) if c["id"] == "pir"]
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert [r["family"] for r in rows] == ["pir_desk"]
+    assert await ctem_gate_order.pending_decisions(CASE, user_id="viewer") == []
+    assert ctem_gate_order.decisions_wait(None, rows, "owner") is None
+    parked = {"gate": None, "by": "person", "since": "x"}
+    assert ctem_gate_order.decisions_wait(parked, rows, "owner") == parked
+
+
+async def test_the_case_waits_on_its_own_cards_never_on_a_filing_card(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(CASE)
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    wait = ctem_gate_order.decisions_wait(None, rows, "owner")
+    assert wait == {"gate": None, "by": "owner", "since": "2026-12-15T10:00:00Z", "decisions": 3}
 
 
 async def test_an_answered_card_stays_being_applied_and_leaves_pending_decisions(listed: dict[str, Any]) -> None:

@@ -24970,7 +24970,10 @@
   "Waiting for: {decision} and {more, plural, other {# more}}": "Waiting for: {decision} and {more, plural, other {# more}}",
   "{count, plural, one {# decision} other {# decisions}} in this step, {waiting, plural, =0 {none waiting for you} other {# waiting for you}}": "{count, plural, one {# decision} other {# decisions}} in this step, {waiting, plural, =0 {none waiting for you} other {# waiting for you}}",
   "Whether the failed execution is fixed or accepted, before the case's next re-run": "Whether the failed execution is fixed or accepted, before the case's next re-run",
-  "Whether the drafted intelligence change is approved": "Whether the drafted intelligence change is approved",
   "How to close the detection gap the case found": "How to close the detection gap the case found",
-  "Whether the detection rule goes to production": "Whether the detection rule goes to production"
+  "Whether the detection rule goes to production": "Whether the detection rule goes to production",
+  "Related intelligence": "Related intelligence",
+  "Intelligence drafts linked to this case. They are not decisions of the case.": "Intelligence drafts linked to this case. They are not decisions of the case.",
+  "Intelligence draft": "Intelligence draft",
+  "Whether the hunt package for this threat goes to the live graph": "Whether the hunt package for this threat goes to the live graph"
 }

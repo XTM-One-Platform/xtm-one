@@ -953,6 +953,13 @@ export interface CtemCaseDecisionCard {
   asked_at: string | null;
   deadline: string | null;
   overdue?: boolean;
+  /** A PIR desk card's scope (#5875): `hunt` is a decision of its hunting case; `filing` decides a filing outside cases. */
+  scope?: "hunt" | "filing" | null;
+}
+
+/** Whether a decision card is a decision of the case: every card but a PIR desk filing card (#5875). */
+export function isCaseDecisionCard(card: Pick<CtemCaseDecisionCard, "family" | "scope">): boolean {
+  return card.family !== "pir_desk" || card.scope === "hunt";
 }
 
 /** `owner_fleet` of a case: `active` false when no active fleet owns it (#1390). */

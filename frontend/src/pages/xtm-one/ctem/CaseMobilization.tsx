@@ -25,6 +25,7 @@ import type {
   CtemCaseTicket,
   CtemTicketingTarget,
 } from "@/hooks/api/useCtemCasesApi";
+import { isCaseDecisionCard } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip } from "./case-icons";
 import {
@@ -41,7 +42,7 @@ import {
   type DeployedRule,
 } from "./case-mobilization";
 import { REMEDIATION_GATE, latestGate, remediationOptionLines } from "./case-gates";
-import { CaseDecisionCards } from "./CaseDecisionCards";
+import { CaseDecisionCards, CaseRelatedIntelligence } from "./CaseDecisionCards";
 import { CaseDeployedRules, CaseDraftedRules } from "./CaseDetectionRules";
 import { CaseGateDecision } from "./CaseGateDecision";
 import { CaseRemediationDecision } from "./CaseRemediationDecision";
@@ -142,9 +143,12 @@ export function CaseMobilization({
   decisions?: readonly CtemCaseDecisionCard[];
 }) {
   const { t_i18n, intl } = useFormatter();
-  const fixCards = (decisions ?? []).filter((d) => d.family === "pir_desk");
+  // #5875: a PIR desk hunt card is a decision of its hunting case (the Fix chosen step); a filing card decides a
+  // filing outside cases, listed below the steps as related intelligence.
+  const intelligence = (decisions ?? []).filter((d) => !isCaseDecisionCard(d));
+  const fixCards = (decisions ?? []).filter((d) => d.family === "pir_desk" && isCaseDecisionCard(d));
   const productionCards = (decisions ?? []).filter((d) => d.family === "rule_change" || d.family === "detection_gap");
-  const retestCards = (decisions ?? []).filter((d) => !fixCards.includes(d) && !productionCards.includes(d));
+  const retestCards = (decisions ?? []).filter((d) => d.family !== "pir_desk" && !productionCards.includes(d));
   const changes = appliedChanges(history);
   const deployedByChange = changes.map((change) => (change.kind === "detection_rule" ? deployedRules(change, rules) : []));
   const drafted = draftedOnly(rules, deployedByChange.flat());
@@ -157,7 +161,7 @@ export function CaseMobilization({
   const fixShown = hasFix || drafted.length > 0 || fixCards.length > 0;
   const productionShown = !!production || changes.length > 0 || productionCards.length > 0;
   const retestShown = !!retest || retestCards.length > 0;
-  const empty = !fixShown && !mobilize && !hasTicket && !productionShown && !retestShown;
+  const empty = !fixShown && !mobilize && !hasTicket && !productionShown && !retestShown && intelligence.length === 0;
   if (useHideEmptySection(empty)) return null;
 
   // Each step's number among the steps shown, in reading order.
@@ -219,6 +223,7 @@ export function CaseMobilization({
             </FlowStep>
           )}
         </ol>
+        <CaseRelatedIntelligence cards={intelligence} />
       </CardContent>
     </Card>
   );
