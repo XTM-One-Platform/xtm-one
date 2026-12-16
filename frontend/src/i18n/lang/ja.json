@@ -25019,5 +25019,10 @@
   "Other trigger": "その他のトリガー",
   "Re-running": "再実行中",
   "Could not re-run this run: {reason}": "この実行を再実行できませんでした: {reason}",
-  "Ended {time}": "終了 {time}"
+  "Ended {time}": "終了 {time}",
+  "Partner task": "パートナータスク",
+  "External reference": "外部参照",
+  "This work item could not be shown.": "この作業項目を表示できません。",
+  "A tag releases it once a matching tag carries the change.": "一致するタグに変更が含まれると解放されます。",
+  "A partner task releases it once it ends.": "パートナータスクが終了すると解放されます。"
 }

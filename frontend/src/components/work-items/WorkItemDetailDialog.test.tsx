@@ -954,6 +954,27 @@ describe("the work item detail", () => {
     expect(screen.queryByText("Mark done")).toBeNull();
   });
 
+  // #5983: the item page of an item blocked on a partner (A2A) task, which has no
+  // repository, renders its chip and its release sentence instead of throwing.
+  it("renders an item blocked on an a2a_task and on a reference without a repository", () => {
+    openDialog(
+      item({
+        status: "blocked",
+        blocked_on_refs: [
+          { kind: "a2a_task", task: "58746a1f-1111-2222-3333-444455556666", release_on: "completed" },
+          { kind: "issue", number: 3, release_on: "closed" },
+        ],
+        context: context({ pickup: { ...context().pickup, state: "waiting_for_refs", auto_cancel_at: null } }),
+      }),
+      { close: vi.fn() },
+    );
+    const why = screen.getByTestId("work-item-blocked-why");
+    expect(why.querySelector('[aria-label="Partner task: 58746a1f"]')).toBeTruthy();
+    expect(why.querySelector('[data-blocked-ref="#3"]')).toBeTruthy();
+    const kinds = screen.getAllByTestId("work-item-ref-release").map((el) => el.getAttribute("data-kind"));
+    expect(kinds).toEqual(["issue", "a2a_task"]);
+  });
+
   // #842, J.2: one sentence per kind, and the pull request sentence follows release_on.
   it("says merged, not merged or closed, when every pull request waits for its merge", () => {
     openDialog(

@@ -7007,19 +7007,35 @@ export interface WorkItemFleetImpactRef {
 
 /**
  * `work_item_blocked_refs.normalize_blocked_on_refs`: a pull request, issue,
- * deployment or workflow run a blocked item waits for. `state` is set once it
- * is satisfied (merged or closed, deployed, succeeded); the item goes back to
- * the queue when every one is. A deployment names its pull request (`number`)
- * or its commit (`sha`); a workflow run names its `workflow`, no number.
+ * deployment, workflow run, tag or partner (A2A) task a blocked item waits for
+ * (`REF_KINDS`). `state` is set once it is satisfied (merged or closed,
+ * deployed, succeeded, created, completed or ended); the item goes back to the
+ * queue when every one is. A deployment names its pull request (`number`) or
+ * its commit (`sha`); a workflow run names its `workflow`, no number; a tag
+ * names its `pattern`; an `a2a_task` names its `task` and has NO `repo` (#5983):
+ * every reader treats `repo` as optional and a kind it does not know as a
+ * neutral external reference, never throws.
  */
 export interface WorkItemBlockedRef {
-  repo: string;
-  kind: "pull_request" | "issue" | "deployment" | "workflow_run";
+  repo?: string | null;
+  kind: "pull_request" | "issue" | "deployment" | "workflow_run" | "tag" | "a2a_task";
   number?: number | null;
   sha?: string | null;
   workflow?: string | null;
-  release_on: "merged" | "closed" | "merged_or_closed" | "deployed" | "succeeded";
-  state?: "merged" | "closed" | "deployed" | "succeeded" | null;
+  /** A tag reference: the tag name glob it waits for. */
+  pattern?: string | null;
+  /** An `a2a_task` reference: the partner task id (the delegation's collect_task_id). */
+  task?: string | null;
+  release_on:
+    | "merged"
+    | "closed"
+    | "merged_or_closed"
+    | "deployed"
+    | "succeeded"
+    | "created"
+    | "completed"
+    | "terminal";
+  state?: "merged" | "closed" | "deployed" | "succeeded" | "created" | "completed" | "ended" | null;
   at?: string | null;
 }
 
