@@ -85,6 +85,13 @@ class SourceRead:
     tried_at: str = ""
     #: The read still runs past the sweep's wait (#5584 reopen 4): the next sweep takes its answer.
     pending: bool = False
+    #: #5987: per device (folded name), what the source knows of it: ``device_id`` (the Defender machine id),
+    #: ``last_seen`` (the machine's lastSeen) and ``sensor_last_event`` (its last advanced hunting event).
+    details: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: #5987: the devices left out because the EDR's own telemetry shows them reporting.
+    reporting: list[str] = field(default_factory=list)
+    #: #5987: why the telemetry cross-check did not run, ``""`` when it ran (the devices are then kept).
+    telemetry_error: str = ""
 
     @property
     def read(self) -> bool:
@@ -181,6 +188,70 @@ def refused_message(status: int, permission: str) -> str:
     )
 
 
+#: #5987: a device with an EDR event this recent is reporting, so it is no member of a sensor health case.
+TELEMETRY_WINDOW = "1h"
+#: #5987: a Defender machine id, checked before it is written into a query.
+_MACHINE_ID = re.compile(r"^[0-9a-f]{16,64}$")
+#: #5987: the line a sensor health member says, so it is never read as a stale-device case.
+STALE_POLICY_LINE = (
+    "The device is on but sends no EDR data: the stale-device policy does not apply "
+    "(it applies only when every source stops reporting)."
+)
+
+
+def telemetry_query(machine_ids: list[str]) -> str:
+    """The KQL of the last EDR event of each of *machine_ids* within :data:`TELEMETRY_WINDOW` (#5987, pure).
+
+    Each id is checked against a hexadecimal machine id before it is written into the query.
+    """
+    ids = [i for i in machine_ids if _MACHINE_ID.match(i)]
+    if not ids:
+        raise ValueError("no machine id")
+    listed = ", ".join(f'"{i}"' for i in ids)
+    return (
+        f"DeviceInfo | where Timestamp > ago({TELEMETRY_WINDOW}) | where DeviceId in ({listed})"
+        " | summarize LastEvent = max(Timestamp) by DeviceId"
+    )
+
+
+def machine_details(machines: list[dict[str, Any]], row_of: Any) -> dict[str, dict[str, str]]:
+    """Per folded device name, its Defender machine id and lastSeen (#5987, pure).
+
+    Name variants of one machine id (``X de Y`` / ``X-de-Y``) fold to the first name met.
+    """
+    out: dict[str, dict[str, str]] = {}
+    for machine in machines:
+        row = row_of(machine)
+        name = " ".join(str(row.get("name") or "").split())[:200]
+        if not name:
+            continue
+        out.setdefault(
+            name.lower(),
+            {"device_id": str(row.get("external_id") or ""), "last_seen": str(row.get("last_seen") or "")},
+        )
+    return out
+
+
+def without_reporting(
+    devices: list[str], details: dict[str, dict[str, str]], last_events: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """*devices* split into (silent, reporting) by the EDR's last event per machine id (#5987, pure).
+
+    A device whose machine id has an event in the window is reporting; the event time is kept on its details.
+    """
+    silent: list[str] = []
+    reporting: list[str] = []
+    for device in devices:
+        info = details.get(device.lower()) or {}
+        event = last_events.get(str(info.get("device_id") or "").lower())
+        if event:
+            info["sensor_last_event"] = event
+            reporting.append(device)
+        else:
+            silent.append(device)
+    return silent, reporting
+
+
 def _names(values: list[Any]) -> list[str]:
     out = [" ".join(str(v).split())[:200] for v in values if isinstance(v, str) and v.strip()]
     return list(dict.fromkeys(out))[:MAX_DEVICES]
@@ -210,7 +281,14 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
             machines, _cut, err = await mde._paged(http, url, headers, mde.DEFENDER, MAX_DEVICES)
             if err:
                 return SourceRead(error=err)
-            return SourceRead(devices=_names([mde.defender_machine_row(m)["name"] for m in machines]))
+            # #5987: by machine id, so name variants of one machine are one device; its id and lastSeen kept.
+            details = machine_details(machines, mde.defender_machine_row)
+            devices = _names(_first_names(machines, mde.defender_machine_row))
+            last_events, telemetry_error = await _last_events(
+                http, headers, [str(v.get("device_id") or "").lower() for v in details.values()]
+            )
+            silent, reporting = without_reporting(devices, details, last_events)
+            return SourceRead(devices=silent, details=details, reporting=reporting, telemetry_error=telemetry_error)
         query_error = await _advanced_query(http, headers, value)
         if isinstance(query_error, SourceRead):
             return query_error
@@ -223,6 +301,47 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+def _first_names(machines: list[dict[str, Any]], row_of: Any) -> list[str]:
+    """One name per Defender machine id, the first met (#5987, pure)."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for machine in machines:
+        row = row_of(machine)
+        ident = str(row.get("external_id") or "").lower() or str(row.get("name") or "").lower()
+        if ident in seen:
+            continue
+        seen.add(ident)
+        out.append(str(row.get("name") or ""))
+    return out
+
+
+async def _last_events(http: Any, headers: dict[str, str], machine_ids: list[str]) -> tuple[dict[str, str], str]:
+    """The last EDR event per machine id within the window, and why it was not read (#5987). Never raises.
+
+    A read that fails keeps every device (``({}, why)``): a device is never dropped on a guess.
+    """
+    from app.services.inventory.connectors import microsoft as mde
+
+    ids = [i for i in machine_ids if _MACHINE_ID.match(i)]
+    if not ids:
+        return {}, ""
+    try:
+        resp = await http.post(
+            f"{mde.MDE_BASE}{ADVANCED_QUERY_PATH}", headers=headers, json={"Query": telemetry_query(ids)}
+        )
+    except Exception as exc:
+        return {}, f"{SOURCE_LABEL}: the telemetry query failed ({type(exc).__name__})"
+    if resp.status_code in (401, 403):
+        return {}, refused_message(resp.status_code, ADVANCED_QUERY_PERMISSION)
+    if resp.status_code >= 400:
+        return {}, f"{SOURCE_LABEL}: the telemetry query answered HTTP {resp.status_code}"
+    out: dict[str, str] = {}
+    for row in (resp.json() or {}).get("Results") or []:
+        if isinstance(row, dict) and row.get("DeviceId") and row.get("LastEvent"):
+            out[str(row["DeviceId"]).lower()] = str(row["LastEvent"])
+    return out, ""
 
 
 async def _advanced_query(http: Any, headers: dict[str, str], scid: str) -> SourceRead | str:

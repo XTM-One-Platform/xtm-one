@@ -1101,7 +1101,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         # Each attached host's module ids, rows stored before #2448 included: asset_id is the inventory id.
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
-        await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        await case_assets.resolve_named_rows(
+            db,
+            getattr(case, "organization_id", None),
+            rendered.get("assets"),
+            # #5987: a control member resolves by the source device id it carries, never an ambiguous name.
+            device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
+        )
         # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
         await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):

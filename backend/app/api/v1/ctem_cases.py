@@ -1543,7 +1543,11 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         await case_assets.enrich_source_ids(db, [*assets, *(affected.get("assets") or [])])
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(
-            db, getattr(case, "organization_id", None), [*assets, *(affected.get("assets") or [])]
+            db,
+            getattr(case, "organization_id", None),
+            [*assets, *(affected.get("assets") or [])],
+            # #5987: a control member resolves by the source device id it carries, never an ambiguous name.
+            device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
         )
         # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
         case_assets.mark_inventory_rows(affected.get("assets"))

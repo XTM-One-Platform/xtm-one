@@ -352,7 +352,68 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
 _NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY})
 
 
-async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None, rows: Iterable[Any] | None) -> None:
+async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
+    """Per folded asset name, the source device id a member signal of the case carries (#5987).
+
+    A control member read from Defender keeps its machine id (``evidence.device_id``), so a name two
+    inventory assets carry still resolves to the one asset that source record belongs to. Never raises.
+    """
+    from app.models.ctem_signal import CtemSignal
+
+    if case_id is None:
+        return {}
+    try:
+        async with db.begin_nested():
+            found = (
+                await db.execute(
+                    select(CtemSignal.subject_ref, CtemSignal.evidence).where(
+                        CtemSignal.case_id == case_id, CtemSignal.subject_kind == "asset"
+                    )
+                )
+            ).all()
+    except Exception:
+        logger.info("CTEM case device ids unavailable", exc_info=True)
+        return {}
+    out: dict[str, str] = {}
+    for ref, evidence in found:
+        device = evidence.get("device_id") if isinstance(evidence, dict) else None
+        if ref and device:
+            out.setdefault(asset_key(ref)[:300], str(device))
+    return out
+
+
+async def _assets_by_device_id(
+    db: AsyncSession, organization_id: uuid.UUID, device_ids: Iterable[str]
+) -> dict[str, Any]:
+    """Per source device id, the one inventory asset whose source record carries it (#5987)."""
+    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
+
+    wanted = list(dict.fromkeys(d for d in device_ids if d))
+    if not wanted:
+        return {}
+    rows = (
+        await db.execute(
+            select(OrganizationAssetSource.external_id, OrganizationAsset.id, OrganizationAsset.name)
+            .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetSource.asset_id)
+            .where(
+                OrganizationAsset.organization_id == organization_id, OrganizationAssetSource.external_id.in_(wanted)
+            )
+        )
+    ).all()
+    by_id: dict[str, list[Any]] = {}
+    for external_id, asset_id, name in rows:
+        kept = by_id.setdefault(str(external_id), [])
+        if all(r[0] != asset_id for r in kept):
+            kept.append((asset_id, name))
+    return {k: v[0] for k, v in by_id.items() if len(v) == 1}
+
+
+async def resolve_named_rows(
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    rows: Iterable[Any] | None,
+    device_ids: Mapping[str, str] | None = None,
+) -> None:
     """Resolve the issue-named *rows* (no ``asset_id``) to the one inventory asset each names (#2492).
 
     One lookup for every row of the read (:func:`resolve_names`). A row whose
@@ -377,6 +438,26 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
     if found is None:
         return
     resolved, ambiguous = found
+    # #5987: a name several assets carry resolves by the source device id its member signal carries.
+    held = {k: device_ids[k] for k in ambiguous if device_ids and device_ids.get(k)}
+    if held and organization_id is not None:
+        try:
+            async with db.begin_nested():
+                by_device = await _assets_by_device_id(db, organization_id, held.values())
+                ids = await _source_ids(db, [a for a, _n in by_device.values()]) if by_device else {}
+        except Exception:
+            logger.info("CTEM case asset resolution by device id unavailable", exc_info=True)
+            by_device, ids = {}, {}
+        for key, device in held.items():
+            asset = by_device.get(device)
+            if asset is None:
+                continue
+            resolved[key] = {
+                "asset_id": str(asset[0]),
+                "name": str(asset[1]),
+                "sources": sorted({s["source"] for s in ids.get(str(asset[0]), [])}),
+                "source_ids": ids.get(str(asset[0]), []),
+            }
     for row in targets:
         key = asset_key(row["name"])[:300]
         hit = resolved.get(key)
