@@ -1,0 +1,384 @@
+"""A re-filed folded change never re-asks what the case applied, keeps its ask, settles once per case and key (#5741).
+
+#5611 re-filed every folded drafted change a technique-less decision did not name: a rule the case had
+already deployed for the same technique was asked again, as a bare Apply / Decline card, and a re-filed
+card could fold into the next decision of the case and be re-filed again when that one ended.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.models import decision_hooks
+from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.models.organization import Organization
+from app.models.user import User
+from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+from app.services import work_item as wi
+from app.services import work_item_case_decision_fold as fold
+from app.services.company_managed_writes import person_writer
+from tests.scratch_database import ALL_TABLES, scratch_database
+from tests.work_item_owner import add_owner, owner_of
+
+NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+WRITER = person_writer(is_admin=False)
+ACCEPT_EFFECT = "The gap stays open as a residual risk the case owner accepts until its end date."
+
+
+def _gap_key(asset: uuid.UUID, technique: str, cause: str) -> str:
+    return f"openaev:detection-desk:gap:{asset}:{technique}:{cause}"
+
+
+# -- pure ------------------------------------------------------------------------------------------
+
+
+def test_an_applied_change_covers_the_same_technique_and_cause() -> None:
+    applied = [fold.Applied("T1059.001", "no_rule", "detection gap k answered done")]
+    entry = {"key": "k", "technique": "t1059.001 PowerShell", "root_cause": "no_rule", "rule_draft": "x"}
+    assert fold.applied_cover(entry, applied) == applied[0]
+    assert fold.applied_cover({**entry, "root_cause": ""}, applied) == applied[0]
+    assert fold.applied_cover({**entry, "root_cause": "no_response"}, applied) is None
+    assert fold.applied_cover({**entry, "technique": "T1547.001"}, applied) is None
+    # A briefing drafts no change: never "covered by an apply", it is simply kept.
+    assert fold.applied_cover({"key": "k", "text": "SLA"}, applied) is None
+
+
+def test_the_folded_artefact_keeps_the_cards_ask_and_payload() -> None:
+    ask = {
+        "question": "Deploy the drafted rule?",
+        "options": [
+            {"key": "done", "label": "Deploy", "effect": "Deployed alert-only, then re-tested."},
+            {"key": "accept_unmet", "label": "Accept as residual risk", "effect": ACCEPT_EFFECT},
+        ],
+        "recommendation": "done",
+    }
+    payload = {"technique": "T1003.001", "control": "EDR rule", "answer": {"option": "x"}, "_dispatch_attempts": 2}
+    entry = fold.folded_artefact("k", payload, "Gap", "Drafted rule", ask)
+    assert entry[fold.ARTEFACT_ASK_FIELD]["options"][1]["effect"] == ACCEPT_EFFECT
+    assert entry[fold.ARTEFACT_PAYLOAD_FIELD] == {"technique": "T1003.001", "control": "EDR rule"}
+    # A payload over the cap keeps its drafted fields alone, never a cut JSON.
+    big = fold.folded_artefact("k", {"technique": "T1", "blob": "x" * (fold.ARTEFACT_PAYLOAD_CAP + 1)}, "G", "D")
+    assert fold.ARTEFACT_PAYLOAD_FIELD not in big and big["technique"] == "T1"
+    assert fold.ARTEFACT_ASK_FIELD not in fold.folded_artefact("k", payload, "G", "D", None)
+
+
+def test_a_refiled_card_is_never_folded() -> None:
+    assert fold.is_refiled({fold.REFILED_FROM_KEY: str(uuid.uuid4())})
+    assert not fold.is_refiled({"technique": "T1"})
+    assert not fold.is_refiled(None)
+
+
+# -- PostgreSQL ------------------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _database() -> AsyncIterator[Any]:
+    decision_hooks._HAS_TABLE.clear()
+    async with scratch_database("refile5741", tables=ALL_TABLES, extensions=("vector",)) as db:
+        yield db.sessions
+
+
+async def _world(sessions: Any) -> dict[str, Any]:
+    org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+    user = User(id=uuid.uuid4(), email=f"r-{uuid.uuid4().hex[:8]}@test.local", full_name="R", hashed_password="x")
+    async with sessions() as session:
+        session.add_all([org, user])
+        await session.flush()
+        case = CtemCase(
+            organization_id=org.id,
+            vertical="cyber",
+            title="Harden EDR",
+            remediation_kind="upgrade",
+            keys=["upgrade:edr@5741"],
+            pinned_issues=[],
+            state="waiting_decision",
+            state_since=NOW,
+        )
+        session.add(case)
+        await session.commit()
+    await add_owner(sessions, user.id)
+    return {"user": user, "case": case.id, "asset": uuid.uuid4()}
+
+
+async def _decision(world: dict[str, Any], key: str) -> dict[str, Any]:
+    return await wi.create_work_item(
+        user_id=str(world["user"].id),
+        title="Decide the case",
+        description="brief",
+        correlation_key=key,
+        payload={"ctem_case_id": str(world["case"])},
+        owner_agent_id=owner_of(world["user"].id),
+        needs_human=True,
+        ask={
+            "question": "Apply the remediation?",
+            "context": "The case's own change.",
+            "options": [{"key": "A", "label": "Apply"}, {"key": "B", "label": "Reject"}],
+            "recommendation": "A",
+        },
+        writer=WRITER,
+    )
+
+
+def _gap_ask(technique: str) -> dict[str, Any]:
+    return {
+        "question": f"Deploy the drafted detection rule for {technique}?",
+        "context": "A detection gap of the case: the simulation ran and nothing alerted.",
+        "options": [
+            {"key": "done", "label": "Deploy the rule", "effect": "Deployed alert-only, then re-tested."},
+            {"key": "accept_unmet", "label": "Accept as residual risk", "effect": ACCEPT_EFFECT},
+            {"key": "declined", "label": "Decline", "effect": "Nothing is deployed; the gap stays open."},
+        ],
+        "recommendation": "accept_unmet",
+    }
+
+
+async def _gap_card(world: dict[str, Any], technique: str, cause: str) -> dict[str, Any]:
+    return await wi.create_work_item(
+        user_id=str(world["user"].id),
+        title=f"Detection gap {technique} {cause}",
+        description=f"Root cause: {cause}. Drafted rule for {technique}: process where name == {technique}",
+        correlation_key=_gap_key(world["asset"], technique, cause),
+        payload={
+            "ctem_case_id": str(world["case"]),
+            "asset_id": str(world["asset"]),
+            "technique": technique,
+            "root_cause": cause,
+            "control": "EDR detection rule",
+            "remediation": f"Deploy the rule for {technique}",
+            "missing": ["detection"],
+        },
+        owner_agent_id=owner_of(world["user"].id),
+        needs_human=True,
+        ask=_gap_ask(technique),
+        writer=WRITER,
+    )
+
+
+async def _answer(sessions: Any, item_id: str, option: str) -> None:
+    async with sessions() as session:
+        stored = await session.get(WorkItem, uuid.UUID(item_id))
+        assert stored is not None
+        stored.payload = {**(stored.payload or {}), "answer": {"option": option, "label": option}}
+        await session.commit()
+
+
+async def _gap_applied(sessions: Any, world: dict[str, Any], technique: str, cause: str) -> None:
+    """The detection desk deployed the case's rule for *technique* and recorded the gap answer (done)."""
+    key = f"{world['asset']}:{technique}:{cause}"
+    async with sessions() as session:
+        session.add_all(
+            [
+                CtemCaseEvent(
+                    case_id=world["case"],
+                    actor="desk",
+                    kind="detection_gap",
+                    at=NOW,
+                    from_value=key,
+                    to_value=cause,
+                    reason="Deploy the rule",
+                    evidence=json.dumps(
+                        {"technique": technique, "rule_draft": f"title: Rule {technique}\nlevel: high"}
+                    ),
+                ),
+                CtemCaseEvent(
+                    case_id=world["case"],
+                    actor="desk",
+                    kind="detection_gap",
+                    at=NOW + timedelta(minutes=1),
+                    from_value=key,
+                    to_value="answered:done",
+                    # After the proposal: the view reads the gap events oldest first.
+                    reason="case decision approved",
+                ),
+            ]
+        )
+        await session.commit()
+
+
+async def _open_cards(sessions: Any) -> dict[str, WorkItem]:
+    async with sessions() as session:
+        rows = await session.execute(
+            select(WorkItem).where(WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES), WorkItem.needs_human.is_(True))
+        )
+        return {str(r.correlation_key): r for r in rows.scalars()}
+
+
+@pytest.mark.integration
+async def test_a_folded_draft_the_case_already_applied_is_not_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:remediation:{world['case']}")
+        card = await _gap_card(world, "T1059.001", "no_rule")
+        assert card["folded_into"] == host["id"]
+        await _gap_applied(sessions, world, "T1059.001", "no_rule")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+
+        key = _gap_key(world["asset"], "T1059.001", "no_rule")
+        assert key not in await _open_cards(sessions)
+        async with sessions() as session:
+            rows = (await session.execute(select(WorkItem).where(WorkItem.correlation_key == key))).scalars().all()
+            assert [r.status for r in rows] == ["cancelled"]
+            assert fold.is_platform_cancel(rows[0].payload)
+            assert "Settled (#5741)" in (rows[0].description or "") and "answered done" in (rows[0].description or "")
+            notes = (
+                await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["case"]))
+            ).scalars()
+            text_ = " ".join(str(n.reason or "") for n in notes)
+            assert "already applied on the case, not asked again (#5741)" in text_
+
+
+@pytest.mark.integration
+async def test_a_refiled_draft_keeps_the_cards_own_ask_and_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:remediation:{world['case']}")
+        await _gap_card(world, "T1547.001", "no_rule")
+        # The case applied a rule on another technique: it overlaps nothing of T1547.001.
+        await _gap_applied(sessions, world, "T1059.001", "no_rule")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+
+        cards = await _open_cards(sessions)
+        refiled = cards[_gap_key(world["asset"], "T1547.001", "no_rule")]
+        ask = refiled.ask or {}
+        assert ask["question"] == "Deploy the drafted detection rule for T1547.001?"
+        assert [o["key"] for o in ask["options"]] == ["done", "accept_unmet", "declined"]
+        assert ask["options"][1]["effect"] == ACCEPT_EFFECT
+        assert ask["recommendation"] == "accept_unmet"
+        assert host["id"] in ask["context"] and "nothing alerted" in ask["context"]
+        payload = refiled.payload or {}
+        assert payload["control"] == "EDR detection rule"
+        assert payload["remediation"] == "Deploy the rule for T1547.001"
+        assert payload["missing"] == ["detection"]
+        assert payload[fold.REFILED_FROM_KEY] == host["id"]
+
+
+@pytest.mark.integration
+async def test_a_refiled_card_is_not_folded_and_never_refiled_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        first = await _decision(world, f"ctem:remediation:{world['case']}")
+        await _gap_card(world, "T1003.001", "no_response")
+        await _answer(sessions, first["id"], "A")
+        await wi.complete_work_item(first["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+        key = _gap_key(world["asset"], "T1003.001", "no_response")
+        refiled = (await _open_cards(sessions))[key]
+
+        # A new decision of the same case: the re-filed card stays its own card.
+        second = await _decision(world, f"ctem:validation:{world['case']}")
+        assert key in await _open_cards(sessions)
+        async with sessions() as session:
+            stored = await session.get(WorkItem, uuid.UUID(second["id"]))
+            assert stored is not None
+            assert not fold.has_folded_artefacts(stored.correlation_key, stored.payload)
+        # A card filed again under the key while the re-filed one is open is not folded either.
+        again = await _gap_card(world, "T1003.001", "no_response")
+        assert "folded_into" not in again
+
+        # Even if the key reached another ended decision (an older fold), it is never re-filed a second time.
+        async with sessions() as session:
+            older = WorkItem(
+                id=uuid.uuid4(),
+                user_id=world["user"].id,
+                title="An older decision",
+                description="brief",
+                payload={
+                    "ctem_case_id": str(world["case"]),
+                    fold.FOLDED_ARTEFACTS_KEY: [{"key": key, "title": "Gap", "text": "x", "technique": "T1003.001"}],
+                },
+                status="done",
+                priority="high",
+                correlation_key=f"ctem:remediation:{world['case']}:older",
+                source="agent",
+                last_activity_at=NOW,
+            )
+            session.add(older)
+            live = await session.get(WorkItem, refiled.id)
+            assert live is not None
+            live.status = "done"
+            await session.commit()
+            assert await fold.refile_folded_changes(session, older, now=NOW) == []
+            await session.commit()
+        async with sessions() as session:
+            count = (
+                (
+                    await session.execute(
+                        select(WorkItem).where(
+                            WorkItem.correlation_key == key, WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert [c.id for c in count] == [uuid.UUID(again["id"])]
+
+
+@pytest.mark.integration
+async def test_a_refiled_card_closes_when_the_case_applies_its_change_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:remediation:{world['case']}")
+        await _gap_card(world, "T1021.002", "no_rule")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+        key = _gap_key(world["asset"], "T1021.002", "no_rule")
+        assert key in await _open_cards(sessions)
+        # The desk records the apply after the decision ended.
+        await _gap_applied(sessions, world, "T1021.002", "no_rule")
+        assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 1
+        assert key not in await _open_cards(sessions)
+
+
+@pytest.mark.integration
+async def test_existing_refiled_cards_are_untouched_by_the_boot_repair(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        world = await _world(sessions)
+        key = _gap_key(world["asset"], "T1110.001", "no_rule")
+        async with sessions() as session:
+            existing = WorkItem(
+                id=uuid.uuid4(),
+                user_id=world["user"].id,
+                title="Gap T1110.001",
+                description="Re-filed (#5611)",
+                payload={"ctem_case_id": str(world["case"]), "technique": "T1110.001", fold.REFILED_FROM_KEY: "x"},
+                status="blocked",
+                needs_human=True,
+                ask={
+                    "question": "Apply the drafted change of Gap T1110.001?",
+                    "options": [{"key": "done", "label": "Apply"}],
+                },
+                priority="high",
+                correlation_key=key,
+                source="agent",
+                last_activity_at=NOW,
+            )
+            session.add(existing)
+            await session.commit()
+            before = (dict(existing.ask or {}), existing.description, existing.status)
+            assert await fold.refile_ended_decisions(session, now=NOW) == []
+            await session.commit()
+            await session.refresh(existing)
+            assert (dict(existing.ask or {}), existing.description, existing.status) == before

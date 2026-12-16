@@ -2732,6 +2732,7 @@ async def create_work_item(
                 description=description,
                 person=waits_for or user_uuid,
                 now=now,
+                ask=structured_ask,
             )
             if fold is not None:
                 await db.commit()
