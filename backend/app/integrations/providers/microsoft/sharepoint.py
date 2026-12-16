@@ -254,6 +254,39 @@ async def _site_base(ctx: MicrosoftContext, client: AutoRefreshClient, site_id: 
     return drive_base.removesuffix("/drive"), None
 
 
+async def _library_drive_base(
+    ctx: MicrosoftContext, client: AutoRefreshClient, site_id: str, library: str
+) -> tuple[str | None, str | None]:
+    """``({GRAPH}/drives/{id}, None)`` for the document *library* of *site_id* (display name or list id),
+    the lookup ``move_microsoft_drive_file`` uses, or ``(None, error)`` when the site has no such library."""
+    site_base, err = await _site_base(ctx, client, site_id)
+    if err or not site_base:
+        return None, err or f"Error: provide the site_id: {_SITE_FORMS}."
+    resp, err = await ctx.request(
+        client,
+        "get",
+        f"{site_base}/lists/{_list_ref(library)}/drive",
+        _PROVIDER,
+        "open the document library",
+        params={"$select": "id"},
+        expected_statuses={404},
+    )
+    if err or resp is None:
+        if resp is not None and resp.status_code == 404:
+            return None, (
+                f"Error: the site has no document library '{library.strip()}' (give its display name or list id), "
+                "so nothing was written."
+            )
+        return None, err or "Error: Microsoft Graph returned nothing for the document library."
+    drive_id = str((resp.json() or {}).get("id") or "")
+    if not drive_id:
+        return (
+            None,
+            f"Error: Microsoft Graph returned no drive for library '{library.strip()}', so nothing was written.",
+        )
+    return f"{_BASE_URL}/drives/{drive_id}", None
+
+
 def _list_ref(library: str) -> str:
     return _url_encode(library.strip(), safe="")
 

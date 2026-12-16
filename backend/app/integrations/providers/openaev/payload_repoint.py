@@ -30,6 +30,13 @@ Api = Callable[..., Awaitable[tuple[Any, str | None]]]
 #: Outcome of a move whose PUT succeeded but whose read-back failed.
 UNVERIFIED = "unverified"
 
+#: The verdict line of a repoint (xtm-one #5945): every scenario inject of the old
+#: action was read back on the new one. A caller that must not act on a payload the
+#: injects do not run (the Detection desk's repair_payload) completes only on it.
+REPOINT_VERIFIED = "Repoint verified:"
+#: The verdict line when a scenario inject was refused, left unverified or unreadable.
+REPOINT_NOT_VERIFIED = "Repoint NOT verified:"
+
 _KINDS = {"inject": "scenario inject", "atomic_testing": "atomic testing", "step": "scenario step"}
 
 
@@ -100,6 +107,26 @@ async def _repoint(api: Api, base_url: str, headers: Any, usage: dict[str, Any],
     return "moved"
 
 
+def _verdict(rows: list[dict[str, Any]], moved: int, hidden: int, new_action: str) -> str:
+    """The repoint verdict line (xtm-one #5945), over the readable scenario injects.
+
+    An atomic testing or a scenario step is never moved (listed above), so it
+    never fails the verdict. A usage the credential cannot read is named on the
+    line: a caller checks that its own injects are listed moved.
+    """
+    injects = sum(1 for u in rows if u.get("usage_type") == "inject" and u.get("usage_scenario_id"))
+    unread = f"; {hidden} usage(s) the credential cannot read were not moved" if hidden else ""
+    if moved == injects:
+        return (
+            f"{REPOINT_VERIFIED} all {injects} readable scenario inject(s) read back on the new action "
+            f"{new_action}{unread}."
+        )
+    return (
+        f"{REPOINT_NOT_VERIFIED} {injects - moved} of {injects} scenario inject(s) not read back on "
+        f"{new_action}{unread}; they still run the old version."
+    )
+
+
 async def old_action_report(
     api: Api, base_url: str, headers: Any, old_action: str, new_action: str, repoint: bool
 ) -> tuple[str, str]:
@@ -131,6 +158,8 @@ async def old_action_report(
         lines.append(line)
     if hidden:
         lines.append(f"- {hidden} more the credential cannot read (not moved)")
+    if repoint:
+        lines.append(_verdict(rows, moved, hidden, new_action))
     left = len(rows) - moved - unverified + hidden
     if not rows and not hidden:
         lead = f"Updated as a NEW action {new_action}; no inject or step runs the old action {old_action}."

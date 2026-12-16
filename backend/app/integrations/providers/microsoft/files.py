@@ -79,7 +79,7 @@ from ._teams import (
     _validate_teams_chat_id,
     _validate_teams_message_id,
 )
-from .sharepoint import _site_drive_base
+from .sharepoint import _library_drive_base, _site_drive_base
 
 logger = logging.getLogger(__name__)
 
@@ -794,11 +794,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         folder: str = "",
         filename: str = "",
         site_id: str = "",
+        library: str = "",
         file_context: FileContext | None = None,
     ) -> str:
         """Upload a platform file (attached/generated in this conversation)
         to the signed-in user's OneDrive, or to a SharePoint site's document
-        library when ``site_id`` is given.
+        library when ``site_id`` is given (``library`` names one other than
+        the site's default, by display name or list id).
 
         ``folder`` is a path relative to the drive root (created implicitly
         by Graph if missing); empty uploads to the root.  Returns the file's
@@ -821,8 +823,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             else ""
         )
         site = (site_id or "").strip()
+        lib = (library or "").strip()
+        if lib and not site:
+            return "Error: library needs the site_id of the SharePoint site that holds it, so nothing was uploaded."
         async with _client() as client:
-            drive_base, err = await _drive_base_for(client, site)
+            if lib:
+                drive_base, err = await _library_drive_base(ctx, client, site, lib)
+            else:
+                drive_base, err = await _drive_base_for(client, site)
             if err:
                 return err
             put_url = (
@@ -832,7 +840,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             item, err = await _upload_to_drive_path(client, put_url, data, mime)
             if err:
                 return err
-        where = "the SharePoint site's document library" if site else "OneDrive"
+        if lib:
+            drive_id = ((item or {}).get("parentReference") or {}).get("driveId") or "unknown"
+            where = f"library '{lib}' (drive {drive_id})"
+        else:
+            where = "the SharePoint site's document library" if site else "OneDrive"
         # The name, and the URLs that carry it, go in the quarantine block.
         return uploaded_file_answer(
             f"Uploaded file {file_id.strip()} ({round(len(data) / 1024, 1)} KB) to "
@@ -1836,6 +1848,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "type": "string",
                         "default": "",
                         "description": "Optional SharePoint site - its ID from list_microsoft_sharepoint_sites, the path form 'hostname:/sites/name', or its URL ('https://hostname/sites/name'): upload into that site's default document library instead of OneDrive",
+                    },
+                    "library": {
+                        "type": "string",
+                        "default": "",
+                        "description": "With site_id: another document library of the site (display name or list id)",
                     },
                 },
                 "required": [],

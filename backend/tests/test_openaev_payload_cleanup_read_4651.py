@@ -44,9 +44,13 @@ def test_get_shows_the_cleanup_executor_and_command() -> None:
     assert "  Cleanup: cmd: reg.exe delete " in out
 
 
-def test_the_cleanup_is_cut_at_300_characters() -> None:
+def test_the_list_cleanup_is_cut_at_300_characters_with_the_marker() -> None:
     long = dict(WITH_CLEANUP, payload_cleanup_command="x" * 500)
-    assert _cleanup_line(_fmt_payload(long)) == "  Cleanup: cmd: " + "x" * 300
+    assert _cleanup_line(_fmt_payload(long)) == (
+        "  Cleanup: cmd: " + "x" * 300 + " ... [truncated, 200 more characters: "
+        "read it in full with manage_openaev_payload action=get payload_id=p1]"
+    )
+    assert _cleanup_line(_fmt_payload(long, detailed=True)) == "  Cleanup: cmd: " + "x" * 500
 
 
 def test_a_command_payload_without_cleanup_reads_none() -> None:

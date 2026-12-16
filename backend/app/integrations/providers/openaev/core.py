@@ -463,7 +463,7 @@ def register_core(
             partial(_fmt_asset, base_url=base_url, tag_names=tag_names),
             noun="asset",
             total=total,
-            empty_msg=f"No assets found for {criteria or 'this search'} (total 0).",
+            empty_msg=f"No assets visible to this account for {criteria or 'this search'} (total 0).",
         )
         if paging and items:
             answer = f"{answer}\n{_page_line(page_index, size, total, len(items))}"
@@ -518,7 +518,7 @@ def register_core(
             _fmt_asset_group,
             noun="asset group",
             total=data.get("totalElements"),
-            empty_msg=f"No asset groups found for '{search}'.",
+            empty_msg=f"No asset groups visible to this account for '{search}'.",
         )
 
     # ── 4. Get asset group ────────────────────────────────────────────
@@ -606,7 +606,7 @@ def register_core(
             partial(_fmt_team, base_url=base_url),
             noun="team",
             total=data.get("totalElements"),
-            empty_msg=f"No teams found for '{search}'.",
+            empty_msg=f"No teams visible to this account for '{search}'.",
         )
 
     # ── 6. Get team ───────────────────────────────────────────────────
@@ -657,7 +657,7 @@ def register_core(
             partial(_fmt_player, base_url=base_url),
             noun="player",
             total=data.get("totalElements"),
-            empty_msg=f"No players found for '{search}'.",
+            empty_msg=f"No players visible to this account for '{search}'.",
         )
 
     # ── 8. Search attack patterns ─────────────────────────────────────
@@ -740,7 +740,7 @@ def register_core(
             partial(_fmt_scenario, base_url=base_url, tenant_id=await ui_tenant_id(hdrs)),
             noun="scenario",
             total=data.get("totalElements"),
-            empty_msg=f"No scenarios found{' for ' + repr(search) if search else ''}.",
+            empty_msg=f"No scenarios visible to this account{' for ' + repr(search) if search else ''}.",
         )
 
     # ── 11. Get scenario ──────────────────────────────────────────────
@@ -1064,7 +1064,7 @@ def register_core(
             partial(_fmt_payload, base_url=base_url),
             noun="payload",
             total=data.get("totalElements"),
-            empty_msg=f"No payloads found{' for ' + repr(search) if search else ''}.",
+            empty_msg=f"No payloads visible to this account{' for ' + repr(search) if search else ''}.",
         )
 
     # ── 18. Add inject to scenario ────────────────────────────────────
@@ -1837,7 +1837,7 @@ def register_core(
             _fmt_exercise,
             noun="exercise",
             total=data.get("totalElements"),
-            empty_msg=f"No exercises found{' for ' + repr(search) if search else ''}.",
+            empty_msg=f"No exercises visible to this account{' for ' + repr(search) if search else ''}.",
         )
 
     # ── 28. Get exercise ──────────────────────────────────────────────
