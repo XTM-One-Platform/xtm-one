@@ -51,7 +51,7 @@
 # /opt/stores with the runner beside them (/opt/stores/stores.py). Never
 # shipped as such: only /opt/stores is copied out (#1858).
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS stores-fetch
+FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS stores-fetch
 
 COPY .xtm-one/stores.py /tmp/stores.py
 RUN python /tmp/stores.py install /opt/stores
@@ -60,7 +60,7 @@ RUN python /tmp/stores.py install /opt/stores
 # toolchain-base: Python 3.14 (pip), uv, the runtime toolchain packages, the
 # non-root user, the offline stores. Every target starts here.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS toolchain-base
+FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS toolchain-base
 
 # The stores (hardening rule 2, the runtime exception python-dev already
 # names): owned by root, executable by sandboxuser. A `stores = true` check
@@ -134,10 +134,10 @@ WORKDIR /workspace
 # ---------------------------------------------------------------------------
 FROM toolchain-base AS toolchain-python
 
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/lib/python3.12 /usr/local/lib/python3.12
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/include/python3.12 /usr/local/include/python3.12
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/bin/python3.12 /usr/local/bin/python3.12
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/include/python3.12 /usr/local/include/python3.12
 RUN ldconfig \
     && python3.12 -c "import ssl, sqlite3, ctypes, venv" \
     && python3.14 -c "import ssl, sqlite3, ctypes, venv" \
@@ -191,9 +191,9 @@ USER sandboxuser
 # ---------------------------------------------------------------------------
 FROM toolchain-base AS toolchain-node
 
-COPY --from=docker.io/library/node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 /usr/local/bin/node /usr/local/bin/node
-COPY --from=docker.io/library/node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
-COPY --from=docker.io/library/node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 /usr/local/include/node /usr/local/include/node
+COPY --from=docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 /usr/local/bin/node /usr/local/bin/node
+COPY --from=docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 /usr/local/include/node /usr/local/include/node
 COPY --from=docker.io/library/node:26-trixie-slim@sha256:e4db4c914bf8ad241bd24804fc25d272d89bad97e68cdc8a1414862790a02c39 /usr/local/bin/node /opt/node26/bin/node
 COPY --from=docker.io/library/node:26-trixie-slim@sha256:e4db4c914bf8ad241bd24804fc25d272d89bad97e68cdc8a1414862790a02c39 /usr/local/lib/node_modules/npm /opt/node26/lib/node_modules/npm
 COPY --from=docker.io/library/node:26-trixie-slim@sha256:e4db4c914bf8ad241bd24804fc25d272d89bad97e68cdc8a1414862790a02c39 /usr/local/include/node /opt/node26/include/node
@@ -266,8 +266,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /tmp/toolchain-rust-apt-packages.txt \
     && pkg-config --exists gtk+-3.0 webkit2gtk-4.1 dbus-1
 
-COPY --from=docker.io/library/rust:1-slim-trixie@sha256:b8e062b1c3a80183df83d9ba187cadd2b5ab84bc78d453dbfeb2fccd5f982247 /usr/local/rustup /usr/local/rustup
-COPY --from=docker.io/library/rust:1-slim-trixie@sha256:b8e062b1c3a80183df83d9ba187cadd2b5ab84bc78d453dbfeb2fccd5f982247 /usr/local/cargo /usr/local/cargo
+COPY --from=docker.io/library/rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 /usr/local/rustup /usr/local/rustup
+COPY --from=docker.io/library/rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     CARGO_TARGET_DIR=/home/sandboxuser/.cache/cargo-target \
@@ -286,9 +286,9 @@ USER sandboxuser
 # ---------------------------------------------------------------------------
 FROM toolchain-base AS toolchain-dbt
 
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
-COPY --from=docker.io/library/python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/bin/python3.12 /usr/local/bin/python3.12
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+COPY --from=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /usr/local/lib/python3.12 /usr/local/lib/python3.12
 ARG DBT_CORE_VERSION=1.11.12
 ARG DBT_POSTGRES_VERSION=1.10.2
 RUN ldconfig \
