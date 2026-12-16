@@ -76,14 +76,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "get_xtm_hub_my_service_capabilities",
         "Read the token user's capabilities on one service (library, platform).",
     ),
-    "editMeUser": (
-        "update_xtm_hub_my_profile",
-        "Update the token user's own profile: first and last name, country, language.",
-    ),
-    "uploadUserPicture": (
-        "upload_xtm_hub_my_picture",
-        "Replace the token user's profile picture with a file of the run.",
-    ),
     # ── Content: documents and libraries ──
     "serviceInstances": (
         "list_xtm_hub_services",
@@ -162,10 +154,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "voteForFeature": ("vote_xtm_hub_feature", "Vote, as the token's user, for a feature of the open voting round."),
     # ── Administration: organizations and users ──
     "organization": ("get_xtm_hub_organization", "Read one organization."),
-    "organizations": ("list_xtm_hub_organizations", "List the organizations (Hub administrators)."),
+    "organizations": ("list_xtm_hub_organizations", "List the organizations (READ_ORGANIZATION_MEMBERS)."),
     "users": (
         "list_xtm_hub_users",
-        "List the users (an organization administrator: its members; a Hub administrator: everyone).",
+        "List the users of the token's organization.",
     ),
     "pendingUsers": ("list_xtm_hub_pending_users", "List the users waiting to join the organization."),
     "organizationMembers": (
@@ -176,7 +168,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "list_xtm_hub_organization_contacts",
         "List the members of an organization holding the given capabilities.",
     ),
-    "addUser": ("add_xtm_hub_organization_user", "Add a user by email to the token's organization with capabilities."),
     "editUserCapabilities": (
         "update_xtm_hub_user_capabilities",
         "Replace a member's capabilities in the token's organization.",
@@ -277,6 +268,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "Unregister a platform (or one tenant) from the Hub; it loses its Hub services.",
     ),
     "registeredProductVersions": ("list_xtm_hub_product_versions", "List the versions of a product the Hub knows."),
+    "draftProductRelease": (
+        "get_xtm_hub_draft_product_release",
+        "Read the product release note being drafted, with its section per product (its editors).",
+    ),
     "xtmonePlatformIntegrationStatus": (
         "get_xtm_hub_xtmone_integration_status",
         "Read the XTM One integration status of a platform service.",
@@ -319,6 +314,7 @@ COVERED: dict[str, str] = {
 _SIGN_IN_RESET_REASON = "a person's own sign-in secret, never an agent's to set"
 _SYSTEM_CREDENTIAL_REASON = "the Hub's system credential only (@system_token); a personal API token is refused"
 _BYPASS_ONLY_REASON = "Hub administrators only (BYPASS), which an API token never carries"
+_SESSION_ONLY_REASON = "the Hub refuses it to an API token (NOT_ALLOWED_WITH_API_TOKEN); a person does it signed in"
 
 #: Hub operations never offered as a tool, with the reason.
 NOT_EXPOSED: dict[str, str] = {
@@ -396,7 +392,10 @@ NOT_EXPOSED: dict[str, str] = {
     "upsertSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
     "purgeSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
     "consumeProvisionedNewsFeedItems": "a registered platform's own call, with the platform credential",
-    "createApiToken": "the Hub refuses it to an API token (NOT_ALLOWED_WITH_API_TOKEN); a person creates tokens",
+    "createApiToken": _SESSION_ONLY_REASON,
+    "addUser": _SESSION_ONLY_REASON,
+    "editMeUser": _SESSION_ONLY_REASON,
+    "uploadUserPicture": _SESSION_ONLY_REASON,
 }
 
 #: Queries that change something: a tool of one is a write (none is offered today:

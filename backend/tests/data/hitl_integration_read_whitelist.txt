@@ -2428,6 +2428,7 @@ xtm_hub:count_xtm_hub_epics_per_timeline
 xtm_hub:get_xtm_hub_current_voting_round
 xtm_hub:get_xtm_hub_document
 xtm_hub:get_xtm_hub_document_facets
+xtm_hub:get_xtm_hub_draft_product_release
 xtm_hub:get_xtm_hub_last_deployed_overview
 xtm_hub:get_xtm_hub_my_service_capabilities
 xtm_hub:get_xtm_hub_myself

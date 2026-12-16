@@ -150,6 +150,9 @@ def test_system_and_platform_credential_operations_are_never_tools() -> None:
         "updateOpenCTIManifest",
         "consumeProvisionedNewsFeedItems",
         "createApiToken",
+        "addUser",
+        "editMeUser",
+        "uploadUserPicture",
         "enrollPlatformKey",
         "newProductVersion",
         "upsertSaasManagerInstances",
@@ -345,19 +348,32 @@ async def test_credential_fields_are_dropped_from_an_answer(fake_hub: _Install) 
 
 
 async def test_an_upload_is_sent_as_a_multipart_request(fake_hub: _Install) -> None:
-    fake = fake_hub({"uploadUserPicture": {"id": "u1"}})
+    fake = fake_hub({"createDocument": {"id": "d1"}})
     executor, _ = _executor()
 
     class _Files:
         async def resolve_upload(self, file_id: str) -> tuple[bytes, str, str]:
             assert file_id == "file-1"
-            return b"\x89PNG", "me.png", "image/png"
+            return b"{}", "dashboard.json", "application/json"
 
     executor.file_context = _Files()  # type: ignore[assignment]
-    out = await _call(executor, "upload_xtm_hub_my_picture", document="file-1")
-    assert "u1" in out
+    document = {"name": "Dashboard", "slug": "dashboard", "uploader_id": "u1"}
+    out = await _call(
+        executor,
+        "create_xtm_hub_document",
+        input=document,
+        metadata=[],
+        serviceInstanceId="s1",
+        sourceDocument="file-1",
+    )
+    assert "d1" in out
     request = fake.multipart[-1]
     assert request.headers["apollo-require-preflight"] == "true"
     body = request.content.decode("latin-1")
-    assert '"0": ["variables.document"]' in body and "me.png" in body
-    assert fake.calls[-1]["variables"] == {"document": None}
+    assert '"0": ["variables.sourceDocument"]' in body and "dashboard.json" in body
+    assert fake.calls[-1]["variables"] == {
+        "input": document,
+        "metadata": [],
+        "serviceInstanceId": "s1",
+        "sourceDocument": None,
+    }
