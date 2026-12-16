@@ -157,7 +157,7 @@ dependencies = [
   "stix2==3.0.2",  # OASIS reference implementation: deterministic STIX 2.1 SCO ids
 
   # Automation
-  "playwright==1.64.1",
+  "playwright==1.66.0",
 
   # Agent interoperability (A2A inbound server)
   # Imported only from app/a2a/protocol.py and app/a2a/client/sdk.py - see
