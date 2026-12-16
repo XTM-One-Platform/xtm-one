@@ -88,8 +88,11 @@ const SECONDARY_HIDE_BELOW = "4xl" as const;
  */
 const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-[26rem]";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
-/** The Other name cap (#5869): a hostname or FQDN fits, a longer list cuts with its tooltip so the table never scrolls sideways. */
-const ALIAS_CAP = "max-w-[10rem] @4xl:max-w-[18rem]";
+/**
+ * The Other name cap (#5869): a short hostname fits, a longer list cuts with its tooltip so the table never scrolls
+ * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874).
+ */
+const ALIAS_CAP = "max-w-[7.5rem] @4xl:max-w-[18rem]";
 
 /** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
 export function affectedAssetCaps(paired: boolean): { asset: string; version: string } {
@@ -146,10 +149,12 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
   const { t_i18n, intl } = useFormatter();
   /**
    * The other names of a row's inventory asset a person reads (#5869): its own column, bare identifiers
-   * (a device GUID, a hex or numeric id) left out, joined the locale's way (ja 、). The search and the
-   * export keep every alias.
+   * (a device GUID, a hex or numeric id) left out, joined by one translated separator (a comma) (ja 、;
+   * UX r1 B2 on #5874: formatList's unit type joins ja with a bare space and adds "et" / "y"). The search and
+   * the export keep every alias.
    */
-  const aliasText = (asset: CtemCaseAffectedAsset): string => intl.formatList(readableAliases(asset.aliases), { type: "unit" });
+  const aliasText = (asset: CtemCaseAffectedAsset): string =>
+    readableAliases(asset.aliases).reduce((previous, next) => (previous ? t_i18n("{previous}, {next}", { previous, next }) : next), "");
   // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
   const [searchParams, setSearchParams] = useSearchParams();
   const showFixed = searchParams.get(SHOW_FIXED_PARAM) === "1";

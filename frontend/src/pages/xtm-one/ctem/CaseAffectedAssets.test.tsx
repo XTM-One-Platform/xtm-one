@@ -355,6 +355,39 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       expect(screen.queryByRole("columnheader", { name: /Other name/ })).toBeNull();
     });
 
+    it("joins several other names with a comma, ja with 、, never a conjunction (UX r1 B2 on #5874)", () => {
+      const two: CtemCaseAffectedAssets = {
+        ...WITH_ALIASES,
+        assets: [{ ...WITH_ALIASES.assets[1], aliases: ["deadbeef", "10.0.0.12"] }],
+      };
+      const cellText = () =>
+        screen
+          .getAllByTestId("ctem-case-affected-asset-row")
+          .map((r) => r.textContent ?? "")
+          .join(" ");
+      const en = draw(two);
+      expect(cellText()).toContain("deadbeef, 10.0.0.12");
+      en.unmount();
+      for (const locale of ["fr", "es"] as const) {
+        const view = renderWithProviders(
+          <MemoryRouter>
+            <CaseAffectedAssets data={two} />
+          </MemoryRouter>,
+          { locale },
+        );
+        expect(cellText()).toContain("deadbeef, 10.0.0.12");
+        expect(cellText()).not.toMatch(/deadbeef (et|y) /);
+        view.unmount();
+      }
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAffectedAssets data={two} />
+        </MemoryRouter>,
+        { locale: "ja" },
+      );
+      expect(cellText()).toContain("deadbeef、10.0.0.12");
+    });
+
     it("still finds an asset by an identifier alias in the search", async () => {
       draw(WITH_ALIASES);
       fireEvent.change(screen.getByRole("searchbox"), { target: { value: "50d26d6f" } });
