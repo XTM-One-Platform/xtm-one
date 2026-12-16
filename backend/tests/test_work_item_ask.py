@@ -82,11 +82,15 @@ def test_the_tool_schema_says_the_recommendation_is_an_option_key():
     assert "recommendation: option key" in _BLOCKED_WHY_SCHEMA["ask"]["description"]
 
 
-def test_a_context_keeps_its_lines_and_drops_blank_ones():
+def test_a_context_keeps_its_lines_and_one_blank_line_between_paragraphs():
     ask = normalize_ask(
-        {"question": "Post the comment?", "context": "  The review found  4 gaps.\n\nGo posts it.  ", "options": []}
+        {
+            "question": "Post the comment?",
+            "context": "\nThe review found 4 gaps.  \n\n\n\nGo posts it.  \n\n",
+            "options": [],
+        }
     )
-    assert ask["context"] == "The review found 4 gaps.\nGo posts it."
+    assert ask["context"] == "The review found 4 gaps.\n\nGo posts it."
     assert "    context: The review found 4 gaps. / Go posts it." in ask_lines(ask)
 
 

@@ -477,13 +477,25 @@ def ask_with_due_deadline(
 
 
 def _context_text(value: object) -> str:
-    """The context lines, each trimmed, blank lines dropped, line breaks kept, before any cut."""
+    """The context as written, before any cut: Markdown kept (#5742). Pure.
+
+    Each line keeps its leading indentation and in-line spacing (a nested list
+    item, a line of a fenced block); only trailing whitespace is trimmed. A run
+    of blank lines collapses to one (the paragraph break stays), and blank
+    lines at the start and the end go.
+    """
     if value in (None, ""):
         return ""
     if isinstance(value, list):
         value = "\n".join(str(line) for line in value)
-    lines = [" ".join(line.split()) for line in str(value).splitlines()]
-    return "\n".join(line for line in lines if line)
+    kept: list[str] = []
+    for line in str(value).splitlines():
+        line = line.rstrip()
+        if line or (kept and kept[-1]):
+            kept.append(line)
+    while kept and not kept[-1]:
+        kept.pop()
+    return "\n".join(kept)
 
 
 def _context(value: object) -> str:
@@ -1233,7 +1245,8 @@ def ask_lines(ask: object) -> list[str]:
         return []
     lines = [f"  - ask: {ask['question']}"]
     if ask.get("context"):
-        lines.append(f"    context: {' / '.join(str(ask['context']).splitlines())}")
+        said = [" ".join(line.split()) for line in str(ask["context"]).splitlines()]
+        lines.append(f"    context: {' / '.join(line for line in said if line)}")
     recommended = ask.get("recommendation")
     for option in ask.get("options") or []:
         mark = " (recommended)" if option.get("key") == recommended else ""

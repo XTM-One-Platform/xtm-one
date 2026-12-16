@@ -63,8 +63,10 @@ export function waitingDecisionView(row: WaitingDecision): DecisionView {
   return {
     question: ask.question?.trim() || row.question,
     questionMarkdown: row.kind === "hitl",
-    context: (ask.context ?? "").split("\n"),
+    // One Markdown document, as written, and the drafted rules as artifacts (#5742).
+    context: ask.context ?? null,
     fullContext: ask.context_full ?? null,
+    artifacts: row.artifacts ?? [],
     options: ask.options ?? [],
     recommendation: ask.recommendation ?? null,
     deadline: row.deadline ?? ask.deadline ?? null,
