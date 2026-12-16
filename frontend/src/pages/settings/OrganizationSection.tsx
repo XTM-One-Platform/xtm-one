@@ -26,7 +26,6 @@ import { Button } from "@/components/ui/button";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { ExpandableChipList } from "@/components/ui/expandable-chip-list";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
-import { InfoTip } from "@/components/ui/info-tip";
 import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { DataTable, type DataTableColumn, type DataTableFilter, type SortValue } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
@@ -1375,31 +1374,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
 
   return (
     <div data-testid="settings.organization" className="space-y-4">
-      {/* A short header (#12329): the title with its explanation in a bubble and Edit. Settings only since #5511. */}
-      {full && (
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-3xl space-y-1">
-          <h3 className="flex items-center gap-2 title-xs">
-            <Building2 className="h-4 w-4 text-accent" /> {t_i18n("Organization profile")}
-            <InfoTip
-              label={t_i18n("About the organization profile")}
-              content={
-                <div className="max-w-xs space-y-1 content-compact">
-                  <p>
-                    {t_i18n(
-                      "What every agent and fleet reads before it ranks, scopes or estimates: your sector, regions, primary assets, software, intelligence requirements, risk appetite and costs. Agents cite the fields they used and name the ones not filled, never guess them. Each save is recorded in the audit log.",
-                    )}
-                  </p>
-                  <p data-testid="settings.organization.shared">{t_i18n("Shared context: the whole profile is visible to every user and every agent of this XTM One platform.")}</p>
-                </div>
-              }
-            />
-          </h3>
-        </div>
-        {formEdit() && <div className="flex shrink-0 items-center gap-2">{formEdit()}</div>}
-      </div>
-      )}
-
+      {/* No page header since #5929: the whole form's Edit sits in the Identity card header, like every card of the app. */}
       {/* One tab left on Settings (#5131, Sam 12 Dec 2026): Risk and response moved to CTEM > Cases > Configuration,
           so the profile draws no tab bar. */}
 
@@ -1445,6 +1420,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             icon={Building2}
             title={t_i18n("Identity")}
             description={t_i18n("Who you are, where you operate and how large you are.")}
+            action={full ? formEdit("secondary") : undefined}
           >
             {!editing ? (
               <SettingsReadGrid data-testid="settings.organization.identity">
