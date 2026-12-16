@@ -141,7 +141,7 @@ def test_a_row_its_agent_recorded_reads_with_the_evaluator_never_the_agent_id() 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recorded_by", [AGENT, str(USER)])
+@pytest.mark.parametrize("recorded_by", [AGENT, str(USER)], ids=["agent", "user"])
 async def test_the_cve_score_is_read_and_decides_the_score_check(
     monkeypatch: pytest.MonkeyPatch, recorded_by: str
 ) -> None:
