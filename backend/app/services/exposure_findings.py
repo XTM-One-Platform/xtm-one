@@ -56,6 +56,8 @@ PATH_KINDS: dict[str, str] = {
     "control_decay": "misconfiguration",
     "mitigation_regression": "misconfiguration",
 }
+#: #5951: the longest description a finding keeps (the source's own text, cut whole at this length).
+DESCRIPTION_MAX = 4000
 _MAX = {
     "key": 300,
     "title": 300,
@@ -65,6 +67,7 @@ _MAX = {
     "product": 300,
     "ecosystem": 50,
     "purl": 500,
+    "description": DESCRIPTION_MAX,
 }
 #: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
 CWES_MAX = 10
@@ -337,6 +340,8 @@ class FindingRow:
     software_purl: str = ""
     cwes: tuple[str, ...] = ()
     title: str = ""
+    #: #5951: what the finding is, in the source's words (a rule's or an advisory's description), when it gave one.
+    description: str = ""
     source_link: str = ""
     secret_fingerprint: str = ""
     identity_keys: tuple[str, ...] = ()
@@ -361,6 +366,7 @@ class FindingRow:
             "software_purl": self.software_purl or None,
             "cwes": list(self.cwes) or None,
             "title": self.title or None,
+            "description": self.description or None,
             "source_link": self.source_link or None,
             "secret_fingerprint": self.secret_fingerprint or None,
             "identity_keys": list(self.identity_keys),
@@ -429,6 +435,7 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         software_purl=_text(evidence.get("purl"), _MAX["purl"]),
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
+        description=_text(fields.get("description"), _MAX["description"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
         identity_keys=identity,
@@ -1212,6 +1219,8 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
+        # #5951: a row read before the column existed (or a test double) has none.
+        "description": getattr(row, "description", None),
         "source_link": row.source_link,
         "external_id": row.external_id,
         "secret_fingerprint": row.secret_fingerprint,

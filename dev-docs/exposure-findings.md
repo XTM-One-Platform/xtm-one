@@ -249,6 +249,19 @@ scanning rule tags, Dependabot advisory CWEs, read at each delivery or sync);
 `fixedVersion` is sent only when the stored fixed version is a version, never
 Defender's recommended-update sentence.
 
+`name` and `description` (#5951) follow the same gate, read on the finding
+item of the manifest (the `findings` array's items) only. `description` is
+sent on every item, CVE or weakness: the finding's `description` column (the
+source's own text: a GitHub code scanning rule's help or description, a
+Dependabot or repository advisory's description, a Wiz issue's, rule's or
+CVE's description, a Snyk issue's description; null when the source gave
+none, filled at each delivery or sync, no backfill). `name` is sent on a
+weakness item only: the finding's `main_value` (its title without the
+` on <asset>` suffix; a code scanning alert's `rule.description`). A CVE item
+sends no `name`. `weakness` and `externalId` are unchanged, so a renamed rule
+re-sends the same `externalId` with its new name and OpenCRQ moves the
+observation.
+
 The pushed keys live in the sync's `outbound_ids` as `ev:<source>:<id>`.
 A finding fixed, purged or out of the filters is withdrawn
 (`withdrawPushedEvidence`, XTM One's report only) after a whole read and a
