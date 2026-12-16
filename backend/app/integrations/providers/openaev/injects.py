@@ -271,8 +271,24 @@ _LIST_PAGE_DEFAULT = 20
 _LIST_PAGE_MAX = 50
 
 
+def _contract_filter(injector_contract_id: str) -> dict[str, Any] | None:
+    """The ``inject_injector_contract`` filter of the OpenAEV inject list UI (#5728)."""
+    if not injector_contract_id:
+        return None
+    return {
+        "mode": "and",
+        "filters": [{"key": "inject_injector_contract", "operator": "eq", "values": [injector_contract_id]}],
+    }
+
+
 async def _list_page(
-    base_url: str, headers: dict[str, str], path: str, search: str, page: int, size: int
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    search: str,
+    page: int,
+    size: int,
+    filter_group: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int | None, str | None]:
     """One page of the inject search: (rows, totalElements when given, error)."""
     resp, err = await _api(
@@ -281,7 +297,7 @@ async def _list_page(
         "post",
         path,
         "list injects",
-        json=_search_body(page=page, size=size, text_search=search),
+        json=_search_body(page=page, size=size, filter_group=filter_group, text_search=search),
     )
     if err or resp is None:
         return [], None, err or "list injects: no answer"
@@ -326,20 +342,23 @@ async def _list_injects(
     limit: int | None,
     offset: int,
     detail_base: str | None = None,
+    injector_contract_id: str = "",
 ) -> str:
     """A window (offset, limit up to 50) of the injects, headed by the window and the total.
 
     With *detail_base* the disabled rows are read whole to name ``superseded_by`` (#5478).
+    With *injector_contract_id* only the injects running that action are listed (#5728).
     """
+    group = _contract_filter(injector_contract_id)
     size = max(1, min(limit or _LIST_PAGE_DEFAULT, _LIST_PAGE_MAX))
     offset = max(0, int(offset or 0))
     page, skip = divmod(offset, size)
-    rows, total, err = await _list_page(base_url, headers, path, search, page, size)
+    rows, total, err = await _list_page(base_url, headers, path, search, page, size, group)
     if err:
         return err
     window = rows[skip:]
     if skip and len(rows) == size and (total is None or offset + len(window) < total):
-        more, more_total, err = await _list_page(base_url, headers, path, search, page + 1, size)
+        more, more_total, err = await _list_page(base_url, headers, path, search, page + 1, size, group)
         if err:
             return err
         window += more[: size - len(window)]
@@ -347,6 +366,8 @@ async def _list_injects(
     if not window:
         if offset and total is not None:
             return f"offset {offset} is past the last inject: {total} inject(s) in all."
+        if group and not offset:
+            return f"No injects run the action {injector_contract_id} here."
         return "No injects found." if not offset else f"No injects at offset {offset}."
     last = offset + len(window)
     head = f"Injects {offset + 1}-{last}"
@@ -1222,7 +1243,14 @@ def register(
 
         if action == "list":
             return await _list_injects(
-                base_url, headers, f"{base}/injects/simple", search, limit, offset, detail_base=base
+                base_url,
+                headers,
+                f"{base}/injects/simple",
+                search,
+                limit,
+                offset,
+                detail_base=base,
+                injector_contract_id=injector_contract_id,
             )
 
         if action == "get":
@@ -1512,7 +1540,9 @@ def register(
                 "enabled). Chain injects into an ATTACK PATH with parent_inject_id or "
                 "depends_on. Global-only: "
                 "'status' (inject_id - read the execution status), 'target_traces' "
-                "(inject_id - each target's terminal trace, counts, timing). Simulation-only: "
+                "(inject_id - each target's terminal trace, counts, timing). A simulation keeps its own "
+                "inject copies made at launch: where an action runs = threat arsenal 'usages', then "
+                "'list' with injector_contract_id on each running simulation. Simulation-only: "
                 "'trigger' (manually fire an inject against live assets), 'set_status' "
                 "(inject_id + status + optional message), 'results'. Use "
                 "search_openaev_injector_contracts to find injector_contract_id." + NAMING_RULE
@@ -1543,7 +1573,10 @@ def register(
                     "inject_id": {"type": "string"},
                     "title": {"type": "string"},
                     "description": {"type": "string"},
-                    "injector_contract_id": {"type": "string", "description": "Injector contract (inject type) ID."},
+                    "injector_contract_id": {
+                        "type": "string",
+                        "description": "Injector contract (inject type) ID; on 'list', only the injects running it.",
+                    },
                     "content": {
                         "type": "string",
                         "description": (

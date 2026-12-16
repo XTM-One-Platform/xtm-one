@@ -56,7 +56,7 @@ from ._common import (
     json_answer,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
-from .payload_repoint import old_action_report
+from .payload_repoint import old_action_report, usages_answer
 
 logger = logging.getLogger(__name__)
 
@@ -1601,6 +1601,20 @@ def register(
                 return err
             return _fmt_arsenal_action(resp.json(), base_url, detailed=True)
 
+        if action == "usages":
+            if not action_id:
+                return "action_id is required for action 'usages'."
+            resp, err = await _api(
+                base_url,
+                headers,
+                "get",
+                f"{_ARSENAL}/{action_id}/usages",
+                "read threat arsenal action usages",
+            )
+            if err:
+                return err
+            return usages_answer(action_id, resp.json() if resp is not None else None)
+
         if action == "create":
             body, berr = _body(for_create=True)
             if berr:
@@ -2133,7 +2147,7 @@ def register(
 
         return (
             f"Unknown action '{action}'. Valid actions: list, list_non_tabletop, "
-            "get, create, update, fork, duplicate, delete, bulk_delete, "
+            "get, usages, create, update, fork, duplicate, delete, bulk_delete, "
             "domain_counts, author_counts, facet_counts, argument_types, "
             "security_platforms, schemas."
         )
@@ -2151,7 +2165,10 @@ def register(
                 "authoring attack content. Actions: 'list' (search; "
                 "include_content=true also returns the contract content), "
                 "'list_non_tabletop' (technical actions only - excludes email, "
-                "SMS, challenges and media pressure), 'get', 'create', 'update', "
+                "SMS, challenges and media pressure), 'get', 'usages' (action_id: "
+                "the scenario injects, atomic tests and steps running it; "
+                "simulations keep their own inject copies, read them with "
+                "manage_openaev_inject list injector_contract_id), 'create', 'update', "
                 "'fork', 'duplicate', 'delete', 'bulk_delete' (scoped, NOT "
                 "atomic), 'domain_counts' / 'author_counts' / 'facet_counts' "
                 "(aggregates for a search scope), 'argument_types', "
@@ -2189,7 +2206,7 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "list_non_tabletop", "get", "create", "update",
+                            "list", "list_non_tabletop", "get", "usages", "create", "update",
                             "fork", "duplicate", "delete", "bulk_delete",
                             "domain_counts", "author_counts", "facet_counts",
                             "argument_types", "security_platforms", "schemas",
