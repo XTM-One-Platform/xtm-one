@@ -122,6 +122,10 @@ const REF_KIND_LABELS = {
   issue: "Issue",
   deployment: "Deployment",
   workflow_run: "Workflow run",
+  tag: "Tag",
+  a2a_task: "Partner task",
+  /** A kind this build does not know (#5983): a neutral name, never "Pull request". */
+  unknown: "External reference",
 } as const;
 
 /** A reference's state as a person reads it; none = still waited for. @i18n-keys */
@@ -130,6 +134,9 @@ const REF_STATE_LABELS = {
   closed: "Closed",
   deployed: "Deployed",
   succeeded: "Succeeded",
+  created: "Created",
+  completed: "Completed",
+  ended: "Ended",
   pending: "Pending",
 } as const;
 
@@ -262,7 +269,7 @@ function ItemNode({ data }: NodeProps<Node<GraphNodeData>>) {
 function RefNode({ data }: NodeProps<Node<GraphNodeData>>) {
   const { t_i18n } = useFormatter();
   const node = data.node as WorkItemGraphRefNode;
-  const kind = t_i18n(REF_KIND_LABELS[node.ref_kind] ?? REF_KIND_LABELS.pull_request);
+  const kind = t_i18n(REF_KIND_LABELS[node.ref_kind] ?? REF_KIND_LABELS.unknown);
   const state = t_i18n(REF_STATE_LABELS[node.state ?? "pending"] ?? REF_STATE_LABELS.pending);
   return (
     <div

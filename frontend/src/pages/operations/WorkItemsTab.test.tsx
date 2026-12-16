@@ -15,7 +15,7 @@ import ja from "@/i18n/lang/ja.json";
 import { capTipText } from "@/lib/tip-text";
 import { renderWithProviders } from "@/testing/providers";
 import { blockedReason, cancelledBlockers } from "@/lib/work-item-context";
-import type { WorkItem } from "@/types";
+import type { WorkItem, WorkItemBlockedRef } from "@/types";
 
 // An administrator in the test that reads a fleet tab with `?scope=all`; a reader elsewhere.
 let IS_ADMIN = false;
@@ -731,6 +731,41 @@ describe("Work Items blocked rows", () => {
       expect(within(rowOf("Says nothing")).queryByTestId("work-item-blocked-why")).toBeNull();
       // The toolbar counts the blocked items with no reason, next to the status filter.
       expect(screen.getByRole("button", { name: "1 blocked with no reason" })).toBe(screen.getByTestId("work-items-no-reason-count"));
+    } finally {
+      ITEMS = MIXED;
+    }
+  });
+
+  // #5983: a partner (A2A) task has no repository; one such row used to throw on
+  // `ref.repo.split` and take the whole Tasks page down. Every kind the backend
+  // accepts renders, and a kind this build does not know is a neutral chip.
+  it("renders every reference kind, an a2a_task and a reference without a repository included", () => {
+    ITEMS = [
+      withContext("a", "Waits on a partner task", [], {
+        blocked_on_refs: [
+          { kind: "a2a_task", task: "58746a1f-1111-2222-3333-444455556666", release_on: "completed" },
+          { repo: "acme/app", kind: "tag", pattern: "*.*.*", release_on: "created" },
+          { kind: "pull_request", number: 4, release_on: "merged" },
+          { repo: "acme/app", kind: "mystery", number: 5, release_on: "merged" } as unknown as WorkItemBlockedRef,
+        ],
+        blocked_why: { text: "Waits for: A2A task", missing: false },
+      }),
+      withContext("b", "A healthy neighbour", [], {
+        blocked_reason: "the UX verdict",
+        blocked_why: { text: "Waits for: the UX verdict", missing: false },
+      }),
+    ];
+    try {
+      renderTab();
+      const why = within(rowOf("Waits on a partner task")).getByTestId("work-item-blocked-why");
+      const task = why.querySelector('[data-blocked-ref="58746a1f"]');
+      expect(task?.getAttribute("aria-label")).toBe("Partner task: 58746a1f");
+      expect(task?.textContent).toBe("58746a1f");
+      expect(why.querySelector('[data-blocked-ref="#4"]')).toBeTruthy();
+      // An unknown kind reads as an external reference, never a pull request.
+      expect(why.querySelector('[aria-label="External reference: acme/app#5"]')).toBeTruthy();
+      expect(rowOf("A healthy neighbour")).toBeTruthy();
+      expect(screen.queryByText("Cannot connect to the server")).toBeNull();
     } finally {
       ITEMS = MIXED;
     }
