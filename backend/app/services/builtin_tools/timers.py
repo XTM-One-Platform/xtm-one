@@ -16,11 +16,14 @@
 A run arms a timer for a date; the platform raises ``timer.due`` then, to the
 ``platform_event`` assignments whose filter matches. The rules live in
 ``services/platform_timers.py``. No model call at arm time, no approval: the
-tools write only the calling agent's own timers for the person it runs for.
+tools write only the calling agent's own timers. The three tools read an
+agent's keys in one scope, by agent, the scope ``arm_timer`` replaces in
+(#5995): a run sees and may cancel the timer its arm would replace.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from typing import Any
@@ -62,6 +65,7 @@ def build_timer_tools(
         payload: Any = None,
         unless_work_item_id: str = "",
         unless_shared_state_key: str = "",
+        if_absent: bool = False,
     ) -> str:
         try:
             timer, replaced = await pt.arm_timer(
@@ -73,7 +77,10 @@ def build_timer_tools(
                 unless_work_item_id=unless_work_item_id or None,
                 unless_shared_state_key=unless_shared_state_key or None,
                 run_id=run_id,
+                if_absent=bool(if_absent),
             )
+        except pt.TimerExistsError as exc:
+            return f"Not armed: {exc}"
         except pt.TimerError as exc:
             return f"Error: {exc} Nothing was armed."
         except Exception as exc:
@@ -81,7 +88,8 @@ def build_timer_tools(
             return "Error: the timer could not be armed. Nothing was armed; try again."
         head = (
             f"Re-armed timer `{timer['correlation_key']}` for {timer['due_at']} (id `{timer['id']}`); "
-            f"it replaces the one due {replaced['due_at']}."
+            f"it replaces the one due {replaced['due_at']} (armed by run {replaced.get('run_id') or 'unknown'}, "
+            f"payload {json.dumps(replaced.get('payload') or {}, default=str)})."
             if replaced
             else f"Armed timer `{timer['correlation_key']}` for {timer['due_at']} (id `{timer['id']}`)."
         )
@@ -104,7 +112,7 @@ def build_timer_tools(
             return f"Error: {exc}"
         if timer is None:
             named = timer_id or correlation_key
-            return f"No armed timer `{named}` of this agent for this person: nothing to cancel (list_timers lists them)."
+            return f"No armed timer `{named}` on this agent: nothing to cancel (list_timers lists them)."
         return f"Cancelled timer `{timer['correlation_key']}` (was due {timer['due_at']}): it will not fire."
 
     async def _list(state: str = "armed", key_prefix: str = "", limit: int = 50) -> str | ToolResult:
@@ -134,7 +142,7 @@ def build_timer_tools(
             name=ARM_TOOL,
             description=(
                 "Raise timer.due (correlation_key, payload) once at due_at (ISO 8601, offset). "
-                "Same key replaces; unless_* item done or state resolved skips."
+                "Same key replaces (answer shows the old one), if_absent refuses; unless_* item done or state resolved skips."
             ),
             input_schema={
                 "type": "object",
@@ -144,6 +152,7 @@ def build_timer_tools(
                     "payload": {"type": "object"},
                     "unless_work_item_id": {"type": "string"},
                     "unless_shared_state_key": {"type": "string"},
+                    "if_absent": {"type": "boolean"},
                 },
                 "required": ["correlation_key", "due_at"],
             },
