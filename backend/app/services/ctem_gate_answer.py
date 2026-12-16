@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5514"
+UPGRADE_REPAIR_VERSION = "5892"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -501,8 +501,11 @@ async def apply_answer(
     *reason* and *accepted_until* the case moves to ``accepted_risk`` and *item* ends
     done; without them :class:`CaseRuleError` is raised and the caller writes nothing.
     A free-text answer that applies nothing on a case in ``waiting_decision`` with no other open
-    decision and no open evidence request moves it to ``analyzing`` (#5483): the "Gate answered"
-    run reads the answer and sets the next step, and the case never waits on a decision nobody owes.
+    decision and no open evidence request a person answers moves it to ``analyzing`` (#5483): the "Gate
+    answered" run reads the answer and sets the next step, and the case never waits on a decision nobody owes.
+    An agent read or a fact no source reads is no decision owed (#5892, ``person_evidence_requests``), and an
+    accept option on a gate outside :data:`ACCEPT_GATES` is handled as a free-text answer: it never sets
+    ``accepted_risk`` and, with nothing else pending, hands the case back the same way (#5892).
     The caller commits; nothing is published here (the item's own
     transition carries the answer to the "Gate answered" run). The case events an accept
     queues go on *pending*; the caller publishes them after its commit (``publish_pending``).
@@ -511,7 +514,7 @@ async def apply_answer(
     from app.services import ctem_case_loop as case_loop
     from app.services import ctem_case_status as case_status
     from app.services import ctem_cases as rules
-    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+    from app.services.ctem_gate_order import open_gate_item_keys, person_evidence_requests
 
     found = gate_key(getattr(item, "correlation_key", None))
     if found is None:
@@ -562,7 +565,10 @@ async def apply_answer(
         )
         return True
     free_text = not str(option or "").strip() and bool(str(text or "").strip())
-    if case.state != "waiting_decision" or not (starts_work(option, label) or free_text):
+    # #5892: an accept option on a gate that applies no accept (``ctem.mobilize``) starts nothing and is read
+    # as the person's words: the run decides, the case never keeps waiting on the answered gate.
+    accept_elsewhere = gate not in ACCEPT_GATES and accepts_risk(option, label)
+    if case.state != "waiting_decision" or not (starts_work(option, label) or free_text or accept_elsewhere):
         return wrote
     own_key = getattr(item, "correlation_key", None)
     others = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
@@ -570,16 +576,18 @@ async def apply_answer(
         # Another decision of the case still waits on a person: the case keeps waiting on it.
         return wrote
     ordered = sorted(events, key=lambda e: _utc(getattr(e, "at", None)))
-    if open_evidence_requests(ordered):
+    if person_evidence_requests(ordered):
+        # #5892: only a request a person answers holds the hand-back; an agent read or an unreadable fact does not.
         return wrote
-    if free_text:
+    if free_text or accept_elsewhere:
         # #5483: the answer starts no work by code (#1675), but nothing is pending any more: the run decides.
+        how = "in free text" if free_text else f"with the accept option {option} (no accept applies on this gate)"
         moved_back = case_status.move(
             case,
             "analyzing",
             now,
             actor=by or rules.SYSTEM_ACTOR,
-            reason=f"gate {gate} answered in free text: the Gate answered run reads it and sets the next step",
+            reason=f"gate {gate} answered {how}: the Gate answered run reads it and sets the next step",
         )
         if moved_back is not None:
             db.add(moved_back)
@@ -622,8 +630,9 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     (:func:`accepts_on_gate`) and no close after it is applied as that person: the case moves to
     ``accepted_risk`` (:func:`_apply_missed_accept`), as the answer does today.
     On an open case in ``waiting_decision`` whose gates are all answered, with no open decision and no
-    open evidence request, the case moves to ``analyzing`` (#5514, :func:`_hand_back_answered`), the
-    rule :func:`apply_answer` applies to a new free-text answer: the page never waits on nothing.
+    open evidence request a person answers (#5892: an agent read or an unreadable fact holds nothing), the
+    case moves to ``analyzing`` (#5514, :func:`_hand_back_answered`), the rule :func:`apply_answer` applies
+    to a new free-text answer: the page never waits on nothing.
     The caller commits. Idempotent.
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
@@ -710,14 +719,15 @@ async def _hand_back_answered(
     """#5514: move a case in ``waiting_decision`` that waits on nothing to ``analyzing``; ``True`` when written.
 
     Only when the newest event of every gate of the case is ``answered`` (or was paired with its
-    answer in this pass, *answered_now*), no decision of the case is open and no evidence request is
-    open: the rule :func:`apply_answer` applies to a new free-text answer (#5483). A wait withdrawn or
-    still open, an open decision or an open evidence request leaves the case as it is.
+    answer in this pass, *answered_now*), no decision of the case is open and no evidence request a
+    person answers is open (#5892: an agent read or a fact no source reads is no decision owed): the
+    rule :func:`apply_answer` applies to a new free-text answer (#5483). A wait withdrawn or still open,
+    an open decision or an open person evidence request leaves the case as it is.
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_case_status as case_status
     from app.services import ctem_cases as rules
-    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+    from app.services.ctem_gate_order import open_gate_item_keys, person_evidence_requests
 
     if case.state != "waiting_decision":
         return False
@@ -743,7 +753,7 @@ async def _hand_back_answered(
         .scalars()
         .all()
     )
-    if open_evidence_requests(sorted(requests, key=lambda e: _utc(getattr(e, "at", None)))):
+    if person_evidence_requests(sorted(requests, key=lambda e: _utc(getattr(e, "at", None)))):
         return False
     moved = case_status.move(
         case,
@@ -756,6 +766,21 @@ async def _hand_back_answered(
         return False
     db.add(moved)
     return True
+
+
+async def hand_back_after_evidence(db: AsyncSession, case: Any, events: list[Any], *, now: datetime) -> bool:
+    """#5892: re-evaluate a case in ``waiting_decision`` once an evidence request of it is answered; ``True`` when moved.
+
+    *events* are the case's whole history, the answer just recorded included. A case parked by a gate whose
+    answer is already recorded is not "parked on evidence" (``ctem_case_status.parked_on_evidence``), so the
+    evidence move leaves it: here, every gate answered, no open decision and no open person evidence request
+    hand it back to ``analyzing`` (:func:`_hand_back_answered`), whatever the reason of the park. The caller
+    commits; any other state, a wait still open or a pending person request moves nothing.
+    """
+    if case.state != "waiting_decision" or getattr(case, "demo", False):
+        return False
+    gate_events = [e for e in events if getattr(e, "kind", None) == "gate"]
+    return await _hand_back_answered(db, case, gate_events, set(), now=now)
 
 
 def _closed_as_answered(event: Any) -> bool:
@@ -987,6 +1012,7 @@ __all__ = [
     "apply_answer",
     "check_acceptance",
     "gate_key",
+    "hand_back_after_evidence",
     "option_acceptance",
     "pair_withdrawn",
     "repair",

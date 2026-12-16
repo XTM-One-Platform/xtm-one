@@ -1586,6 +1586,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if evidence_request is not None:
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
+                    if str(evidence_request.get("status") or "").strip() == "answered" and case.state == "waiting_decision":
+                        from app.services.ctem_gate_answer import hand_back_after_evidence
+
+                        # #5892: a case parked by a gate already answered goes back once nothing a person owes is left.
+                        history = (await store.events_of(db, [case.id])).get(case.id, [])
+                        await hand_back_after_evidence(db, case, history, now=datetime.now(UTC))
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(
