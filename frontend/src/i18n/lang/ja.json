@@ -24952,7 +24952,7 @@
   "Pick a user or group of your directory, or type a name. Shown on the asset and read by the CTEM agents; never used to assign a case.": "ディレクトリのユーザーまたはグループを選ぶか、名前を入力します。アセットに表示され、CTEM エージェントが読みますが、ケースの割り当てには使われません。",
   "Worker restarting": "ワーカーが再起動を繰り返しています",
   "Workers": "ワーカー",
-  "Each run listed names its trigger, assignment and correlation key or event: re-run it if its trigger still holds, or re-drive it from its fleet, then check that the workers claim.": "一覧の各実行には、トリガー、割り当て、相関キーまたはイベントが表示されます。トリガーがまだ有効なら再実行するか、そのフリートから再実行し、ワーカーが作業を受け取っていることを確認してください。",
+  "Each run listed names its trigger, assignment and correlation key or event: re-run it if its trigger still holds, or re-drive it from its fleet, then check that the workers claim.": "一覧の各実行には、トリガー、アサインメント、相関キーまたはイベントが表示されます。トリガーがまだ有効なら再実行するか、そのフリートから再実行し、ワーカーが作業を受け取っていることを確認してください。",
   "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the last hours for a leak: it keeps claiming work whatever its memory.": "ワーカーにより高いメモリ上限か低い WORKER_CONCURRENCY を設定し、直近数時間のメモリにリークがないか確認してください。ワーカーはメモリに関係なく作業を受け取り続けます。",
   "Runs lost before start": "開始前に失われた実行",
   "Worker memory high": "ワーカーのメモリ使用率が高い",
@@ -24972,5 +24972,9 @@
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
   "Lost runs": "失われた実行",
   "Re-run queued": "再実行をキューに追加しました",
-  "Not lost any more, or its assignment no longer runs": "もう失われていないか、割り当てが実行されなくなっています"
+  "Not lost any more, or its assignment no longer runs": "もう失われていないか、アサインメントが実行されなくなっています",
+  "Other trigger": "その他のトリガー",
+  "Re-running": "再実行中",
+  "Could not re-run this run: {reason}": "この実行を再実行できませんでした: {reason}",
+  "Ended {time}": "終了 {time}"
 }
