@@ -428,10 +428,11 @@ def fold_stored_records(
         raw = (soft.vendor_key, soft.product_key, soft.ecosystem or "")
         key = alias.get(raw)
         if key is None and soft.origin != "manual":
-            # A record stored with a certificate subject and a package identity (#4148) joins the
-            # record of the readable name the installations now write.
+            # A record stored with a certificate subject and a package identity (#4148), or with
+            # its version in the name (``Ollama version 0.40.21``, #5870), joins the record of the
+            # name the installations now write.
             named = software_names.normalize_software(soft.vendor, soft.product)
-            if named["raw_vendor"]:
+            if named["raw_vendor"] or named["raw_product"]:
                 renamed = (_key(named["vendor"]), _key(named["product"]), raw[2])
                 key = alias.get(renamed) or (publisher_key(renamed[0]), renamed[1], renamed[2])
         if key is None:
@@ -492,6 +493,40 @@ async def has_unfolded_publisher_record(db: AsyncSession, organization_id: uuid.
         .limit(1)
     )
     return vendorless.first() is not None
+
+
+#: A product key that ends with ``version <x.y.z>`` (``ollama version 0.40.21``, #5870), as PostgreSQL reads it.
+_VERSION_SUFFIX_SQL = r"\S[ -]+(version|ver\.?) +v?[0-9]+(\.[0-9]+){1,3}$"
+
+
+async def has_version_suffix_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an installation or synced software of *organization_id* has its version in its product (#5870).
+
+    Intune reports some Windows apps as ``<Product> version <x.y.z>``; a store built before that
+    suffix was dropped holds one record per version. One rebuild renames the installations and
+    merges those records into the product's. Two bounded probes.
+    """
+    install = await db.execute(
+        select(OrganizationAssetSoftware.id)
+        .where(
+            OrganizationAssetSoftware.organization_id == organization_id,
+            OrganizationAssetSoftware.product_key.regexp_match(_VERSION_SUFFIX_SQL),
+        )
+        .limit(1)
+    )
+    if install.first() is not None:
+        return True
+    soft = OrganizationSoftware
+    record = await db.execute(
+        select(soft.id)
+        .where(
+            soft.organization_id == organization_id,
+            soft.origin == "synced",
+            soft.product_key.regexp_match(_VERSION_SUFFIX_SQL),
+        )
+        .limit(1)
+    )
+    return record.first() is not None
 
 
 #: A vendor key that is a certificate subject (``cn=microsoft corporation, o=...``), as PostgreSQL reads it.

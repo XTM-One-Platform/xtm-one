@@ -1,0 +1,374 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Close the per-CVE patch cases no member of which is exposed any more (#5772).
+
+The case page sets apart the members of a patch case no affected product runs on
+(``ctem_case_versions.set_apart_unaffected``, #4331), but that verdict only fed the
+page and the ticket scope: a case whose every member read "Not affected: product
+not seen", or whose assets no source had seen for weeks, stayed open with a
+remediation card asking a person to patch. This pass, run by the scheduled case
+sweep (:func:`app.services.ctem_case_loop.sweep`), reads each open patch case the
+way its page reads it and decides, rules only:
+
+- a member is ``not_affected`` when the inventory holds its asset and reads none of
+  the case's products on it (``product_not_seen``) or reads it on or above the fix
+  (``status`` ``fixed``);
+- a member is ``stale`` when the inventory holds its asset, no product reading
+  dates it, and no source has seen it for more than the organization's
+  ``attack_surface.stale_after_days``, with no live record of the same device id
+  (#5625: a re-onboarded twin keeps it live);
+- any other member is exposed: an asset outside the inventory, one named by
+  several assets, a version below the fix, unknown or not comparable. Doubt counts
+  as exposure, unchanged.
+
+A case is resolved ``not_relevant`` only when every open member is a signal and
+every member is ``not_affected`` or ``stale``. Its members close with one evidence
+line each (asset, verdict, source, last seen, days, signal id), its open decisions
+and timers are cancelled as a platform action with that evidence (never answered
+in a person's name), and ``ctem_case.resolved`` is raised. A gate that waits for a
+person (``full_gates``) is closed through only when every verdict is the
+inventory's own read (``not_affected``); a stale member there is proposed to the
+gate and the person decides (#3802). A case with an option preconditions name, a
+validation plan or side findings that cannot be recorded first stays open. No
+stored data is migrated: open cases are re-decided by the next sweep.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
+
+logger = logging.getLogger(__name__)
+
+#: The verdicts of a member (pure :func:`member_verdict`).
+NOT_AFFECTED = "not_affected"
+STALE = "stale"
+EXPOSED = "exposed"
+#: The evidence written on the closed members and the resolved case.
+EVIDENCE = "no member affected"
+#: Most open patch cases one pass reads.
+PASS_BATCH = 200
+#: The resolution of such a case.
+RESOLUTION = "not_relevant"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What one member of a patch case is, and the line that says why."""
+
+    name: str
+    verdict: str
+    line: str
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            return _aware(datetime.fromisoformat(value))
+        except ValueError:
+            return None
+    return None
+
+
+def member_verdict(
+    row: Mapping[str, Any],
+    *,
+    now: datetime,
+    stale_days: int,
+    seen: Mapping[str, tuple[str, datetime]] | None = None,
+    live: Iterable[str] = (),
+    signal_id: str = "",
+) -> Verdict:
+    """The verdict of one affected-asset *row* of a patch case read by :func:`read_case_rows` (pure).
+
+    *seen* maps an asset id to the source and time that saw it last, *live* holds the asset ids
+    a live record of the same device keeps (#5625).
+    """
+    name = str(row.get("name") or "")
+    asset_id = str(row.get("asset_id") or "")
+    last = (seen or {}).get(asset_id)
+    days = (now - last[1]).days if last else None
+    seen_text = f"last seen {last[1]:%Y-%m-%d} by {last[0]} ({days} days)" if last else "last seen unknown"
+    tail = f"; signal {signal_id}" if signal_id else ""
+    if not asset_id or not row.get("in_inventory"):
+        return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
+    if row.get("apart_reason") == "product_not_seen":
+        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}")
+    status = row.get("status")
+    if status == "fixed":
+        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, on the fix; {seen_text}{tail}")
+    unread = not status and not row.get("version_reading")
+    limit = now - timedelta(days=stale_days)
+    if unread and last is not None and last[1] < limit and asset_id not in set(live):
+        return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
+    return Verdict(name, EXPOSED, f"{name}: exposed ({status or 'version not read'}){tail}")
+
+
+def settles(verdicts: list[Verdict]) -> bool:
+    """Whether a case with these member verdicts has nothing left to fix (pure): one member at least, none exposed."""
+    return bool(verdicts) and all(v.verdict in (NOT_AFFECTED, STALE) for v in verdicts)
+
+
+async def _last_seen(db: AsyncSession, asset_ids: list[str]) -> dict[str, tuple[str, datetime]]:
+    """Per asset id, the source and time any source saw it last."""
+    from app.models.organization_asset import OrganizationAssetSource as Src
+
+    ids: list[uuid.UUID] = []
+    for value in asset_ids:
+        try:
+            ids.append(uuid.UUID(value))
+        except ValueError:
+            continue
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(Src.asset_id, Src.source, func.max(Src.last_seen_at))
+        .where(Src.asset_id.in_(list(dict.fromkeys(ids))))
+        .group_by(Src.asset_id, Src.source)
+    )
+    out: dict[str, tuple[str, datetime]] = {}
+    for asset_id, source, at in rows.all():
+        stamp = _aware(at)
+        if stamp is None:
+            continue
+        best = out.get(str(asset_id))
+        if best is None or stamp > best[1]:
+            out[str(asset_id)] = (str(source or ""), stamp)
+    return out
+
+
+async def _live_assets(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[str], *, since: datetime
+) -> set[str]:
+    """The *asset_ids* a record of the same device id, seen since *since*, keeps live (#5625)."""
+    from app.models.organization_asset import OrganizationAssetSource as Src
+    from app.services import ctem_inventory_staleness as staleness
+
+    ids: list[uuid.UUID] = []
+    for value in asset_ids:
+        try:
+            ids.append(uuid.UUID(value))
+        except ValueError:
+            continue
+    if not ids:
+        return set()
+    sources = list((await db.execute(select(Src).where(Src.asset_id.in_(ids)))).scalars().all())
+    live = await staleness.live_devices(db, organization_id, sources, since=since)
+    if not live:
+        return set()
+    return {str(s.asset_id) for s in sources if staleness.live_twin(s, live, since) is not None}
+
+
+async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> list[dict[str, Any]]:
+    """The affected-asset rows of a patch case as its page reads them, from its open signals (#4331 path)."""
+    from app.services import ctem_case_assets as case_assets
+    from app.services import ctem_case_versions as versions
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    names = list(dict.fromkeys(n for s in signals for n in case_signal_asset_names(s)))
+    if not names:
+        return []
+    answer = await versions.assets_for_case(db, case, [{"assets": names, "open": True}])
+    rows = answer.get("assets") or []
+    await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rows)
+    case_assets.mark_inventory_rows(rows)
+    versions.set_apart_unaffected(answer)
+    if int(answer.get("more_assets") or 0):
+        # Rows past the cap are not read: one of them could be exposed.
+        return [*answer["assets"], {"name": "more assets than read", "in_inventory": False}]
+    return list(answer.get("assets") or [])
+
+
+def _signal_of_name(signals: list[Any]) -> dict[str, str]:
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    out: dict[str, str] = {}
+    for signal in signals:
+        for name in case_signal_asset_names(signal):
+            out.setdefault(asset_key(name), str(signal.id))
+    return out
+
+
+async def decide_case(
+    db: AsyncSession, case: Any, signals: list[Any], *, now: datetime, stale_days: int
+) -> list[Verdict]:
+    """The verdict of every member of a patch case (one per affected-asset row)."""
+    from app.services.ctem_case_assets import asset_key
+
+    rows = await read_case_rows(db, case, signals)
+    ids = [str(r["asset_id"]) for r in rows if r.get("asset_id")]
+    seen = await _last_seen(db, ids)
+    limit = now - timedelta(days=stale_days)
+    old = [a for a in ids if a in seen and seen[a][1] < limit]
+    live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()
+    by_name = _signal_of_name(signals)
+    return [
+        member_verdict(
+            r, now=now, stale_days=stale_days, seen=seen, live=live, signal_id=by_name.get(asset_key(r.get("name")), "")
+        )
+        for r in rows
+    ]
+
+
+async def _stale_days(db: AsyncSession, organization_id: uuid.UUID, cache: dict[uuid.UUID, int]) -> int:
+    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.organization import profile as org_context
+
+    if organization_id not in cache:
+        try:
+            _version, profile = await org_context.current_profile(db, organization_id)
+            surface = getattr(profile, "attack_surface", None)
+            cache[organization_id] = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+        except Exception:  # a profile that cannot be read keeps the default
+            logger.info("CTEM unaffected close: profile unavailable", exc_info=True)
+            cache[organization_id] = DEFAULT_STALE_DAYS
+    return cache[organization_id]
+
+
+async def close_unaffected_patch_cases(
+    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+) -> int:
+    """Resolve the open patch cases no member of which is exposed (#5772); how many were resolved.
+
+    The caller commits and publishes *events* (a ``ctem_case_loop.PendingEvents``). With *deadline*
+    (a ``time.monotonic()`` value) the pass stops before the next case past it. The cases are read in
+    id order, PASS_BATCH at a time, each batch after the last id read (as #4335 does for the retired
+    close), so the cases a pass leaves open never hide the ones past the first batch.
+    """
+    from app.services import ctem_case_loop as loop
+
+    now = now or datetime.now(UTC)
+    resolved = 0
+    cache: dict[uuid.UUID, int] = {}
+    after: uuid.UUID | None = None
+    while True:
+        cases = await _case_batch(db, after)
+        for case in cases:
+            if loop._past_deadline(deadline):
+                logger.info(
+                    "CTEM unaffected close: the sweep reached its deadline; the cases left wait for the next sweep"
+                )
+                return resolved
+            try:
+                async with db.begin_nested():
+                    done = await _settle_case(db, case, events=events, now=now, cache=cache)
+            except Exception:  # one case never stops the pass
+                logger.warning("CTEM unaffected close of case %s failed", case.id, exc_info=True)
+                continue
+            resolved += 1 if done else 0
+        if len(cases) < PASS_BATCH:
+            return resolved
+        after = cases[-1].id
+
+
+async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCase]:
+    """One batch of open non-demo patch cases, in id order after *after*."""
+    query = select(CtemCase).where(
+        CtemCase.remediation_kind == "patch",
+        CtemCase.state.in_(OPEN_STATES),
+        CtemCase.demo.is_(False),
+        CtemCase.validation_plan.is_(False),
+    )
+    if after is not None:
+        query = query.where(CtemCase.id > after)
+    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
+
+
+async def _settle_case(
+    db: AsyncSession, case: CtemCase, *, events: Any, now: datetime, cache: dict[uuid.UUID, int]
+) -> bool:
+    from app.services import ctem_case_asset_retire as retire
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_case_side_findings as side
+    from app.services import ctem_cases as rules
+    from app.services.ctem_case_rescope import clip_at_word
+
+    members = list(
+        (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))))
+        .scalars()
+        .all()
+    )
+    if not members or any(m.source != loop.SIGNAL_SOURCE for m in members):
+        return False
+    ids: list[uuid.UUID] = []
+    for member in members:
+        try:
+            ids.append(uuid.UUID(member.external_id))
+        except ValueError:
+            return False
+    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)))).scalars().all())
+    if len(signals) != len(members):
+        return False
+    stale_days = await _stale_days(db, case.organization_id, cache)
+    verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
+    if not settles(verdicts):
+        return False
+    if await retire._preconditions_owed(db, case.id):
+        return False
+    lines = [v.line for v in verdicts]
+    reason = clip_at_word(
+        f"{EVIDENCE}: {sum(v.verdict == NOT_AFFECTED for v in verdicts)} not affected, "
+        f"{sum(v.verdict == STALE for v in verdicts)} stale past {stale_days} days",
+        300,
+    )
+    evidence = clip_at_word(f"{reason}; read {now:%Y-%m-%dT%H:%M:%SZ}: " + "; ".join(lines), 4000)
+    held = await retire._gate_holds(db, case)
+    if held and any(v.verdict == STALE for v in verdicts):
+        # #3802: a staleness inference never bypasses a gate that waits for a person: the close is proposed.
+        await retire.propose_close(db, case, reason=reason, evidence=EVIDENCE, resolution=RESOLUTION, now=now)
+        return False
+    locked = await loop.locked_case(db, case.id)
+    if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
+        return False
+    recorded: list[Any] = []
+    unrecorded = await side.record_pending_before_close(db, locked, actor=rules.SYSTEM_ACTOR, now=now, pending=recorded)
+    side.merge_pending(events, recorded)
+    if unrecorded:
+        await retire.propose_close(
+            db,
+            locked,
+            reason=f"{side.held_close_message(unrecorded)}; {reason}"[:300],
+            evidence=EVIDENCE,
+            resolution=RESOLUTION,
+            now=now,
+        )
+        return False
+    for member in members:
+        member.open = False
+        db.add(
+            loop._event(
+                locked.id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                evidence=EVIDENCE,
+                reason=reason,
+            )
+        )
+    db.add(loop._transition(locked, "resolved", now, reason=reason, evidence=evidence))
+    locked.resolution_kind = RESOLUTION
+    cancelled = await retire._cancel_decisions(db, locked, evidence=evidence[:1000], subject=reason, now=now)
+    logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", locked.id, reason, cancelled)
+    if events is not None:
+        events.add(
+            loop.CASE_RESOLVED,
+            loop.case_data(locked),
+            loop._event_id(loop.CASE_RESOLVED, locked, f"unaffected:{now.isoformat()}"),
+        )
+        events.verticals.add(locked.vertical)
+        events.frame(locked, "state", now)
+    return True

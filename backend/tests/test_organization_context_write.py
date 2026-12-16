@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -23,7 +24,7 @@ from app.services.builtin_tools import organization_write as module
 _ADMIN_ID = "00000000-0000-4000-8000-000000011594"
 
 
-def _all_write_tools(**kwargs):
+def _all_write_tools(**kwargs: Any) -> tuple[list[Any], Any]:
     """The profile group and the inventory group (#5188) together: one executor for the handlers here."""
     from app.tools.base import CallableToolExecutor
 
@@ -322,7 +323,7 @@ async def test_the_sync_tools_refuse_a_former_administrator(monkeypatch):
     )
 
 
-def _stored_sync(**overrides):
+def _stored_sync(**overrides: Any) -> SimpleNamespace:
     values = {
         "id": uuid.uuid4(),
         "section": "assets",

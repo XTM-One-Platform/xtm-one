@@ -37,6 +37,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Icon, Spinner, Textarea } from "@filigran/design-system";
 
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
+import { DecisionArtifacts } from "@/components/decisions/DecisionArtifacts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DateFilterInput } from "@/components/ui/date-filter-input";
@@ -47,6 +48,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import type { DecisionArtifact } from "@/types";
 
 /** One choice of a decision: `key` is what the answer sends. */
 export interface DecisionOption {
@@ -85,10 +87,15 @@ export interface DecisionView {
   question: string;
   /** The question is Markdown (a run's `request_human_input`): rendered, never shown raw. */
   questionMarkdown?: boolean;
-  /** Plain lines for the reader, one paragraph each (Markdown). */
-  context?: readonly string[];
-  /** The whole context when the card's cap cut it (`ask.context_full`, #2800): folded under "Full context". */
+  /**
+   * The context for the reader, one Markdown document (#5742): a string is rendered as written (fenced code,
+   * lists and indentation kept); lines given as a list are joined as paragraphs.
+   */
+  context?: string | readonly string[] | null;
+  /** The whole context when the card's cap cut it (`ask.context_full`, #2800): folded under "Full context", one Markdown document. */
   fullContext?: string | null;
+  /** The drafted rules the decision approves, each shown as an artifact under the context (#5742). */
+  artifacts?: readonly DecisionArtifact[] | null;
   options: readonly DecisionOption[];
   /** The key of the recommended option. */
   recommendation?: string | null;
@@ -142,6 +149,43 @@ const RECOMMENDED_MARK = new RegExp(
     String.raw`|[-\u2013\u2014:,;|/]\s*${MARK_WORD}${NOT_WORD}*$`,
   "giu",
 );
+
+/**
+ * A context as one Markdown document (#5742), "" when empty. Pure: tests read it.
+ *
+ * A string is kept as written: no trim or blank-line drop, so a fenced code block, a list and
+ * indentation reach the renderer whole. Two plain prose lines stay two paragraphs, as the card showed
+ * them before (an ask's "2 to 4 plain lines"): only outside a fence, and never before a list item, an
+ * indented, quoted, table or heading line. Lines given as a list (a tool approval's names) are joined
+ * as paragraphs, as before.
+ */
+export function contextMarkdown(context: string | readonly string[] | null | undefined): string {
+  if (context == null) return "";
+  if (typeof context === "string") return context.trim() ? proseParagraphs(context.replace(/^\s*\n|\s+$/g, "")) : "";
+  return context
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+const FENCE = /^\s{0,3}(```|~~~)/;
+// A line that continues a Markdown block: a list item, indentation, a quote, a table row, a heading.
+const BLOCK_LINE = /^(\s+\S|\s*([-*+]|\d+[.)])\s|\s*[>|#])/;
+
+function proseParagraphs(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  lines.forEach((line, index) => {
+    out.push(line);
+    if (FENCE.test(line)) inFence = !inFence;
+    const next = lines[index + 1];
+    if (inFence || next === undefined || !line.trim() || !next.trim()) return;
+    if (FENCE.test(next) || BLOCK_LINE.test(line) || BLOCK_LINE.test(next)) return;
+    out.push("");
+  });
+  return out.join("\n");
+}
 
 /**
  * *text* without its "recommended" markers: an ask stored before the write
@@ -351,8 +395,8 @@ export function DecisionCard({
   };
   const freeTextMode = view.freeText ?? "auto";
   const textLabel = view.freeTextLabel ?? (options.length > 0 ? t_i18n("Or answer in your own words") : t_i18n("Your answer"));
-  const context = (view.context ?? []).map((line) => line.trim()).filter(Boolean);
-  const fullContext = (view.fullContext ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const context = contextMarkdown(view.context);
+  const fullContext = contextMarkdown(view.fullContext);
   const [fullContextOpen, setFullContextOpen] = useState(false);
   const links = view.links ?? [];
 
@@ -568,13 +612,13 @@ export function DecisionCard({
           ))}
         </ul>
       )}
-      {context.length > 0 && !(fullContext.length > 0 && fullContextOpen) && (
+      {context && !(fullContext && fullContextOpen) && (
         // The open fold holds the whole text: the capped copy steps aside so nothing shows twice (#2800).
         <div data-testid={`${testId}-context`}>
-          <ChatMarkdown content={context.join("\n\n")} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
+          <ChatMarkdown content={context} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
         </div>
       )}
-      {fullContext.length > 0 && (
+      {fullContext && (
         // The card's cap cut the context: the whole text is one click away, never lost (#2800).
         <details
           data-testid={`${testId}-full-context`}
@@ -583,10 +627,11 @@ export function DecisionCard({
         >
           <DisclosureSummary>{t_i18n("Full context")}</DisclosureSummary>
           <div className="pt-2">
-            <ChatMarkdown content={fullContext.join("\n\n")} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
+            <ChatMarkdown content={fullContext} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
           </div>
         </details>
       )}
+      <DecisionArtifacts artifacts={view.artifacts} testId={`${testId}-artifacts`} />
       {view.notice}
 
       {view.answered && (

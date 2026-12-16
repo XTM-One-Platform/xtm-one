@@ -3072,6 +3072,7 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
     #5323: a score the evidence does not hold is taken from the OpenCRQ scores the gate recorded in
     *decision* (:func:`decision_opencrq_scores`); OpenCTI's score still replaces both at enrichment.
+    #5760: then from the scores of the CVE case the signal joined (``decision.case_scores``).
     """
     from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
 
@@ -3095,6 +3096,14 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     out.update(
         {key: value for key, value in decision_opencrq_scores(decision).items() if key.split("_")[0] not in held}
     )
+    # #5760: a signal that joined a CVE case reads the scores the case already held for that CVE.
+    joined = (decision if isinstance(decision, dict) else {}).get("case_scores")
+    if isinstance(joined, dict):
+        for name, low, high in (("cvss", 0.0, 10.0), ("epss", 0.0, 1.0)):
+            value = _float(joined.get(name))
+            if name not in out and value is not None and low <= value <= high and (name == "epss" or value > 0):
+                out[name] = value
+                out[f"{name}_source"] = str(joined.get(f"{name}_source") or "case")
     severity = _SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower())
     if severity:
         out["advisory_severity"] = severity
