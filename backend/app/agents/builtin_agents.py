@@ -31,7 +31,12 @@ from app.agents.ctem_third_party_risk import THIRD_PARTY_RISK_AGENTS, THIRD_PART
 from app.agents.cti_skills import CTI_SKILLS
 from app.agents.fimi_skills import FIMI_SKILLS
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import GATE_ANSWERED, INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.agents.gate_answered import (
+    GATE_ANSWERED,
+    GATE_REMINDER_PREFIX,
+    INHERIT_SWITCH_FROM_KEY,
+    gate_answered_assignment,
+)
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
@@ -4411,10 +4416,16 @@ CTEM_F1_ASSIGNMENTS.append(
             "get_work_item: when you own it (no read-only line), add one note on it naming the decision "
             "and the SLA. When another fleet member owns it (get_work_item says read-only for this agent "
             "(fleet peer)), never write on it: file one create_work_item for that member (owner_agent_id "
-            "= the item's owner agent, correlation_key `ctem:f1:reminder:CASE_ID:DECISION_ITEM_ID`, "
-            "dedupe true, dedupe_by key, naming the decision item and the SLA), then add one note on the "
+            f"= the item's owner agent, correlation_key `{GATE_REMINDER_PREFIX}CASE_ID:DECISION_ITEM_ID`, "
+            "dedupe true, dedupe_by key, naming the decision item and the SLA; its 'Gate reminder' inbox "
+            "writes it on the decision item, #5969), then add one note on the "
             "case's own work item keyed `ctem:f1:case:` followed by the case id, naming the member "
-            "reminded and the decision item. Then arm the next reminder, always as "
+            "reminded and the decision item. A failed hand-off (#5969): when create_work_item answers that "
+            "the owner's inbox filters do not take the item, or that the owner has no work-item inbox, the "
+            "reminder reached nobody: cancel that orphan item (complete_work_item status cancelled), never "
+            "change its priority or key to force it, never write that the reminder was filed or sent, and "
+            "note on the case's own item that the reminder could not be handed to that member, naming the "
+            "decision item and the person still waited on. Then arm the next reminder, always as "
             "`ctem-loop-reminder:CASE_ID`; the SLA or a target date passing never stops it nor files a card (#5620). "
             "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
             "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "

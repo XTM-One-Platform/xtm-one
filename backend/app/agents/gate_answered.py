@@ -37,6 +37,13 @@ GATE_ANSWERED_CONCURRENCY = 5
 #: one at a time, in arrival order; answers on other keys run beside them.
 GATE_ANSWERED_ORDERING_KEY = "correlation_key"
 
+#: The key of the reminder the CTEM loop hands to a fleet member that owns a waiting gate's
+#: decision item (#5605, #5969): ``ctem:f1:reminder:CASE_ID:DECISION_ITEM_ID``. The loop reads
+#: its peers' items through the fleet read tier and never writes on them, so every member
+#: that owns gate decision items carries :func:`gate_reminder_assignment`, whose inbox takes it.
+GATE_REMINDER_PREFIX = "ctem:f1:reminder:"
+GATE_REMINDER = "Gate reminder"
+
 _CLAIM_FIRST = (
     "Claim it first with claim_work_item; when the claim is refused another run already "
     "applies this answer: stop there. Read it with get_work_item: payload.answer holds the "
@@ -87,5 +94,37 @@ def gate_answered_assignment(
             "A person answered a decision this fleet waits on: the work item in the trigger below "
             "went from blocked to open. " + _CLAIM_FIRST + apply + " Complete the decision item with "
             "the outcome. A rejection or a deferral runs nothing the decision covered."
+        ),
+    }
+
+
+def gate_reminder_assignment(common: dict[str, Any], *, inherit_switch_from: str) -> dict[str, Any]:
+    """The work-item inbox that relays the CTEM loop's reminder on a decision this member owns (#5969).
+
+    The loop files the reminder for the decision item's owner keyed
+    :data:`GATE_REMINDER_PREFIX`; without an inbox taking that prefix the item
+    was never picked up and the person never reminded.
+    """
+    return {
+        **common,
+        "name": GATE_REMINDER,
+        "description": (
+            "The CTEM loop asks to remind a person of a decision this agent owns: the reminder is "
+            "written on the decision item, where its person answers it."
+        ),
+        "trigger_type": "work_item",
+        "trigger_config": {"correlation_prefix": GATE_REMINDER_PREFIX},
+        INHERIT_SWITCH_FROM_KEY: inherit_switch_from,
+        "max_iterations": 15,
+        "timeout_seconds": 300,
+        "prompt": (
+            "The CTEM loop asks you to remind a person of a decision you own: the work item below is keyed "
+            f"`{GATE_REMINDER_PREFIX}CASE_ID:DECISION_ITEM_ID` and names the decision item and its SLA. "
+            "Read the decision item with get_work_item. When it still waits on a person (open or blocked, "
+            "needs_human), add one note on it naming the decision, the case and the SLA, so the person sees "
+            "the reminder on the decision card. When it is already answered, done or cancelled, write "
+            "nothing on it. Never answer the decision yourself and never change its priority, its ask or "
+            "its key. Complete the reminder item with what you did: the note added on the decision item, "
+            "or nothing to remind and why."
         ),
     }

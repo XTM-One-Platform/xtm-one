@@ -50,7 +50,7 @@ from app.agents.builtin_fleet_docs import (
     PIR_HUNT_HITS_TRIAGE_GATE,
 )
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment, gate_reminder_assignment
 from app.services.builtin_tool_wiring import seed_selection
 from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
@@ -808,6 +808,8 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Answer with the run JSON."
         ),
     },
+    # The CTEM loop's reminder on a gate decision this desk owns (#5969).
+    gate_reminder_assignment(_COMMON, inherit_switch_from="PIR match created"),
     gate_answered_assignment(
         _COMMON,
         prefixes=(APPROVAL_PREFIX,),
