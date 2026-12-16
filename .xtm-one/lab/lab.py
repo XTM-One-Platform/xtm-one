@@ -10,7 +10,7 @@ digest. Then it starts:
 
     PostgreSQL 16 + pgvector  127.0.0.1:5432   (the ``pixeltable-pgserver`` wheel's build)
     Dragonfly (Redis API)     127.0.0.1:6379
-    Silo (S3 API)             127.0.0.1:9000
+    RustFS (S3 API)           127.0.0.1:9000
     stub model (OpenAI API)   127.0.0.1:9099   (a fixed answer, no network)
     backend (uvicorn)         127.0.0.1:8100   (migrations and seeded admin at startup)
     frontend (vite dev)       0.0.0.0:3100     (the preview; proxies /api to the backend)
@@ -104,8 +104,11 @@ def fetch(spec: tuple[str, str, str]) -> bytes:
 
 
 def pump(name: str, stream) -> None:
+    # Readiness polls: the lab's, in the backend's access lines, and stores.py's, which the s3 store (RustFS)
+    # logs at ERROR while it starts.
+    polls = b"/health/ready" if name == "s3" else b"/api/health/ready"
     for line in iter(stream.readline, b""):
-        if b"/api/health/ready" in line:  # the lab's own readiness polls
+        if polls in line:
             continue
         sys.stdout.write(f"[{name}] {line.decode('utf-8', 'replace')}")
         sys.stdout.flush()
@@ -220,7 +223,7 @@ def relay_response(handler: http.server.BaseHTTPRequestHandler, response, header
 
 
 def start_stores() -> None:
-    """PostgreSQL + pgvector, Dragonfly and Silo on loopback, from the image's /opt/stores when it has them."""
+    """PostgreSQL + pgvector, Dragonfly and RustFS on loopback, from the image's /opt/stores when it has them."""
     dest = stores.STORES_DIR
     if stores.installed(dest):
         log(f"stores from the image ({dest}), no download")

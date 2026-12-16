@@ -34,7 +34,7 @@ request changes citing the specific rule number.
    integration tests and of any repository's `stores = true` check (a check
    whose CI job runs a postgres service) under `/opt/stores` (a PostgreSQL 16
    server with pgvector from the `pixeltable-pgserver` wheel, Dragonfly for
-   the Redis API, Silo for the S3 API). They are fetched at build time
+   the Redis API, RustFS for the S3 API). They are fetched at build time
    by `.xtm-one/stores.py` in a stage of their own, each artefact pinned by
    URL and sha256 (a mismatch fails the build), owned by root and only
    executable by `sandboxuser`; at run time the `backend-integration` check

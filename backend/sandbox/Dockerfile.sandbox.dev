@@ -11,7 +11,7 @@
 #   python-dev  - Python 3.14 + the backend's uv.lock (dev group: pytest,
 #                 ruff, mypy, vulture) in /opt/venv, git, the data
 #                 stores of the backend's integration tests under
-#                 /opt/stores (PostgreSQL 16 + pgvector, Dragonfly, Silo;
+#                 /opt/stores (PostgreSQL 16 + pgvector, Dragonfly, RustFS;
 #                 .xtm-one/stores.py), Playwright's headless
 #                 Chromium under /ms-playwright (the lab's presentation
 #                 export) and tiktoken's cl100k_base encoding under
@@ -111,7 +111,7 @@ COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=python-builder /opt/tiktoken /opt/tiktoken
 # The stores (hardening rule 2, a named runtime exception): a PostgreSQL 16
 # server with pgvector, a Redis-API server (Dragonfly) and an S3 server
-# (Silo), owned by root, executable by sandboxuser. The backend-integration
+# (RustFS), owned by root, executable by sandboxuser. The backend-integration
 # check (.xtm-one/checks.toml) and the lab start them on loopback inside the
 # check's own container, with no network; nothing else runs them.
 COPY --from=stores-fetch /opt/stores /opt/stores
