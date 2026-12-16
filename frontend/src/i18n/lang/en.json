@@ -24953,7 +24953,6 @@
   "Finding not found": "Finding not found",
   "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
-  "Device with no name": "Device with no name",
   "Sensor coverage": "Sensor coverage",
   "Last check-in": "Last check-in",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "The EDR still sees this device check in, but its sensor has sent no activity since {date}.",
@@ -24988,5 +24987,7 @@
   "{seconds} s": "{seconds} s",
   "{hours} h {minutes} min": "{hours} h {minutes} min",
   "Drafted rule": "Drafted rule",
-  "Drafted rules": "Drafted rules"
+  "Drafted rules": "Drafted rules",
+  "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}": "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}",
+  "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}": "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}"
 }

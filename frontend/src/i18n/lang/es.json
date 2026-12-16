@@ -24953,7 +24953,6 @@
   "Finding not found": "Hallazgo no encontrado",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Una fuente citó estos hosts en su evidencia, pero ningún registro de inventario los respalda: son puntos ciegos hasta que una fuente de inventario los reporte.",
-  "Device with no name": "Dispositivo sin nombre",
   "Sensor coverage": "Cobertura de sensores",
   "Last check-in": "Última señal de presencia",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "El EDR sigue viendo que este dispositivo se reporta, pero su sensor no ha enviado actividad desde el {date}.",
@@ -24988,5 +24987,7 @@
   "{seconds} s": "{seconds} s",
   "{hours} h {minutes} min": "{hours} h {minutes} min",
   "Drafted rule": "Regla redactada",
-  "Drafted rules": "Reglas redactadas"
+  "Drafted rules": "Reglas redactadas",
+  "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}": "{count, plural, one {# señal de {sources} solo identifica un dispositivo por su ID} other {# señales de {sources} solo identifican dispositivos por sus ID}}",
+  "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}": "{count, plural, one {# señal solo identifica un dispositivo por su ID} other {# señales solo identifican dispositivos por sus ID}}"
 }
