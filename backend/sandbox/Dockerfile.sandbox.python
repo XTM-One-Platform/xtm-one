@@ -53,7 +53,7 @@
 # Stage 1: builder — compiles/installs dependencies. Never shipped: neither
 # final target inherits FROM this stage, only specific files are COPY'd out.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS builder
+FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 
 ARG APT_FILE=apt.sandbox.base.txt
 ARG REQ_FILE=requirements.sandbox.base.txt
@@ -124,7 +124,7 @@ RUN mkdir -p /opt/console-scripts && \
 # hardened: no compilers/*-dev headers (only $RUNTIME_APT_FILE's shared-lib
 # subset is installed here), non-root by default.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS final-full
+FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS final-full
 
 ARG RUNTIME_APT_FILE=apt.sandbox.extended.runtime.txt
 
