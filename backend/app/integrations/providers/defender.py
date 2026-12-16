@@ -831,10 +831,28 @@ def _stored_techniques(template: dict[str, Any]) -> list[str]:
 
 
 def _mitre_tactics(category: str, techniques: list[str]) -> list[dict[str, Any]]:
-    """``alertTemplate.tactics`` built from the category and the technique ids (#5679)."""
+    """``alertTemplate.tactics`` built from the category and the technique ids (#5679).
+
+    Defender validates ``technique`` as a parent technique, so a sub-technique goes under its
+    parent in ``subTechniques`` (#5733): T1071.001 alone is sent as T1071 with T1071.001."""
     if not category:
         return []
-    return [{"tactic": category, "techniques": [{"technique": tid} for tid in techniques]}]
+    grouped: dict[str, list[str]] = {}
+    for raw in techniques:
+        tid = str(raw or "").strip()
+        if not tid:
+            continue
+        parent = tid.split(".", 1)[0]
+        subs = grouped.setdefault(parent, [])
+        if tid != parent and tid not in subs:
+            subs.append(tid)
+    entries: list[dict[str, Any]] = []
+    for parent, subs in grouped.items():
+        entry: dict[str, Any] = {"technique": parent}
+        if subs:
+            entry["subTechniques"] = subs
+        entries.append(entry)
+    return [{"tactic": category, "techniques": entries}]
 
 
 async def _technique_tactics() -> dict[str, frozenset[str]] | None:

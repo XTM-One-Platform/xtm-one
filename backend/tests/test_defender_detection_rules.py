@@ -407,7 +407,7 @@ async def test_update_replaces_the_mitre_techniques_whole(monkeypatch):
     first = graph.calls[1]["json"]["detectionAction"]["alertTemplate"]
     assert first["mitreTechniques"] == ["T1059", "T1059.001"]
     assert first["tactics"] == [
-        {"tactic": "Execution", "techniques": [{"technique": "T1059"}, {"technique": "T1059.001"}]}
+        {"tactic": "Execution", "techniques": [{"technique": "T1059", "subTechniques": ["T1059.001"]}]}
     ]
     cleared = graph.calls[3]["json"]["detectionAction"]["alertTemplate"]
     assert cleared["mitreTechniques"] == [] and cleared["tactics"] == [{"tactic": "Execution", "techniques": []}]
