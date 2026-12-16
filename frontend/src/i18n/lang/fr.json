@@ -24970,7 +24970,10 @@
   "Waiting for: {decision} and {more, plural, other {# more}}": "En attente de : {decision} et {more, plural, one {# autre} other {# autres}}",
   "{count, plural, one {# decision} other {# decisions}} in this step, {waiting, plural, =0 {none waiting for you} other {# waiting for you}}": "{count, plural, one {# décision} other {# décisions}} dans cette étape, {waiting, plural, =0 {aucune ne vous attend} one {# vous attend} other {# vous attendent}}",
   "Whether the failed execution is fixed or accepted, before the case's next re-run": "Si l'exécution en échec est corrigée ou acceptée, avant la prochaine relance du cas",
-  "Whether the drafted intelligence change is approved": "Si la modification de renseignement préparée est approuvée",
   "How to close the detection gap the case found": "Comment combler la lacune de détection trouvée par le cas",
-  "Whether the detection rule goes to production": "Si la règle de détection passe en production"
+  "Whether the detection rule goes to production": "Si la règle de détection passe en production",
+  "Related intelligence": "Renseignement associé",
+  "Intelligence drafts linked to this case. They are not decisions of the case.": "Brouillons de renseignement liés à ce cas. Ce ne sont pas des décisions du cas.",
+  "Intelligence draft": "Brouillon de renseignement",
+  "Whether the hunt package for this threat goes to the live graph": "Si le paquet de chasse de cette menace passe dans le graphe en production"
 }
