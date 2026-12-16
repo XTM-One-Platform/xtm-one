@@ -20,7 +20,9 @@ Rules here, no model call, run by the scheduled case sweep
   since (no validation result, signal, member, retarget or reopen, #4312): the
   cancel holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
-  legacy loop prefix) is armed.
+  legacy loop prefix) is armed and due on or before the case's ``sla_due_at``
+  (any due time on a case with no SLA). A reminder due after the SLA defers the
+  case past its breach: it waits on nobody and every stall branch may raise it (#5873).
 - A ``validating`` case with no open re-test item (``ctem:<fleet>:retest:CASE_ID``)
   that waits on neither is stalled whatever its activity, once per window (#4802),
   after a grace of one window in ``validating`` (#4853): a lost re-test item never
@@ -237,7 +239,7 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
 
 
 def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
-    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder of the case (``waiting_on`` in SQL)."""
+    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL)."""
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
@@ -262,6 +264,8 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     reminded = exists().where(
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
+        # A reminder due after the case's SLA is no wait (#5873): the stall branches still see the case.
+        or_(CtemCase.sla_due_at.is_(None), PlatformTimer.due_at <= CtemCase.sla_due_at),
     )
     return or_(gated, reminded, _cancel_holds(case_id_text))
 

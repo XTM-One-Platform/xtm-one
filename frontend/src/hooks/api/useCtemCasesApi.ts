@@ -148,8 +148,11 @@ export interface CtemCaseSummary {
   tickets?: CtemCaseTicket[];
   /** The CTEM phase the case is in, from its history (#1490, #1503); null with no event, absent on an older API. */
   phase?: CtemStageKey | null;
-  /** The gate the case waits on now: its key, who (a user id, a role or a policy, as the loop wrote it) and since when (#1503). */
-  waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
+  /**
+   * The gate the case waits on now: its key, who (a user id, a role or a policy, as the loop wrote it) and since when (#1503).
+   * With no gate waited, `decisions` counts the open cards the case waits on (#5740).
+   */
+  waiting_on?: { gate: string | null; by: string | null; since: string | null; decisions?: number } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
   /**
@@ -818,6 +821,12 @@ export interface CtemCaseDetail extends CtemCaseSummary {
    * with its `title`: drawn with the same decision card; absent on an older API.
    */
   other_decisions?: CtemCaseGateRecord[];
+  /**
+   * The open decision cards of the case keyed outside `ctem:<x>:<case id>` (#5740): execution faults, PIR desk
+   * cards, detection gap cards and a rule's production change, read with the viewer's visibility. An answered
+   * card stays with `waiting` false until its item is done or cancelled; absent on an older API.
+   */
+  case_decisions?: CtemCaseDecisionCard[];
   /** Why the case has its owner, as data (#2571): null when unexplained; absent on an API older than #2571. */
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
@@ -931,6 +940,26 @@ export interface CtemCaseGateRecord {
     actor_type: string | null;
     actor_name: string | null;
   } | null;
+}
+
+/** One open decision card of a case keyed outside the gate catalog (#5740, `ctem_gate_order.case_decisions`). */
+export interface CtemCaseDecisionCard {
+  work_item_id: string;
+  key: string;
+  title: string | null;
+  family: "execution_fault" | "pir_desk" | "detection_gap" | "rule_change" | string;
+  /** True while the card waits for a person; false once answered and not yet done or cancelled. */
+  waiting: boolean;
+  asked_at: string | null;
+  deadline: string | null;
+  overdue?: boolean;
+  /** A PIR desk card's scope (#5875): `hunt` is a decision of its hunting case; `filing` decides a filing outside cases. */
+  scope?: "hunt" | "filing" | null;
+}
+
+/** Whether a decision card is a decision of the case: every card but a PIR desk filing card (#5875). */
+export function isCaseDecisionCard(card: Pick<CtemCaseDecisionCard, "family" | "scope">): boolean {
+  return card.family !== "pir_desk" || card.scope === "hunt";
 }
 
 /** `owner_fleet` of a case: `active` false when no active fleet owns it (#1390). */

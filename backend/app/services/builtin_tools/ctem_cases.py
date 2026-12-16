@@ -896,6 +896,13 @@ async def case_read_extra(
         state=getattr(case, "state", None),
         fixed_version=getattr(case, "fixed_version", None),
     )
+    # #5740: with no gate waited, ``waiting_on`` names the open decisions, as the case page reads it.
+    if not (rendered.get("waiting_on") or {}).get("gate") and extra["pending_decisions"]:
+        extra["waiting_on"] = ctem_gate_order.decisions_wait(
+            rendered.get("waiting_on"),
+            [{**p, "waiting": True, "asked_at": None} for p in extra["pending_decisions"]],
+            getattr(case, "owner_user_id", None),
+        )
     from app.services import ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
@@ -1472,6 +1479,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # one open needs_human item keyed ctem:<x>:<case id>, checked before any write.
                     refusal = ctem_gate_order.waiting_state_refusal(
                         str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+                    )
+                    if refusal:
+                        raise rules.CaseRuleError(refusal)
+                from app.services import ctem_gate_order
+
+                if note and ctem_gate_order.announces_person_wait(note):
+                    # A note that announces a person's decision comes with its card (#5873): the run
+                    # files it or the write fails visibly, never ends on the prose alone. A plain
+                    # note reads no decision key.
+                    refusal = ctem_gate_order.announced_wait_refusal(
+                        note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
