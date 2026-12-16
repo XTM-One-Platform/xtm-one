@@ -282,8 +282,8 @@ export function caseDecisionAnchor(workItemId: string): string {
 export type CaseLoopWait =
   /** A gate waits for a person: its key and the decision item, when one was filed. */
   | { kind: "gate"; gate: string; workItemId: string | null; title?: string | null }
-  /** No gate is open, but open decision cards of the case wait for a person (#5740): how many, and the oldest. */
-  | { kind: "decisions"; count: number; workItemId: string | null }
+  /** No gate is open, but open decision cards of the case wait for a person (#5740): how many, and the oldest by its title. */
+  | { kind: "decisions"; count: number; workItemId: string | null; title?: string | null }
   /** No gate is open: the stage the case reached. */
   | { kind: "stage"; state: CtemCaseState }
   /** A New case waiting in the catch-up backlog, or whose asks are spent (#2811). */
@@ -312,7 +312,8 @@ export function caseLoopWait(input: {
     return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null };
   }
   const cards = (input.caseDecisions ?? []).filter((d) => d.waiting);
-  if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null };
+  // The backend lists them oldest first: the row names that one (UX round 1 on #5834, B4).
+  if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null, title: cards[0].title ?? null };
   if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };
   return input.state ? { kind: "stage", state: input.state } : { kind: "unknown" };
 }

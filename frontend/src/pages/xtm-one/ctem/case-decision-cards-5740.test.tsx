@@ -64,15 +64,29 @@ describe("CaseMobilization: the open decision cards of a case (#5740)", () => {
 });
 
 describe("CaseDecisionCards: state and link", () => {
-  it("reads Waiting for you with an Open card link while the card waits", () => {
+  it("draws the gate step's status row while the card waits, with an Open card link (B3)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseDecisionCards decisions={[card({ work_item_id: "w1", title: "Deploy rule 7" })]} />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("ctem-case-decision-card-state")).toHaveTextContent("Waiting for you");
+    const record = screen.getByTestId("ctem-case-decision-card-record");
+    expect(record).toHaveAttribute("data-status", "waiting");
+    expect(screen.getByTestId("ctem-case-decision-card-record-status")).toHaveTextContent("Waiting");
+    expect(screen.getByTestId("ctem-case-decision-card-record-wait")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open card" })).toBeInTheDocument();
-    expect(screen.getByTestId("ctem-case-decision-cards-count")).toHaveTextContent("1 decision on this case, 1 waiting for you");
+    expect(screen.getByTestId("ctem-case-decision-cards-count")).toHaveTextContent("1 decision in this step, 1 waiting for you");
+  });
+
+  it("writes what the card asks only when its item carries no question (B3)", () => {
+    state.byId = { w1: { id: "w1", ask: { question: "Send rule 7 to production?" } } };
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisionCards decisions={[card({ work_item_id: "w1" }), card({ work_item_id: "w2" })]} />
+      </MemoryRouter>,
+    );
+    // The first tab (w1) is the active one: its item asks its own question, so no family line.
+    expect(screen.queryByTestId("ctem-case-decision-card-asks")).toBeNull();
   });
 
   it("reads Being applied once the card is answered and not done", () => {
@@ -81,12 +95,12 @@ describe("CaseDecisionCards: state and link", () => {
         <CaseDecisionCards decisions={[card({ work_item_id: "w1", waiting: false })]} />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("ctem-case-decision-card-state")).toHaveTextContent("Being applied");
+    expect(screen.getByTestId("ctem-case-decision-card-record-status")).toHaveTextContent("Being applied");
     expect(screen.getByTestId("ctem-case-decision-card-applying")).toBeInTheDocument();
     expect(screen.getByTestId("ctem-case-decision-cards-count")).toHaveTextContent("none waiting for you");
   });
 
-  it("draws one tab per card when a step holds several, the waiting one first", () => {
+  it("draws one tab per card, the waiting one first and named waiting to a screen reader (B1)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseDecisionCards
@@ -96,14 +110,17 @@ describe("CaseDecisionCards: state and link", () => {
     );
     const tabs = screen.getAllByTestId("ctem-case-decision-card-tab");
     expect(tabs).toHaveLength(2);
-    expect(screen.getByRole("tab", { name: "Open one" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Open one\s*Waiting for you$/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Applied one$/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId("ctem-case-decision-card-tab-waiting")).toHaveLength(1);
+    expect(screen.getByRole("tablist", { name: "Decisions in this step" })).toBeInTheDocument();
   });
 });
 
 describe("Worked-by: open cards when no gate waits (#5740)", () => {
-  it("names the count of open cards", () => {
+  it("names the oldest open card and how many more (UX round 1 on #5834, B4)", () => {
     const wait = caseLoopWait({ state: "remediating", gates: [], caseDecisions: FOUR });
-    expect(wait).toEqual({ kind: "decisions", count: 3, workItemId: "fault" });
+    expect(wait).toEqual({ kind: "decisions", count: 3, workItemId: "fault", title: "Injector failed on host-1" });
     const ON = { id: "as2", name: "Work cases", enabled: true, agentId: "a2", agentName: "Triage", fleetId: "f1", fleetName: "CTEM loop" };
     renderWithProviders(
       <MemoryRouter>
@@ -111,7 +128,20 @@ describe("Worked-by: open cards when no gate waits (#5740)", () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-case-work-state")).toHaveTextContent("Waits for a person");
-    expect(screen.getByTestId("ctem-case-work-decisions")).toHaveTextContent("Waits for 3 decisions");
+    expect(screen.getByTestId("ctem-case-work-decisions")).toHaveTextContent("Waiting for: Injector failed on host-1 and 2 more");
+    expect(screen.getByTestId("ctem-case-work-decisions")).not.toHaveTextContent("Waits for 3");
+  });
+
+  it("names the one open card alone", () => {
+    const wait = caseLoopWait({ state: "remediating", gates: [], caseDecisions: [card({ work_item_id: "p", title: "Approve the draft" })] });
+    const ON = { id: "as2", name: "Work cases", enabled: true, agentId: "a2", agentName: "Triage", fleetId: "f1", fleetName: "CTEM loop" };
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseWorkCard work={{ kind: "on", automations: [ON], last: null }} wait={wait} loopFleetId={null} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-work-decisions")).toHaveTextContent("Waiting for: Approve the draft");
+    expect(screen.getByTestId("ctem-case-work-decisions")).not.toHaveTextContent("more");
   });
 
   it("a waiting gate still wins over the cards", () => {

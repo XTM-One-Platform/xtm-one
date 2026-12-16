@@ -447,8 +447,11 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
         <LoopRow testId="ctem-case-work-decisions">
           <span className="flex min-w-0 flex-col">
             <span className="content-compact text-default-secondary">{t_i18n("Waits for a decision")}</span>
+            {/* The oldest waiting card by name, as the gate row names its decision (UX round 1 on #5834, B4). */}
             <span className="font-medium content-base">
-              {t_i18n("Waits for {count, plural, one {# decision} other {# decisions}}", { count: wait.count })}
+              {wait.count > 1
+                ? t_i18n("Waiting for: {decision} and {more, plural, other {# more}}", { decision: wait.title || t_i18n("A decision"), more: wait.count - 1 })
+                : t_i18n("Waiting for: {decision}", { decision: wait.title || t_i18n("A decision") })}
             </span>
           </span>
           {wait.workItemId && (
