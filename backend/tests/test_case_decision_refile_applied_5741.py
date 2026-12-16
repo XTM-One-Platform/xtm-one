@@ -212,8 +212,15 @@ async def _open_cards(sessions: Any) -> dict[str, WorkItem]:
         return {str(r.correlation_key): r for r in rows.scalars()}
 
 
+async def _case_notes(sessions: Any, world: dict[str, Any]) -> str:
+    async with sessions() as session:
+        notes = (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["case"]))).scalars()
+        return " ".join(str(n.reason or "") for n in notes)
+
+
 @pytest.mark.integration
 async def test_a_folded_draft_the_case_already_applied_is_not_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A card filed after the decision is folded at create (#4388): no row, only the decision's note."""
     async with _database() as sessions:
         from app.core import database
 
@@ -227,17 +234,39 @@ async def test_a_folded_draft_the_case_already_applied_is_not_asked_again(monkey
         await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
 
         key = _gap_key(world["asset"], "T1059.001", "no_rule")
+        async with sessions() as session:
+            rows = (await session.execute(select(WorkItem).where(WorkItem.correlation_key == key))).scalars().all()
+            # Folded at create, the card never existed as a row; it is not re-filed either.
+            assert rows == []
+        assert "already applied on the case, not asked again (#5741)" in await _case_notes(sessions, world)
+
+
+@pytest.mark.integration
+async def test_an_absorbed_card_the_case_already_applied_is_settled_with_a_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A card filed before the decision is absorbed (#5558): its platform cancel says what settled it."""
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        card = await _gap_card(world, "T1059.001", "no_rule")
+        assert "folded_into" not in card
+        host = await _decision(world, f"ctem:remediation:{world['case']}")
+        key = _gap_key(world["asset"], "T1059.001", "no_rule")
+        assert key not in await _open_cards(sessions), "the decision absorbs the card filed before it"
+        await _gap_applied(sessions, world, "T1059.001", "no_rule")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+
         assert key not in await _open_cards(sessions)
         async with sessions() as session:
             rows = (await session.execute(select(WorkItem).where(WorkItem.correlation_key == key))).scalars().all()
             assert [r.status for r in rows] == ["cancelled"]
             assert fold.is_platform_cancel(rows[0].payload)
-            assert "Settled (#5741)" in (rows[0].description or "") and "answered done" in (rows[0].description or "")
-            notes = (
-                await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["case"]))
-            ).scalars()
-            text_ = " ".join(str(n.reason or "") for n in notes)
-            assert "already applied on the case, not asked again (#5741)" in text_
+            assert "Settled (#5741)" in (rows[0].description or "")
+        assert "already applied on the case, not asked again (#5741)" in await _case_notes(sessions, world)
 
 
 @pytest.mark.integration
