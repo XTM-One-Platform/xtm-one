@@ -90,9 +90,10 @@ const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-[26rem]";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
 /**
  * The Other name cap (#5869): a short hostname fits, a longer list cuts with its tooltip so the table never scrolls
- * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874).
+ * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874); 7.5rem
+ * still left es at 801 px in production (Problemas abiertos with its sort arrow, Fuentes cut), so 7rem (#5869 reopen).
  */
-const ALIAS_CAP = "max-w-[7.5rem] @4xl:max-w-[18rem]";
+const ALIAS_CAP = "max-w-[7rem] @4xl:max-w-[18rem]";
 
 /** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
 export function affectedAssetCaps(paired: boolean): { asset: string; version: string } {
