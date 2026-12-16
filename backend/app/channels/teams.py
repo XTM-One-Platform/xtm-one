@@ -4089,17 +4089,15 @@ async def _maintain_channel_subscription(
         # Graph cannot change a clientState: only how it is stored changes.
         record["client_state_enc"] = encrypt_value(record.pop("client_state"))
         await _write_subscription_record(redis, sub_key, record)
-    elif (
-        state != "current"
-        and (verification_required() or _compatible_client_state(record, team_id) == "")
-        and await _replace_channel_subscription(redis, sub_key, record, team_id, channel_id, tenant_id, graph_token)
-    ):
+    elif state != "current" and (verification_required() or _compatible_client_state(record, team_id) == ""):
         # A record that holds no usable clientState compares with nothing: its
         # notifications are refused in every mode, so keeping it only keeps the
-        # channel on catch-ups. Replaced whatever the setting is (#5257). When it
-        # could not be deleted no other can exist: it keeps notifying, and the
-        # next pass tries again.
-        return actions + 1
+        # channel on catch-ups. Replaced whatever the setting is (#5257).
+        replaced = await _replace_channel_subscription(redis, sub_key, record, team_id, channel_id, tenant_id, graph_token)
+        if replaced:
+            return actions + 1
+        # It could not be deleted, so no other can exist: it keeps notifying,
+        # and the next pass tries again.
     # Otherwise a clientState that can no longer be decrypted is kept and
     # renewed: its notifications are still acted on by the recorded
     # subscription id, and deleting it could silence the channel if Graph then
