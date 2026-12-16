@@ -28,7 +28,6 @@ its runs reuses a stored answer, its reference included (D10).
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Iterable
 
 from sqlalchemy import ColumnElement, and_, or_, select
@@ -59,17 +58,6 @@ def _variant_launch_member() -> ColumnElement[bool]:
     )
 
 
-async def variant_launch_ids(db: AsyncSession, launch_ids: Iterable[uuid.UUID | None]) -> set[uuid.UUID]:
-    """Those of *launch_ids* that are variant launches."""
-    wanted = {launch_id for launch_id in launch_ids if launch_id is not None}
-    if not wanted:
-        return set()
-    rows = await db.execute(
-        select(EvaluationRun.launch_id).where(EvaluationRun.launch_id.in_(wanted), _variant_launch_member()).distinct()
-    )
-    return {launch_id for launch_id in rows.scalars() if launch_id is not None}
-
-
 def _makes_variant_launch(run: EvaluationRun) -> bool:
     return run.variant_id is not None or (run.trial_index > 0 and run.placebo_comparison_id is None)
 
@@ -80,4 +68,17 @@ async def any_in_variant_launch(db: AsyncSession, runs: Iterable[EvaluationRun])
     runs = list(runs)
     if any(_makes_variant_launch(run) for run in runs):
         return True
-    return bool(await variant_launch_ids(db, (run.launch_id for run in runs)))
+    launched = [run for run in runs if run.launch_id is not None]
+    if not launched:
+        return False
+    # Every run of a launch shares its evaluation: ``launch_id`` has no index, ``evaluation_id`` has one.
+    member = await db.scalar(
+        select(EvaluationRun.id)
+        .where(
+            EvaluationRun.evaluation_id.in_({run.evaluation_id for run in launched}),
+            EvaluationRun.launch_id.in_({run.launch_id for run in launched}),
+            _variant_launch_member(),
+        )
+        .limit(1)
+    )
+    return member is not None

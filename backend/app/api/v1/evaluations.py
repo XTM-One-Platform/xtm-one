@@ -5906,8 +5906,9 @@ async def list_runs(
 ):
     """List runs for an evaluation with pagination.
 
-    ``exclude_comparisons`` leaves a placebo comparison's runs out: the
-    Overview ranks configurations, and a comparison's trials would fill its page.
+    ``exclude_comparisons`` keeps only the reference's runs (``reference_run()``):
+    no placebo, variant or repeated-trial run. The Overview ranks configurations,
+    and a comparison's or a launch's trials would fill its page.
 
     ``metric_keys`` adds each completed run's own figure on those quality metrics
     (``metric_values``, ``metric_counts``: :func:`run_quality_figures`), the columns
