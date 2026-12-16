@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#5740: the case page lists every open decision card of a case, not only ``ctem:<x>:<case id>`` keys.
+
+``ctem_gate_order.case_decisions`` reads the four readers ``pending_decisions`` merges (an execution
+fault, a PIR desk card, a detection gap card, a rule's production change) with the viewer's own
+visibility; an answered card stays listed (``waiting`` false, "being applied") until its item is done
+or cancelled; another case's card is never listed. ``decisions_wait`` names the open cards when no
+gate waits, and ``case_ids_of`` links each card back to its case.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from app.services import ctem_gate_order
+from app.services import work_item as work_item_service
+from app.services import work_item_ctem_case as ctem_case
+
+CASE = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
+OTHER = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+
+
+def _cards(case: str, *, answered: str | None = None) -> list[dict[str, Any]]:
+    """One open card of each of the four families for *case*; *answered* names the key answered (needs_human false)."""
+    cards = [
+        {
+            "id": "fault",
+            "correlation_key": "openaev:detection-desk:execution-failure:inj-1:asset:host-1",
+            "title": "Injector failed on host-1",
+            "payload": {"case_id": OTHER, "case_ids": [case]},
+            "created_at": "2026-12-15T10:00:00Z",
+        },
+        {
+            "id": "pir",
+            "correlation_key": "opencti:pir-desk:approval:draft:9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+            "title": "Approve the draft",
+            "payload": {"ctem_case_ids": [case]},
+            "created_at": "2026-12-15T10:01:00Z",
+        },
+        {
+            "id": "gap",
+            "correlation_key": f"openaev:detection-desk:gap:{case}:host-1:T1059:no-rule",
+            "title": "Detection gap on T1059",
+            "payload": {"ctem_case_id": case},
+            "created_at": "2026-12-15T10:02:00Z",
+        },
+        {
+            "id": "rule",
+            "correlation_key": "ctem:production-change:rule:42",
+            "title": "Deploy rule 42",
+            "payload": {"changes": [{"case_id": case}]},
+            "created_at": "2026-12-15T10:03:00Z",
+        },
+    ]
+    for card in cards:
+        card["needs_human"] = card["id"] != answered
+    return cards
+
+
+@pytest.fixture
+def listed(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
+    store: dict[str, list[dict[str, Any]]] = {"items": []}
+
+    async def fake_list(**kw: Any) -> list[dict[str, Any]]:
+        prefix = kw.get("correlation_key_prefix") or ""
+        assert kw.get("open_only") is True
+        assert kw.get("user_id") == "viewer"
+        return [i for i in store["items"] if str(i["correlation_key"]).startswith(prefix)]
+
+    async def no_derived(_item: Any, _db: Any = None) -> None:
+        return None
+
+    monkeypatch.setattr(work_item_service, "list_work_items", fake_list)
+    monkeypatch.setattr(ctem_case, "derived_cases", no_derived)
+    return store
+
+
+async def test_one_card_of_each_family_is_listed_and_matches_pending_decisions(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(CASE)
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert [r["work_item_id"] for r in rows] == ["fault", "pir", "gap", "rule"]
+    assert [r["family"] for r in rows] == ["execution_fault", "pir_desk", "detection_gap", "rule_change"]
+    assert all(r["waiting"] for r in rows)
+    assert all(r["title"] for r in rows)
+    pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
+    assert {p["work_item_id"] for p in pending} == {r["work_item_id"] for r in rows}
+
+
+async def test_an_answered_card_stays_being_applied_and_leaves_pending_decisions(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(CASE, answered="rule")
+    rows = {r["work_item_id"]: r for r in await ctem_gate_order.case_decisions(CASE, user_id="viewer")}
+    assert rows["rule"]["waiting"] is False
+    pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
+    assert "rule" not in {p["work_item_id"] for p in pending}
+
+
+async def test_a_finished_card_disappears(listed: dict[str, Any]) -> None:
+    # The list is open_only: an item done or cancelled is not in it.
+    listed["items"] = [c for c in _cards(CASE, answered="rule") if c["id"] != "rule"]
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert "rule" not in {r["work_item_id"] for r in rows}
+
+
+async def test_another_case_card_is_never_listed(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(OTHER)
+    assert await ctem_gate_order.case_decisions(CASE, user_id="viewer") == []
+
+
+async def test_a_closed_case_lists_nothing(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(CASE)
+    assert await ctem_gate_order.case_decisions(CASE, user_id="viewer", state="resolved") == []
+
+
+async def test_an_unreadable_list_answers_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(**_kw: Any) -> list[dict[str, Any]]:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(work_item_service, "list_work_items", broken)
+    assert await ctem_gate_order.case_decisions(CASE, user_id="viewer") == []
+
+
+@pytest.mark.parametrize(
+    ("waiting_on", "expected"),
+    [
+        pytest.param(None, {"gate": None, "by": "owner", "since": "2026-12-15T10:00:00Z", "decisions": 2}, id="no-wait"),
+        pytest.param(
+            {"gate": None, "by": "person", "since": "x"},
+            {"gate": None, "by": "person", "since": "2026-12-15T10:00:00Z", "decisions": 2},
+            id="hand-park",
+        ),
+        pytest.param({"gate": "g", "by": "p", "since": "s"}, {"gate": "g", "by": "p", "since": "s"}, id="gate-wins"),
+    ],
+)
+def test_decisions_wait_names_the_open_cards_when_no_gate_waits(
+    waiting_on: dict[str, Any] | None, expected: dict[str, Any]
+) -> None:
+    decisions = [
+        {"waiting": True, "asked_at": "2026-12-15T10:01:00Z"},
+        {"waiting": True, "asked_at": "2026-12-15T10:00:00Z"},
+        {"waiting": False, "asked_at": "2026-12-14T10:00:00Z"},
+    ]
+    assert ctem_gate_order.decisions_wait(waiting_on, decisions, "owner") == expected
+
+
+def test_decisions_wait_with_no_open_card_keeps_the_wait() -> None:
+    assert ctem_gate_order.decisions_wait(None, [{"waiting": False}], "owner") is None
+
+
+def test_rule_change_and_fault_cards_link_back_to_their_case() -> None:
+    case = uuid.UUID(CASE)
+    rule = ctem_case.case_ids_of("ctem:production-change:rule:42", {"changes": [{"case_id": CASE}, {"case_id": "x"}]})
+    fault = ctem_case.case_ids_of("openaev:detection-desk:execution-failure:i:asset:h", {"case_ids": [CASE]})
+    assert rule == [case]
+    assert fault == [case]

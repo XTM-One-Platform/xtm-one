@@ -212,11 +212,28 @@ async def pending_decisions(
     return pending
 
 
-async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+def _asks(item: Mapping[str, Any], answered: bool) -> bool:
+    """Whether a card read by the readers below is listed: waiting for a person, or answered and open (#5740).
+
+    *answered* false (``pending_decisions``) keeps the cards that wait for a person alone; true (the
+    case page, ``ctem_case_decisions``) also keeps a card answered and not yet done or cancelled: the
+    list it reads is ``open_only``, so a finished card is never in it.
+    """
+    return bool(item.get("needs_human")) or answered
+
+
+def _waiting(item: Mapping[str, Any]) -> dict[str, Any]:
+    """``waiting`` and ``asked_at`` of a listed card (#5740): whether it still waits for a person, and since when."""
+    return {"waiting": bool(item.get("needs_human")), "asked_at": item.get("created_at")}
+
+
+async def _open_execution_faults(
+    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+) -> list[dict[str, Any]]:
     """The open OpenAEV execution faults of *case_id* (#4682): its next re-run waits on each.
 
     Keyed on the injector, never on the case, so the ``ctem:`` read misses them; the case is
-    in their payload. Never raises: an unreadable list answers ``[]``.
+    in their payload. Never raises: an unreadable list answers ``[]``. *answered*: :func:`_asks`.
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services import work_item as work_item_service
@@ -239,6 +256,7 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
             **decision_version(item.get("payload"), fixed_version),
             # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
             "blocks": "validation",
+            **({"family": "execution_fault", **_waiting(item)} if answered else {}),
             "_at": item.get("created_at") or "",
         }
         for item in found
@@ -251,7 +269,9 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
 PIR_DESK_PREFIX = "opencti:pir-desk:"
 
 
-async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+async def _open_pir_desk_cards(
+    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+) -> list[dict[str, Any]]:
     """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
 
     Keyed on a draft, a rule or an entity, never on the case, so the ``ctem:`` read misses them;
@@ -274,7 +294,7 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
     except Exception:
         logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
         return []
-    waiting = [item for item in found if item.get("needs_human")]
+    waiting = [item for item in found if _asks(item, answered)]
     batch = DerivedBatch(waiting)
     out: list[dict[str, Any]] = []
     for item in waiting:
@@ -292,13 +312,16 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
                 "title": item.get("title"),
                 "deadline": decision_deadline_of(item),
                 **decision_version(payload, fixed_version),
+                **({"family": "pir_desk", **_waiting(item)} if answered else {}),
                 "_at": item.get("created_at") or "",
             }
         )
     return out
 
 
-async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+async def _open_detection_gap_cards(
+    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+) -> list[dict[str, Any]]:
     """The open detection desk gap cards waiting for a person that were filed for *case_id* (#5206).
 
     Keyed ``openaev:detection-desk:gap:<case id>:<asset>:<technique>:<root cause>``, so the
@@ -321,7 +344,7 @@ async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version
         payload = item.get("payload")
         linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
         key = str(item.get("correlation_key") or "")
-        if not item.get("needs_human") or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
+        if not _asks(item, answered) or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
             continue
         out.append(
             {
@@ -331,6 +354,7 @@ async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version
                 "deadline": decision_deadline_of(item),
                 "overdue": deadline_passed(decision_deadline_of(item)),
                 **decision_version(payload, fixed_version),
+                **({"family": "detection_gap", **_waiting(item)} if answered else {}),
                 "_at": item.get("created_at") or "",
             }
         )
@@ -355,7 +379,9 @@ def rule_change_cases(payload: object) -> set[str]:
     return found
 
 
-async def _open_rule_change_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+async def _open_rule_change_cards(
+    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+) -> list[dict[str, Any]]:
     """The open production change decisions of a detection rule that list *case_id* among their changes (#5530).
 
     One decision per rule may serve several cases: it is listed on each case its ``payload.changes``
@@ -375,7 +401,7 @@ async def _open_rule_change_cards(case_id: str, *, user_id: str, fixed_version: 
     for item in found:
         payload = item.get("payload")
         key = str(item.get("correlation_key") or "")
-        if not item.get("needs_human") or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
+        if not _asks(item, answered) or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
             continue
         if case_id not in rule_change_cases(payload):
             continue
@@ -387,10 +413,64 @@ async def _open_rule_change_cards(case_id: str, *, user_id: str, fixed_version: 
                 "deadline": decision_deadline_of(item),
                 "overdue": deadline_passed(decision_deadline_of(item)),
                 **decision_version(payload, fixed_version),
+                **({"family": "rule_change", **_waiting(item)} if answered else {}),
                 "_at": item.get("created_at") or "",
             }
         )
     return out
+
+
+async def case_decisions(
+    case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
+) -> list[dict[str, Any]]:
+    """The open decision cards of *case_id* keyed outside ``ctem:<x>:<case id>`` that *user_id* may read (#5740).
+
+    The four readers of :func:`pending_decisions` whose keys never end in the case id (an execution
+    fault, a PIR desk card, a detection gap card, a rule's production change), with the viewer's own
+    work-item visibility, oldest first. Each row is a :func:`pending_decisions` row plus ``family``,
+    ``waiting`` (true while the card waits for a person) and ``asked_at``. A card answered and not yet
+    done or cancelled stays listed with ``waiting`` false: the case page reads it "being applied" until
+    its item finishes. The ``ctem:<x>:<case id>`` cards stay the gate records and ``other_decisions``.
+    A case in a closed *state* answers ``[]``. Never raises.
+    """
+    from app.models.ctem_case import CLOSED_STATES
+
+    if state in CLOSED_STATES:
+        return []
+    found = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+    found += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+    found += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+    found += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for row in sorted(found, key=lambda r: str(r.get("_at") or "")):
+        row.pop("_at", None)
+        item_id = str(row.get("work_item_id") or "")
+        if item_id and item_id in seen:
+            continue
+        seen.add(item_id)
+        out.append(row)
+    return out
+
+
+def decisions_wait(
+    waiting_on: Mapping[str, Any] | None, decisions: list[dict[str, Any]], owner: object = None
+) -> dict[str, Any] | None:
+    """What a case waits on once its open decision cards are counted (#5740). Pure.
+
+    A gate the case waits on keeps the answer. With no gate waited (*waiting_on* ``None`` or its
+    ``gate`` ``None``), the cards of :func:`case_decisions` still waiting for a person answer it:
+    ``{gate: None, by, since, decisions: N}``, ``since`` the oldest card's ``asked_at``, ``by`` the
+    wait's own person, else the case *owner*. No card waiting: *waiting_on* unchanged.
+    """
+    if waiting_on is not None and waiting_on.get("gate"):
+        return dict(waiting_on)
+    open_cards = [d for d in decisions if d.get("waiting")]
+    if not open_cards:
+        return dict(waiting_on) if waiting_on is not None else None
+    asked = sorted(str(d.get("asked_at")) for d in open_cards if d.get("asked_at"))
+    by = (waiting_on or {}).get("by") or (str(owner) if owner else None)
+    return {"gate": None, "by": by, "since": asked[0] if asked else None, "decisions": len(open_cards)}
 
 
 async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
