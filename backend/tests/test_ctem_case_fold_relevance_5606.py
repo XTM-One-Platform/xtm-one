@@ -287,5 +287,5 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
         }
     ]
     assert superseded == [fix_case.id]
-    # #5572c moved the version past 5606, so a deployment that ran 5606 runs the repair once more.
-    assert repair.UPGRADE_REPAIR_VERSION == "5572d"
+    # #5987 moved the version past 5606, so a deployment that ran 5606 runs the repair once more.
+    assert repair.UPGRADE_REPAIR_VERSION == "5987"

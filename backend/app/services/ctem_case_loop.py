@@ -6706,6 +6706,8 @@ async def _record_control_members(
                 readings.append(data["evidence"])
         from types import SimpleNamespace
 
+        changed = 0
+        details: dict[str, dict[str, str]] = {}
         listed: list[tuple[list[str], dict[str, Any]]] = []
         for evidence in readings:
             devices = control_devices(evidence)
@@ -6724,8 +6726,12 @@ async def _record_control_members(
                     await _note_source_read(db, case, fix.key, answer, now=now)
                     if answer.read:
                         await _retitle_control_case(db, case, fix.key, answer, now=now)
+                if answer is not None and answer.read:
+                    # #5987: the read is the members' truth: recovered members close, returning ones reopen.
+                    changed += await _reconcile_control_members(db, case, fix.key, answer, now=now)
                 if answer is not None and answer.read and answer.devices:
                     listed.append((list(answer.devices), source_evidence))
+                    details = dict(getattr(answer, "details", None) or {})
         recorded = 0
         tried = 0
         # A source read can spend the fold's floor waiting: the members get a short floor of their own.
@@ -6751,12 +6757,15 @@ async def _record_control_members(
                     subject_kind="asset",
                     trigger_path="control_decay",
                     source=CONTROL_MEMBER_SOURCE,
-                    evidence=member_evidence,
+                    evidence=control_device_facts(member_evidence, details.get(device.lower()), now=now),
                 )
                 _event_row, why = await side.record(db, case, finding, actor=rules.SYSTEM_ACTOR, now=now)
                 if why is None:
                     recorded += 1
-        return recorded
+        if recorded:
+            # #5987: a device newly listed joins the case now (the gate confirmed it), not only as a side finding.
+            changed += await _join_loose_control_signals(db, case.organization_id, case, fix, events=None, now=now)
+        return recorded + changed
     except Exception:
         logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
         return 0
@@ -6764,6 +6773,179 @@ async def _record_control_members(
 
 #: #5584 reopen 4: how many times a member the intake refused is recorded again before it is left out.
 CONTROL_MEMBER_RETRIES = 3
+#: #5987: the ``reason`` lead of a member closed because the control read shows it healthy.
+CONTROL_MEMBER_RECOVERED = "recovered on the control read"
+#: #5987: the ``reason`` lead of a closed member the control read lists failing again.
+CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
+
+
+def _days_since(value: str, now: datetime) -> int | None:
+    """Whole days from the ISO 8601 *value* to *now*, ``None`` when it is not a time (#5987, pure)."""
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return max(0, (now - at).days)
+
+
+def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
+    """*evidence* with what the control read knows of one device (#5987, pure).
+
+    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (other
+    telemetry), ``sensor_last_event`` (the EDR's own last event), ``days_silent`` and, on a sensor
+    health control, the line saying the stale-device policy does not apply.
+    """
+    from app.services import ctem_control_source_members as source_members
+
+    out = dict(evidence)
+    info = info or {}
+    for key in ("device_id", "last_seen", "sensor_last_event"):
+        if info.get(key):
+            out[key] = str(info[key])[:100]
+    since = out.get("sensor_last_event") or out.get("last_seen")
+    days = _days_since(str(since), now) if since else None
+    if days is not None:
+        out["days_silent"] = days
+    if out.get("health_status"):
+        out["stale_policy"] = source_members.STALE_POLICY_LINE
+    return out
+
+
+async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues: list[str]) -> set[str]:
+    """The member *issues* of *case* whose latest ``issue_closed`` came from a control reconcile (#5987).
+
+    Only those may reopen when a read lists their device again: a member another pass closed (the
+    retired-asset pass of ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset,
+    a person) stays closed even when the source still lists the device. One read, none when *issues*
+    is empty.
+    """
+    if not issues:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemCaseEvent.issue, CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case.id,
+                CtemCaseEvent.kind == "issue_closed",
+                CtemCaseEvent.issue.in_(issues),
+            )
+            .order_by(CtemCaseEvent.at.asc())
+        )
+    ).all()
+    latest: dict[str, str] = {}
+    for issue, reason in rows:
+        latest[str(issue)] = str(reason or "")
+    return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
+
+
+async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
+    """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
+
+    A member is an asset signal of *case*. One the read no longer lists closes its member issue with the
+    read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
+    the source's page cap, or one that would close every open member (the control passing: the
+    validation decides that), closes nothing. A closed member reopens only when this reconcile closed
+    it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
+    Each member listed gets the read's facts on its
+    evidence. Never raises (logged); the caller commits.
+    """
+    from app.services import ctem_control_source_members as source_members
+
+    try:
+        failing = {str(d).strip().lower() for d in answer.devices}
+        details = dict(getattr(answer, "details", None) or {})
+        signals = (
+            (
+                await db.execute(
+                    select(CtemSignal).where(CtemSignal.case_id == case.id, CtemSignal.subject_kind == "asset")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        issues = {
+            str(m.external_id): m
+            for m in (
+                await db.execute(
+                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
+                )
+            )
+            .scalars()
+            .all()
+        }
+        rows = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
+        recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
+        open_count = sum(1 for _s, m in rows if m.open)
+        capped = len(answer.devices) >= source_members.MAX_DEVICES
+        if capped or (recovered and len(recovered) >= open_count):
+            recovered = []
+        control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
+        read_at = getattr(answer, "tried_at", "") or now.isoformat()
+        changed = 0
+        for signal, member in recovered:
+            member.open = False
+            changed += 1
+            info = details.get(str(signal.subject_ref or "").strip().lower()) or {}
+            status = "reporting" if signal.subject_ref in getattr(answer, "reporting", ()) else "not listed"
+            reason = (
+                f"{CONTROL_MEMBER_RECOVERED}: {source_members.SOURCE_LABEL} read at {read_at} shows "
+                f"{signal.subject_ref} {status} for {control}"
+                + (f" (last EDR event {info['sensor_last_event']})" if info.get("sensor_last_event") else "")
+            )
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        reopenable = await _closed_by_control_reconcile(
+            db,
+            case,
+            [
+                f"{SIGNAL_SOURCE}:{s.id}"
+                for s, m in rows
+                if not m.open and str(s.subject_ref or "").strip().lower() in failing
+            ],
+        )
+        for signal, member in rows:
+            name = str(signal.subject_ref or "").strip().lower()
+            if name not in failing:
+                continue
+            evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+            refreshed = control_device_facts(evidence, details.get(name), now=now)
+            if refreshed != evidence:
+                signal.evidence = refreshed
+            if member.open or f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
+                continue
+            member.open = True
+            changed += 1
+            reason = f"{CONTROL_MEMBER_FAILING_AGAIN}: {source_members.SOURCE_LABEL} read at {read_at} lists {signal.subject_ref} for {control}"
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        if changed:
+            logger.info(
+                "CTEM case %s: %s member(s) reconciled with the control read of %s (#5987)", case.id, changed, control
+            )
+        return changed
+    except Exception:
+        logger.warning("CTEM case %s: control members not reconciled (#5987)", case.id, exc_info=True)
+        return 0
+
+
 #: #5584 reopen 4: the ``from_value`` of the one note a control case keeps about its source read.
 SOURCE_READ_NOTE = "control source read"
 

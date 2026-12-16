@@ -74,7 +74,9 @@ from app.services.ctem_cases import SYSTEM_ACTOR
 logger = logging.getLogger(__name__)
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5572d"
+#: #5987: ``5987`` re-runs it so each open folded control case is reconciled with its current control read
+#: (recovered members closed, newly failing devices joined, the card superseded and asked again).
+UPGRADE_REPAIR_VERSION = "5987"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:device-case-fold-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-device-case-fold-repair"
@@ -91,6 +93,7 @@ COUNTS: tuple[str, ...] = (
     "superseded",
     "requested",
     "accepted_kept",
+    "controls_reconciled",
     "errors",
 )
 #: The counts one vertical answers (the signal repair runs once, across verticals).
@@ -102,6 +105,12 @@ _VERTICAL_COUNTS: tuple[str, ...] = (
     "superseded",
     "requested",
     "accepted_kept",
+    "controls_reconciled",
+)
+#: #5987: the note a folded control case gets when the boot repair reconciled it with its control read.
+CONTROL_RECONCILED_NOTE = (
+    "Members reconciled with the current control read at upgrade (#5987): {changed} member(s) closed, "
+    "reopened or joined; the open decision is filed again naming only the devices that read shows failing."
 )
 #: Why the repair folded a re-keyed per-device survivor into the open case of a CVE its devices name.
 REFOLD_REASON = "per-device survivor re-keyed on another CVE, folded into the open case of its devices' CVE (#5572)"
@@ -643,6 +652,33 @@ async def refresh_stale_cards(
     return refreshed
 
 
+async def reconcile_control_cases(
+    db: AsyncSession, vertical: str, pending: Any, now: datetime, counts: dict[str, int]
+) -> int:
+    """Re-decide each open folded control case on its current control read; how many changed (#5987).
+
+    Members the read shows healthy close, members it lists again reopen, devices it newly lists join
+    (:func:`ctem_case_loop._record_control_members`); a case whose members changed has its open card
+    superseded and the loop asked once, so the card never names a device the read shows healthy.
+    """
+    from app.services import ctem_case_loop as loop
+
+    changed = 0
+    for case in await _open_cases(db, vertical):
+        key = loop.control_case_key(case)
+        if key is None:
+            continue
+        fix = loop.CaseFix(key=key, kind="restore_control", title=case.title or "")
+        moved = await loop._record_control_members(db, case, fix, now=now)
+        if not moved:
+            continue
+        changed += 1
+        await loop.supersede_after_fold(
+            db, case, moved, pending, now, counts, note=CONTROL_RECONCILED_NOTE.format(changed=moved)
+        )
+    return changed
+
+
 async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | None = None) -> dict[str, Any]:
     """Repair one vertical (#5572): signals, folds, re-folds, same-fix folds, stale cards, accepted notes.
 
@@ -664,6 +700,8 @@ async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | No
     stale = await refresh_stale_cards(db, vertical, pending, at, counts)
     accepted = await note_accepted_devices(db, vertical, at)
     await db.flush()
+    controls = await reconcile_control_cases(db, vertical, pending, at, counts)
+    await db.flush()
     return {
         "signals_repointed": repointed,
         **signals,
@@ -674,6 +712,7 @@ async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | No
         "superseded": counts.get("superseded", 0),
         "requested": counts.get("requested", 0),
         "accepted_kept": accepted,
+        "controls_reconciled": controls,
         "pending": pending,
     }
 
