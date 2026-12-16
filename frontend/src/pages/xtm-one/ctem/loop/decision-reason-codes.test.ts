@@ -67,7 +67,7 @@ describe("reason codes of the loop (#5183)", () => {
       reason_params: { case_id: "c1", score: 32, bar: 50, resolved: "2026-12-01", cvss_step: 1.0, epss_step: 0.1 },
     };
     expect(nextStepSentence(record, tp)).toBe(
-      "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number} or more, or its EPSS rises by {epss_step, number} or more",
+      "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
     );
     expect(seen[seen.length - 1]).toMatchObject({ cvss_step: 1, epss_step: 0.1 });
   });

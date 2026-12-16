@@ -159,7 +159,7 @@ const NEXT_STEP = {
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
   settled_not_relevant:
-    "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number} or more, or its EPSS rises by {epss_step, number} or more",
+    "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
