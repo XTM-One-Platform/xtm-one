@@ -25,7 +25,7 @@ dependencies = [
 
   # Redis / background tasks
   "redis[hiredis]==7.4.0",
-  "saq==0.26.4",
+  "saq==0.26.5",
 
   # LLM providers
   "anthropic==0.104.0",
