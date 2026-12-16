@@ -278,6 +278,43 @@ async def test_a_failed_reopen_of_a_shared_ticket_offers_no_status_mapping_and_n
     assert "Won't Do" not in text and str(a.id) in text and "reaches every one of these cases" in text
 
 
+@pytest.mark.asyncio
+async def test_a_shared_ticket_left_with_one_case_gets_its_full_own_body_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    cases, db, adapter = _three()
+    a, b, c = cases
+    await tk.sync_case(db, a, adapter, SYNC, integration="jira", base_url=BASE, now=NOW)  # type: ignore[arg-type]
+    assert tk.managed_ticket(a)["sync"]["shared_signature"]  # type: ignore[index]
+
+    async def _preconditions(db: object, case_id: object) -> list[str]:
+        return ["Confirm the maintenance window with the web farm owner"]
+
+    async def _steps(db: object, case_id: object) -> list[str]:
+        return ["Apply KB5034439 on every web farm node"]
+
+    monkeypatch.setattr(tk, "remediation_preconditions", _preconditions)
+    monkeypatch.setattr(tk, "approved_steps", _steps)
+    # B and C left the ticket: A alone follows it, and its own body comes back whole and stamped.
+    written = await tk.render_shared(
+        cast(AsyncSession, db),
+        a,
+        tk.managed_ticket(a),  # type: ignore[arg-type]
+        adapter,
+        SYNC,
+        base_url=BASE,
+        now=NOW,
+        others=[],
+    )
+    assert written
+    assert "Confirm the maintenance window with the web farm owner" in adapter.body
+    assert "Apply KB5034439 on every web farm node" in adapter.body
+    assert (
+        tk.SHARED_SECTION_PREFIX not in adapter.body and str(b.id) not in adapter.body and str(c.id) not in adapter.body
+    )
+    assert adapter.body.rstrip().endswith(tk.reference_line(tk.correlation_of(b)))
+    record = tk.managed_ticket(a)["sync"]  # type: ignore[index]
+    assert not record.get("shared_signature") and record["body_format"] == tk.BODY_FORMAT
+
+
 def test_the_reopen_comment_names_no_transition() -> None:
     case = _case("A case", 0)
     text = tk.reopen_comment(case, base_url=BASE)

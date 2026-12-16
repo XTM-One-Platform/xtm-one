@@ -1064,7 +1064,9 @@ async def render_shared(
         if not record.get("shared_signature"):
             return False
         signature = ""
-        draft = draft_of(case, sync, base_url=base_url, provider=provider, now=now)
+        # The case's own body, built with the inputs of the regular rewrite and of ticket creation
+        # (preconditions, approved steps, affected assets): it is stamped, so it is never restored later.
+        draft = await own_draft(db, case, sync, base_url=base_url, provider=provider, now=now)
         if correlation != draft.correlation:
             lines = [
                 reference_line(correlation) if line.startswith(REFERENCE_PREFIX) else line
@@ -2015,6 +2017,40 @@ def body_rewrite_due(ticket: dict[str, Any]) -> bool:
     )
 
 
+async def own_draft(
+    db: AsyncSession,
+    case: CtemCase,
+    sync: Any,
+    *,
+    base_url: str = "",
+    provider: str = "jira",
+    now: datetime | None = None,
+    with_assets: bool = True,
+) -> TicketDraft:
+    """The body *case* alone carries on its ticket: :func:`draft_of` with its preconditions, approved steps and assets.
+
+    The same inputs as ticket creation, used by :func:`rewrite_body_once` and by :func:`render_shared`
+    when a ticket rendered shared is left with *case* alone (#5937), so neither drops the "Before
+    applying" line, the steps approved at the Mobilize gate or the affected-assets list.
+    """
+    from app.services import ctem_case_versions
+
+    assets = None
+    if with_assets:
+        scope = await ctem_case_versions.ticket_scope(db, case)
+        assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
+    return draft_of(
+        case,
+        sync,
+        base_url=base_url,
+        provider=provider,
+        preconditions=await remediation_preconditions(db, case.id),
+        assets=assets,
+        steps=await approved_steps(db, case.id),
+        now=now,
+    )
+
+
 async def rewrite_body_once(
     db: AsyncSession,
     case: CtemCase,
@@ -2046,20 +2082,15 @@ async def rewrite_body_once(
     if not body_rewrite_due(ticket):
         return False
     now = now or datetime.now(UTC)
-    from app.services import ctem_case_versions
-
     try:
-        scope = await ctem_case_versions.ticket_scope(db, case)
-        assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
-        draft = draft_of(
+        draft = await own_draft(
+            db,
             case,
             sync,
             base_url=base_url,
             provider=getattr(adapter, "provider", "jira"),
-            preconditions=await remediation_preconditions(db, case.id),
-            assets=None if target and asset_lines else assets,
-            steps=await approved_steps(db, case.id),
             now=now,
+            with_assets=not (target and asset_lines),
         )
         if target:
             draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
