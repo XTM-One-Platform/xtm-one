@@ -24,7 +24,8 @@ from app.agents import openaev_detection_desk as desk
 from app.services import ctem_execution_failure_link as link
 
 INJECTOR = "injector-implant"
-CASE = str(uuid.uuid4())
+# A fixed id: a random one in a parametrize id makes pytest-xdist workers collect different tests.
+CASE = "3c2dcc16-1600-437e-ac53-847387945e39"
 KEY = f"{desk.EXECUTION_FAILURE_PREFIX}{INJECTOR}:{CASE}"
 NOW = datetime(2026, 12, 16, 0, 0, tzinfo=UTC)
 CHANGE = "Run the scheduled task as SYSTEM instead of the current user (schtasks /ru SYSTEM)."
