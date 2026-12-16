@@ -85,7 +85,7 @@ dependencies = [
   "nh3==0.3.5",  # HTML sanitizer (Rust ammonia bindings) — email body normalization (services/email_html.py)
 
   # Observability
-  "langfuse==4.6.1",
+  "langfuse==4.18.0",
   "prometheus_client==0.25.0",
   # Usage telemetry — anonymous adoption metrics exported via OTLP/HTTP to the
   # Filigran telemetry collector (see services/telemetry.py). Already pulled in
