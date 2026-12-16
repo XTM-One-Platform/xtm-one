@@ -2137,6 +2137,7 @@
   "Copied to clipboard": "クリップボードにコピーしました",
   "Copied!": "コピーしました！",
   "Copy": "コピー",
+  "Copy code": "コードをコピー",
   "Copy API key": "APIキーをコピー",
   "Copy Code": "コードをコピー",
   "Copy Content": "コンテンツをコピー",
@@ -24952,6 +24953,7 @@
   "Finding not found": "検出事項が見つかりません",
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
+  "Device with no name": "名前のないデバイス",
   "Sensor coverage": "センサーのカバレッジ",
   "Last check-in": "最終チェックイン",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
@@ -24985,6 +24987,6 @@
   "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "検出事項は、ソースが読み取った項目 (脆弱性や漏えいしたシークレットなど) で、再読み取りの回数にかかわらず 1 件として数えます。値は 30 日間に確認された未解決の検出事項 (ソース表と同じ) です。棒グラフは各日に初めて確認された検出事項を、その後の解決の有無にかかわらず数え、値の下の行はそのうち解決済みの件数を示します。",
   "{seconds} s": "{seconds} 秒",
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
-  "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}": "{count, plural, other {{sources} の # 件のシグナルはデバイスを ID でのみ示しています}}",
-  "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}": "{count, plural, other {# 件のシグナルはデバイスを ID でのみ示しています}}"
+  "Drafted rule": "作成済みルール",
+  "Drafted rules": "作成済みルール"
 }
