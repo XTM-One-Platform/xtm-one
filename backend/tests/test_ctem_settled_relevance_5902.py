@@ -213,6 +213,8 @@ async def test_an_active_signal_with_no_new_fact_opens_no_case(opening: dict[str
         "score": 27,
         "bar": 50,
         "resolved": CLOSED.date().isoformat(),
+        "cvss_step": 1.0,
+        "epss_step": 0.1,
     }
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind) for e in events] == [(opening["case"].id, "signal")]

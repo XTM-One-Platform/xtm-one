@@ -233,6 +233,9 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
             "score": score,
             "bar": bar,
             "resolved": closed.date().isoformat() if isinstance(closed, datetime) else "",
+            # The steps the next step sentence states, so the words follow the rule (#5926 UX r1 B2).
+            "cvss_step": CVSS_STEP,
+            "epss_step": EPSS_STEP,
         },
     }
     signal.updated_at = now

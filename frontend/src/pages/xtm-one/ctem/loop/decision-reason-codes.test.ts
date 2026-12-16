@@ -54,4 +54,21 @@ describe("reason codes of the loop (#5183)", () => {
       "Joins the case of the threat once that case is open",
     );
   });
+
+  it("states the CVSS and EPSS steps a settled not relevant key opens on (#5926 UX r1 B2)", () => {
+    const seen: Record<string, unknown>[] = [];
+    const tp = (id: string, values?: Record<string, unknown>) => {
+      if (values) seen.push(values);
+      return id;
+    };
+    const record = {
+      reason_code: "settled_not_relevant",
+      outcome: "watchlist",
+      reason_params: { case_id: "c1", score: 32, bar: 50, resolved: "2026-12-01", cvss_step: 1.0, epss_step: 0.1 },
+    };
+    expect(nextStepSentence(record, tp)).toBe(
+      "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number} or more, or its EPSS rises by {epss_step, number} or more",
+    );
+    expect(seen[seen.length - 1]).toMatchObject({ cvss_step: 1, epss_step: 0.1 });
+  });
 });
