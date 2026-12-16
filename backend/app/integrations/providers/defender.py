@@ -4060,7 +4060,7 @@ def build_tools(
                 # The single-object endpoint can resolve an id to another
                 # recommendation of the same product (a va- id answered with a
                 # scid- control, #5925): resolve it through the exact filter.
-                quoted = recommendation_id.replace("'", "''")
+                quoted = _odata_quote(recommendation_id)
                 resp, err = await safe_request(
                     client,
                     "get",
