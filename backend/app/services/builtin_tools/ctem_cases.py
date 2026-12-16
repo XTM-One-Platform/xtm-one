@@ -1018,6 +1018,9 @@ def _recorded_ticket(case: Any, integration: str, key: str) -> dict[str, Any] | 
 def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The four case tools, acting for *user_id*; every write is recorded with *agent_id* as actor.
 
+    A side finding becomes a signal recorded for *user_id* (#5723), the agent in ``recorded_by_agent_id``:
+    the scope gate reads its scores with that person's OpenCTI and OpenCRQ access, never an agent id's.
+
     They render every case through the acting user's own source read (#11613,
     ``services/ctem_cases_view.py``): a case with no issue that user sees does
     not exist for the agent, an issue they cannot see is a Restricted row, and
@@ -1512,6 +1515,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             now=datetime.now(UTC),
                             recorded_via="tool",
                             agent_id=agent_id,
+                            recorded_by=str(scope) if scope else None,
                             pending=outcomes,
                         )
                         side_written.append(
@@ -1541,6 +1545,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     relevance=relevance,
                     exposure_read=exposure_read,
                     events=owner_events,
+                    recorded_for=str(scope) if scope else None,
                 )
                 if title and not await case_title.set_case_title(
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)

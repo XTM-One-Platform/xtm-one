@@ -147,6 +147,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   then v2); a signal still unscored keeps `score_missing`, one the gate confirms
   waits for the case sweep. Then the open cases are re-decided as above. The
   totals add `score_missing_decided`.
+  #5723: a signal its own agent recorded (`recorded_by` equal to
+  `recorded_by_agent_id`, a side finding written by `update_ctem_case` before
+  #5723) is read with the evaluator, else the fallback reader, like a `system`
+  signal (`scenario_reader`, `recorded_by_its_agent`); side findings are now
+  recorded for the person the tool acts for. Repair version `5723` decides the
+  held ones again at the next boot.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.

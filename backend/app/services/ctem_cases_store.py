@@ -727,6 +727,7 @@ async def update_case(
     exposure_read: dict[str, Any] | None = None,
     now: datetime | None = None,
     events: PendingEvents | None = None,
+    recorded_for: str | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -746,6 +747,9 @@ async def update_case(
     *exposure_read* (#5355) is what the agent read to state that verdict: the sources read and those
     not readable, one ``exposure_read`` event at the note's instant, which the Exposure panel of the
     case header reads. It is refused without a ``Verdict scoping:`` note too.
+
+    *recorded_for* (#5723) is the person an agent acts for: the side findings the close guard records
+    become signals recorded for that person, the agent (*actor*) kept in ``recorded_by_agent_id``.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -826,7 +830,15 @@ async def update_case(
             # #4994: the side findings of the case become signals before any close; one that cannot
             # be recorded holds the close, with the reason.
             outcomes: list[Any] = []
-            failed = await side.record_pending_before_close(db, case, actor=actor, now=now, pending=outcomes)
+            failed = await side.record_pending_before_close(
+                db,
+                case,
+                actor=actor,
+                now=now,
+                pending=outcomes,
+                recorded_by=recorded_for,
+                agent_id=actor if actor_kind == "agent" and recorded_for else None,
+            )
             if failed:
                 raise rules.CaseRuleError(side.held_close_message(failed))
             side.merge_pending(events, outcomes)
