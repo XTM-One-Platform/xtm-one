@@ -173,7 +173,7 @@ dev = [
   "pytest-randomly==4.1.0",
   "pytest-xdist==3.8.0",
   # Linting (dev/CI only — not shipped in production images)
-  "ruff==0.15.14",
+  "ruff==0.17.7",
   "vulture==2.16",
   # Type checking (dev/CI only). Scoped strictly to app/services/evaluation/extraction
   # by [tool.mypy] below; the legacy backend is deliberately not checked.
