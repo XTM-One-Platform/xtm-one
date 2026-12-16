@@ -205,7 +205,7 @@ def test_a_merge_group_or_a_manual_run_given_a_base_measures_its_change_and_any_
     # The selection measures the commit the run tests: e2e's shards check out `inputs.ref`.
     checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
     if name == "e2e.yml":
-        assert checkout["with"]["ref"] == "${{ inputs.ref || github.sha }}"
+        assert checkout["with"]["ref"] == "${{ inputs.base && inputs.ref || github.sha }}"
 
 
 def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_runs_base():

@@ -255,7 +255,8 @@ jobs:
         uses: ./.github/actions/fail-fast
 
   # Sizes every suite from the merge group's own change (base_sha..sha), which
-  # is safe only under ALLGREEN grouping; every other event runs everything.
+  # is safe only under ALLGREEN grouping, or from a manual run's `base`; every
+  # other event runs everything.
   # Rules and that dependency: dev-docs/ci-test-selection.md.
   select:
     name: Test selection

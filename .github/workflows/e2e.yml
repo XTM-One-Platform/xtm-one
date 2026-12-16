@@ -113,10 +113,12 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
       run: ${{ steps.select.outputs.run }}
     steps:
-      # The commit the shards test: the selection measures that one.
+      # Given a base, the selection measures the commit the shards test (its
+      # tooling included); otherwise the run's own commit, so a full run of an
+      # older ref needs nothing this job's tooling added since.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.base && inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: Fetch the selection base
