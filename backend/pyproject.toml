@@ -46,7 +46,7 @@ dependencies = [
   "cryptography==50.0.0",
   # Web Push payload encryption (RFC 8188 / 8291) for linked phones
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
-  "http-ece==1.2.1",
+  "http-ece==1.2.2",
   "bcrypt==5.0.0",
   "authlib==1.9.1",
   "defusedxml==0.7.1",  # untrusted XML parsing (template asset SVG sanitizer)
