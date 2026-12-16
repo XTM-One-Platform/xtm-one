@@ -219,6 +219,18 @@ FAULT_KINDS: tuple[str, ...] = (FAULT_KIND_EXECUTOR, FAULT_KIND_PAYLOAD)
 #: The payload key of a payload fault carrying the drafted change (#5724): payload_id, payload_name,
 #: change (the exact change) and rollback (how to put the payload back).
 PAYLOAD_CHANGE_KEY = "payload_change"
+#: #5945: OpenAEV saves a content change of a local payload as a new payload version with its own
+#: action, and every inject keeps the old one. A payload repair moves the scenario injects to the new
+#: version (``repoint_injects``) and counts as applied only on the tool's verified line.
+PAYLOAD_REPAIR_REPOINT_RULE = (
+    "The payload update is called with repoint_injects=true (manage_openaev_threat_arsenal action update): "
+    "when OpenAEV saves the change as a new payload version, every scenario inject of the old version, "
+    "the case's included, is moved to it and read back. The repair is applied only when the answer is "
+    "'Repoint verified:' and lists the case's failed injects moved, or when the answer keeps the same "
+    "action id (the payload was edited in place, nothing to move). On "
+    "'Repoint NOT verified:', or a case inject not listed moved, the repair is not applied: say so with "
+    "the inject and its outcome, never 'repair applied'."
+)
 #: #5724: an execution fault is classified before it is filed, and a payload fault is repaired by the
 #: loop under its production-change gate, never sent to a person as a repair with no owner.
 EXECUTION_FAULT_KIND_RULE = (
@@ -233,7 +245,8 @@ EXECUTION_FAULT_KIND_RULE = (
     "ctem.production_change; whether it waits follows the fleet's autonomy level and pins. When it does not "
     "wait, have the payload updated now (read back), file no execution-failure item for it, and add a note on "
     "the case's re-run gate naming the payload, the change and the rollback, so the re-run executes the "
-    f"corrected payload. When it waits, the execution-failure item is that decision: its options are "
+    f"corrected payload. {PAYLOAD_REPAIR_REPOINT_RULE} A repair not applied files the execution-failure "
+    f"item instead. When it waits, the execution-failure item is that decision: its options are "
     f"{EXECUTION_FAILURE_REPAIR_PAYLOAD} (the drafted change is applied, then the case re-runs on the corrected "
     f"payload), {EXECUTION_FAILURE_FIXED}, {EXECUTION_FAILURE_ACCEPT} and {EXECUTION_FAILURE_ACCEPT_INJECTOR}, "
     f"recommending {EXECUTION_FAILURE_REPAIR_PAYLOAD}, and its context carries the drafted change word for "
@@ -818,11 +831,13 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered {EXECUTION_FAILURE_REPAIR_PAYLOAD} "
             f"(#5724): have the openaev-payload-creator apply exactly the change of the item's {PAYLOAD_CHANGE_KEY} "
-            "to the payload it names, read it back, note the change and its rollback on the item and on the "
-            "case's re-run gate, then complete the item done: the platform gives the re-run gate its card back "
-            "and the re-run executes the corrected payload. An update OpenAEV refuses is noted with the reason "
-            f"and the card is put back to a person (needs_human, the same ask without {EXECUTION_FAILURE_REPAIR_PAYLOAD}, "
-            f"recommending {EXECUTION_FAILURE_ACCEPT}), never a second card. "
+            "to the payload it names and hand back the update answer word for word. "
+            f"{PAYLOAD_REPAIR_REPOINT_RULE} Applied: note the change, its rollback and the new action id when "
+            "there is one on the item and on the case's re-run gate, then complete the item done: the platform "
+            "gives the re-run gate its card back and the re-run executes the corrected payload. An update OpenAEV "
+            "refuses, or a repair not applied (#5945), is noted with the reason and each inject's outcome, and "
+            f"the card is put back to a person (needs_human, the same ask without {EXECUTION_FAILURE_REPAIR_PAYLOAD}, "
+            f"recommending {EXECUTION_FAILURE_ACCEPT}), never completed done and never a second card. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered otherwise: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
             "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed to "
