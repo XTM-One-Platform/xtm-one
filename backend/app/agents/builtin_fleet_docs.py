@@ -321,6 +321,8 @@ OPENCTI_PIR_DESK_DOC: dict[str, str] = {
         "- **Follow-up due**: a hunt package or detection set a triage run left unfinished; it is resumed "
         "from the staged draft and filed in the PIR case.\n"
         "- **Stale indicator clean-up**: the 1st of each month, 06:00.\n"
+        "- **Gate reminder**: a work item keyed `ctem:f1:reminder:` the CTEM loop files on a decision "
+        "the desk owns; the reminder is written on the decision item.\n"
         "- **Gate answered**: a person answers an indicator revocation, a draft validation or a lost "
         "standing case; it is applied or recorded as decided."
     ),
@@ -362,6 +364,8 @@ OPENAEV_DETECTION_DESK_DOC: dict[str, str] = {
         "- **Weekly validation plan**: Mondays 06:00.\n"
         "- **Weekly coverage report**: Fridays 08:00.\n"
         "- **Re-test due**: a work item keyed `openaev:detection-desk:retest:` once a remediation is done.\n"
+        "- **Gate reminder**: a work item keyed `ctem:f1:reminder:` the CTEM loop files on a decision "
+        "the desk owns; the reminder is written on the decision item.\n"
         "- **Gate answered**: a person answers a launch approval or a remediation; the simulation is launched, "
         "the re-test scheduled, or the refusal recorded."
     ),
@@ -410,6 +414,8 @@ OPENCRQ_RISK_BUDGET_DESK_DOC: dict[str, str] = {
         "- **Control validation ingested**: OpenCRQ ingested OpenAEV findings or recorded a proven posture.\n"
         "- **Weekly investment review**: Mondays 07:00.\n"
         "- **Monthly Board pack**: the 1st of the month at 08:00.\n"
+        "- **Gate reminder**: a work item keyed `ctem:f1:reminder:` the CTEM loop files on a decision "
+        "the desk owns; the reminder is written on the decision item.\n"
         "- **Gate answered**: a person answers an investment recommendation; the decision is recorded."
     ),
     "flow": (
@@ -985,6 +991,7 @@ OPENCTI_PIR_DESK_STRUCTURED: dict[str, Any] = {
         {"module": "schedule", "name": "Weekly PIR answer", "filter": "Mondays at 07:00"},
         {"module": "schedule", "name": "Half-year threat landscape", "filter": "1 January and 1 July at 08:00"},
         {"module": "schedule", "name": "Stale indicator clean-up", "filter": "The 1st of each month at 06:00"},
+        {"module": "platform", "name": "Gate reminder", "filter": "A CTEM loop reminder on a decision of the desk"},
         {
             "module": "platform",
             "name": "Gate answered",
@@ -1055,6 +1062,7 @@ OPENAEV_DETECTION_DESK_STRUCTURED: dict[str, Any] = {
         {"module": "schedule", "name": "Weekly validation plan", "filter": "Mondays at 06:00"},
         {"module": "schedule", "name": "Weekly coverage report", "filter": "Fridays at 08:00"},
         {"module": "platform", "name": "Re-test due", "filter": "A re-test work item of the desk"},
+        {"module": "platform", "name": "Gate reminder", "filter": "A CTEM loop reminder on a decision of the desk"},
         {"module": "platform", "name": "Gate answered", "filter": "A person answers a launch approval"},
     ],
     "steps": [
@@ -1114,6 +1122,7 @@ OPENCRQ_RISK_BUDGET_DESK_STRUCTURED: dict[str, Any] = {
         },
         {"module": "schedule", "name": "Weekly investment review", "filter": "Mondays at 07:00"},
         {"module": "schedule", "name": "Monthly Board pack", "filter": "The 1st of the month at 08:00"},
+        {"module": "platform", "name": "Gate reminder", "filter": "A CTEM loop reminder on a decision of the desk"},
         {"module": "platform", "name": "Gate answered", "filter": "A person answers an investment recommendation"},
     ],
     "steps": [

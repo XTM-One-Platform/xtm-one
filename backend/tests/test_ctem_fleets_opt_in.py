@@ -67,6 +67,8 @@ _FLEET_ASSIGNMENTS = {
             "Weekly PIR answer",
             "Half-year threat landscape",
             "Stale indicator clean-up",
+            # The CTEM loop's reminder inbox (#5969): takes the desk's switch.
+            "Gate reminder",
             "Gate answered",
         )
     ),
@@ -78,6 +80,7 @@ _FLEET_ASSIGNMENTS = {
             "Weekly validation plan",
             "Weekly coverage report",
             "Re-test due",
+            "Gate reminder",
             "Gate answered",
         )
     ),
@@ -90,6 +93,7 @@ _FLEET_ASSIGNMENTS = {
             "Control validation ingested",
             "Weekly investment review",
             "Monthly Board pack",
+            "Gate reminder",
             "Gate answered",
         )
     ),

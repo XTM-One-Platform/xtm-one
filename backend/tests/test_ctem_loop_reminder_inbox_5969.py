@@ -89,9 +89,13 @@ def test_the_reminder_inbox_relays_and_never_decides():
 
 
 def test_the_reminder_key_is_never_a_gate_the_answer_listener_hears():
-    # A reminder item is not a decision: no "Gate answered" listener takes its prefix.
+    # A reminder item is not a decision: no "Gate answered" listener takes its prefix. A listener
+    # that hears only a person's answer (answered_only, on a whole ``ctem:`` namespace) is not
+    # woken by a reminder, which no person answers.
     for a in ba.BUILTIN_ASSIGNMENTS:
         if a["name"] == GATE_ANSWERED and a["agent_slug"] != _LOOP:
+            if a["trigger_config"]["filter"].get("answered") is True:
+                continue
             starts = a["trigger_config"]["filter"]["correlation_key"]["starts_with"]
             assert not any(_REMINDER_KEY.startswith(p) for p in starts), (a["agent_slug"], starts)
 
