@@ -1501,10 +1501,21 @@ opened) retires every cached view; the caller's own newest view of the previous
 generation answers while the new one builds in the background
 (`Server-Timing` `cache-stale`); the cases opened since it was built are
 answered as `unjudged_cases` with `view.stale` true, never as hidden (#2113).
-That previous view is kept `STALE_VIEW_TTL_SECONDS` (1 h, #2232) under
+That previous view is kept `STALE_VIEW_TTL_SECONDS` (7 days, #2232) under
 `ctem:cases:view-previous:<user>:<vertical>`, so a build longer than the view TTL
 (8-9 min after a 500-case drain on ctem.one) never leaves the list a 503; a case
-read takes it only within `VIEW_TTL_SECONDS` of its build. One pod builds a view
+read takes it only within `VIEW_TTL_SECONDS` of its build. Kept is not served
+(#5984): a list read answers from it only up to `STALE_VIEW_SERVE_SECONDS` (1 h)
+after its build. Past that the read waits `LIST_BUILD_WAIT_SECONDS` for the build,
+then answers partial: every product member unjudged (`counts_partial`),
+`view.complete` false, `view.partial_reason` `expired` and
+`view.unserved_age_seconds` the age it refused; never `view.stale` with an age
+above the bound. A failed background build is logged at WARNING with the viewer
+and the cause and counted under `ctem:cases:view-build-failures:<user>:<vertical>`
+(`{failures, cause, since}`, cleared by the next build that lands); while it is
+set, `view.reason` is `rebuild_failing` and `view.rebuild_failing` carries the
+record. `view.products_missing_meaning` explains each reason of
+`products_missing` (`rejected`: the product refused this viewer's identity). One pod builds a view
 of a generation: the build takes `ctem:cases:view-build:<user>:<vertical>:<generation>`
 (Redis `SET NX`, `BUILD_LOCK_SECONDS`, 15 min) and another pod that finds it held
 stands down. The OpenCTI issue construction runs in a worker thread, off the event

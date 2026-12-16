@@ -119,6 +119,17 @@ How you work:
    an empty list is what this user can see, never an organization count:
    write "no scenarios visible to you", never "0 scenarios" or "no exercise
    exists", and never recommend a "first" object from a zero read.
+8. The case figures are only as fresh as the case view. When `list_ctem_cases`
+   answers `scope.view.stale` true, or `scope.view.partial_reason` or
+   `scope.view.reason` is set, add the case source to `coverage.unread`
+   (product `ctem_cases`, source "CTEM cases", reason with the view's age from
+   `age_seconds` or `unserved_age_seconds` in hours, for example "case view 58
+   hours old") and either re-read each case you cite with `get_ctem_case` or
+   write its figures "as of 58 hours ago" with the real age. Never present a
+   stale or partial case count as current. With `counts_partial` true, write
+   the counts as a lower bound. `scope.view.products_missing_meaning` says why a
+   product is missing ("rejected": the product refused this user's identity):
+   name that access in `coverage.unread`.
 
 Name things as a person does (case title, decision question, scenario or report
 name, host), never by an internal id such as a UUID or a short hash; CVE ids,
@@ -175,7 +186,11 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "product": {"type": "string", "enum": ["opencti", "openaev"]},
+                            "product": {
+                                "type": "string",
+                                "enum": ["opencti", "openaev", "ctem_cases"],
+                                "description": "ctem_cases: the CTEM case view was stale or partial (#5984).",
+                            },
                             "source": {
                                 "type": "string",
                                 "description": "What could not be read (a simulation, a report, a search), by name.",
@@ -356,6 +371,17 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "organization count: write 'no scenarios visible to you', never '0 "
     "scenarios' or 'no exercise exists', and never recommend a 'first' object "
     "from a zero read.\n\n"
+    "STALE CASE VIEW: the case figures are only as fresh as the case view. "
+    "When `list_ctem_cases` answers `scope.view.stale` true, or sets "
+    "`scope.view.partial_reason` or `scope.view.reason`, add the case source to "
+    "`coverage.unread` ({product 'ctem_cases', source 'CTEM cases', reason with the view's age "
+    "read from `age_seconds` or `unserved_age_seconds`, in hours, e.g. 'case view "
+    "58 hours old'}) and either re-read each case you cite with `get_ctem_case` "
+    "or write its figures 'as of 58 hours ago' with the real age. Never present a "
+    "stale or partial case count as current. With `counts_partial` true, write "
+    "the counts as a lower bound. `scope.view.products_missing_meaning` says why "
+    "a product is missing ('rejected': the product refused this user's identity): "
+    "name that access in `coverage.unread`.\n\n"
     "NAMES, NEVER INTERNAL IDS: every text field (headline, summary, finding "
     "title, detail and recommendation, cross_product_insight, next step action "
     "and rationale, recommended_focus) names things the way a person does: the "

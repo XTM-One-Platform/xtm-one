@@ -74,10 +74,25 @@ LIST_RETRY_AFTER_SECONDS = 30
 LIST_POLL_SECONDS = 0.25
 #: Decoded views kept per worker, by the digest of their stored JSON (#2232).
 DECODED_VIEWS_MAX = 16
-#: How long a viewer's previous view answers a list read, marked stale, while the new one builds (#2232):
-#: a build after a case-opening drain outlived :data:`VIEW_TTL_SECONDS` on ctem.one, leaving only a 503,
-#: and an hour still left a 503 when rollouts killed the builds in flight: any age beats an empty list.
+#: How long a viewer's previous view is KEPT (#2232): a build after a case-opening drain outlived
+#: :data:`VIEW_TTL_SECONDS` on ctem.one, and an hour still left a 503 when rollouts killed the builds
+#: in flight. Kept is not served: a list read serves it only up to :data:`STALE_VIEW_SERVE_SECONDS`.
 STALE_VIEW_TTL_SECONDS = 7 * 24 * 3600
+#: The oldest previous view a list read answers from, marked stale (#5984): a viewer whose build kept
+#: failing was served a 58 h old view as current. Past it the read waits
+#: :data:`LIST_BUILD_WAIT_SECONDS` for the build, then answers partial (every product member
+#: unjudged), never the old figures.
+STALE_VIEW_SERVE_SECONDS = 3600
+#: How long the record of a viewer's failing background builds lives without a new failure (#5984).
+BUILD_FAILURE_TTL_SECONDS = STALE_VIEW_TTL_SECONDS
+#: What a reason of ``products_missing`` means for the viewer (#5984), so an answer explains it.
+PRODUCT_MISSING_MEANINGS = {
+    "rejected": "the product refused this viewer's identity (401 or 403): its members are refused to this viewer",
+    "not_connected": "no account of this viewer is connected to the product: its members are refused to this viewer",
+    "timeout": "the product did not answer in time: its members are unjudged, neither listed nor hidden",
+    "too_large": "the product could not answer the query: its members are unjudged, neither listed nor hidden",
+    "unavailable": "the product could not be read: its members are unjudged, neither listed nor hidden",
+}
 #: How long one pod's build lock lives without a refresh (#2232): short, so a pod a rollout stops while it
 #: builds leaves the lock to the next pod within a minute instead of blocking every build for 15.
 BUILD_LOCK_SECONDS = 60
@@ -149,6 +164,14 @@ class ViewerView:
     built_at: datetime | None = None
     #: True when a list read answered from an older generation's view (#2092, #2113).
     stale: bool = False
+    #: Why a list read could not answer from a current view (#5984): ``expired`` (the previous view
+    #: is past :data:`STALE_VIEW_SERVE_SECONDS` and the build did not land in the wait), else None.
+    #: Never stored: a read annotates its own copy.
+    partial_reason: str | None = None
+    #: The age of the previous view a partial answer refused to serve (#5984).
+    unserved_age_seconds: int | None = None
+    #: The record of this viewer's failing background builds (#5984): ``{failures, cause, since}``.
+    rebuild_failing: dict[str, Any] | None = None
 
     def sees(self, member_id: str) -> bool:
         return member_id in self.issues or member_id in self.unavailable or member_id in self.signals
@@ -177,13 +200,26 @@ class ViewerView:
     def condition(self) -> dict[str, Any]:
         """What this view could read (#2113), so a count it leaves out is never read as hidden."""
         age = int((datetime.now(UTC) - self.built_at).total_seconds()) if self.built_at else None
-        return {
-            "complete": self.complete and not self.missing,
-            "capped": not self.complete,
+        missing = {p: self.reasons.get(p, "unavailable") for p in self.missing}
+        out: dict[str, Any] = {
+            "complete": self.complete and not self.missing and self.partial_reason is None,
+            "capped": not self.complete and self.partial_reason is None,
             "stale": self.stale,
             "age_seconds": max(0, age) if age is not None else None,
-            "products_missing": {p: self.reasons.get(p, "unavailable") for p in self.missing},
+            "products_missing": missing,
         }
+        if missing:
+            # #5984: "rejected" alone did not tell a briefing which access was missing.
+            out["products_missing_meaning"] = {
+                p: PRODUCT_MISSING_MEANINGS.get(r, PRODUCT_MISSING_MEANINGS["unavailable"]) for p, r in missing.items()
+            }
+        if self.partial_reason is not None:
+            out["partial_reason"] = self.partial_reason
+            out["unserved_age_seconds"] = self.unserved_age_seconds
+        if self.rebuild_failing:
+            out["reason"] = "rebuild_failing"
+            out["rebuild_failing"] = dict(self.rebuild_failing)
+        return out
 
     def to_json(self) -> str:
         return json.dumps(
@@ -300,6 +336,11 @@ def _latest_key(user_id: str, vertical: str) -> str:
 def _previous_key(user_id: str, vertical: str) -> str:
     """The viewer's newest built view, whatever its generation (#2232), kept :data:`STALE_VIEW_TTL_SECONDS`."""
     return f"ctem:cases:view-previous:{user_id}:{vertical}"
+
+
+def _build_failures_key(user_id: str, vertical: str) -> str:
+    """The record of the viewer's failing background builds (#5984): ``{failures, cause, since}``."""
+    return f"ctem:cases:view-build-failures:{user_id}:{vertical}"
 
 
 def _build_lock_key(user_id: str, vertical: str, generation: str) -> str:
@@ -813,14 +854,102 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
     view of the current generation past :data:`VIEW_TTL_SECONDS` answers the same way.
     With no kept view at all, the background build is awaited for
     :data:`LIST_BUILD_WAIT_SECONDS`.
+
+    An older view past :data:`STALE_VIEW_SERVE_SECONDS` is never served (#5984): the read waits
+    the same bounded time for the build, then answers partial (:func:`_partial_view`). Either
+    answer carries the record of the viewer's failing builds, so its age never grows silently.
     """
+    failing = await _build_failures(client, user_id, vertical)
     older = await _older_view(client, user_id, vertical, generation, same_generation=True)
+    unserved: int | None = None
+    if older is not None and _age_seconds(older) > STALE_VIEW_SERVE_SECONDS:
+        unserved = int(_age_seconds(older))
+        older = None
     if older is not None:
         mark("cache", "stale")
         _revalidate(user_id, vertical, generation)
         # The cases opened since it was built have members it never judged (#2113): unjudged, never hidden.
         older.stale = True
+        older.rebuild_failing = failing
         return older
+    try:
+        built = await _await_build(client, user_id, vertical, generation)
+    except ViewRebuildingError:
+        if unserved is None:
+            raise
+        mark("cache", "partial")
+        return _partial_view(unserved, await _build_failures(client, user_id, vertical))
+    return built
+
+
+def _partial_view(unserved_age: int, failing: dict[str, Any] | None) -> ViewerView:
+    """The view a list read answers when its previous view is too old and no build landed (#5984).
+
+    Capped with nothing judged: every product member is unjudged (``counts_partial``), never
+    hidden and never shown from figures read ``unserved_age`` seconds ago. Signal members are
+    still read fresh by :func:`viewer_view`.
+    """
+    return ViewerView(
+        complete=False,
+        judged=set(),
+        partial_reason="expired",
+        unserved_age_seconds=unserved_age,
+        rebuild_failing=failing,
+    )
+
+
+async def _build_failures(client: Any, user_id: str, vertical: str) -> dict[str, Any] | None:
+    """The record of the viewer's failing background builds (#5984), None when the last build landed."""
+    if client is None:
+        return None
+    try:
+        raw = await client.get(_build_failures_key(user_id, vertical))
+        data = json.loads(raw) if raw else None
+    except Exception:
+        logger.info("CTEM cases: build failure record unreadable for %s", user_id, exc_info=True)
+        return None
+    return data if isinstance(data, dict) and data.get("failures") else None
+
+
+async def _record_build_failure(client: Any, user_id: str, vertical: str, exc: BaseException) -> None:
+    """Count one failed background build of the viewer's view and log it at WARNING (#5984).
+
+    Logged at INFO before, so a viewer whose build kept failing (a product refusing the identity,
+    a crash in the read) stayed on the same old view for days with no signal at all.
+    """
+    cause = f"{type(exc).__name__}: {exc}"[:300]
+    previous = await _build_failures(client, user_id, vertical) or {}
+    failures = int(previous.get("failures") or 0) + 1
+    since = previous.get("since") or datetime.now(UTC).isoformat()
+    logger.warning(
+        "CTEM cases: background view build failed for viewer %s (vertical %s, failure %d since %s): %s",
+        user_id,
+        vertical,
+        failures,
+        since,
+        cause,
+    )
+    if client is None:
+        return
+    try:
+        record = json.dumps({"failures": failures, "cause": cause, "since": since})
+        await client.set(_build_failures_key(user_id, vertical), record, ex=BUILD_FAILURE_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: build failure record not written for %s", user_id, exc_info=True)
+
+
+async def _clear_build_failures(client: Any, user_id: str, vertical: str) -> None:
+    """Forget the viewer's failing builds once one landed (#5984)."""
+    if client is None:
+        return
+    try:
+        await client.delete(_build_failures_key(user_id, vertical))
+    except Exception:
+        logger.info("CTEM cases: build failure record not cleared for %s", user_id, exc_info=True)
+
+
+async def _await_build(client: Any, user_id: str, vertical: str, generation: str) -> ViewerView:
+    """The view of *generation* within :data:`LIST_BUILD_WAIT_SECONDS`, else :class:`ViewRebuildingError`."""
     deadline = time.perf_counter() + LIST_BUILD_WAIT_SECONDS
     task = _revalidate(user_id, vertical, generation)
     if task is not None:
@@ -885,8 +1014,10 @@ def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 
 
             async with async_session() as db:
                 await _product_view(db, user_id, vertical, fresh=False)
-        except Exception:
-            logger.info("CTEM cases: background view build failed for %s", user_id, exc_info=True)
+        except Exception as exc:
+            await _record_build_failure(client, user_id, vertical, exc)
+        else:
+            await _clear_build_failures(client, user_id, vertical)
         finally:
             keep.cancel()
             await _release_build_lock(client, lock)
