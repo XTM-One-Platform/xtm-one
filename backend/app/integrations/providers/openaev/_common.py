@@ -3933,22 +3933,51 @@ def _fmt_contract_fields(content: Any) -> list[str]:
     return lines
 
 
-_CLEANUP_SHOWN_CHARS = 300
+#: Characters of a command, cleanup or description a list line shows before
+#: its cut marker.
+_LIST_TEXT_CHARS = 300
+#: Characters a detailed single-object read (get_openaev_payload, threat
+#: arsenal get) shows of the same fields: whole in practice, bounded with the
+#: cut marker (xtm-one #5943).
+_DETAILED_TEXT_CHARS = 8000
 
 
-def _fmt_cleanup_line(record: dict[str, Any], prefix: str, *, runs_a_command: bool) -> str | None:
+def _payload_read_call(record: dict[str, Any]) -> str:
+    """The call that returns a payload's fields whole, named in a cut marker."""
+    payload = record.get("action_payload")
+    payload_id = record.get("payload_id") or (payload.get("payload_id") if isinstance(payload, dict) else None)
+    call = "manage_openaev_payload action=get"
+    return f"{call} payload_id={payload_id}" if payload_id else call
+
+
+def _clip_field(value: Any, record: dict[str, Any], *, detailed: bool) -> str:
+    """*value* whole, or cut with the standard marker naming the full read (xtm-one #5943).
+
+    A command or cleanup the agent may write back (a payload update replaces
+    ``command_content`` whole) never ends cut without saying so: the list form
+    keeps a short head, the detailed read shows the text in full up to a large
+    cap, and either cut names ``manage_openaev_payload action=get``.
+    """
+    limit = _DETAILED_TEXT_CHARS if detailed else _LIST_TEXT_CHARS
+    return clip_text(str(value), limit, _payload_read_call(record))
+
+
+def _fmt_cleanup_line(
+    record: dict[str, Any], prefix: str, *, runs_a_command: bool, detailed: bool = False
+) -> str | None:
     """The ``Cleanup:`` line of a payload (prefix ``payload``) or action (``action``).
 
-    A cleanup command shows its executor and first 300 characters; an empty
-    or null one on a command reads ``none``. A field the API did not return
-    is unknown, never ``none`` (xtm-one #4651, after #3116): an agent decides
-    on this line whether a destructive command leaves its target clean.
+    A cleanup command shows its executor and the command, whole on a detailed
+    read and cut with a marker in a list (xtm-one #5943); an empty or null one
+    on a command reads ``none``. A field the API did not return is unknown,
+    never ``none`` (xtm-one #4651, after #3116): an agent decides on this line
+    whether a destructive command leaves its target clean.
     """
     key = f"{prefix}_cleanup_command"
     command = str(record.get(key) or "").strip()
     if command:
         executor = record.get(f"{prefix}_cleanup_executor") or "?"
-        return f"  Cleanup: {executor}: {command[:_CLEANUP_SHOWN_CHARS]}"
+        return f"  Cleanup: {executor}: {_clip_field(command, record, detailed=detailed)}"
     if not runs_a_command:
         return None
     if key in record:
@@ -3956,8 +3985,8 @@ def _fmt_cleanup_line(record: dict[str, Any], prefix: str, *, runs_a_command: bo
     return "  Cleanup: unknown - not returned by this read; read the payload with get_openaev_payload."
 
 
-def _fmt_prerequisite_lines(prerequisites: Any) -> list[str]:
-    """One line per prerequisite: executor, get command, check command."""
+def _fmt_prerequisite_lines(prerequisites: Any, record: dict[str, Any]) -> list[str]:
+    """One line per prerequisite: executor, get command, check command (detailed reads only)."""
     if not isinstance(prerequisites, list) or not prerequisites:
         return []
     lines = ["  Prerequisites:"]
@@ -3966,9 +3995,9 @@ def _fmt_prerequisite_lines(prerequisites: Any) -> list[str]:
             continue
         parts = [str(pre.get("executor") or "?")]
         if pre.get("get_command"):
-            parts.append(f"get: {str(pre['get_command'])[:_CLEANUP_SHOWN_CHARS]}")
+            parts.append(f"get: {_clip_field(pre['get_command'], record, detailed=True)}")
         if pre.get("check_command"):
-            parts.append(f"check: {str(pre['check_command'])[:_CLEANUP_SHOWN_CHARS]}")
+            parts.append(f"check: {_clip_field(pre['check_command'], record, detailed=True)}")
         lines.append("    - " + "; ".join(parts))
     return lines
 
@@ -3992,6 +4021,8 @@ def _fmt_payload(p: dict[str, Any], base_url: str = "", *, detailed: bool = Fals
     """Format a payload; *detailed* (the ``get`` read) adds prerequisites and arguments.
 
     The ``Cleanup:`` line is on every command payload, in the list form too.
+    The detailed read shows the description, command and cleanup whole; the
+    list form cuts them with the marker naming the full read (xtm-one #5943).
     """
     payload_id = p.get("payload_id", "N/A")
     lines = [f"[Payload] {p.get('payload_name', '?')}"]
@@ -4001,20 +4032,19 @@ def _fmt_payload(p: dict[str, Any], base_url: str = "", *, detailed: bool = Fals
         lines.append(link)
     lines.append(f"  Type: {p.get('payload_type', 'N/A')}")
     if p.get("payload_description"):
-        lines.append(f"  Description: {p['payload_description'][:300]}")
+        lines.append(f"  Description: {_clip_field(p['payload_description'], p, detailed=detailed)}")
     if p.get("payload_platforms"):
         lines.append(f"  Platforms: {', '.join(p['payload_platforms'])}")
     if p.get("command_executor"):
         lines.append(f"  Executor: {p['command_executor']}")
     if p.get("command_content"):
-        cmd = p["command_content"][:300]
-        lines.append(f"  Command: {cmd}")
+        lines.append(f"  Command: {_clip_field(p['command_content'], p, detailed=detailed)}")
     runs_a_command = p.get("payload_type") == "Command" or "command_content" in p
-    cleanup = _fmt_cleanup_line(p, "payload", runs_a_command=runs_a_command)
+    cleanup = _fmt_cleanup_line(p, "payload", runs_a_command=runs_a_command, detailed=detailed)
     if cleanup:
         lines.append(cleanup)
     if detailed:
-        lines.extend(_fmt_prerequisite_lines(p.get("payload_prerequisites")))
+        lines.extend(_fmt_prerequisite_lines(p.get("payload_prerequisites"), p))
         lines.extend(_fmt_argument_lines(p.get("payload_arguments")))
     if p.get("payload_status"):
         lines.append(f"  Status: {p['payload_status']}")
@@ -4355,12 +4385,22 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
         runs_a_command = "command_content" in a or (
             isinstance(payload, dict) and payload.get("payload_type") == "Command"
         )
-        cleanup = _fmt_cleanup_line(a, "action", runs_a_command=runs_a_command)
+        command = a.get("command_content") or (payload.get("command_content") if isinstance(payload, dict) else None)
+        if command:
+            # The command the action runs, whole (xtm-one #5943): the arsenal
+            # get is a detailed read, and a repair rewrites this text.
+            executor = a.get("command_executor") or (
+                payload.get("command_executor") if isinstance(payload, dict) else None
+            )
+            if executor:
+                lines.append(f"  Executor: {executor}")
+            lines.append(f"  Command: {_clip_field(command, a, detailed=True)}")
+        cleanup = _fmt_cleanup_line(a, "action", runs_a_command=runs_a_command, detailed=True)
         if cleanup is None and isinstance(payload, dict):
-            cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command=False)
+            cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command=False, detailed=True)
         if cleanup:
             lines.append(cleanup)
-        lines.extend(_fmt_prerequisite_lines(a.get("action_prerequisites")))
+        lines.extend(_fmt_prerequisite_lines(a.get("action_prerequisites"), a))
         lines.extend(_fmt_argument_lines(a.get("action_arguments")))
     if a.get("action_injector_type"):
         lines.append(f"  Injector: {a['action_injector_type']}")
