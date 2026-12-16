@@ -21237,6 +21237,7 @@
   "Not in the inventory": "インベントリにありません",
   "Several matches": "複数一致",
   "Other name": "別名",
+  "{previous}, {next}": "{previous}、{next}",
   "Product not seen on this asset": "製品未検出",
   "Running version": "稼働中のバージョン",
   "Search asset": "資産を検索",
