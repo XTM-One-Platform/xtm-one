@@ -81,7 +81,7 @@ def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute(
     assert route.contributors == (("user", CLOUD, "asset group: OVHCloud Servers"),)
     assert route.fallback is False
     evidence = json.loads(route.evidence())
-    assert evidence["route"] == owner_of.ROUTE_VERSION == 7 and evidence["fallback"] is False
+    assert evidence["route"] == owner_of.ROUTE_VERSION == 8 and evidence["fallback"] is False
 
 
 def test_an_owner_set_on_the_asset_itself_is_its_own_basis() -> None:
@@ -208,7 +208,7 @@ async def test_route_case_routes_on_the_effective_owners_of_the_affected_assets(
 
     async def assets(_db: Any, _org: Any, names: Any) -> Any:
         seen["names"] = list(names)
-        return [a, b], {a: 3, b: 1}, {b: {uuid.uuid4()}}
+        return [a, b], {a: 3, b: 1}, {b: {uuid.uuid4()}}, {"mac-a": {a}, "mac-b": {b}}
 
     async def effective(_db: Any, _org: Any, ids: Any, *, exclude: Any = None) -> Any:
         seen["exclude"] = exclude
@@ -234,7 +234,7 @@ async def test_the_default_wins_over_the_decider(monkeypatch: pytest.MonkeyPatch
     _no_decider(monkeypatch, (IT, "fallback: CTEM decider (administrator)"))
 
     async def no_assets(_db: Any, _org: Any, _names: Any) -> Any:
-        return [], {}, {}
+        return [], {}, {}, {}
 
     _patch_reads(monkeypatch, no_assets, None)
     db = Session([(DEFAULT, "default@example.com")], [])  # the default's lookup: users, then groups
@@ -462,7 +462,7 @@ async def test_route_case_names_the_team_of_a_group_owner(monkeypatch: pytest.Mo
     asset = uuid.uuid4()
 
     async def assets(_db: Any, _org: Any, _names: Any) -> Any:
-        return [asset], {}, {}
+        return [asset], {}, {}, {"pay-01": {asset}}
 
     async def effective(_db: Any, _org: Any, _ids: Any, *, exclude: Any = None) -> Any:
         return {asset: _eff(OwnerRef(group_id=gid), "asset_group", "Payments servers")}

@@ -1640,6 +1640,12 @@ async def _prepare_rows(
 
 #: #4409 fourth reopen: the share of the prefetch window the bulk CVE read may take; the rest is the rows' own work.
 BULK_READ_SHARE = 0.5
+#: #5949: the phase key suffix a bulk CVE read that answered nothing is counted under, by its lookup state.
+BULK_UNANSWERED = {
+    "no reader": "no_reader",
+    "no OpenCTI access": "no_access",
+    "OpenCTI did not answer": "failed",
+}
 
 
 async def _prefetch_cves_bulk(
@@ -1705,8 +1711,12 @@ async def _prefetch_cves_bulk(
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
-                answer, _how = await ctem_cve_software.cves_bulk(db, reader, sorted(cves), release=release, stats=stats)
+                answer, how = await ctem_cve_software.cves_bulk(db, reader, sorted(cves), release=release, stats=stats)
                 found[reader] = answer
+                if cves and not answer:
+                    # #5949: a bulk read that answered nothing says why in the pass phases (no reader, no
+                    # OpenCTI access, OpenCTI did not answer), never only in a warning log.
+                    _add(f"bulk_unanswered_{BULK_UNANSWERED.get(how, 'other')}", len(cves))
         seeded = 0
         for kind, reader, cves in dict.fromkeys(keys):
             known = found.get(reader) or {}
@@ -2431,10 +2441,25 @@ async def recheck_lookup_failed(
                 progress.committed = dict(counts)
         chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
         phases = progress.phases if progress is not None else None
-        done = await _decide_again(db, chunk, now=at, isolate=True, deadline=deadline, phases=phases)
+        # #5949: a row reached but left undecided (the prefetch stopped at it, or its decision ran past
+        # LOOKUP_RETRY_ROW_SECONDS or the decision bound) is rotated with its attempt counted, so one slow
+        # row never heads the selection run after run and the rows behind it are decided.
+        cut: list[tuple[Any, Any]] = []
+        done = await _decide_again(
+            db,
+            chunk,
+            now=at,
+            isolate=True,
+            deadline=deadline,
+            phases=phases,
+            rotate=True,
+            row_seconds=LOOKUP_RETRY_ROW_SECONDS,
+            cut=cut,
+        )
         for state, count in done.items():
             counts[state] = counts.get(state, 0) + count
-        if done.get("deferred"):
+        # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
+        if done.get("deferred", 0) > len(cut):
             counts["deferred"] += len(rows) - start - len(chunk)
             break
     return counts
@@ -2442,6 +2467,28 @@ async def recheck_lookup_failed(
 
 #: #4293: how many rows :func:`recheck_lookup_failed` decides before it commits them.
 LOOKUP_RETRY_CHUNK = 25
+#: #5949: the seconds one row's decision may take in :func:`recheck_lookup_failed` (0.06-0.1 s a row on a
+#: production store); past them the decision is cut, the row rotated with its attempt counted
+#: (:func:`mark_lookup_cut`), and the rows behind it are decided in the same run.
+LOOKUP_RETRY_ROW_SECONDS = 4.0
+
+
+def mark_lookup_cut(row: Any, previous: Any, at: datetime) -> None:
+    """#5949: *row*'s lookup retry decision was cut: one more attempt counted on *previous*, the row rotated.
+
+    *previous* is the decision the row held before the cut one (read before it, never from the row after
+    its savepoint rolled back). The attempt goes into ``lookup_attempts`` like a decided retry does
+    (:func:`_count_lookup_attempts`), ``lookup_retry`` says ``exhausted`` at :data:`LOOKUP_ATTEMPTS_MAX`,
+    so a row that is always slow leaves the selection, and ``lookup_cut_at`` says why it was not decided.
+    """
+    record = dict(previous) if isinstance(previous, dict) else {}
+    count = record.get("lookup_attempts")
+    before = count if isinstance(count, int) and count > 0 else 1
+    record["lookup_attempts"] = before + 1
+    record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
+    record["lookup_cut_at"] = at.isoformat()
+    row.decision = record
+    mark_gate_attempt(row, at)
 
 
 async def recheck_parked(
@@ -2521,6 +2568,8 @@ async def _decide_again(
     phases: dict[str, float] | None = None,
     rotate: bool = False,
     checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None = None,
+    row_seconds: float | None = None,
+    cut: list[tuple[Any, Any]] | None = None,
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
@@ -2547,6 +2596,13 @@ async def _decide_again(
     *checkpoint* (#4409 reopen, :func:`recheck_new`) is awaited with the counts so far every
     :data:`DECIDE_CHECKPOINT_ROWS` rows decided: it commits them, so a pass its caller stops at its
     own limit keeps (and reports) the rows already decided instead of rolling the batch back.
+
+    *row_seconds* (#5949, :func:`recheck_lookup_failed`, with *isolate*): each row's decision is cut past
+    these seconds or the decision bound, whichever comes first, its savepoint rolled back; with *rotate*
+    the row is rotated with its attempt counted (:func:`mark_lookup_cut`) and counted ``deferred``. One
+    slow row then never uses up the decision window, nor carries the pass into its own stop. *cut* (when
+    given) gets each such row with the decision it held before, so the caller tells them from the rows a
+    deadline deferred.
     """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
@@ -2602,13 +2658,33 @@ async def _decide_again(
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     # #4409 third reopen: the rows the decision step got and the slowest row's seconds by step, in the outcome.
     slowest: dict[str, float] = {}
+    cut = [] if cut is None else cut
     try:
         await _decide_rows(
-            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, checkpoint, slowest
+            db,
+            rows,
+            counts,
+            by_reader,
+            profiles,
+            links,
+            fallback,
+            at,
+            isolate,
+            decide_by,
+            _lap,
+            checkpoint,
+            slowest,
+            row_seconds=row_seconds,
+            cut=cut,
         )
         if rotate:
+            # A cut row's savepoint rolled back: it is only written here, never read (its attributes may be expired).
+            held = {id(row) for row, _previous in cut}
+            for row, previous in cut:
+                mark_lookup_cut(row, previous, at)
             for row in rows:
-                if row.state == "new":  # the gate never decides ``new``: a row still there was deferred
+                # the gate never decides ``new``: a row still there was deferred
+                if id(row) not in held and row.state == "new":
                     mark_gate_attempt(row, at)
     finally:
         _lap("decide")
@@ -2640,6 +2716,9 @@ async def _decide_rows(
     lap: Callable[[str], None],
     checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None = None,
     slowest: dict[str, float] | None = None,
+    *,
+    row_seconds: float | None = None,
+    cut: list[tuple[Any, Any]] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
@@ -2650,6 +2729,8 @@ async def _decide_rows(
     last commit: one row's decision took seconds on a production profile, the pass was stopped before its
     tenth row and rolled every decision back (0 committed, ``deferred 500``).
     #4409 third reopen: *slowest* gets the slowest row's seconds by step of :func:`evaluate` and its ``total``.
+    #5949: *row_seconds* (with *isolate*) cuts one row's decision past these seconds or *deadline*; the row
+    is counted ``deferred`` and added to *cut* with the decision it held before, for the caller to rotate.
     """
     since = 0
     last_commit = time.monotonic()
@@ -2697,9 +2778,29 @@ async def _decide_rows(
                 counts[row.state] = counts.get(row.state, 0) + 1
                 continue
             row_id = getattr(row, "id", "?")
+            limit = _row_limit(row_seconds, deadline)
+            previous = row.decision if limit is not None else None
             try:
                 async with db.begin_nested():
-                    await decide()
+                    if limit is None:
+                        await decide()
+                    else:
+                        await asyncio.wait_for(decide(), timeout=limit)
+            except TimeoutError:
+                if limit is None or time.monotonic() - started < limit:
+                    # A read's own timeout, not the row's limit: the row failed like any other error.
+                    logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
+                    mark_gate_attempt(row, at)
+                    counts["failed"] = counts.get("failed", 0) + 1
+                    continue
+                # #5949: the row ran past its limit: rolled back and counted deferred. Only a row cut at its
+                # own limit is charged an attempt and rotated by the caller; a row the decision bound cut
+                # first (the pass ran out of time) keeps its place and its attempts, like a deferred row.
+                logger.info("CTEM scope gate: signal %s decision cut after %.1fs", row_id, limit)
+                counts["deferred"] = counts.get("deferred", 0) + 1
+                if cut is not None and row_seconds is not None and limit >= row_seconds:
+                    cut.append((row, previous))
+                continue
             except Exception as exc:
                 if session_unusable(exc):
                     # #4687: a lost or invalidated connection is no row's failure: every next row would
@@ -2718,6 +2819,15 @@ async def _decide_rows(
                 slowest.clear()
                 slowest.update(timings)
                 slowest["total"] = took
+
+
+def _row_limit(row_seconds: float | None, deadline: float | None) -> float | None:
+    """#5949: the seconds one row's decision may take: *row_seconds*, never past *deadline*; ``None``: no limit."""
+    if row_seconds is None:
+        return None
+    if deadline is None:
+        return max(0.0, row_seconds)
+    return max(0.0, min(row_seconds, deadline - time.monotonic()))
 
 
 def session_unusable(exc: BaseException) -> bool:

@@ -13,15 +13,16 @@ By default, every agent also starts each chat and each run with a short block: t
 | Category | In the prompt | Read with the tool |
 |---|---|---|
 | Identity (name, sector, regions, size, risk appetite, currency) | Always, in the short block | The whole profile |
-| `primary_assets`, `software`, `shipped_products`, `pirs`, `assets_exposure`, `tracked_organizations` | Their size, in the short block; their rows only when preloaded | `category`, filtered by `query`, paged by `offset` and `limit` (up to 200 rows a page), so a list of any length is read whole. `assets_exposure` reads the merged assets of **CTEM > Inventory** (one row per real asset, with its sources and merged records) and its `query` also takes `field:value` terms on `category`, `subcategory`, `criticality`, `internet_facing`, `os_family`, `source` and `group` |
-| `prioritization_policy` | Its number of rules, in the short block; the rules only when preloaded | One row per threshold you set, per exclusion and per accepted risk |
+| `primary_assets`, `shipped_products`, `pirs`, `tracked_organizations` | Their size, in the short block; their rows only when preloaded | `category`, filtered by `query`, paged by `offset` and `limit` (up to 200 rows a page), so a list of any length is read whole |
 | `enterprise_knowledge` | Its number of linked knowledge bases, never the content | Without `query`, the linked knowledge bases; with `query`, the passages that answer it, only from the knowledge bases the person the agent acts for can read |
+
+The inventory and the CTEM settings are not categories of `get_organization`: an agent reads the assets, the software and the asset groups of **CTEM > Inventory** with the inventory tools (`search_assets`, `search_software`, `list_asset_groups` and the rest, whose filters take `category`, `os_family`, `criticality` and the other asset fields), and the prioritization policy, owned domains, address ranges and validation settings with `get_ctem_signals_settings` and `get_ctem_cases_settings`. The short block names the inventory's sizes and these tools in one line. They are never reported as missing organization context: the `Fields not filled` box, the profile API's `missing_fields` and the notice CTEM agents add to their briefs name the organization's own fields only.
 
 A vulnerability on a product named like one of your imported GitHub or GitLab repositories (a CPE product part or a plain name, case, `-` and `_` ignored) resolves to that repository in CTEM without a `shipped_products` row; forks are left out.
 
 `crown_jewels` and `tech_stack`, the former names of `primary_assets` and `software`, are no longer read; a saved selection naming them was renamed on upgrade. The product list of an asset or an asset group, and the asset CSV column, are named `products`.
 
-The short block stays the same size whatever the length of the lists. An agent asked about a vulnerability reads the software inventory page by page, or narrows it to a vendor or a product with `query`.
+The short block stays the same size whatever the length of the lists. An agent asked about a vulnerability reads the software inventory with `search_software`, narrowed to a vendor or a product.
 
 You choose at three levels, the most specific one winning:
 

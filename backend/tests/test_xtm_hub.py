@@ -427,6 +427,23 @@ async def test_search_one_catalog_sends_the_exact_query_and_pages(monkeypatch, c
 
 
 @pytest.mark.asyncio
+async def test_search_accepts_an_openaev_version_numbered_by_date(monkeypatch, client_kwargs):
+    fake = _Hub({"XtmOneHubSearch": {"data": {"publicDocuments": _connection([_DASHBOARD], total=1)}}})
+    _install(monkeypatch, fake)
+    out = await _call(
+        _executor(),
+        "search_xtm_hub_resources",
+        catalog="opencti-custom-dashboards",
+        compatible_with_version="3.261216.0",
+    )
+    assert not out.startswith("Error"), out
+    assert fake.variables("XtmOneHubSearch")[0]["filters"] == {
+        "operator": "AND",
+        "children": [{"leaf": {"key": "product_version", "value": ["3.261216.0"]}}],
+    }
+
+
+@pytest.mark.asyncio
 async def test_integration_filters_map_to_the_hub_filter_keys(monkeypatch, client_kwargs):
     fake = _Hub({"XtmOneHubSearch": {"data": {"publicDocuments": _connection([_CONNECTOR], total=1)}}})
     _install(monkeypatch, fake)
@@ -1431,6 +1448,19 @@ async def test_a_publication_the_library_refuses_sends_nothing(
     answer = await _publish(executor, file_id=file_id, **{**_PUBLISH_ARGS, **overrides})
     assert answer.startswith(expected)
     assert fake.uploads == []
+
+
+@pytest.mark.asyncio
+async def test_publishing_accepts_an_openaev_version_numbered_by_date(monkeypatch, client_kwargs):
+    fake = _PublishingHub({"XtmOneHubLibrary": _DASHBOARDS_LIBRARY, "XtmOneHubUploader": _UPLOADER})
+    _install(monkeypatch, fake)
+    executor, file_id = _publishing_executor()
+
+    answer = await _publish(executor, file_id=file_id, **{**_PUBLISH_ARGS, "product_version": "3.261216.0"})
+
+    assert not answer.startswith("Error"), answer
+    operations = json.loads(_multipart(fake.uploads[0])["operations"][1])
+    assert operations["variables"]["metadata"] == [{"key": "product_version", "value": "3.261216.0"}]
 
 
 @pytest.mark.parametrize(

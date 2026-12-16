@@ -4,11 +4,13 @@
 ``/mcp/global``, ``/mcp/opencti``, ``/mcp/openaev``, ``/mcp/opencrq`` and
 ``/mcp/xtm``. These tests pin what the specification asks of a server:
 
-- only the current revision (2026-07-28) is served: a former handshake
-  revision, an ``initialize``, a ``ping`` and a batch are refused;
-- ``MCP-Protocol-Version``: unsupported or absent -> 400;
-- notifications and client responses are never dispatched and get no answer
-  (202); a ``jsonrpc`` other than ``"2.0"`` is an invalid request;
+- ``initialize`` echoes a supported protocol version and answers the latest
+  otherwise, and ``serverInfo`` carries a title and a description;
+- ``MCP-Protocol-Version``: unsupported -> 400, absent -> 2025-03-26;
+- JSON-RPC batches under 2025-03-26 only, bounded (messages, ``tools/call``,
+  no ``initialize``), each element answered on its own; notifications and
+  client responses are never dispatched and get no answer (202); a
+  ``jsonrpc`` other than ``"2.0"`` is an invalid request;
 - an ``Origin`` the platform does not serve -> 403, before authentication;
 - ``GET`` / ``DELETE`` -> 405 with ``Allow: POST`` on every endpoint;
 - invalid arguments and failed calls are tool execution errors (``isError``).
@@ -28,13 +30,16 @@ from starlette.requests import Request
 
 from app.api.v1 import mcp_endpoint, mcp_platform, mcp_transport, mcp_xtm
 from app.api.v1.mcp_transport import (
-    META_CLIENT_CAPABILITIES,
-    META_PROTOCOL_VERSION,
-    SUPPORTED_PROTOCOL_VERSIONS,
+    DEFAULT_PROTOCOL_VERSION,
+    LATEST_LEGACY_PROTOCOL_VERSION,
+    LEGACY_PROTOCOL_VERSIONS,
+    MAX_BATCH_MESSAGES,
+    MAX_BATCH_TOOL_CALLS,
     IncomingMessages,
     MCPRequest,
     ServerIdentity,
     dispatch_all,
+    negotiate_protocol_version,
     read_messages,
     require_valid_origin,
     respond,
@@ -44,11 +49,6 @@ from app.core.database import get_db
 from app.services import ai_state
 
 _ENDPOINTS = ["/mcp/user", "/mcp/global", "/mcp/opencti", "/mcp/openaev", "/mcp/opencrq", "/mcp/xtm"]
-
-CURRENT = "2026-07-28"
-
-#: The handshake revisions the servers no longer speak.
-FORMER_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
 
 def _request(body: object = None, headers: dict[str, str] | None = None) -> Request:
@@ -83,58 +83,71 @@ def _message(method: str, id: int | None = 1, **params) -> dict:
     return body
 
 
-def _modern(method: str, id: int = 1, **params) -> dict:
-    """A request of the current revision: its version and capabilities in ``_meta``."""
-    meta = {META_PROTOCOL_VERSION: CURRENT, META_CLIENT_CAPABILITIES: {}}
-    return _message(method, id, **params, _meta=meta)
-
-
-def _headers(method: str) -> dict[str, str]:
-    return {"MCP-Protocol-Version": CURRENT, "Mcp-Method": method}
+# ── Version negotiation ──────────────────────────────────────────────────────
 
 
 _IDENTITY = ServerIdentity(name="XTM One", description="Test server")
 
 
-# ── Former revisions are refused ──
+@pytest.mark.parametrize("version", LEGACY_PROTOCOL_VERSIONS)
+def test_a_supported_version_is_echoed(version):
+    assert negotiate_protocol_version({"protocolVersion": version}) == version
 
 
-def test_only_the_current_revision_is_supported():
-    assert SUPPORTED_PROTOCOL_VERSIONS == (CURRENT,)
-    for name in (
-        "LEGACY_PROTOCOL_VERSIONS",
-        "MODERN_PROTOCOL_VERSIONS",
-        "negotiate_protocol_version",
-        "initialize_result",
-        "DEFAULT_PROTOCOL_VERSION",
-    ):
-        assert not hasattr(mcp_transport, name), name
+@pytest.mark.parametrize(
+    "params",
+    [
+        None,
+        {},
+        {"protocolVersion": "2024-11-05"},
+        {"protocolVersion": 7},
+        # The handshake does not exist in 2026-07-28: initialize answers a legacy revision.
+        {"protocolVersion": "2026-07-28"},
+    ],
+)
+def test_anything_else_is_answered_with_the_latest(params):
+    assert negotiate_protocol_version(params) == LATEST_LEGACY_PROTOCOL_VERSION
+
+
+@pytest.mark.parametrize(
+    "initialize",
+    [
+        lambda params: mcp_endpoint._handle_initialize(1, params),
+        lambda params: mcp_platform._handle_initialize(1, "opencti", params),
+        lambda params: mcp_xtm._handle_initialize(1, params),
+    ],
+    ids=["agents", "platform", "xtm"],
+)
+def test_every_server_negotiates_and_describes_itself(initialize):
+    """``title`` (2025-06-18) and ``description`` (2025-11-25) go only to a
+    client whose revision defines them: a strict client validates
+    ``serverInfo`` against its own ``Implementation``."""
+    keys_by_version = {
+        "2025-03-26": {"name", "version"},
+        "2025-06-18": {"name", "version", "title"},
+        "2025-11-25": {"name", "version", "title", "description"},
+    }
+    for version, keys in keys_by_version.items():
+        result = initialize({"protocolVersion": version})["result"]
+        assert result["protocolVersion"] == version
+        info = result["serverInfo"]
+        assert set(info) == keys
+        assert info["name"] and info.get("title", info["name"]) == info["name"]
+        assert info["version"] == settings.app_version
+        assert result["capabilities"] == {"tools": {"listChanged": False}}
+    assert initialize({"protocolVersion": "2025-11-25"})["result"]["serverInfo"]["description"]
+
+    assert initialize(None)["result"]["protocolVersion"] == LATEST_LEGACY_PROTOCOL_VERSION
+
+
+# ── MCP-Protocol-Version and the body ────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", FORMER_PROTOCOL_VERSIONS)
-async def test_an_initialize_of_a_former_revision_is_refused(version):
-    response = await read_messages(
-        _request(_message("initialize", protocolVersion=version), {"MCP-Protocol-Version": version})
-    )
-    assert isinstance(response, JSONResponse)
-    assert response.status_code == 400
-    error = json.loads(response.body)["error"]
-    assert error["code"] == -32022
-    assert error["data"]["supported"] == [CURRENT]
-
-
-@pytest.mark.asyncio
-async def test_a_request_naming_no_version_is_refused():
-    response = await read_messages(_request(_message("tools/list")))
-    assert response.status_code == 400
-    assert json.loads(response.body)["error"]["code"] == -32022
-
-
-@pytest.mark.asyncio
-async def test_a_notification_without_a_version_header_is_refused():
-    response = await read_messages(_request(_message("notifications/initialized", None)))
-    assert response.status_code == 400
+async def test_no_version_header_speaks_2025_03_26():
+    incoming = await read_messages(_request(_message("ping")))
+    assert isinstance(incoming, IncomingMessages)
+    assert incoming.protocol_version == DEFAULT_PROTOCOL_VERSION == "2025-03-26"
 
 
 @pytest.mark.asyncio
@@ -145,51 +158,18 @@ async def test_an_unsupported_version_header_is_a_400():
     error = json.loads(response.body)["error"]
     assert error["code"] == -32022
     assert error["data"]["requested"] == "1999-01-01"
-    assert error["data"]["supported"][0] == CURRENT
+    assert error["data"]["supported"][0] == "2026-07-28"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", [CURRENT, *FORMER_PROTOCOL_VERSIONS])
-async def test_a_batch_is_refused(version):
-    response = await read_messages(
-        _request([_message("tools/list", 1), _message("tools/list", 2)], {"MCP-Protocol-Version": version})
+async def test_an_initialize_is_never_refused_for_its_version_header():
+    """The revision is negotiated there: a newer client gets an answer."""
+    incoming = await read_messages(
+        _request(_message("initialize", protocolVersion="2030-01-01"), {"MCP-Protocol-Version": "2030-01-01"})
     )
-    assert response.status_code == 400
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["initialize", "ping", "logging/setLevel"])
-async def test_a_handshake_method_is_not_found(method):
-    incoming = await read_messages(_request(_modern(method), _headers(method)))
     assert isinstance(incoming, IncomingMessages)
-
-    async def dispatch(_message: MCPRequest):
-        raise AssertionError("never dispatched")
-
-    answers = await dispatch_all(incoming, dispatch, identity=_IDENTITY)
-    assert answers[0]["error"]["code"] == -32601
-    assert respond(incoming, answers).status_code == 404
-
-
-def test_the_server_identity_carries_title_and_description():
-    info = _IDENTITY.implementation()
-    assert info == {
-        "name": "XTM One",
-        "version": settings.app_version,
-        "title": "XTM One",
-        "description": "Test server",
-    }
-
-
-# ── The body ──
-
-
-@pytest.mark.asyncio
-async def test_a_current_request_is_read():
-    incoming = await read_messages(_request(_modern("tools/list"), _headers("tools/list")))
-    assert isinstance(incoming, IncomingMessages)
-    assert incoming.protocol_version == CURRENT
-    assert [m.method for m in incoming.requests] == ["tools/list"]
+    assert [m.method for m in incoming.requests] == ["initialize"]
+    assert negotiate_protocol_version(incoming.requests[0].params) == LATEST_LEGACY_PROTOCOL_VERSION
 
 
 @pytest.mark.asyncio
@@ -201,7 +181,36 @@ async def test_a_body_that_is_not_json_is_a_400_parse_error():
 
 @pytest.mark.asyncio
 async def test_a_single_invalid_request_is_a_400():
-    response = await read_messages(_request({"jsonrpc": "2.0", "id": 1}, {"MCP-Protocol-Version": CURRENT}))
+    response = await read_messages(_request({"jsonrpc": "2.0", "id": 1}))
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_batch_is_read_under_2025_03_26():
+    incoming = await read_messages(
+        _request(
+            [_message("ping", 1), _message("tools/list", 2), "junk", {"jsonrpc": "2.0", "id": 9, "result": {}}],
+            {"MCP-Protocol-Version": "2025-03-26"},
+        )
+    )
+    assert incoming.batch
+    assert [m.method for m in incoming.requests] == ["ping", "tools/list"]
+    # The junk element is answered; the client's own response is not.
+    assert [e["error"]["code"] for e in incoming.errors] == [-32600]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["2025-06-18", "2025-11-25"])
+async def test_a_batch_is_refused_by_the_revisions_that_removed_it(version):
+    response = await read_messages(_request([_message("ping")], {"MCP-Protocol-Version": version}))
+    assert response.status_code == 400
+    assert "batches" in json.loads(response.body)["error"]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [0, MAX_BATCH_MESSAGES + 1])
+async def test_an_empty_or_oversized_batch_is_a_400(size):
+    response = await read_messages(_request([_message("ping", i) for i in range(size)]))
     assert response.status_code == 400
 
 
@@ -214,7 +223,8 @@ async def test_notifications_get_no_answer_and_a_bare_202():
         return {"jsonrpc": "2.0", "id": message.id, "result": {}}
 
     incoming = IncomingMessages(
-        protocol_version=CURRENT,
+        batch=True,
+        protocol_version="2025-03-26",
         requests=[
             MCPRequest(method="notifications/initialized"),
             # A call without an id has nobody to answer: never run.
@@ -231,25 +241,82 @@ async def test_notifications_get_no_answer_and_a_bare_202():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("envelope", [{}, {"jsonrpc": "1.0"}, {"jsonrpc": 2}], ids=["missing", "1.0", "number"])
 async def test_a_jsonrpc_version_other_than_2_0_is_an_invalid_request(envelope):
-    message = {**_modern("tools/list", 7), **envelope}
-    if not envelope:
-        message.pop("jsonrpc")
-    response = await read_messages(_request(message, _headers("tools/list")))
+    message = {"id": 7, "method": "ping", **envelope}
+    response = await read_messages(_request(message))
     assert response.status_code == 400
     assert json.loads(response.body)["error"]["code"] == -32600
 
+    incoming = await read_messages(_request([message, _message("ping", 8)]))
+    assert [m.id for m in incoming.requests] == [8]
+    assert incoming.errors == [{"jsonrpc": "2.0", "id": 7, "error": {"code": -32600, "message": "Invalid request"}}]
+
 
 @pytest.mark.asyncio
-async def test_a_single_message_is_answered_alone():
-    async def dispatch(message: MCPRequest):
-        return {"jsonrpc": "2.0", "id": message.id, "result": {"value": message.method}}
+async def test_an_initialize_is_never_part_of_a_batch():
+    response = await read_messages(_request([_message("initialize", 1), _message("ping", 2)]))
+    assert response.status_code == 400
+    assert "initialize" in json.loads(response.body)["error"]["message"]
 
-    single = IncomingMessages(protocol_version=CURRENT, requests=[MCPRequest(id=3, method="c")])
+
+@pytest.mark.asyncio
+async def test_a_batch_runs_a_bounded_number_of_tools():
+    """A ``tools/call`` on /mcp/user runs a whole agent loop."""
+    calls = [_message("tools/call", i, name="agent") for i in range(MAX_BATCH_TOOL_CALLS)]
+    incoming = await read_messages(_request([*calls, _message("tools/list", 99)]))
+    assert isinstance(incoming, IncomingMessages)
+    assert len(incoming.requests) == MAX_BATCH_TOOL_CALLS + 1
+
+    one_more = [*calls, _message("tools/call", 100, name="agent")]
+    response = await read_messages(_request(one_more))
+    assert response.status_code == 400
+    assert "tools/call" in json.loads(response.body)["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_element_of_a_batch_keeps_the_other_answers(caplog):
+    """The first call may have acted already: its answer must come back."""
+
+    async def dispatch(message: MCPRequest):
+        if message.id == 2:
+            raise RuntimeError("database gone")
+        return {"jsonrpc": "2.0", "id": message.id, "result": {}}
+
+    batch = IncomingMessages(
+        batch=True,
+        protocol_version="2025-03-26",
+        requests=[MCPRequest(id=1, method="tools/call"), MCPRequest(id=2, method="tools/call")],
+    )
+    with caplog.at_level(logging.ERROR):
+        answers = await dispatch_all(batch, dispatch, identity=_IDENTITY)
+    assert answers == [
+        {"jsonrpc": "2.0", "id": 1, "result": {}},
+        {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "Internal error"}},
+    ]
+    assert "database gone" not in json.dumps(answers)
+
+    single = IncomingMessages(
+        batch=False, protocol_version="2025-03-26", requests=[MCPRequest(id=2, method="tools/call")]
+    )
+    with pytest.raises(RuntimeError):
+        await dispatch_all(single, dispatch, identity=_IDENTITY)
+
+
+@pytest.mark.asyncio
+async def test_a_batch_is_answered_in_order_and_a_single_message_alone():
+    async def dispatch(message: MCPRequest):
+        return {"jsonrpc": "2.0", "id": message.id, "result": message.method}
+
+    batch = IncomingMessages(
+        batch=True,
+        protocol_version="2025-03-26",
+        requests=[MCPRequest(id=1, method="a"), MCPRequest(id=2, method="b")],
+    )
+    response = respond(batch, await dispatch_all(batch, dispatch, identity=_IDENTITY))
+    assert [a["id"] for a in json.loads(response.body)] == [1, 2]
+
+    single = IncomingMessages(batch=False, protocol_version="2025-11-25", requests=[MCPRequest(id=3, method="c")])
     response = respond(single, await dispatch_all(single, dispatch, identity=_IDENTITY))
-    body = json.loads(response.body)
-    assert body["id"] == 3
-    assert body["result"]["value"] == "c"
-    assert body["result"]["resultType"] == "complete"
+    assert json.loads(response.body) == {"jsonrpc": "2.0", "id": 3, "result": "c"}
 
 
 # ── Origin ───────────────────────────────────────────────────────────────────
@@ -391,32 +458,26 @@ def xtm_client(client, monkeypatch):
     return client
 
 
-def test_an_endpoint_serves_a_current_request(xtm_client):
-    response = xtm_client.post("/mcp/xtm", json=_modern("tools/list", 2), headers=_headers("tools/list"))
+def test_an_endpoint_negotiates_through_the_transport(xtm_client):
+    response = xtm_client.post(
+        "/mcp/xtm",
+        json=_message("initialize", protocolVersion="2025-06-18"),
+        headers={"MCP-Protocol-Version": "2025-06-18"},
+    )
     assert response.status_code == 200
-    assert response.json()["result"]["tools"] == []
-    assert response.json()["result"]["resultType"] == "complete"
+    assert response.json()["result"]["protocolVersion"] == "2025-06-18"
+    assert xtm_client.session.commits == 1
 
 
-@pytest.mark.parametrize("version", FORMER_PROTOCOL_VERSIONS)
-def test_an_endpoint_refuses_an_initialize_of_a_former_revision(xtm_client, version):
+def test_an_endpoint_answers_a_batch_under_2025_03_26(xtm_client):
     response = xtm_client.post(
         "/mcp/xtm",
-        json=_message("initialize", protocolVersion=version),
-        headers={"MCP-Protocol-Version": version},
+        json=[_message("ping", 1), _message("notifications/initialized", None), _message("tools/list", 2)],
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == -32022
-
-
-def test_an_endpoint_refuses_a_batch(xtm_client):
-    response = xtm_client.post(
-        "/mcp/xtm",
-        json=[_message("tools/list", 1), _message("tools/list", 2)],
-        headers={"MCP-Protocol-Version": CURRENT},
-    )
-    assert response.status_code == 400
-    assert "batches" in response.json()["error"]["message"]
+    assert response.status_code == 200
+    answers = response.json()
+    assert [a["id"] for a in answers] == [1, 2]
+    assert answers[1]["result"] == {"tools": []}
 
 
 def test_an_endpoint_refuses_an_unsupported_version_header(xtm_client):
@@ -425,21 +486,15 @@ def test_an_endpoint_refuses_an_unsupported_version_header(xtm_client):
 
 
 def test_a_notification_alone_is_202(xtm_client):
-    response = xtm_client.post(
-        "/mcp/xtm", json=_message("notifications/initialized", None), headers={"MCP-Protocol-Version": CURRENT}
-    )
+    response = xtm_client.post("/mcp/xtm", json=_message("notifications/initialized", None))
     assert response.status_code == 202
     assert response.content == b""
 
 
 def test_a_notification_method_with_an_id_is_answered(xtm_client):
     """A message with an id is a request: the client waits for its answer."""
-    response = xtm_client.post(
-        "/mcp/xtm",
-        json=_modern("notifications/initialized", 5),
-        headers=_headers("notifications/initialized"),
-    )
-    assert response.status_code == 404
+    response = xtm_client.post("/mcp/xtm", json=_message("notifications/initialized", 5))
+    assert response.status_code == 200
     assert response.json()["id"] == 5
     assert response.json()["error"]["code"] == -32601
 

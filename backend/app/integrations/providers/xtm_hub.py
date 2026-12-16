@@ -148,7 +148,8 @@ _ORDERINGS = {
     "name": ("name", "asc"),
 }
 _PRODUCTS = frozenset({"opencti", "openaev"})
-_VERSION_RE = re.compile(r"^\d{1,4}(?:\.\d{1,4}){1,2}$")
+# OpenAEV numbers its minor version by date (3.261216.0), so a segment can hold six digits.
+_VERSION_RE = re.compile(r"^\d{1,9}(?:\.\d{1,9}){1,2}$")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 #: The Hub's ``DocumentStatus``: only a published resource is the library's.
 _PUBLISHED = "published"

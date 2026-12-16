@@ -6135,7 +6135,7 @@ async def answer_work_item(
         )
         accept_reason: str | None = None
         if accepting:
-            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
+            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance, proposed_reason
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
             # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
@@ -6148,6 +6148,8 @@ async def answer_work_item(
                 accepted_until=accepted_until,
                 now=now,
                 carried=not from_card or chosen is None,
+                # The reason the card proposed, never the option's effect (#5939).
+                proposed=proposed_reason(accept_gate, ask, chosen),
             )
             check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}

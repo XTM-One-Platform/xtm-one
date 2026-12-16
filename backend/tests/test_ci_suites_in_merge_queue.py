@@ -192,12 +192,35 @@ def test_a_job_that_reads_the_selection_downloads_it_first(name):
 
 
 @pytest.mark.parametrize("name", SUITES)
-def test_a_merge_group_measures_its_own_change_and_any_other_run_runs_everything(name):
+def test_a_merge_group_or_a_manual_run_given_a_base_measures_its_change_and_any_other_run_runs_everything(name):
     steps = _workflow(name)["jobs"]["select"]["steps"]
     script = next(step["run"] for step in steps if step.get("id") == "select")
     env = next(step["env"] for step in steps if step.get("id") == "select")
-    assert env["BASE_SHA"] == "${{ github.event.merge_group.base_sha }}"
-    assert '[ "$EVENT" = merge_group ]' in script and '--base "$BASE_SHA"' in script and "--full" in script
+    base = next(step for step in steps if step.get("id") == "base")
+    assert base["uses"] == "./.github/actions/selection-base"
+    assert base["with"] == {"base": "${{ inputs.base }}"}
+    assert "base" in _triggers(name)["workflow_dispatch"]["inputs"]
+    assert env["BASE_SHA"] == "${{ steps.base.outputs.sha }}"
+    assert '[ -n "$BASE_SHA" ]' in script and '--base "$BASE_SHA"' in script and "--full" in script
+    # The selection measures the commit the run tests: e2e's shards check out `inputs.ref`.
+    checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
+    if name == "e2e.yml":
+        assert checkout["with"]["ref"] == "${{ inputs.base && inputs.ref || github.sha }}"
+
+
+def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_runs_base():
+    action = yaml.safe_load(
+        (REPO_ROOT / ".github" / "actions" / "selection-base" / "action.yml").read_text(encoding="utf-8")
+    )
+    step = action["runs"]["steps"][0]
+    assert step["env"]["GROUP_BASE"] == "${{ github.event.merge_group.base_sha }}"
+    assert step["env"]["BASE"] == "${{ inputs.base }}"
+    # The input only reaches the script through the environment, never the script text.
+    assert "${{" not in step["run"]
+    assert ".merge_base_commit.sha" in step["run"] and "fetch --no-tags --depth=1" in step["run"]
+    # A private repository refuses an anonymous fetch: the base is fetched with the job's token.
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "http.https://github.com/.extraheader=AUTHORIZATION: basic" in step["run"]
 
 
 def test_the_required_checks_report_even_a_cancelled_run():

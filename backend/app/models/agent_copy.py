@@ -153,7 +153,6 @@ AGENT_COPY_FIELDS: tuple[str, ...] = (
     # Wait-budget override, bounded at run time by the platform ceilings.
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     "budget_config",
     "guardrails",
     "prepare_tool_ref",
@@ -376,7 +375,6 @@ AGENT_BUNDLE_PORTABLE_FIELDS: tuple[str, ...] = (
     # Portable: bounded at run time by the importing install's ceilings.
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     "budget_config",
     "guardrails",
     "memory_short_term_enabled",
@@ -581,7 +579,6 @@ ASSIGNMENT_COPY_FIELDS: tuple[str, ...] = (
     # Wait-budget override, bounded at run time by the platform ceilings.
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     "retry_on_failure",
     "max_retries",
     "human_in_the_loop",
@@ -739,7 +736,6 @@ AGENT_CATALOG_CLONE_FIELDS: tuple[str, ...] = (
     # Carried: bounded at run time by the installer's platform ceilings.
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     # Carried, then lowered by the route to what the INSTALLER may hold
     # (``lower_budget_to_ceiling``): the publisher typed it, not the installer,
     # so it is lowered rather than refused - the duplicate / import treatment.
@@ -917,7 +913,6 @@ ASSIGNMENT_CATALOG_CLONE_FIELDS: tuple[str, ...] = (
     # Carried: bounded at run time by the installer's platform ceilings.
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     "retry_on_failure",
     "max_retries",
     "human_in_the_loop",
@@ -1288,7 +1283,6 @@ PUBLIC_DOWNLOAD_AGENT_FIELDS: tuple[str, ...] = (
     "max_iterations",
     "wait_policy",
     "organization_context_mode",
-    "organization_context_categories",
     "budget_config",
     "guardrails",
     "memory_short_term_enabled",

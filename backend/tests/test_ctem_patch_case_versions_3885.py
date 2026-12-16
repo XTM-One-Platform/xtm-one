@@ -121,7 +121,12 @@ async def test_for_case_reads_each_product_against_its_own_fix(monkeypatch: pyte
         calls.append((kw["product_label"], kw["fixed_version"], kw["platform_neutral"]))
         return _answer(states[kw["product_label"]], kw["fixed_version"])
 
+    async def _members(_db: Any, _case: Any) -> tuple[list[str], list[dict[str, Any]]]:
+        # #5928: both members resolved, both products named with a fix.
+        return ["Google Chrome", "Microsoft Edge"], [{"name": "a", "asset_id": "a"}, {"name": "b", "asset_id": "b"}]
+
     monkeypatch.setattr(versions, "read_running_versions", _read)
+    monkeypatch.setattr(versions, "patch_member_rows", _members)
     case = _case()
     answer = await versions.for_case(SimpleNamespace(), case, with_devices=True)
     assert calls == [("Google Chrome", "157.0.8103.50", True), ("Microsoft Edge", "157.0.4341.57", True)]

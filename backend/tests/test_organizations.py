@@ -192,10 +192,10 @@ def with_stack(monkeypatch):
 
 
 async def test_category_star_lists_every_selectable_category_with_its_size(with_stack: None, tool: Any) -> None:
-    from app.services.organization.categories import DOMAIN_CATEGORIES, SELECTABLE_NAMES
+    from app.services.organization.categories import DOMAIN_CATEGORIES, available_names
 
     text = await tool(category="*")
-    for name in SELECTABLE_NAMES:
+    for name in available_names():
         assert f"- {name} (" in text
     # #5331: the inventory and CTEM categories are read with their domain tools, never listed here.
     for name in DOMAIN_CATEGORIES:

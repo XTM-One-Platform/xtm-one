@@ -292,6 +292,11 @@ async def _requeue_after_restarts(
 #: ``EXPIRED_NOT_STARTED_STOP_REASON``, the same string; repeated here, the adapter imports this module).
 EXPIRED_NOT_STARTED_STOP_REASON = "expired_not_started"
 
+#: The ``stop_reason`` of the ``skipped`` run that records a pushed delivery the overlap guard dropped (#5934):
+#: every slot was taken by a run that had started, the event queue is off, and the sender never re-sends it.
+#: Listed with the lost runs, re-run from Platform Health like them.
+OVERLAP_SUPPRESSED_STOP_REASON = "overlap_suppressed"
+
 #: ``trigger_context`` key of an event-triggered run queued again after it expired in the queue before
 #: any worker started it (#4347): the id of the run it replaces. A run carrying it is never replayed again.
 REQUEUED_AFTER_EXPIRY_KEY = "requeued_after_expiry"
@@ -353,6 +358,48 @@ async def requeue_after_expiry(db: AsyncSession, run: AssignmentRun) -> str | No
     return fresh_id
 
 
+#: ``trigger_context`` key of a run an administrator re-ran from the lost runs of Platform Health (#5738):
+#: the id of the lost run it replays. A lost run is re-run once.
+RERUN_OF_LOST_KEY = "rerun_of_lost"
+
+
+def is_lost_run(run: Any) -> bool:
+    """Whether *run*'s trigger is lost unless someone re-runs it (#5738): it never started before its
+    queue bound (``expired_not_started``), or its deadline was lost to worker restarts and it was never
+    resumed (``lost_to_restarts``), or it records a pushed delivery the overlap guard dropped
+    (``overlap_suppressed``, #5934); and it was never queued again (``requeued_as``, by the #4347 or #3378
+    replay or by hand). A run of any trigger kind."""
+    context = getattr(run, "trigger_context", None)
+    context = context if isinstance(context, dict) else {}
+    expired = getattr(run, "stop_reason", None) in (EXPIRED_NOT_STARTED_STOP_REASON, OVERLAP_SUPPRESSED_STOP_REASON)
+    lost_to_restarts = bool(context.get(assignment_run_resume.LOST_TO_RESTARTS_KEY))
+    return (expired or lost_to_restarts) and not context.get("requeued_as")
+
+
+async def rerun_lost_run(db: AsyncSession, run: AssignmentRun) -> str | None:
+    """Queue *run*, a lost run, once more with its trigger payload: the Platform Health re-run (#5738).
+
+    Never automatic: an administrator asks for it. Refused (``None``) when *run* is not lost, its
+    assignment is gone or disabled, its agent disabled or its owner deactivated. Flushes; the caller commits.
+    """
+    if not is_lost_run(run):
+        return None
+    try:
+        assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+        if assignment is None or not assignment.enabled:
+            return None
+        agent = await db.get(Agent, assignment.agent_id)
+        if agent is None or not agent.enabled:
+            return None
+    except Exception as exc:
+        logger.warning("Lost run %s not re-run: %s", run.id, format_exception_message(exc))
+        return None
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=RERUN_OF_LOST_KEY)
+    if fresh_id is not None:
+        logger.info("Lost assignment run %s re-run from Platform Health as run %s", run.id, fresh_id)
+    return fresh_id
+
+
 async def _queue_fresh_run(
     db: AsyncSession, assignment: Assignment, agent: Any, run: AssignmentRun, *, marker_key: str
 ) -> str | None:
@@ -374,7 +421,7 @@ async def _queue_fresh_run(
         context = assignment_run_resume.without_resume_state(without_charge_state(run.trigger_context)) or {}
         # The expired run's queue record (``started: false``) is its own, never the replay's.
         dropped = {assignment_run_resume.LOST_TO_RESTARTS_KEY}
-        if marker_key == REQUEUED_AFTER_EXPIRY_KEY:
+        if marker_key in (REQUEUED_AFTER_EXPIRY_KEY, RERUN_OF_LOST_KEY):
             dropped.add("queue")
         context = {k: v for k, v in context.items() if k not in dropped}
         context[marker_key] = str(run.id)
@@ -6083,6 +6130,12 @@ async def execute_assignment_run(
                 organization_ids=organization_ids_of(run.trigger_payload),
             )
             rendered_prompt += _organization_block
+            # The inventory line is the inventory group's context, whatever the organization context (#5929).
+            from app.services.organization.injection import inventory_context_for
+
+            _inventory_context = await inventory_context_for(db, agent=agent)
+            if _inventory_context:
+                _organization_summary = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
 
             # The fleet's autonomy level and which of its declared gates wait
             # at that level (#9769 S1b); the gates that name tools are also
@@ -11331,6 +11384,9 @@ class _SlotUsage:
     #: after a hand-back or a lost attempt: with no ``max_concurrent_runs`` of
     #: its own, the assignment waits for it (``resume_holds``).
     resuming: bool = False
+    #: The runs in flight no worker has started yet (``pending``, ``delayed``): equal to ``active`` when
+    #: every slot is held by a run still waiting for a worker (#5934).
+    waiting: int = 0
 
     def has_room(self, cap: int, *, resume_holds: bool = False) -> bool:
         if resume_holds and self.resuming:
@@ -11379,7 +11435,13 @@ async def _slot_usage(db: AsyncSession, assignment_id: _uuid.UUID) -> _SlotUsage
         held=any(_holds_on_approval(row[0]) for row in rows),
         exclusive=any(not assignment_dispatch.shares_slots(row[2]) for row in rows),
         resuming=any(bool(row[3]) for row in rows),
+        waiting=sum(1 for row in rows if row[0] in WAITING_RUN_STATUSES),
     )
+
+
+#: The in-flight statuses of a run no worker has started yet: a delivery behind nothing but such runs
+#: waits for runs that have not begun, so it is queued rather than dropped (#5934).
+WAITING_RUN_STATUSES: frozenset[str] = frozenset({"pending", "delayed"})
 
 
 async def _assignment_cap(assignment: Assignment) -> int:
@@ -11526,6 +11588,7 @@ async def trigger_or_queue_assignment(
     trigger_context: dict | None = None,
     overflow: str | None = None,
     queue: bool = True,
+    queue_behind_unstarted: bool = False,
 ) -> QueuedTriggerResult:
     """Trigger an assignment, or queue the delivery when it has no free slot.
 
@@ -11563,6 +11626,12 @@ async def trigger_or_queue_assignment(
     key a queued run carries is dropped rather than run ahead of it - but an
     unordered one may start ahead of the queue: dropping it for a queue it
     could not join would lose it for nothing.
+
+    ``queue_behind_unstarted`` (a pushed event, #5934) lifts ``queue=False``
+    when no run in flight has started (every slot held by ``pending`` or
+    ``delayed`` runs): the delivery is queued behind them, past the cap if need
+    be, instead of being dropped for a run that has not begun and may never
+    start. A run a worker has started keeps the ``queue=False`` answer.
 
     Commits the session on every path (the advisory lock must not outlive the
     call), exactly like ``trigger_assignment``.
@@ -11743,6 +11812,11 @@ async def trigger_or_queue_assignment(
             extra_delay_seconds=batch_window,
         )
         return QueuedTriggerResult(status="ok", run_id=run_id, queue_depth=0)
+    if not queue and queue_behind_unstarted and usage.active and usage.waiting >= usage.active:
+        # Every run in flight still waits for a worker: dropping this delivery
+        # would lose it to a run that has not begun (#5934). It queues behind.
+        queue = True
+        overflow = "persist"
     if not queue:
         await db.commit()
         await _release_event_claim(assignment.agent_id, dedup_key)
@@ -12170,6 +12244,7 @@ async def queue_busy_integration_event(
     db: AsyncSession,
     trigger_context: dict | None = None,
     on_full: str = "hand_back",
+    queue_behind_unstarted: bool = False,
 ) -> QueuedTriggerResult:
     """Start or queue an integration event its assignment was busy for.
 
@@ -12203,6 +12278,7 @@ async def queue_busy_integration_event(
         trigger_context=trigger_context,
         overflow="reject" if on_full == "hand_back" else "persist",
         queue=settings.integration_event_queue_enabled,
+        queue_behind_unstarted=queue_behind_unstarted,
     )
 
 
@@ -12219,13 +12295,90 @@ async def queue_busy_pushed_event(
     The receiver-side form of :func:`queue_busy_integration_event` with
     ``on_full="persist"``: webhook receivers and notification endpoints call it
     after the overlap guard skipped the delivery. The run started in a free
-    slot, or the queued one; ``None`` when every slot is taken and
-    ``INTEGRATION_EVENT_QUEUE_ENABLED`` is off: the skip stands.
+    slot, or the queued one. A delivery behind runs that no worker has started
+    yet is queued behind them whatever ``INTEGRATION_EVENT_QUEUE_ENABLED`` says
+    (#5934). ``None`` when every slot is taken by a started run and the queue
+    is off: the skip stands, and it is never silent: a ``skipped`` run records
+    the delivery (its payload, ``overlap_suppressed``), listed with the lost
+    runs of Platform Health and re-run from there, and ``run.suppressed`` is
+    raised.
     """
     result = await queue_busy_integration_event(
-        assignment, agent, payload, db=db, trigger_context=trigger_context, on_full="persist"
+        assignment,
+        agent,
+        payload,
+        db=db,
+        trigger_context=trigger_context,
+        on_full="persist",
+        queue_behind_unstarted=True,
     )
+    if result.run_id is None and result.status == "dropped" and result.reason is None:
+        await _record_suppressed_delivery(db, assignment, agent, payload, trigger_context)
     return result.run_id
+
+
+async def _record_suppressed_delivery(
+    db: AsyncSession,
+    assignment: Assignment,
+    agent: Agent,
+    payload: dict[str, Any] | None,
+    trigger_context: dict[str, Any] | None,
+) -> str | None:
+    """Record a pushed delivery the overlap guard dropped as a ``skipped`` run and raise ``run.suppressed``.
+
+    The run carries the delivery's payload and context and the stop reason
+    :data:`OVERLAP_SUPPRESSED_STOP_REASON`: it never executes (no orchestration
+    execution), it is listed with the lost runs (``lost_runs``) and an
+    administrator re-runs it once from Platform Health (#5934). Commits; never
+    raises: the receiver still answers its sender.
+    """
+    from app.services.assignment_helpers import resolve_hide_runs
+
+    try:
+        now = datetime.now(UTC)
+        run = AssignmentRun(
+            assignment_id=assignment.id,
+            agent_id=assignment.agent_id,
+            user_id=_execution_identity(assignment, None, agent),
+            is_company_managed=assignment.is_company_managed and not resolve_hide_runs(agent, assignment),
+            trigger_payload=payload or {},
+            # Without its dedup key: a later copy of the same event must still get a run, as for a run
+            # that ended without answering (``duplicate_event_run``).
+            trigger_context={
+                k: v for k, v in (trigger_context or {}).items() if k != event_run_dedup.DEDUP_KEY_CONTEXT
+            },
+            status="skipped",
+            stop_reason=OVERLAP_SUPPRESSED_STOP_REASON,
+            result_summary=(
+                "Skipped: the assignment was busy with a run already started and its event queue is off; "
+                "the delivery is listed with the lost runs of Platform Health, where it can be re-run."
+            ),
+            started_at=now,
+            completed_at=now,
+        )
+        db.add(run)
+        await db.flush()
+        run_id = str(run.id)
+        await db.commit()
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        logger.warning(
+            "Assignment '%s' (%s): the delivery the overlap guard dropped was not recorded: %s",
+            assignment.name,
+            assignment.id,
+            format_exception_message(exc),
+        )
+        return None
+    logger.warning(
+        "Assignment '%s' (%s): pushed delivery dropped by the overlap guard, recorded as skipped run %s "
+        "(listed with the lost runs)",
+        assignment.name,
+        assignment.id,
+        run_id,
+    )
+    await publish_run_event(run, "run.suppressed", reason="suppressed")
+    return run_id
 
 
 async def _create_queued_run(

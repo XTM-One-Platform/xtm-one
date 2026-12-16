@@ -90,7 +90,7 @@ export function OrganizationContextModeSelect({
         id={id}
         label={t_i18n("Organization context")}
         info={t_i18n(
-          "A short block at the top of the prompt: the organization's identity and one line with the inventory size and the functions that query it, never its rows. Inherit follows the agent, then the platform setting in Settings > Organization; Always forces it on; Off removes the block and the organization tools.",
+          "The organization's identity (name, sector, regions, size, risk appetite) at the top of the prompt, and the rest of the profile through get_organization. Inherit follows the agent, then the platform setting in Settings > Organization; Always forces it on; Off removes the block and get_organization.",
         )}
         helper={helper}
       >

@@ -116,7 +116,7 @@ _BY_NAME = {category.name: category for category in CATEGORIES}
 #: The inventory and CTEM categories (#5188): read with their domain tools only (``get_inventory_summary``,
 #: ``search_assets``, ``search_software``, ``get_ctem_signals_settings``, ``get_ctem_cases_settings``);
 #: ``get_organization(category=...)`` refuses them like an unknown name (#5331), no index lists them and
-#: no selection names them (migration ``o5188orgcats01`` dropped them from the stored selections).
+#: they are never reported as missing organization context (#5929).
 DOMAIN_CATEGORIES: frozenset[str] = frozenset(
     {
         "assets_exposure",
@@ -130,8 +130,6 @@ DOMAIN_CATEGORIES: frozenset[str] = frozenset(
         "validation_reachability_controls",
     }
 )
-#: The categories a selection may name: the organization's own (#5188).
-SELECTABLE_NAMES: tuple[str, ...] = tuple(name for name in CATEGORY_NAMES if name not in DOMAIN_CATEGORIES)
 
 
 def available() -> tuple[Category, ...]:
@@ -146,7 +144,7 @@ def available() -> tuple[Category, ...]:
 
 
 def available_names() -> tuple[str, ...]:
-    """The names of :func:`available` a selection may name: the inventory and CTEM ones left out (#5188)."""
+    """The names of :func:`available` ``get_organization`` reads: the inventory and CTEM ones left out (#5188)."""
     return tuple(category.name for category in available() if category.name not in DOMAIN_CATEGORIES)
 
 
@@ -157,60 +155,6 @@ def canonical_name(name: object) -> str:
 
 def get(name: str) -> Category | None:
     return _BY_NAME.get(canonical_name(name))
-
-
-def normalize_categories(value: object) -> list[str]:
-    """A stored list, deduplicated, unknown and inventory or CTEM names dropped (#5188)."""
-    if not isinstance(value, list | tuple):
-        return []
-    return [
-        name
-        for name in dict.fromkeys(canonical_name(v) for v in value)
-        if name in _BY_NAME and name not in DOMAIN_CATEGORIES
-    ]
-
-
-def check_categories(value: object) -> list[str] | None:
-    """A submitted selection: ``None`` (inherit) or a list of known names (``ValueError`` names the accepted ones).
-
-    A string is read as a comma-separated list; ``"inherit"`` or ``""`` is
-    ``None``; ``"none"`` is the explicit empty list.
-    """
-    if value is None:
-        return None
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in ("", "inherit"):
-            return None
-        if text == "none":
-            return []
-        value = [part for part in (p.strip() for p in text.split(",")) if part]
-    if not isinstance(value, list | tuple):
-        raise ValueError("organization_context_categories must be a list of category names")
-    names = [canonical_name(v) for v in value]
-    moved = [name for name in names if name in DOMAIN_CATEGORIES]
-    if moved:
-        raise ValueError(
-            f"organization_context_categories {', '.join(moved)} moved to the inventory and CTEM tools "
-            f"(get_inventory_summary, get_ctem_signals_settings, get_ctem_cases_settings); "
-            f"one of {', '.join(SELECTABLE_NAMES)}"
-        )
-    unknown = [name for name in names if name not in _BY_NAME]
-    if unknown:
-        raise ValueError(
-            f"organization_context_categories {', '.join(unknown)} unknown; one of {', '.join(SELECTABLE_NAMES)}"
-        )
-    return list(dict.fromkeys(names))
-
-
-def checked_for_api(value: object) -> list[str] | None:
-    """A REST body's list, checked: ``HTTPException(422)`` naming the accepted categories."""
-    from fastapi import HTTPException
-
-    try:
-        return check_categories(value)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 def rows_of(profile: OrganizationProfile, category: Category) -> list[Any]:

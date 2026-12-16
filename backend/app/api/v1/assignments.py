@@ -154,7 +154,6 @@ from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
-from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 from app.services.wait_settings import checked_wait_policy_override
 
@@ -834,7 +833,6 @@ async def create_assignment(
         max_iterations=(clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None),
         wait_policy=checked_wait_policy_override(body.wait_policy),
         organization_context_mode=body.organization_context_mode or "inherit",
-        organization_context_categories=_checked_org_categories(body.organization_context_categories),
         timeout_seconds=body.timeout_seconds,
         # dry_run was accepted by the schema but silently dropped here, so an
         # assignment could not be *created* in dry-run mode via the API — only
@@ -4261,9 +4259,6 @@ async def update_assignment(
     # organization_context_mode: null goes back to "inherit" (#11533).
     if "organization_context_mode" in body.model_fields_set:
         assignment.organization_context_mode = body.organization_context_mode or "inherit"
-    # organization_context_categories: null inherits the agent's, then the platform's (#11533).
-    if "organization_context_categories" in body.model_fields_set:
-        assignment.organization_context_categories = _checked_org_categories(body.organization_context_categories)
 
     # max_iterations accepts null as meaningful (null = inherit: agent override
     # -> platform default), so check model_fields_set to distinguish "not
@@ -4812,7 +4807,6 @@ def _to_response(
         max_iterations=w.max_iterations,
         wait_policy=getattr(w, "wait_policy", None) or None,
         organization_context_mode=getattr(w, "organization_context_mode", None) or "inherit",
-        organization_context_categories=getattr(w, "organization_context_categories", None),
         timeout_seconds=w.timeout_seconds,
         ignore_self_triggered_events=w.ignore_self_triggered_events,
         retry_on_failure=w.retry_on_failure,

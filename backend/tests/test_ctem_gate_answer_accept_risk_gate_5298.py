@@ -180,11 +180,15 @@ def test_the_option_carries_the_review_date(option: dict[str, Any], days: int) -
     assert until == datetime(2026, 12, 13, 23, 59, 59, tzinfo=UTC) + timedelta(days=days)
 
 
-def test_the_reason_is_the_typed_text_else_the_options_effect_else_its_label() -> None:
+def test_the_reason_is_the_typed_text_else_the_proposed_reason_else_the_label_never_the_effect() -> None:
+    # #5939: the effect says what the click does, never why the risk is accepted.
     typed, _ = answer.option_acceptance(GATE, ACCEPT_90D, text="  WAF rule  ", accepted_until=None, now=NOW)
+    proposed, _ = answer.option_acceptance(
+        GATE, ACCEPT_90D, text=None, accepted_until=None, now=NOW, proposed=" Internal only "
+    )
     carried, _ = answer.option_acceptance(GATE, ACCEPT_90D, text=None, accepted_until=None, now=NOW)
     labelled, _ = answer.option_acceptance(GATE, {"key": "accept"}, text="", accepted_until=None, now=NOW)
-    assert (typed, carried, labelled) == ("WAF rule", ACCEPT_90D["effect"], None)
+    assert (typed, proposed, carried, labelled) == ("WAF rule", "Internal only", ACCEPT_90D["label"], None)
 
 
 def test_the_remediation_card_keeps_what_the_person_sent() -> None:
@@ -202,7 +206,7 @@ def test_the_remediation_card_keeps_what_the_person_sent() -> None:
 async def test_accept_90d_moves_the_case_to_accepted_risk_as_the_person(writes: list[dict[str, Any]]) -> None:
     case, db, item = await _answer(ACCEPT_90D)
     assert case.state == "accepted_risk"
-    assert case.accepted_reason == ACCEPT_90D["effect"]
+    assert case.accepted_reason == ACCEPT_90D["label"]
     assert case.accepted_until == datetime(2027, 3, 13, 23, 59, 59, tzinfo=UTC)
     assert writes[0]["actor_kind"] == "user" and writes[0]["actor"] == PERSON
     states = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "state"]

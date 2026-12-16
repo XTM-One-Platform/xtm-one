@@ -381,9 +381,6 @@ class Assignment(Base):
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )
-    # Categories preloaded for this assignment's runs (#11533): NULL inherits
-    # the agent's, then the platform's; a list (empty included) wins.
-    organization_context_categories: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
 
     # timeout_seconds: Maximum wall-clock time for a single run.
     # If the agentic loop exceeds this, the run is cancelled.

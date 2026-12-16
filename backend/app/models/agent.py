@@ -621,10 +621,6 @@ class Agent(Base):
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )
-    # Categories preloaded after the basic block (#11533): NULL inherits the
-    # platform's list, a list (empty included) wins; an assignment's own
-    # explicit list wins over this one.
-    organization_context_categories: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Max iterations for the agentic loop (chat & assignment).
     # Controls how many LLM ↔ tool-calling rounds the agent may perform

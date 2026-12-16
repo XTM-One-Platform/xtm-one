@@ -1212,11 +1212,142 @@ def with_component(
     answer["more_other_installs"] = max(0, len(shown) - MAX_ROW_ASSET_IDS)
 
 
+#: #5928: why a patch case row blocks the inventory closure.
+UNVERIFIED_NOT_IN_INVENTORY = "not_in_inventory"
+UNVERIFIED_AMBIGUOUS = "ambiguous"
+UNVERIFIED_PRODUCT_NOT_COMPARED = "product_not_compared"
+UNVERIFIED_PRODUCT_NOT_READ = "product_not_read_on_asset"
+#: The most unverified rows an answer lists; the count stays whole.
+MAX_UNVERIFIED = 50
+
+
+def _product_compared(named: str, compared: Iterable[str]) -> bool:
+    """Whether the product a signal *named* is one of the *compared* products of the case (pure, #5928)."""
+    key = _key(named)
+    return bool(key) and any(
+        key == _key(c) or keys_match(_key(c), "", key) or keys_match(key, "", _key(c)) for c in compared
+    )
+
+
+def patch_unverified(
+    answer: Mapping[str, Any] | None,
+    *,
+    products: Iterable[str],
+    compared: Iterable[str],
+    rows: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """What a patch case's inventory read leaves unchecked, row by row (pure, #5928).
+
+    *answer* is the ``with_devices`` read of the case's products (:func:`patch_versions`), *products*
+    the products the member signals name, *compared* the products the case holds a fix for, *rows*
+    the member rows ``{name, asset_id?, ambiguous?, asset_ids?}`` as the name lookup resolved them.
+    A named product without a fix is ``product_not_compared``; a row with no inventory asset is
+    ``not_in_inventory``; a name several records carry is ``ambiguous`` unless exactly one of them
+    holds a reading of the case's products (then that record is used, ``chosen_asset_id``); an asset
+    absent from the product read is ``product_not_read_on_asset``. Installs of the product outside
+    the members never decide alone: a case whose members all have an asset and none is in the read
+    is unverified on every member. ``{count, assets, chosen}``; ``count`` 0 keeps today's closure.
+    """
+    devices = set(((answer or {}).get("devices") or {}).keys())
+    compared = list(compared)
+    out: list[dict[str, Any]] = [
+        {"name": p, "reason": UNVERIFIED_PRODUCT_NOT_COMPARED}
+        for p in dict.fromkeys(products)
+        if not _product_compared(p, compared)
+    ]
+    chosen: list[dict[str, Any]] = []
+    for row in rows:
+        name = str(row.get("name") or "")
+        if row.get("ambiguous"):
+            held = [i for i in row.get("asset_ids") or () if str(i) in devices]
+            if len(held) == 1:
+                others = [str(i) for i in row.get("asset_ids") or () if str(i) != str(held[0])]
+                chosen.append({"name": name, "chosen_asset_id": str(held[0]), "other_asset_ids": others})
+            else:
+                out.append(
+                    {"name": name, "reason": UNVERIFIED_AMBIGUOUS, "asset_ids": list(row.get("asset_ids") or ())}
+                )
+        elif not row.get("asset_id"):
+            out.append({"name": name, "reason": UNVERIFIED_NOT_IN_INVENTORY})
+        elif str(row["asset_id"]) not in devices:
+            out.append({"name": name, "reason": UNVERIFIED_PRODUCT_NOT_READ, "asset_id": str(row["asset_id"])})
+    return {"count": len(out), "assets": out[:MAX_UNVERIFIED], "chosen": chosen[:MAX_UNVERIFIED]}
+
+
+async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], list[dict[str, Any]]] | None:
+    """``(products, rows)`` the member signals of a patch *case* name, resolved by name (#5928), else ``None``.
+
+    The names are the case page's (:func:`ctem_case_owner.case_signal_asset_names`) plus the hosts the
+    gate found missing from the inventory; each is looked up as :func:`ctem_case_assets.lookup_names`
+    does. ``None`` when the signals or the inventory cannot be read: the caller never closes then.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_assets, ctem_case_owner
+    from app.services.ctem_case_loop import signal_products
+    from app.services.ctem_primary_assets import decision_unmatched_assets
+
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return None
+    try:
+        async with db.begin_nested():
+            signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
+    except Exception:  # the signals never break a case read
+        logger.info("CTEM patch case signals unavailable", exc_info=True)
+        return None
+    products = list(dict.fromkeys(p for s in signals for p in signal_products(s)))
+    names: list[str] = []
+    for s in signals:
+        names += ctem_case_owner.case_signal_asset_names(s)
+        decision = getattr(s, "decision", None)
+        names += [ctem_case_assets.asset_key(n) for n in decision_unmatched_assets(decision)]
+    names = list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
+    if not names:
+        return products, []
+    found = await ctem_case_assets.lookup_names(db, getattr(case, "organization_id", None), names)
+    if found is None:
+        return None
+    single, ambiguous = found
+    rows: list[dict[str, Any]] = []
+    for name in names:
+        key = ctem_case_assets.asset_key(name)[:300]
+        if key in single:
+            rows.append({"name": name, "asset_id": single[key]["asset_id"]})
+        elif key in ambiguous:
+            rows.append({"name": name, "ambiguous": True, "asset_ids": ambiguous[key]["asset_ids"]})
+        else:
+            rows.append({"name": name})
+    return products, rows
+
+
+async def patch_case_unverified(db: AsyncSession, case: Any, answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """:func:`patch_unverified` of a patch *case* over its *answer*, ``None`` when its members cannot be read."""
+    members = await patch_member_rows(db, case)
+    if members is None:
+        return None
+    products, rows = members
+    return patch_unverified(answer, products=products, compared=[p for p, _f in patch_products(case)], rows=rows)
+
+
+async def patch_fixed_in_inventory(db: AsyncSession, case: Any, answer: Mapping[str, Any] | None) -> bool:
+    """Whether a patch *case* is fixed in the inventory on *answer*: every asset on its fix and no row unchecked.
+
+    #5928: a product a signal names without a fix, a member the inventory does not hold, holds twice
+    with no reading to choose, or holds without the product read on it keeps the case open.
+    """
+    if not patch_products(case) or not all_on_fixed(answer):
+        return False
+    unverified = await patch_case_unverified(db, case, answer)
+    return unverified is not None and unverified["count"] == 0
+
+
 async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
     """Whether the inventory shows an upgrade or patch *case* fixed on every asset (it leaves the case scope)."""
     kind = getattr(case, "remediation_kind", None)
     if kind == "patch":
-        return bool(patch_products(case)) and all_on_fixed(await for_case(db, case))
+        if not patch_products(case):
+            return False
+        return await patch_fixed_in_inventory(db, case, await for_case(db, case, with_devices=True))
     if kind != "upgrade" or not getattr(case, "fixed_version", None):
         return False
     return all_on_fixed(await for_case(db, case))

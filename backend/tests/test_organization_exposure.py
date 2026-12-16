@@ -118,7 +118,11 @@ def test_the_agent_block_announces_the_filled_parts_by_one_line_never_their_rows
     text = oc.render_for_agent(_row(filled))
     assert "host-1" not in text
     added = text[len(legacy_text) :]
-    assert added.strip().startswith("Also filled, read by tool: assets_exposure (300), prioritization_policy (2)")
+    assert added.strip().startswith(
+        "Also filled, read with their own tools: assets (300): search_assets; "
+        "prioritization policy rules (2): get_ctem_cases_settings."
+    )
+    assert "get_organization(category=NAME)" not in added, "#5929: no category the tool refuses"
     assert len(added) < 200
 
 

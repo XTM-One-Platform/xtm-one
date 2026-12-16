@@ -8,11 +8,12 @@ authenticates and gates the request its own way, then hands the body to
 :func:`read_messages`, dispatches every message it returns through
 :func:`dispatch_all` and answers with :func:`respond`.
 
-The servers speak :data:`SUPPORTED_PROTOCOL_VERSIONS` (2026-07-28) only, with
-no handshake:
+The servers are **dual-era** (2026-07-28, "Backward Compatibility with
+Initialization-Based Versions"):
 
-- Every request names its protocol version in ``params._meta`` or its
-  ``MCP-Protocol-Version`` header. It
+- **Modern** (:data:`MODERN_PROTOCOL_VERSIONS`, 2026-07-28): no handshake. A
+  request is modern when its ``params._meta`` names a protocol version or its
+  ``MCP-Protocol-Version`` header names one that is not a legacy revision. It
   must carry ``io.modelcontextprotocol/protocolVersion`` and
   ``io.modelcontextprotocol/clientCapabilities`` (else 400, ``-32602``), the
   ``MCP-Protocol-Version``, ``Mcp-Method`` and, for ``tools/call``,
@@ -22,16 +23,28 @@ no handshake:
   404. Every result carries ``resultType`` and the server's identity in
   ``_meta``, ``tools/list`` its caching hints. ``server/discover`` and
   ``subscriptions/listen`` are answered here for every endpoint; ``ping`` and
-  ``initialize`` do not exist: the handshake revisions (2025-03-26 to
-  2025-11-25) are not served, a request naming one is a 400
-  ``UnsupportedProtocolVersionError`` and an ``initialize`` or ``ping`` a 404.
+  ``initialize`` do not exist in this era.
+- **Legacy** (:data:`LEGACY_PROTOCOL_VERSIONS`): ``initialize`` negotiates one
+  of them (:func:`negotiate_protocol_version` echoes a supported one and
+  answers the latest legacy revision otherwise), and every later request is
+  served as before.
 
 What else the specification asks of a server, and where it is met:
 
-- **``MCP-Protocol-Version``**: required on every body; a missing or
-  unsupported value is a 400 ``UnsupportedProtocolVersionError``. A
-  notification or a client response is a 202.
-- **Batches**: not part of MCP 2026-07-28, refused with a 400.
+- **``MCP-Protocol-Version``** (2025-06-18): a value this server does not
+  support is a 400 ``UnsupportedProtocolVersionError`` - except on a legacy
+  ``initialize``, where the version is negotiated, as the reference SDKs do;
+  no header means 2025-03-26, as the specification says. A supported revision
+  is accepted in either era, so a 2026-07-28 notification, client response or
+  batch is read like any other body: a 202, a 202, a "batches are not part of
+  MCP 2026-07-28" 400.
+- **Batches**: required by 2025-03-26, removed by 2025-06-18 - accepted for a
+  request speaking 2025-03-26 (bounded by :data:`MAX_BATCH_MESSAGES`, and by
+  :data:`MAX_BATCH_TOOL_CALLS` for the calls that run tools; an ``initialize``
+  is never part of one) and refused with a 400 otherwise. Each element is
+  answered on its own - one that fails is a ``-32603`` next to the others'
+  answers - and a client matches the answers by ``id``: invalid elements come
+  first.
 - **Notifications and responses** a client sends get no JSON-RPC answer and are
   never dispatched: a body holding nothing else is a ``202 Accepted``. A
   ``notifications/*`` method sent WITH an id is a request, answered ``-32601``.
@@ -42,9 +55,12 @@ What else the specification asks of a server, and where it is met:
   origin, as it does for CORS). Clients that send no
   ``Origin`` - every desktop, CLI and hosted client - are not concerned. A
   configured origin that cannot be read is logged once, by name.
-- **``serverInfo``**: ``name``, ``version``, ``title`` and ``description``.
+- **``serverInfo``**: ``title`` (2025-06-18) and ``description`` (2025-11-25)
+  only to a client that negotiated a revision defining them; a modern request
+  speaks a revision defining both.
 - **``GET`` / ``DELETE``**: these servers open no SSE stream and keep no session,
-  so both are a 405 with ``Allow: POST`` (:func:`add_unsupported_method_routes`).
+  so both are a 405 with ``Allow: POST`` (:func:`add_unsupported_method_routes`),
+  in both eras.
 - **Tool errors** (SEP-1303, 2025-11-25): invalid arguments and failed calls are
   tool execution errors (:func:`tool_error_result`, ``isError``), which the model
   can read and correct; an unknown tool stays a protocol error.
@@ -72,11 +88,38 @@ from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
-#: Every revision these servers speak, newest first: handshake-free revisions
-#: only, every request declares its version.
-SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2026-07-28",)
+#: Revisions without a handshake: every request declares its version.
+MODERN_PROTOCOL_VERSIONS: tuple[str, ...] = ("2026-07-28",)
+
+#: Revisions that open with ``initialize``, newest first.
+LEGACY_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26")
+
+#: Every revision these servers speak, newest first.
+SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = MODERN_PROTOCOL_VERSIONS + LEGACY_PROTOCOL_VERSIONS
 
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
+
+#: The revision ``initialize`` answers a client asking for one it does not
+#: negotiate: the handshake only exists up to the latest legacy revision.
+LATEST_LEGACY_PROTOCOL_VERSION = LEGACY_PROTOCOL_VERSIONS[0]
+
+#: The revision a request without ``MCP-Protocol-Version`` speaks (2025-06-18,
+#: "Protocol Version Header": the server SHOULD assume 2025-03-26).
+DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+
+#: The revisions that still carry JSON-RPC batches (2025-06-18 removed them).
+_BATCH_PROTOCOL_VERSIONS = frozenset({"2025-03-26"})
+
+#: The most messages one batch may carry. A ``tools/call`` on ``/mcp/user``
+#: runs a whole agent loop, and a batch runs its calls one after the other in
+#: one HTTP request.
+MAX_BATCH_MESSAGES = 16
+
+#: The most ``tools/call`` requests one batch may carry. On ``/mcp/user`` and
+#: ``/mcp/global`` each runs a whole agent loop, one after the other, in one
+#: HTTP request holding one concurrency slot and one database session: the
+#: message cap above bounds messages, this one bounds the work.
+MAX_BATCH_TOOL_CALLS = 4
 
 PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
 METHOD_HEADER = "Mcp-Method"
@@ -104,11 +147,14 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 TOOLS_LIST_TTL_MS = 60_000
 DISCOVER_TTL_MS = 3_600_000
 
-#: Methods of the handshake revisions: not served (404).
-_HANDSHAKE_METHODS = frozenset({"initialize", "ping", "logging/setLevel"})
+#: Methods of the handshake era a modern request cannot name.
+_LEGACY_ONLY_METHODS = frozenset({"initialize", "ping", "logging/setLevel"})
 
 _BASE64_SENTINEL_PREFIX = "=?base64?"
 _BASE64_SENTINEL_SUFFIX = "?="
+
+#: The revision that added each optional ``serverInfo`` field.
+_SERVER_INFO_FIELD_SINCE = {"title": "2025-06-18", "description": "2025-11-25"}
 
 
 class MCPRequest(BaseModel):
@@ -148,24 +194,61 @@ def tool_error_result(req_id: int | str | None, message: str) -> dict[str, Any]:
     return tool_result(req_id, message, is_error=True)
 
 
-# ── Identity ──
+# ── Initialization ───────────────────────────────────────────────────────────
+
+
+def negotiate_protocol_version(params: dict[str, Any] | None) -> str:
+    """The revision to answer ``initialize`` with: a legacy one, always."""
+    requested = (params or {}).get("protocolVersion")
+    if isinstance(requested, str) and requested in LEGACY_PROTOCOL_VERSIONS:
+        return requested
+    return LATEST_LEGACY_PROTOCOL_VERSION
 
 
 @dataclass(frozen=True)
 class ServerIdentity:
-    """What a server says it is, in ``server/discover`` and ``_meta``."""
+    """What a server says it is, in ``initialize``, ``server/discover`` and ``_meta``."""
 
     name: str
     description: str
 
-    def implementation(self) -> dict[str, Any]:
-        """The MCP ``Implementation`` object."""
-        return {
-            "name": self.name,
-            "version": settings.app_version,
-            "title": self.name,
-            "description": self.description,
-        }
+    def implementation(self, version: str = LATEST_PROTOCOL_VERSION) -> dict[str, Any]:
+        """The MCP ``Implementation`` object, as *version* defines it.
+
+        ``title`` (2025-06-18) and ``description`` (2025-11-25) only for a
+        revision defining them: a strict client validates ``serverInfo``
+        against its own revision. A modern request speaks the latest.
+        """
+        info: dict[str, Any] = {"name": self.name, "version": settings.app_version}
+        optional = {"title": self.name, "description": self.description}
+        for key, since in _SERVER_INFO_FIELD_SINCE.items():
+            if version >= since:  # ISO dates compare as strings
+                info[key] = optional[key]
+        return info
+
+
+def initialize_result(
+    req_id: int | str | None,
+    params: dict[str, Any] | None,
+    *,
+    name: str,
+    description: str,
+) -> dict[str, Any]:
+    """The ``initialize`` answer of a tools-only server.
+
+    ``name`` keeps the value every client has seen so far; ``title`` (2025-06-18)
+    and ``description`` (2025-11-25) are what a client displays, sent only to a
+    client that negotiated a revision defining them.
+    """
+    version = negotiate_protocol_version(params)
+    return jsonrpc_response(
+        req_id,
+        {
+            "protocolVersion": version,
+            "capabilities": _CAPABILITIES,
+            "serverInfo": ServerIdentity(name, description).implementation(version),
+        },
+    )
 
 
 #: Tools only, and no change notifications: a tool list is read again once
@@ -301,12 +384,15 @@ class IncomingMessages:
     """The JSON-RPC messages of one POST body, in order.
 
     ``requests`` are dispatched; ``errors`` are answers already decided for
-    a body that was not a valid request.
+    elements that were not valid requests (a batch keeps its other elements).
+    ``modern`` says the body is one request of a handshake-free revision.
     """
 
+    batch: bool
     protocol_version: str
     requests: list[MCPRequest] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
+    modern: bool = False
 
 
 def _bad_request(code: int, message: str, *, req_id: int | str | None = None, data: Any = None) -> JSONResponse:
@@ -314,37 +400,47 @@ def _bad_request(code: int, message: str, *, req_id: int | str | None = None, da
     return JSONResponse(status_code=400, content=jsonrpc_error(req_id, code, message, data))
 
 
-def _unsupported_version(version: str | None, *, req_id: int | str | None = None) -> JSONResponse:
+def _unsupported_version(version: str, *, req_id: int | str | None = None) -> JSONResponse:
     """The 400 ``UnsupportedProtocolVersionError``: what is supported, what was asked."""
     return _bad_request(
         UNSUPPORTED_PROTOCOL_VERSION,
         "Unsupported protocol version",
         req_id=req_id,
-        data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": (version or "")[:40]},
+        data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": version[:40]},
     )
 
 
-def read_protocol_version(request: Request) -> str | JSONResponse:
-    """The revision ``MCP-Protocol-Version`` names, or the 400 refusing it.
+def read_protocol_version(request: Request, *, initializing: bool = False) -> str | JSONResponse:
+    """The revision a body read outside the modern request path speaks, or the 400.
 
-    The header is required: a body without it, or naming a handshake revision
-    (2025-03-26 to 2025-11-25), is refused.
+    Any supported revision: a 2026-07-28 notification, client response or batch
+    reaches here (only a request with an id and a method takes the modern
+    path), and refusing it as "unsupported" would contradict the ``supported``
+    list of that very refusal. A batch is then refused as a batch, a
+    notification or a response answered 202.
+
+    An ``initialize`` is never refused for its header and always negotiates a
+    legacy revision: the handshake exists up to the latest legacy one.
     """
     header = request.headers.get(PROTOCOL_VERSION_HEADER)
-    version = header.strip() if header is not None else None
+    if header is None:
+        return DEFAULT_PROTOCOL_VERSION
+    version = header.strip()
+    if initializing and version not in LEGACY_PROTOCOL_VERSIONS:
+        return DEFAULT_PROTOCOL_VERSION
     if version in SUPPORTED_PROTOCOL_VERSIONS:
         return version
     return _unsupported_version(version)
 
 
 def is_modern_request(request: Request) -> bool:
-    """Whether the request's header names a supported revision.
+    """Whether the request's header names a handshake-free revision.
 
-    Read before the body (authentication runs first): a client sends the
-    header on every request.
+    Read before the body (authentication runs first): a modern client sends
+    the header on every request.
     """
     header = request.headers.get(PROTOCOL_VERSION_HEADER)
-    return header is not None and header.strip() in SUPPORTED_PROTOCOL_VERSIONS
+    return header is not None and header.strip() in MODERN_PROTOCOL_VERSIONS
 
 
 def _is_client_response(message: dict[str, Any]) -> bool:
@@ -425,7 +521,7 @@ def _read_modern(request: Request, message: dict[str, Any], version: str) -> Inc
                 req_id=req_id,
             )
 
-    incoming = IncomingMessages(protocol_version=version)
+    incoming = IncomingMessages(batch=False, protocol_version=version, modern=True)
     _parse_element(message, incoming)
     if incoming.errors:
         return _bad_request(INVALID_REQUEST, "Invalid request", req_id=req_id)
@@ -433,12 +529,7 @@ def _read_modern(request: Request, message: dict[str, Any], version: str) -> Inc
 
 
 async def read_messages(request: Request) -> IncomingMessages | JSONResponse:
-    """The messages of a POST body, or the 400 that refuses the body.
-
-    A request (an id and a method) names its revision in ``_meta`` or the
-    header; a handshake revision, an ``initialize`` without ``_meta`` and a
-    request naming none are refused with ``UnsupportedProtocolVersionError``.
-    """
+    """The messages of a POST body, or the 400 that refuses the body."""
     try:
         raw = await request.json()
     except Exception as exc:
@@ -451,22 +542,45 @@ async def read_messages(request: Request) -> IncomingMessages | JSONResponse:
         header = request.headers.get(PROTOCOL_VERSION_HEADER)
         header_version = header.strip() if header is not None else None
         named = meta_version if isinstance(meta_version, str) else header_version
-        if named not in SUPPORTED_PROTOCOL_VERSIONS:
-            req_id = raw["id"] if isinstance(raw["id"], int | str) else None
-            return _unsupported_version(named, req_id=req_id)
-        return _read_modern(request, raw, named)
+        legacy_initialize = raw.get("method") == "initialize" and meta_version is None
+        if named is not None and named not in LEGACY_PROTOCOL_VERSIONS and not legacy_initialize:
+            if named not in SUPPORTED_PROTOCOL_VERSIONS:
+                req_id = raw["id"] if isinstance(raw["id"], int | str) else None
+                return _unsupported_version(named, req_id=req_id)
+            return _read_modern(request, raw, named)
 
-    version = read_protocol_version(request)
+    initializing = isinstance(raw, dict) and raw.get("method") == "initialize"
+    version = read_protocol_version(request, initializing=initializing)
     if isinstance(version, JSONResponse):
         return version
 
     if isinstance(raw, list):
-        return _bad_request(
-            INVALID_REQUEST,
-            f"JSON-RPC batches are not part of MCP {version}: send one message per request.",
-        )
+        if version not in _BATCH_PROTOCOL_VERSIONS:
+            return _bad_request(
+                INVALID_REQUEST,
+                f"JSON-RPC batches are not part of MCP {version}: send one message per request.",
+            )
+        if not raw:
+            return _bad_request(INVALID_REQUEST, "Invalid request: empty batch")
+        if len(raw) > MAX_BATCH_MESSAGES:
+            return _bad_request(
+                INVALID_REQUEST,
+                f"A batch carries at most {MAX_BATCH_MESSAGES} messages.",
+            )
+        incoming = IncomingMessages(batch=True, protocol_version=version)
+        for message in raw:
+            _parse_element(message, incoming)
+        if any(message.method == "initialize" for message in incoming.requests):
+            return _bad_request(INVALID_REQUEST, "An initialize request must not be part of a batch.")
+        calls = sum(1 for m in incoming.requests if m.method == "tools/call" and not m.is_notification)
+        if calls > MAX_BATCH_TOOL_CALLS:
+            return _bad_request(
+                INVALID_REQUEST,
+                f"A batch carries at most {MAX_BATCH_TOOL_CALLS} tools/call requests.",
+            )
+        return incoming
 
-    incoming = IncomingMessages(protocol_version=version)
+    incoming = IncomingMessages(batch=False, protocol_version=version)
     _parse_element(raw, incoming)
     if incoming.errors:
         return _bad_request(INVALID_REQUEST, "Invalid request")
@@ -529,13 +643,17 @@ def _modernize(answer: dict[str, Any], method: str, identity: ServerIdentity) ->
 async def dispatch_all(
     incoming: IncomingMessages, dispatch: Dispatch, *, identity: ServerIdentity
 ) -> list[dict[str, Any] | StreamedAnswer]:
-    """Dispatch every request in order; the answers, the invalid body's first.
+    """Dispatch every request in order; the answers, the invalid elements' first.
 
     A message without an id is never dispatched: these servers act on no
     notification, and a ``tools/call`` sent without one would run a tool whose
-    result nobody can receive. ``server/discover`` and ``subscriptions/listen``
-    are answered here (a server MUST implement them); a handshake method
-    (``initialize``, ``ping``, ``logging/setLevel``) is a ``-32601``.
+    result nobody can receive. ``server/discover`` is answered here in both
+    eras (a server MUST implement it); a modern request also gets
+    ``subscriptions/listen`` here, and never a handshake-era method. In a
+    batch, an element whose dispatch fails is answered ``-32603`` and the
+    others keep their answers - the earlier ones may have acted already, and a
+    client that got nothing back would repeat them; a lone message's failure
+    propagates as before.
     """
     answers: list[dict[str, Any] | StreamedAnswer] = list(incoming.errors)
     for message in incoming.requests:
@@ -544,15 +662,24 @@ async def dispatch_all(
         if message.method == "server/discover":
             answers.append(discover_result(message.id, identity))
             continue
-        if message.method == "subscriptions/listen":
-            answers.append(_subscription_answer(message.id, identity))
-            continue
-        if message.method in _HANDSHAKE_METHODS:
-            answers.append(jsonrpc_error(message.id, METHOD_NOT_FOUND, f"Method not found: {message.method}"))
-            continue
-        answer = await dispatch(message)
+        if incoming.modern:
+            if message.method == "subscriptions/listen" and message.id is not None:
+                answers.append(_subscription_answer(message.id, identity))
+                continue
+            if message.method in _LEGACY_ONLY_METHODS:
+                answers.append(jsonrpc_error(message.id, METHOD_NOT_FOUND, f"Method not found: {message.method}"))
+                continue
+        try:
+            answer = await dispatch(message)
+        except Exception as exc:
+            if not incoming.batch:
+                raise
+            logger.exception(
+                "MCP dispatch failed for %r in a batch: %s", message.method[:80], format_exception_message(exc)
+            )
+            answer = jsonrpc_error(message.id, INTERNAL_ERROR, "Internal error")
         if answer is not None:
-            answers.append(_modernize(answer, message.method, identity))
+            answers.append(_modernize(answer, message.method, identity) if incoming.modern else answer)
     return answers
 
 
@@ -566,18 +693,18 @@ def _sse(messages: list[dict[str, Any]]) -> Response:
 
 
 def respond(incoming: IncomingMessages, answers: list[dict[str, Any] | StreamedAnswer]) -> Response:
-    """The HTTP answer: ``202`` with nothing to say, else the answer.
+    """The HTTP answer: ``202`` with nothing to say, the answer, or the batch's.
 
-    A request naming a method this server does not implement is a 404 (the
-    JSON-RPC body tells it from a server that hosts no MCP endpoint).
+    A modern request naming a method this server does not implement is a 404
+    (the JSON-RPC body tells it from a server that hosts no MCP endpoint).
     """
     if not answers:
         return Response(status_code=202)
-    if isinstance(answers[0], StreamedAnswer):
+    if not incoming.batch and isinstance(answers[0], StreamedAnswer):
         return _sse(answers[0].messages)
-    content: Any = answers[0]
+    content: Any = answers if incoming.batch else answers[0]
     status = 200
-    if isinstance(content, dict) and (content.get("error") or {}).get("code") == METHOD_NOT_FOUND:
+    if incoming.modern and isinstance(content, dict) and (content.get("error") or {}).get("code") == METHOD_NOT_FOUND:
         status = 404
     return JSONResponse(content=content, status_code=status)
 

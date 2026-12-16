@@ -99,6 +99,7 @@ from app.api.v1.mcp_transport import (
     ServerIdentity,
     add_unsupported_method_routes,
     dispatch_all,
+    initialize_result,
     read_messages,
     require_valid_origin,
     respond,
@@ -437,6 +438,12 @@ async def _build_xtm_tools(db: AsyncSession, user: User) -> tuple[list[ToolDefin
 # ── MCP method handlers ──────────────────────────────────────────────────────
 
 
+def _handle_initialize(req_id: int | str | None, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Handle MCP initialize – identifies the server by the configured brand."""
+    identity = _identity()
+    return initialize_result(req_id, params, name=identity.name, description=identity.description)
+
+
 def _identity() -> ServerIdentity:
     """The XTM One MCP server's identity, named by the configured brand."""
     return ServerIdentity(name=f"{get_cached_branding().name} Platform", description=XTM_MCP_DESCRIPTION)
@@ -499,6 +506,12 @@ async def _dispatch_xtm_mcp(
 ) -> dict[str, Any] | None:
     """Route an XTM MCP JSON-RPC request to the appropriate handler."""
     method = body.method
+
+    if method == "initialize":
+        return _handle_initialize(body.id, body.params)
+
+    if method == "ping":
+        return _jsonrpc_response(body.id, {})
 
     if method in ("tools/list", "tools/call"):
         definitions, executor = await _build_xtm_tools(db, user)

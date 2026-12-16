@@ -78,7 +78,8 @@ def test_the_profile_keeps_a_name_only_for_the_pirs_it_follows():
 
 
 def test_an_empty_profile_misses_every_contract_field_in_order():
-    assert oc.missing_fields(oc.parse_profile({})) == [path for path, _ in oc.CONTRACT_FIELDS]
+    assert oc.missing_fields(oc.parse_profile({})) == [path for path, _ in oc.reported_fields()]
+    assert "software" not in oc.missing_fields(oc.parse_profile({})), "#5929: software is inventory"
 
 
 def test_ticketing_is_not_an_organization_field():

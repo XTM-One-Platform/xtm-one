@@ -188,10 +188,6 @@ export function useAttackSurfaceProviders() {
  *  the platform default an agent or an assignment overrides with its own mode. */
 export interface OrganizationContextInjection {
   enabled: boolean;
-  /** The categories every inheriting agent preloads after the basic block (none by default). */
-  categories?: string[];
-  /** Every category of the profile model, in order (read-only). */
-  available_categories?: string[];
 }
 
 export function useOrganizationContextInjection() {
@@ -203,7 +199,7 @@ export function useOrganizationContextInjection() {
 
 export function useSaveOrganizationContextInjection() {
   const qc = useQueryClient();
-  return useMutation<OrganizationContextInjection, Error, { enabled: boolean; categories?: string[] }>({
+  return useMutation<OrganizationContextInjection, Error, { enabled: boolean }>({
     mutationFn: (body) => api.put("/organization/injection", body),
     onSuccess: (saved) => qc.setQueryData([...KEY, "injection"], saved),
   });

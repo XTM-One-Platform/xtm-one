@@ -60,10 +60,7 @@ def test_neither_group_answers_a_former_name() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(cats.DOMAIN_CATEGORIES))
-def test_a_selection_naming_a_moved_category_is_refused_and_a_stored_one_dropped(name: str) -> None:
-    with pytest.raises(ValueError, match="moved to the inventory and CTEM tools"):
-        cats.check_categories([name])
-    assert cats.normalize_categories([name, "pirs"]) == ["pirs"]
+def test_a_moved_category_is_never_listed(name: str) -> None:
     assert name not in cats.available_names()
 
 

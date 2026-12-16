@@ -205,7 +205,6 @@ def _seeded_builtin(**customer) -> SimpleNamespace:
         supported_intents={},
         temperature=None,
         reasoning_effort=None,
-        organization_context_categories=None,
         finalize_tool_ref=None,
         prepare_tool_ref=None,
         skip_llm=False,

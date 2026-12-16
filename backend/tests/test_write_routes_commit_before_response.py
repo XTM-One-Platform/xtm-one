@@ -158,6 +158,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
         "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
+    r"depth limit at (find_assets_by_identifier|identifier_index|inventory_names|_identifier_assets|_case_assets"
+    r"|_affected_hosts|host_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
+        "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
+        "title counts distinct hosts (#5924); the case routes commit after the merge before answering"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"

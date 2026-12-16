@@ -179,24 +179,12 @@ class OrganizationContextInjection(BaseModel):
     #: Whether every agent's system prompt starts with the organization summary
     #: (#11533); an agent or an assignment may override it (inherit | always | off).
     enabled: bool
-    #: The categories every inheriting agent preloads after the basic block
-    #: (none by default); an agent or an assignment may set its own list.
-    #: Omitted on a write: unchanged.
-    categories: list[str] | None = None
-    #: Every category the model has, in order (read-only, for the selector).
-    available_categories: list[str] = []
 
 
 async def _injection(db: AsyncSession) -> OrganizationContextInjection:
-    from app.services.organization.categories import available_names
-    from app.services.organization.injection import platform_categories, platform_enabled
+    from app.services.organization.injection import platform_enabled
 
-    return OrganizationContextInjection(
-        enabled=await platform_enabled(db),
-        categories=await platform_categories(db),
-        # Copilot mode offers none: the profile is its identity alone (#1690).
-        available_categories=list(available_names()),
-    )
+    return OrganizationContextInjection(enabled=await platform_enabled(db))
 
 
 @router.get("/injection", response_model=OrganizationContextInjection)
@@ -217,21 +205,9 @@ async def save_organization_context_injection(
     """Turn the organization summary on or off for every agent that inherits (administrators, audited)."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.services.audit import log_audit
-    from app.services.organization.categories import checked_for_api, normalize_categories
 
+    # A former client's ``categories`` is ignored (#5929): the selection is gone.
     settings_row = await get_platform_settings(db)
-    categories = checked_for_api(body.categories) if body.categories is not None else None
-    if categories is not None and categories != normalize_categories(settings_row.organization_context_categories):
-        settings_row.organization_context_categories = categories
-        await log_audit(
-            db,
-            user=admin,
-            action="configure",
-            entity_type="organization_context",
-            entity_name="injection",
-            summary="Organization context preloaded categories: " + (", ".join(categories) or "none"),
-            details={"categories": categories},
-        )
     if bool(settings_row.organization_context_enabled) != body.enabled:
         settings_row.organization_context_enabled = body.enabled
         await log_audit(

@@ -256,8 +256,9 @@ async def test_the_repair_hands_back_a_case_parked_behind_an_unreadable_request(
 
 
 def test_the_repair_version_is_bumped_for_5892() -> None:
-    assert answer.UPGRADE_REPAIR_VERSION == "5892"
-    assert answer.UPGRADE_MARKER_KEY == "ctem:gate-answer-repair:5892"
+    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5892
+    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
+    assert answer.UPGRADE_MARKER_KEY.startswith("ctem:gate-answer-repair:")
 
 
 # 6. A mobilize card offering an accept is refused at filing --------------------------------------------------

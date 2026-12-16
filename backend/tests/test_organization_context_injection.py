@@ -172,24 +172,7 @@ def test_the_basic_block_cap_holds_whatever_the_list_lengths() -> None:
     assert len(text) - len(small) < 400, "only the counts and the name grew"
 
 
-# -- The stored category selection (kept one release, never preloaded, #2443) --
-
-
-def test_check_categories_reads_lists_strings_and_refuses_unknown_names() -> None:
-    from app.services.organization.categories import check_categories
-
-    assert check_categories(None) is None
-    assert check_categories("inherit") is None
-    assert check_categories("none") == []
-    assert check_categories("Pirs, primary_assets") == ["pirs", "primary_assets"]
-    assert check_categories("primary_assets") == ["primary_assets"], "#1844: primary_assets is the category's only name"
-    with pytest.raises(ValueError, match="tech_stack unknown"):
-        check_categories("Tech_Stack, pirs")
-    with pytest.raises(ValueError, match="primary_assets"):
-        check_categories(["vendors"])
-    # #5188: the inventory and CTEM categories moved to their domain tools.
-    with pytest.raises(ValueError, match="software moved"):
-        check_categories("Software, primary_assets")
+# -- The tools cascade -------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -212,14 +195,10 @@ async def _with(
     *,
     platform: bool,
     profile: dict[str, Any] | None = PROFILE,
-    categories: list[str] | None = None,
     sizes: dict[str, int] | None = None,
 ) -> None:
     async def _platform(_db: object) -> bool:
         return platform
-
-    async def _categories(_db: object) -> list[str]:
-        return list(categories or [])
 
     async def _current(_db: object, _organization_id: object = None) -> SimpleNamespace | None:
         return _row(profile) if profile is not None else None
@@ -232,7 +211,6 @@ async def _with(
 
     monkeypatch.setattr(inj, "_inventory_sizes", _sizes)
     monkeypatch.setattr(inj, "platform_enabled", _platform)
-    monkeypatch.setattr(inj, "platform_categories", _categories)
     monkeypatch.setattr(inj, "_tracked", _tracked)
     monkeypatch.setattr(oc, "current_version", _current)
 
@@ -243,36 +221,32 @@ BIG_STACK = {
 }
 
 
-async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
+async def test_the_inventory_line_is_the_inventory_groups_never_the_organization_blocks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2443: the selection is kept for one release and ignored; the prompt names sizes and functions."""
+    """#5929: the organization block is the identity alone; the inventory line follows the group, whatever the mode."""
     from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
     sizes = {"assets": 10_000, "software": 2_000, "asset_groups": 12, "primary_assets": 7}
-    await _with(monkeypatch, platform=True, profile=BIG_STACK, categories=["software"], sizes=sizes)
-    # The inventory line comes with the "Inventory and findings" tile (#5222).
-    agent = SimpleNamespace(
-        id=uuid.uuid4(),
-        organization_context_mode="inherit",
-        organization_context_categories=["software"],
-        builtin_tool_ids=["inventory"],
+    await _with(monkeypatch, platform=True, profile=BIG_STACK, sizes=sizes)
+    agent = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["inventory"])
+    block = await inj.organization_summary_for(_NO_DB, agent=agent)
+    assert block and "Inventory:" not in block, "never part of the organization context block"
+    assert not any(name in block for name in INVENTORY_QUERY_TOOLS)
+    assert "Product 0" not in block and "Product 499" not in block, "no row in the prompt"
+    line = await inj.inventory_context_for(_NO_DB, agent=agent)
+    assert line == "Inventory: 10000 assets, 2000 software, 12 asset groups, 7 primary assets. " + (
+        f"Query it, never guess it: {', '.join(INVENTORY_QUERY_TOOLS)}."
     )
-    assignment = SimpleNamespace(organization_context_mode="inherit", organization_context_categories=["software"])
-    for text in (
-        await inj.organization_summary_for(_NO_DB, agent=agent),
-        await inj.organization_summary_for(_NO_DB, agent=agent, assignment=assignment),
-    ):
-        assert "Preloaded" not in text
-        assert "Product 0" not in text and "Product 499" not in text, "no row in the prompt"
-        assert "Inventory: 10000 assets, 2000 software, 12 asset groups, 7 primary assets." in text
-        for name in INVENTORY_QUERY_TOOLS:
-            assert name in text
-        assert len(text) <= inj.SUMMARY_MAX_CHARS + 1 + inj.INVENTORY_LINE_MAX_CHARS
-    # Company context alone (#5222): the profile, no inventory line and no inventory function.
+    # Organization context off: no block, the inventory group keeps its line.
+    off = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="off", builtin_tool_ids=["inventory"])
+    assert await inj.organization_summary_for(_NO_DB, agent=off) == ""
+    assert await inj.inventory_context_for(_NO_DB, agent=off) == line
+    # Organization context on, no inventory group: the identity block, no inventory line or function.
     bare = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
     text = await inj.organization_summary_for(_NO_DB, agent=bare)
     assert text and "Inventory:" not in text
+    assert await inj.inventory_context_for(_NO_DB, agent=bare) == ""
     assert not any(name in text for name in INVENTORY_QUERY_TOOLS)
 
 
@@ -375,21 +349,16 @@ def test_every_prompt_builder_calls_the_one_resolver(source: str, callee: str) -
 def test_every_seeded_agent_resolves_on_with_the_tools() -> None:
     """Sam, 13 Nov 2026: organization context on for every seeded agent, the tools included."""
     from app.agents.builtin_agents import BUILTIN_AGENTS
-    from app.services.organization.categories import check_categories
 
     for agent in BUILTIN_AGENTS:
         assert "organization_context_mode" not in agent, agent["slug"]
         seeded = SimpleNamespace(organization_context_mode="inherit")
         assert inj.resolve(platform_enabled=True, agent_mode=seeded.organization_context_mode) is True
         assert inj.tools_enabled_for(agent=seeded) is True
-        if "organization_context_categories" in agent:
-            assert (
-                check_categories(agent["organization_context_categories"]) == agent["organization_context_categories"]
-            )
 
 
-def test_no_seeded_agent_preloads_a_category() -> None:
-    """#2443: the inventory is queried, never preloaded: no seeded agent declares categories."""
+def test_no_seeded_agent_declares_a_category_selection() -> None:
+    """#5929: the selection is gone; no seeded agent declares one."""
     from app.agents.builtin_agents import BUILTIN_AGENTS
 
     assert [a["slug"] for a in BUILTIN_AGENTS if "organization_context_categories" in a] == []

@@ -210,6 +210,11 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(within(panel).getByTestId("settings.organization.identity")).toBeTruthy();
     expect(within(panel).getByTestId("settings.organization.enterprise-knowledge")).toBeTruthy();
     expect(within(panel).getByTestId("settings.organization.injection")).toBeTruthy();
+    // No page header (#5929): no title, no bubble; the whole form's Edit sits in the Identity card header.
+    expect(screen.queryByText("Organization profile")).toBeNull();
+    expect(screen.queryByRole("button", { name: "About the organization profile" })).toBeNull();
+    const identityCard = within(panel).getByTestId("settings.organization.identity").closest(`[id$="-identity"]`) as HTMLElement;
+    expect(within(identityCard).getByTestId("settings.organization.edit")).toBeTruthy();
     expect(within(panel).queryByTestId(`settings.organization.risk-appetite`)).toBeNull();
     expect(screen.queryByTestId("settings.organization.knowledge")).toBeNull();
     expect(screen.queryByRole("button", { name: /Back to Organization Profile/ })).toBeNull();

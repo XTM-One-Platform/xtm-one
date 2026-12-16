@@ -3479,11 +3479,14 @@ async def run_agent_chat(
         # The organization summary opens the prompt when the cascade agent >
         # platform resolves on (#11533): every chat turn, any channel, a
         # sub-agent, handover or background copy alike.
-        from app.services.organization.injection import organization_summary_for
+        from app.services.organization.injection import inventory_context_for, organization_summary_for
 
         _organization_summary = await organization_summary_for(db, agent=agent)
-        if _organization_summary:
-            system_parts.insert(0, _organization_summary)
+        # The inventory line is the inventory group's context, not the organization's (#5929).
+        _inventory_context = await inventory_context_for(db, agent=agent)
+        _opening = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
+        if _opening:
+            system_parts.insert(0, _opening)
 
         # Structured output override: a flow's
         # `capability.structured_output` node forces JSON + a schema for this

@@ -1254,6 +1254,14 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     from app.services.ctem_fixed_version import compare_versions, parse_version, release_lines
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
+    if isinstance(raw, dict):
+        # #5928: ``{product: version}`` (or ``{product: [version, ...]}``), the shape a recorded signal may carry.
+        raw = [
+            {"product": product, "fixed_version": version}
+            for product, value in raw.items()
+            for version in (value if isinstance(value, list) else [value])
+            if isinstance(product, str) and isinstance(version, (str, int, float))
+        ]
     by_product: dict[str, list[dict[str, Any]]] = {}
     for entry in raw if isinstance(raw, list) else ():
         if not isinstance(entry, dict):
@@ -1780,6 +1788,12 @@ async def open_from_signal(
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
+    # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
+    from app.services.ctem_accepted_device import hold_on_accepted
+
+    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
+        return None
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
@@ -1798,6 +1812,12 @@ async def open_from_signal(
 
         keys = (fix.key, canonical_key(fix.key), *fix.aliases)
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+            return None
+        # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        from app.services.ctem_settled_relevance import hold_on_settled
+
+        if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
     if case is None and not await case_opening.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
@@ -1970,6 +1990,8 @@ ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_
 JOINED_OPEN_CASE_CODE = "joined_open_case"
 #: #5618: the ``reason_code`` of a passive sighting with no new fact on the key of a resolved case.
 RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
+#: #5902: the ``reason_code`` of a signal with no new fact on a key settled below the relevance bar.
+SETTLED_NOT_RELEVANT_CODE = "settled_not_relevant"
 
 
 def cve_case_keys(signal: Any) -> set[str]:
@@ -2068,6 +2090,12 @@ async def join_held_signal(
     if case is None:
         return None
     fix = fix_of(signal)
+    # #5935: a device accepted as a risk for this CVE or fix joins no covering case either: the held signal
+    # stays on the watchlist, now on the acceptance, and the accepted case records the sighting.
+    from app.services.ctem_accepted_device import hold_on_accepted
+
+    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now or datetime.now(UTC)) is not None:
+        return None
     cve_join = case.remediation_kind == "patch"
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
     if not cve_join and fix.key not in (case.keys or []):
@@ -2354,6 +2382,27 @@ def _plain_name(value: object) -> str:
     if not text or ":" in text or _CVE_ID.search(text):
         return ""
     return text
+
+
+def signal_products(signal: Any) -> list[str]:
+    """Every product name a signal reports, as written, each once (#5928, pure).
+
+    The plain ``software`` / ``products`` values, the products its ``fixes`` name, then a software
+    subject's plain name: the products a patch case must compare before the inventory may close it.
+    """
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    found: list[str] = []
+    for name in _PRODUCT_KEYS:
+        raw = evidence.get(name)
+        found += [p for item in (raw if isinstance(raw, list) else [raw]) if (p := _plain_name(item))]
+    found += [f["product"] for f in signal_fixes_of(evidence)]
+    if getattr(signal, "subject_kind", None) == "software" and (p := _plain_name(getattr(signal, "subject_ref", None))):
+        found.append(p)
+    folded: dict[str, str] = {}
+    for product in found:
+        folded.setdefault(_fold(product), product)
+    return list(folded.values())
 
 
 def signal_product(signal: Any) -> str:

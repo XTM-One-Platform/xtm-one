@@ -21,10 +21,20 @@ import json
 import logging
 from typing import Any
 
+from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _client, _edges, _graphql, _graphql_upload
 from .access import _refuse_unapplied
+from .feed_health import (
+    HEALTH_FIELDS,
+    LOG_FIELDS,
+    RATED_FEED_TYPES,
+    alert_header,
+    error_log_lines,
+    health_text,
+    is_health_field_error,
+)
 from .markings import fetch_markings, resolve_author, resolve_markings
 
 logger = logging.getLogger(__name__)
@@ -219,13 +229,43 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             )
         return None
 
-    async def _read_feed(spec: dict[str, Any], feed_id: str) -> tuple[dict[str, Any] | None, str | None]:
+    async def _read_feed(
+        spec: dict[str, Any], feed_id: str, *, health: bool = False
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """The feed's stored fields; with *health*, its ingestion health and log too (#5920).
+
+        An OpenCTI without the health fields answers a field error: the read is
+        retried without them and the node carries ``_health_unreported``.
+        """
         field = spec["get"]
-        query = f"query FeedGet($id: String!) {{  {field}(id: $id) {{ {spec['get_fields']} }} }}"
+        base = spec["get_fields"]
+        fields = base + HEALTH_FIELDS + LOG_FIELDS if health else base
+        query = f"query FeedGet($id: String!) {{  {field}(id: $id) {{ {fields} }} }}"
         data, err = await _gql(query, {"id": feed_id})
+        unreported = False
+        if health and is_health_field_error(err):
+            unreported = True
+            query = f"query FeedGet($id: String!) {{  {field}(id: $id) {{ {base} }} }}"
+            data, err = await _gql(query, {"id": feed_id})
         if err:
             return None, err
-        return data.get(field), None
+        node = data.get(field)
+        if unreported and isinstance(node, dict):
+            node = {**node, "_health_unreported": True}
+        return node, None
+
+    def _health_block(node: dict[str, Any]) -> str:
+        """Health, last execution status and newest error log lines of one feed, quarantined."""
+        reported = not node.get("_health_unreported")
+        lines = [f"  {health_text(node, reported=reported)}"]
+        lines.append(f"  last execution status: {node.get('last_execution_status') or 'none'}")
+        logs = error_log_lines(node)
+        if logs:
+            lines.append("  newest error log lines:")
+            lines.extend(f"    {line}" for line in logs)
+        elif reported:
+            lines.append("  newest error log lines: none")
+        return wrap_untrusted("\n".join(lines), "OpenCTI feed health")
 
     async def _marking_names(ids: list[str]) -> dict[str, str]:
         """Definition name by internal id, for the feeds that store bare ids."""
@@ -239,7 +279,18 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def _describe(feed_type: str, spec: dict[str, Any], node: dict[str, Any]) -> list[str]:
         """The feed's fields, markings, author and ingestion user, one per line."""
         lines = [f"{feed_type} feed '{node.get('name')}' (id: {node.get('id')})"]
-        shown = ("id", "name", "user", "defaultCreatedBy", "defaultMarkingDefinitions", "markings")
+        shown = (
+            "id",
+            "name",
+            "user",
+            "defaultCreatedBy",
+            "defaultMarkingDefinitions",
+            "markings",
+            "last_execution_status",
+            "ingestionHealth",
+            "ingestionLogs",
+            "_health_unreported",
+        )
         for key, value in node.items():
             if key in shown or value in (None, "", []):
                 continue
@@ -268,6 +319,8 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 if user
                 else "  ingestion user: none (the feed cannot run)"
             )
+        if feed_type in RATED_FEED_TYPES and ("ingestionHealth" in node or node.get("_health_unreported")):
+            lines.append(_health_block(node))
         if feed_type == "rss":
             lines.append(
                 "  labels: RSS 2.0 item categories are sent as report labels; an existing "
@@ -337,12 +390,23 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
 
         if action == "list":
             field = spec["list"]
-            query = (
-                f"query FeedList($first: Int, $search: String) {{"
-                f"  {field}(first: $first, search: $search) {{"
-                f"    edges {{ node {{ id name ingestion_running }} }} }} }}"
-            )
-            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
+            rated = feed_type in RATED_FEED_TYPES
+            variables = {"first": min(max(limit, 1), 200), "search": search or None}
+
+            def _list_query(health: bool) -> str:
+                fields = "id name ingestion_running" + (" last_execution_date" + HEALTH_FIELDS if health else "")
+                return (
+                    f"query FeedList($first: Int, $search: String) {{"
+                    f"  {field}(first: $first, search: $search) {{"
+                    f"    edges {{ node {{ {fields} }} }} }} }}"
+                )
+
+            reported = rated
+            data, err = await _gql(_list_query(rated), variables)
+            if rated and is_health_field_error(err):
+                # An OpenCTI without the ingestion health fields: the list still answers.
+                reported = False
+                data, err = await _gql(_list_query(False), variables)
             if err:
                 return err
             nodes = _edges(data, field)
@@ -351,13 +415,25 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             lines = [f"{feed_type} feeds ({len(nodes)}):"]
             for n in nodes:
                 state = "running" if n.get("ingestion_running") else "stopped"
-                lines.append(f"- {n.get('name')} [{state}] (id: {n.get('id')})")
-            return "\n".join(lines)
+                if not rated:
+                    lines.append(f"- {n.get('name')} [{state}] (id: {n.get('id')})")
+                    continue
+                status = n.get("last_execution_status")
+                last = f"last run {n.get('last_execution_date') or 'never'}" + (f" ({status})" if status else "")
+                lines.append(
+                    f"- {n.get('name')} [{state}], {health_text(n, reported=reported)}, {last} (id: {n.get('id')})"
+                )
+            if not rated:
+                return "\n".join(lines)
+            body = "\n".join(
+                [alert_header(nodes) if reported else "Feed health: not reported by this OpenCTI.", *lines]
+            )
+            return wrap_untrusted(body, "OpenCTI feeds")
 
         if action == "get":
             if not feed_id:
                 return "feed_id is required for action 'get'."
-            node, err = await _read_feed(spec, feed_id)
+            node, err = await _read_feed(spec, feed_id, health=feed_type in RATED_FEED_TYPES)
             if err:
                 return err
             if not node:

@@ -49,7 +49,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -89,6 +89,30 @@ def asset_key(value: object) -> str:
 #: The most inventory ids an ambiguous name keeps (#4417): the count is whole, the ids are a sample.
 AMBIGUOUS_IDS_CAP = 10
 
+#: #5928: the characters a loose name match drops: apostrophes (straight and curly), hyphens, spaces.
+_LOOSE_DROPPED: tuple[str, ...] = (" ", "'", "\u2019", "\u2018", "`", "-", "\u2010", "\u2011")
+
+
+def loose_key(value: object) -> str:
+    """*value* folded as :func:`asset_key`, without apostrophes, hyphens or spaces (pure, #5928).
+
+    ``X\u2019s Laptop`` and ``Xs-Laptop`` are one host written two ways (a free-text display name
+    against a hostname): both fold to ``xslaptop``. Used only when the exact name matches nothing.
+    """
+    folded = asset_key(value)
+    for char in _LOOSE_DROPPED:
+        folded = folded.replace(char, "")
+    return folded
+
+
+def _loose_column(column: Any) -> Any:
+    """The SQL of :func:`loose_key` over a stored ``name_key`` (already folded)."""
+    from sqlalchemy import func
+
+    for char in _LOOSE_DROPPED:
+        column = func.replace(column, char, "")
+    return column
+
 
 async def lookup_names(
     db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
@@ -99,25 +123,32 @@ async def lookup_names(
     :func:`resolve_names` answers it; *ambiguous* maps a name that matches several assets to
     ``{count, asset_ids}`` (``asset_ids`` capped at :data:`AMBIGUOUS_IDS_CAP`), never one guessed
     match. A name no asset carries is in neither. ``None`` when the store cannot be read.
+
+    #5928: a name no asset carries exactly is matched again without apostrophes, hyphens and
+    spaces (:func:`loose_key`), so ``X\u2019s Laptop`` resolves to ``Xs-Laptop``; the answer stays
+    keyed by the name as asked, and several loose matches are ambiguous, never guessed.
     """
     from app.models.organization_asset import OrganizationAsset
 
     keys = list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
     if not keys or organization_id is None:
         return None
+    loose_keys = list(dict.fromkeys(k for k in (loose_key(key) for key in keys) if k))
     try:
         async with db.begin_nested():
+            # One read for the exact and the loose keys: the page stays at one name lookup (#2492).
             rows = (
                 await db.execute(
                     select(OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.name_key).where(
                         OrganizationAsset.organization_id == organization_id,
-                        OrganizationAsset.name_key.in_(keys),
+                        or_(
+                            OrganizationAsset.name_key.in_(keys),
+                            _loose_column(OrganizationAsset.name_key).in_(loose_keys),
+                        ),
                     )
                 )
             ).all()
-            by_key: dict[str, list[Any]] = {}
-            for row in rows:
-                by_key.setdefault(str(row[2]), []).append(row)
+            by_key = _matches_by_key(keys, rows)
             single = {k: v[0] for k, v in by_key.items() if len(v) == 1}
             ids = await _source_ids(db, [r[0] for r in single.values()]) if single else {}
     except Exception:  # the store never breaks a validation write
@@ -138,6 +169,29 @@ async def lookup_names(
         if len(v) > 1
     }
     return resolved, ambiguous
+
+
+def _matches_by_key(keys: list[str], rows: Iterable[Any]) -> dict[str, list[Any]]:
+    """Per asked name key, the assets it names: exact ``name_key`` first, else its :func:`loose_key` (#5928, pure)."""
+    rows = list(rows)
+    by_key: dict[str, list[Any]] = {}
+    asked = set(keys)
+    for row in rows:
+        if str(row[2]) in asked:
+            by_key.setdefault(str(row[2]), []).append(row)
+    wanted: dict[str, list[str]] = {}
+    for key in keys:
+        if key not in by_key and (loose := loose_key(key)):
+            wanted.setdefault(loose, []).append(key)
+    if not wanted:
+        return by_key
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        for key in wanted.get(loose_key(row[2]), ()):
+            if (key, str(row[0])) not in seen:
+                seen.add((key, str(row[0])))
+                by_key.setdefault(key, []).append(row)
+    return by_key
 
 
 async def resolve_names(
@@ -547,11 +601,17 @@ async def fold_issues(
     *index* is the inventory's identifier index when the caller already read it (#4152).
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
-    names = {
-        a for issue in issues.values() for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
-    }
+    # Ordered (#5924): the host join names a host by its first name met.
+    names = list(
+        dict.fromkeys(
+            a
+            for issue in issues.values()
+            for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+        )
+    )
     extra = {} if index is None else {"index": index}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
+    resolved = {**resolved, **await host_identities(db, organization_id, names, resolved)}
     changed = 0
     for member_id, issue in list(issues.items()):
         folded = fold_issue(issue, resolved) if resolved else issue
@@ -559,6 +619,47 @@ async def fold_issues(
             issues[member_id] = folded
             changed += 1
     return changed
+
+
+#: Most names the host join of a fold reads (#5924): past it the fold keeps the matcher's answer alone.
+HOST_JOIN_MAX = 1000
+
+
+async def host_identities(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
+) -> dict[str, tuple[str, str]]:
+    """Per name of a host several names or canonical assets carry, the one identity the fold counts (#5924).
+
+    The matcher leaves a name on two unreconciled assets (two device ids of one laptop) unresolved,
+    and two names of one host each resolve alone: the case then counted the host twice. Names that
+    share a canonical asset (:func:`ctem_case_owner.affected_hosts`) get one ``(id, name)``: the
+    first matcher answer of the host, else its first asset and first name. Merging the records
+    stays an inventory matter. ``{}`` when nothing joins or the inventory cannot be read.
+    """
+    from app.services.ctem_case_owner import host_assets
+
+    listed = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
+    if organization_id is None or not 1 < len(listed) <= HOST_JOIN_MAX:
+        return {}
+    found = await host_assets(db, organization_id, listed)
+    if found is None:
+        return {}
+    hosts, assets = found
+    members: dict[Any, list[str]] = {}
+    for name in listed:
+        host = next((hosts.host_of[a] for a in assets.get(name, ()) if a in hosts.host_of), None)
+        if host is not None:
+            members.setdefault(host, []).append(name)
+    out: dict[str, tuple[str, str]] = {}
+    for group in members.values():
+        held = {a for n in group for a in assets.get(n, ())}
+        if len(group) < 2 and len(held) < 2:
+            continue
+        first = next((resolved[n] for n in group if n in resolved), None)
+        identity = first or (str(min(held, key=str)), group[0])
+        for name in group:
+            out[name] = identity
+    return out
 
 
 #: The case ids a repair answer names, at most.

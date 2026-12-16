@@ -1,0 +1,42 @@
+name: Selection base
+description: >-
+  The commit a run's tests are selected from, fetched one commit deep: a merge
+  group's base, or, for a manual run given a `base`, the merge base of that ref
+  and the checked-out commit (the branch's own change since it left it). Empty
+  for any other run, which then runs everything (dev-docs/ci-test-selection.md).
+  Run it after the checkout, with or without its persisted credentials; the job
+  needs `contents: read`.
+inputs:
+  base:
+    description: A manual run's base, a branch or a commit (the workflow_dispatch input).
+    required: false
+    default: ""
+outputs:
+  sha:
+    description: The base commit, or empty.
+    value: ${{ steps.base.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - id: base
+      shell: bash
+      env:
+        GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        BASE: ${{ inputs.base }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        sha=$GROUP_BASE
+        if [ -z "$sha" ] && [ -n "$BASE" ]; then
+          head=$(git rev-parse HEAD)
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$head" --jq .merge_base_commit.sha)
+        fi
+        # The checkout is one commit deep: the diff of two commits needs no history between them.
+        # Fetched with the job's token, whether or not the checkout kept its credentials (a
+        # private repository refuses an anonymous fetch); the empty value drops any header set.
+        if [ -n "$sha" ]; then
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c http.https://github.com/.extraheader= \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch --no-tags --depth=1 origin "$sha"
+        fi
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"

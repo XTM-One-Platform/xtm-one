@@ -16,10 +16,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /**
  * Settings > Organization: "Use organization context in every agent" (#11533).
  * The platform default of the cascade assignment > agent > platform: on, every
- * agent whose mode is "Inherit" starts its prompt with the basic block (the
- * identity and an index of the profile's categories). No category is preloaded
- * any more (#2443): an agent queries the profile and the inventory with its
- * tools. An agent or an assignment overrides the switch. Read view at rest, Edit opens the fields,
+ * agent whose mode is "Inherit" starts its prompt with the organization's
+ * identity and reads the rest of the profile with get_organization (#5929): the
+ * switch never adds or removes inventory tools. An agent or an assignment
+ * overrides the switch. Read view at rest, Edit opens the fields,
  * Save or Cancel returns (13.au).
  */
 import { useId, useState } from "react";
@@ -49,7 +49,7 @@ export function OrganizationContextInjectionCard() {
   const [draft, setDraft] = useState(true);
   const enabled = data?.enabled ?? true;
   const info = t_i18n(
-    "On: every agent whose organization context is Inherit starts each chat and run with a short block: the organization's name, sector, regions, size and risk appetite, then one line with the inventory size (assets, software, groups, primary assets) and the functions that query it, never its rows. An agent or an assignment set to Always or Off overrides it; Off also removes the tools. Off here: no block unless an agent or an assignment asks for it.",
+    "On: every agent set to Inherit starts each chat and run with the organization's identity (name, sector, regions, size, risk appetite) and can read the rest of the profile with get_organization. An agent or an assignment set to Always or Off overrides it; Off removes the block and get_organization. Off here: no block unless an agent or an assignment asks for it.",
   );
 
   return (

@@ -154,12 +154,16 @@ _SETUP_EMBED_TIMEOUT_SECS = 30.0
 # A chat turn waits for the embedding before its first provider request, so
 # it passes a much shorter budget: past it the turn takes the same recency
 # fallback rather than holding the user's first token (dev:chat-reactivity R2).
-CHAT_TURN_EMBED_BUDGET_SECS = 0.4
+# #5936: 0.4 s / 0.3 s left about 0.2 s for the embed itself once provider
+# resolution and the eligibility probe were paid, under one round trip to a
+# remote embedding endpoint: production fell back to recency on most turns.
+# The tier stays under one second.
+CHAT_TURN_EMBED_BUDGET_SECS = 0.9
 # The chat turn's whole wait for the embedding, counted from the start of its
 # persistent tier: provider resolution and the eligibility probe come out of
-# it, and what is left of the 0.4 s tier bound pays for the final vector or
-# recency query (dev:chat-reactivity R2, #8757).
-CHAT_TURN_EMBED_DEADLINE_SECS = 0.3
+# it, and what is left of the 0.9 s tier bound pays for the final vector or
+# recency query (dev:chat-reactivity R2, #8757, #5936).
+CHAT_TURN_EMBED_DEADLINE_SECS = 0.8
 # Below this window an embed cannot answer; the recency load answers instead.
 _MIN_EMBED_WINDOW_SECS = 0.05
 # Maximum number of facts extracted per context compaction cycle.

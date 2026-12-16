@@ -495,8 +495,6 @@ class AgentResponse(BaseModel):
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     max_iterations: int | None = None
     # Per-agent ``wait`` policy override: {per_call_seconds,
     # total_seconds, unbounded_with_until}, any subset; null = inherit.
@@ -629,8 +627,6 @@ class CreateAgentRequest(BaseModel):
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     max_iterations: int | None = None
     # Per-agent ``wait`` policy override: {per_call_seconds,
     # total_seconds, unbounded_with_until}, any subset; null = inherit.
@@ -865,8 +861,6 @@ class UpdateAgentRequest(BaseModel):
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
     organization_context_mode: Literal["inherit", "always", "off"] | None = None
-    # Categories preloaded after the basic block (#11533): null = inherit, a list wins.
-    organization_context_categories: list[str] | None = None
     max_iterations: int | None = None
     # Per-agent ``wait`` policy override: {per_call_seconds,
     # total_seconds, unbounded_with_until}, any subset; null = inherit.
