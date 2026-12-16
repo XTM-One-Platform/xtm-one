@@ -817,6 +817,8 @@ _CATALOGUE_TACTIC_CATEGORIES = {
     "stealth": "defenseevasion",
     "defenseimpairment": "defenseevasion",
 }
+# Pages of 100 rules read to check a new rule's name and alert title (#5915).
+_RULE_LIST_MAX_PAGES = 10
 # How long a rule check waits for the ATT&CK catalogue before it goes on without it.
 _CATALOGUE_TIMEOUT_SECONDS = 20.0
 
@@ -903,6 +905,48 @@ async def _techniques_outside(category: str, techniques: list[str]) -> list[tupl
             fits = f"the ATT&CK tactic {', '.join(sorted(tactics))}, which has no Defender category"
         outside.append((str(tid), fits))
     return outside
+
+
+def _is_tactic_category(category: str) -> bool:
+    return _tactic_key(category) in _ATTACK_TACTICS
+
+
+def _non_tactic_problems(category: str, techniques: list[str]) -> list[str]:
+    """Defender takes MITRE techniques only under an ATT&CK category (#5915): under a deprecated
+    one (SuspiciousActivity, Malware...) it refuses them all."""
+    given = [str(t).strip() for t in techniques if str(t or "").strip()]
+    if not category or not given or _is_tactic_category(category):
+        return []
+    return [
+        f"MITRE techniques ({', '.join(given)}) are not allowed under the category {category} (Defender "
+        f"refuses techniques under a deprecated category): use an ATT&CK category "
+        f"({', '.join(_ATTACK_TACTIC_NAMES)}) or drop the techniques"
+    ]
+
+
+def _same_text(a: Any, b: Any) -> bool:
+    return str(a or "").strip().casefold() == str(b or "").strip().casefold()
+
+
+def _rule_clash_problems(rules: list[dict[str, Any]], display_name: str, alert_title: str) -> list[str]:
+    """The existing rules a new rule's display name or alert title collides with (#5915):
+    Defender answers a bare 409 for either."""
+    problems: list[str] = []
+    for rule in rules:
+        rid = (rule or {}).get("id", "?")
+        name = (rule or {}).get("displayName")
+        title = (((rule or {}).get("detectionAction") or {}).get("alertTemplate") or {}).get("title")
+        if display_name and _same_text(name, display_name):
+            problems.append(
+                f"the display name {display_name!r} is already used by rule {rid} (Defender refuses a second "
+                "rule with the same name): choose another display name"
+            )
+        if alert_title and _same_text(title, alert_title):
+            problems.append(
+                f"the alert title {alert_title!r} is already used by rule {rid} ({name or '?'}) (Defender refuses "
+                "a second rule with the same alert title): choose another alert title"
+            )
+    return problems
 
 
 def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
@@ -2740,6 +2784,23 @@ def build_tools(
         granted = entra_token_errors.token_permissions(access_token or "")
         return None, _detection_permission_error(action, write=write, resp=resp, granted=granted)
 
+    async def _all_detection_rules() -> tuple[list[dict[str, Any]], str | None]:
+        """Every custom detection rule of the tenant (paged, bounded), or the read error."""
+        rules: list[dict[str, Any]] = []
+        url: str | None = _DETECTION_RULES_URL
+        params: dict[str, Any] | None = {"$top": 100}
+        for _ in range(_RULE_LIST_MAX_PAGES):
+            if not url:
+                break
+            kwargs: dict[str, Any] = {"params": params} if params else {}
+            resp, err = await _detection_request("get", url, "list custom detection rules", write=False, **kwargs)
+            if err or resp is None:
+                return rules, err or "Error: no response."
+            body = resp.json() or {}
+            rules.extend(r for r in body.get("value") or [] if isinstance(r, dict))
+            url, params = body.get("@odata.nextLink"), None
+        return rules, None
+
     async def list_defender_detection_rules(odata_filter: str = "", count: int = 50) -> str:
         """List the custom detection rules of the tenant."""
         params: dict[str, Any] = {"$top": max(1, min(count, 100))}
@@ -2841,11 +2902,23 @@ def build_tools(
         if malformed:
             return _not_applicable(malformed)
         problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
+        problems += _non_tactic_problems(category, list(mitre_techniques or []))
         problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
         if problems:
             return _not_applicable(problems)
         if validate:
-            return "Applicable: Defender accepts this detection rule as given (checked, nothing written)."
+            # Defender answers a bare 409 for a name or alert title already used (#5915): the check reads
+            # the rules; the real create names the clash from its 409.
+            existing_rules, list_err = await _all_detection_rules()
+            clashes = _rule_clash_problems(existing_rules, display_name, alert_title)
+            if clashes:
+                return _not_applicable(clashes)
+            unchecked = (
+                f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
+                if list_err
+                else ""
+            )
+            return f"Applicable: Defender accepts this detection rule as given (checked, nothing written).{unchecked}"
         payload: dict[str, Any] = {
             "displayName": display_name,
             "isEnabled": enabled,
@@ -2886,6 +2959,15 @@ def build_tools(
                     "(the write timed out; the read-back shows it, do not create it again)."
                 )
             return f"{err} Read-back: no rule named {display_name!r}; it is safe to create it again."
+        if err and "409" in err:
+            rules, _ = await _all_detection_rules()
+            clashes = _rule_clash_problems(rules, display_name, alert_title)
+            if clashes:
+                return _not_applicable(clashes)
+            return (
+                f"{err} Defender says a rule with this name, alert title or rule id already exists; no existing rule "
+                f"reads as the display name {display_name!r} or the alert title {alert_title!r}."
+            )
         if err or resp is None:
             return err or "Error: no response."
         created = resp.json()
@@ -2985,12 +3067,16 @@ def build_tools(
             )
             if mitre_techniques is not None:
                 techniques = list(mitre_techniques)
-                outside = await _techniques_outside(category_now, techniques)
-                if outside:
-                    return _not_applicable(_misplaced_problems(category_now, outside))
+                misplaced = _non_tactic_problems(category_now, techniques)
+                misplaced += _misplaced_problems(category_now, await _techniques_outside(category_now, techniques))
+                if misplaced:
+                    return _not_applicable(misplaced)
             else:
                 techniques = _stored_techniques(stored_template)
-                dropped = [tid for tid, _ in await _techniques_outside(category_now, techniques)]
+                if category_now and not _is_tactic_category(category_now):
+                    dropped = list(techniques)
+                else:
+                    dropped = [tid for tid, _ in await _techniques_outside(category_now, techniques)]
                 techniques = [tid for tid in techniques if tid not in dropped]
             template["mitreTechniques"] = techniques
             template["tactics"] = _mitre_tactics(category_now, techniques)
