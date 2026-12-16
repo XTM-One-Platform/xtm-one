@@ -145,7 +145,8 @@ async def test_create_refuses_a_sub_technique_outside_the_category(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_category_that_is_not_a_tactic_is_not_checked(monkeypatch):
+async def test_a_category_that_is_not_a_tactic_takes_no_technique(monkeypatch):
+    # #5915: Defender refuses any technique under a deprecated category; nothing reaches Graph.
     graph = _Graph((201, {"id": "74"}))
     executor = _executor(monkeypatch, graph)
 
@@ -159,7 +160,9 @@ async def test_a_category_that_is_not_a_tactic_is_not_checked(monkeypatch):
         mitre_techniques=["T1059.001"],
     )
 
-    assert "id: 74" in answer
+    assert answer.startswith("Error: Defender cannot apply")
+    assert "not allowed under the category SuspiciousActivity" in answer and "DefenseEvasion" in answer
+    assert graph.calls == []
 
 
 @pytest.mark.asyncio
