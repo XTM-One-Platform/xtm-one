@@ -29,7 +29,7 @@ dependencies = [
 
   # LLM providers
   "anthropic==0.104.0",
-  "openai==2.38.0",
+  "openai==2.54.0",
   "google-genai==1.75.0",
   # Direct, for ONE job: resolving the platform's own Google identity when an
   # outbound A2A registration impersonates a partner's service account
