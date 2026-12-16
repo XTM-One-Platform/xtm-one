@@ -406,6 +406,11 @@ _DOWNLOAD_FILE_TOOL = "download_opencti_file"
 # the package. ``related-to`` is read too, so a source already linked that way
 # by hand is not linked twice.
 _RULE_SOURCE_LINK = "derived-from"
+
+# The item keys the Detection Rule Converter answers with (its seeded persona,
+# opencti-detection-rule-converter.md), read by the bulk writer when the item
+# lacks the default key and no field_map names another one (#5970).
+_CONVERTER_ALIASES = {"name": "rule_name", "pattern": "converted_rule"}
 _RULE_LINK_TYPES = (_RULE_SOURCE_LINK, "related-to", "indicates")
 _RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
 
@@ -4880,7 +4885,12 @@ def register_knowledge(
         names the fields written before it, and no marking or link is added.
         Each line names the matched entity (id, name, pattern type).
         ``field_map`` maps an indicator field (name, description, pattern,
-        pattern_type, confidence) to the item key holding it. Markings come from
+        pattern_type, confidence) to the item key holding it. Without a
+        mapping, an item with no ``name`` / ``pattern`` is read from the
+        Detection Rule Converter's ``rule_name`` / ``converted_rule`` and its
+        line says so (#5970); in create mode an item with no name, pattern or
+        pattern type fails naming the key, so a rule is never named after its
+        pattern. Markings come from
         ``object_marking``, else from ``container_id``'s markings.
 
         Confidence (#3366): an item's own value wins over ``confidence``; in
@@ -4946,6 +4956,8 @@ def register_knowledge(
             "indicates_ids": "indicates_ids",
         }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
+        # The Detection Rule Converter's own keys (#5970): read when the mapped key is the default and absent.
+        aliases = {f: a for f, a in _CONVERTER_ALIASES.items() if fmap[f] == f}
         obs_key = fmap["x_opencti_main_observable_type"]
         call_obs_type = x_opencti_main_observable_type.strip()
         list_types_items = any(text_field(item, obs_key) for item in records)
@@ -5144,6 +5156,12 @@ def register_knowledge(
             name = text_field(item, fmap["name"])
             description = text_field(item, fmap["description"])
             pattern = text_field(item, fmap["pattern"])
+            alias_notes: list[str] = []
+            if not name and (alias := aliases.get("name")) and (name := text_field(item, alias)):
+                alias_notes.append(f"name read from '{alias}'")
+            if not pattern and (alias := aliases.get("pattern")) and (pattern := text_field(item, alias)):
+                alias_notes.append(f"pattern read from '{alias}'")
+            alias_note = "".join(f"; {n}" for n in alias_notes)
             ptype = pattern_type or text_field(item, fmap["pattern_type"])
             digest = pattern_digest(pattern)
             obs_type, obs_note = main_observable_type_of(
@@ -5156,9 +5174,19 @@ def register_knowledge(
                 obs_type, obs_note = "", "main observable type cleared (item)"
             indicated, indicates_note = item_indicated(item)
             if mode == "create":
-                if not pattern or not ptype:
+                missing = [
+                    key
+                    for key, value in ((fmap["name"], name), (fmap["pattern"], pattern), (fmap["pattern_type"], ptype))
+                    if not value
+                ]
+                if missing:
+                    # A rule is never named after its pattern (#5970): nothing is written for it.
                     counts["failed"] += 1
-                    lines.append(f"[{index}] failed: no {'pattern' if not pattern else 'pattern_type'} on the item")
+                    keys = ", ".join(sorted(str(k) for k in item)) or "none"
+                    lines.append(
+                        f"[{index}] failed: no {' / '.join(repr(k) for k in missing)} on the item (keys: {keys}); "
+                        "pass field_map to name the item keys"
+                    )
                     continue
                 if item_confidence is None:
                     sources = match_targets(item.get("source_indicator_ids"))
@@ -5202,7 +5230,7 @@ def register_knowledge(
                 )
                 lines.append(
                     f"[{index}] created {created_id}; {confidence_note}; {obs_note}; "
-                    f"pattern sha256 {digest}{marking_note}{note}{indicates_note}"
+                    f"pattern sha256 {digest}{alias_note}{marking_note}{note}{indicates_note}"
                 )
                 continue
             requested = match_targets(item.get(match_field))
@@ -9089,7 +9117,7 @@ def register_knowledge(
                     "field_map": {
                         "type": "object",
                         "additionalProperties": {"type": "string"},
-                        "description": "Indicator field -> item key, when the item names it otherwise.",
+                        "description": "Indicator field -> item key, when the item names it otherwise (unmapped: rule_name / converted_rule are read for name / pattern).",
                     },
                     "object_marking": {
                         "type": "array",
