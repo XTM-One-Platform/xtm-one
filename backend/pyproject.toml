@@ -24,7 +24,7 @@ dependencies = [
   "pgvector==0.4.2",
 
   # Redis / background tasks
-  "redis[hiredis]==7.4.0",
+  "redis[hiredis]==7.4.1",
   "saq==0.26.4",
 
   # LLM providers
