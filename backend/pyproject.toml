@@ -134,7 +134,7 @@ dependencies = [
   "packaging==26.3",
 
   # OpenSandbox — container-based custom tool / code interpreter sandbox
-  "opensandbox==0.1.12",
+  "opensandbox==0.1.16",
 
   # S3-compatible file storage (MinIO / AWS S3)
   "minio==7.2.20",
