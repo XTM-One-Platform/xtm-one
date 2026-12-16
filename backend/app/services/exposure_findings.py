@@ -680,15 +680,29 @@ async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
     return out
 
 
+def on_an_asset() -> Any:
+    """#5820: the clause that leaves out a row an older build wrote with its CVE as asset and no inventory asset.
+
+    An OpenCTI vulnerability signal (the object, its ``has``, its sighting) names no asset; before #5820 it was
+    stored with ``asset_key`` = its CVE. No migration deletes them: the case page and the counts skip them.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    return or_(F.asset_id.is_not(None), ~func.upper(F.asset_key).like("CVE-%"))
+
+
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
-    """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
+    """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab).
+
+    #5820: a row with its CVE as asset (:func:`on_an_asset`) is not counted.
+    """
     from app.models.exposure_finding import ExposureFinding as F
 
     since = _now() - timedelta(days=days)
     rows = (
         await db.execute(
             select(F.integration_id, func.count(), func.max(F.last_seen_at))
-            .where(F.organization_id == organization_id, F.state == "open", F.last_seen_at >= since)
+            .where(F.organization_id == organization_id, F.state == "open", F.last_seen_at >= since, on_an_asset())
             .group_by(F.integration_id)
         )
     ).all()
@@ -1148,13 +1162,14 @@ async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict
     """#5173: the open findings of the organization per provider key (:func:`provider_key`), largest first.
 
     What the destination Sources choices and :func:`exposure_distribution.explain_zero` name: a row an older build
-    wrote under a vendor spelling counts under its key, so one provider is never listed twice.
+    wrote under a vendor spelling counts under its key, so one provider is never listed twice. #5820: a row with its
+    CVE as asset (:func:`on_an_asset`) is not counted.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
     rows = await db.execute(
         select(F.source_provider, func.count())
-        .where(F.organization_id == organization_id, F.state == "open")
+        .where(F.organization_id == organization_id, F.state == "open", on_an_asset())
         .group_by(F.source_provider)
     )
     out: dict[str, int] = {}
@@ -1428,7 +1443,11 @@ async def findings_of_case(
     db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID, *, limit: int = CASE_FINDINGS_MAX
 ) -> dict[str, Any]:
     """#5596: the findings of one case: those whose signal joined it (the :func:`all_cases_of_findings` match read
-    from the case side), open first, newest sighting first; ``{findings, total}``, each row :func:`with_asset`."""
+    from the case side), open first, newest sighting first; ``{findings, total}``, each row :func:`with_asset`.
+
+    #5820: only findings on an asset (:func:`on_an_asset`): a row an older build wrote with its CVE as asset is not
+    listed.
+    """
     from sqlalchemy import tuple_
 
     from app.models.ctem_signal import CtemSignal as S
@@ -1457,6 +1476,7 @@ async def findings_of_case(
                     select(F).where(
                         F.organization_id == organization_id,
                         tuple_(func.lower(F.source_provider), F.external_id).in_(batch),
+                        on_an_asset(),
                     )
                 )
             )
