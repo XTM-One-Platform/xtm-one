@@ -1475,6 +1475,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
+                if note:
+                    from app.services import ctem_gate_order
+
+                    # A note that announces a person's decision comes with its card (#5873): the run
+                    # files it or the write fails visibly, never ends on the prose alone.
+                    refusal = ctem_gate_order.announced_wait_refusal(
+                        note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+                    )
+                    if refusal:
+                        raise rules.CaseRuleError(refusal)
                 owner = _uuid(owner_user_id)
                 team_id = _uuid(owner_group_id)
                 # #5399: the id's kind is read before any visibility check, so a team passed as a

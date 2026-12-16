@@ -133,6 +133,32 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     )
 
 
+#: A case note that says its next step waits on a person (#5873): "waits for a person", "waiting on a decider".
+_ANNOUNCED_PERSON_WAIT = re.compile(
+    r"\b(?:waits?|waiting)\s+(?:for|on)\s+(?:a|the|one)\s+(?:person|human|decider|approver)\b", re.IGNORECASE
+)
+
+
+def announced_wait_refusal(note: object, case_id: str, open_keys: set[str]) -> str | None:
+    """Why an agent's case note announcing a person's decision is refused, else ``None`` (#5873). Pure.
+
+    A loop run that writes "this waits for a person" and files no decision card leaves the
+    case with nobody asked: the note is refused until one open ``needs_human`` item keyed
+    ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`), so the run
+    files the card or fails visibly, never ends on the prose alone.
+    """
+    if not isinstance(note, str) or not _ANNOUNCED_PERSON_WAIT.search(note):
+        return None
+    if any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
+        return None
+    return (
+        "the note says the next step waits for a person, and no open decision item of this case exists: file "
+        f"it first with create_work_item (correlation_key ctem:, then what it decides, then :{case_id}, for "
+        f"instance ctem:mobilize:{case_id}; needs_human true, an ask with its question, options and "
+        "recommendation, addressed to the person or team who decides), then write the note; nothing was written"
+    )
+
+
 def decision_deadline_of(item: Mapping[str, Any]) -> Any:
     """The deadline a decision item's card shows: ``ask.deadline``, else ``due_at`` (#4975).
 

@@ -693,6 +693,17 @@ def _evidence_park(reason: object) -> bool:
     return str(reason or "").startswith(EVIDENCE_WAIT_LEAD)
 
 
+def _left_after(since: datetime, leaves: Iterable[datetime]) -> bool:
+    """Whether a state move out of ``waiting_decision`` is dated after *since* (#5873).
+
+    A wait (an open gate, a park) ends when a later state move takes the case elsewhere:
+    the case no longer waits on that decision, so it reads as waiting on nobody until the
+    loop files a new gate. A move into ``waiting_decision`` (a gate's own park, an evidence
+    park, #4839) never ends it.
+    """
+    return any(at > since for at in leaves)
+
+
 def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     annotated = annotate(events)
 
@@ -701,15 +712,21 @@ def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
 
     waiting = [e for e in annotated if e.get("kind") == "gate" and e.get("to") == "waited" and not e.get("answer")]
     moves = [e for e in annotated if e.get("kind") == "state" and e.get("to") == "waiting_decision"]
+    # A later move out of the wait ends it (#5873): a failed re-test moving the case to remediating.
+    leaves = [_at(e) for e in annotated if e.get("kind") == "state" and e.get("to") != "waiting_decision"]
     if waiting:
         newest = max(waiting, key=_at)
         later = [m for m in moves if _at(m) > _at(newest) and _evidence_park(m.get("reason"))]
         if not later:
+            if _left_after(_at(newest), leaves):
+                return None
             return {"gate": newest.get("from"), "by": newest.get("reason"), "since": newest.get("at")}
         moves = later
     if not moves:
         return None
     moved = max(moves, key=_at)
+    if _left_after(_at(moved), leaves):
+        return None
     actor = moved.get("actor")
     return {"gate": None, "by": None if actor in (None, "", SYSTEM_ACTOR) else actor, "since": moved.get("at")}
 
@@ -763,6 +780,7 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
     newest: int | None = None
     gates: list[tuple[int, str, str | None]] = []
     moves: list[int] = []
+    leaves: list[datetime] = []
     for index in order:
         row = rows[index]
         kind = row.kind or ""
@@ -782,6 +800,8 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
             gates.append((index, row.from_value or "", row.to_value))
         elif kind == "state" and row.to_value == "waiting_decision":
             moves.append(index)
+        elif kind == "state":
+            leaves.append(at or _NO_DATE)
 
     def since(index: int) -> str | None:
         at = rows[index].at
@@ -797,7 +817,11 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
         ]
     moved = _first_newest(sorted(moves), dates) if moves else None
     wait: dict[str, Any] | None = None
-    if moved is not None:
+    if moved is not None and _left_after(dates[moved] or _NO_DATE, leaves):
+        pass  # Moved out of the park since (#5873): nothing is waited on.
+    elif moved is None and asked_at is not None and _left_after(dates[asked_at] or _NO_DATE, leaves):
+        pass  # Moved out of the gate's wait since (#5873).
+    elif moved is not None:
         # Parked again after the newest open gate (an evidence request, #4839): the case waits on that.
         actor = rows[moved].actor
         wait = {"gate": None, "by": None if actor in (None, "", SYSTEM_ACTOR) else actor, "since": since(moved)}
