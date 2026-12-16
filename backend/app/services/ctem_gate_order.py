@@ -998,8 +998,8 @@ def unconfirmed_mobilize_refusal(correlation_key: object, ask: object, events: I
         f"the case's exposure is not confirmed (scoping unproven, relevance {exposure['score']}/{exposure['bar']}): "
         "prefer a read-only evidence request to the owning team or a below-bar settle. A mobilize card on it is a "
         f"conditional suggestion: the context starts with '{lead}' and why a person is asked, the question reads "
-        "like 'Check the build of <asset>, and patch only if it is below <fixed build>?', the recommended option is "
-        "the read-only one; nothing was written"
+        "like 'Check the build of the named host, and patch only if it is below the fixed build?', the recommended "
+        "option is the read-only one; nothing was written"
     )
 
 
