@@ -5,7 +5,7 @@
 // step, counted); a PIR desk filing card is related intelligence, listed apart, never counted or waited on.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import type { CtemCaseDecisionCard } from "@/hooks/api/useCtemCasesApi";
@@ -137,6 +137,25 @@ describe("CaseDecisionCards: state and link", () => {
     expect(screen.getByRole("tab", { name: /^Applied one$/ })).toBeInTheDocument();
     expect(screen.getAllByTestId("ctem-case-decision-card-tab-waiting")).toHaveLength(1);
     expect(screen.getByRole("tablist", { name: "Decisions in this step" })).toBeInTheDocument();
+  });
+
+  it("keeps the selected tab's data-state active under its closed Tip, and moves it on a click (B6)", async () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisionCards
+          decisions={[card({ work_item_id: "a", title: "Applied one", waiting: false }), card({ work_item_id: "b", title: "Open one" })]}
+        />
+      </MemoryRouter>,
+    );
+    const open = screen.getByRole("tab", { name: /^Open one/ });
+    const applied = screen.getByRole("tab", { name: /^Applied one$/ });
+    expect(open).toHaveAttribute("data-state", "active");
+    expect(applied).toHaveAttribute("data-state", "inactive");
+    fireEvent.mouseDown(applied, { button: 0 });
+    fireEvent.click(applied);
+    await waitFor(() => expect(applied).toHaveAttribute("aria-selected", "true"));
+    expect(applied).toHaveAttribute("data-state", "active");
+    expect(open).toHaveAttribute("data-state", "inactive");
   });
 });
 
