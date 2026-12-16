@@ -21499,6 +21499,8 @@
   "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting": "Se elimina si no se ve durante {count, plural, one {# día} other {# días}}, se vuelve a evaluar en su próxima detección",
   "Becomes a case once an asset reports the affected product with its version": "Se convierte en un caso cuando un activo informa del producto afectado con su versión",
   "Becomes a case if an asset reports a version below the fix": "Se convierte en un caso si un activo informa de una versión anterior a la corrección",
+  "Decided again once an inventory source sees this host": "Se decide de nuevo cuando una fuente de inventario vea este host",
+  "Not relevant: {asset} not seen by {source} for {days, plural, one {# day} other {# days}} (threshold {stale_after_days})": "No relevante: {asset} no visto por {source} desde hace {days, plural, one {# día} other {# días}} (umbral {stale_after_days})",
   "Restore it to send it through the loop again": "Restáurelo para enviarlo de nuevo al ciclo",
   "Dismiss signals": "Descartar señales",
   "{count, plural, one {# signal dismissed} other {# signals dismissed}}": "{count, plural, one {# señal descartada} other {# señales descartadas}}",
