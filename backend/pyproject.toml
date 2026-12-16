@@ -43,7 +43,7 @@ dependencies = [
 
   # Auth & security
   "pyjwt==2.14.0",
-  "cryptography==50.0.0",
+  "cryptography==50.0.2",
   # Web Push payload encryption (RFC 8188 / 8291) for linked phones
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
   "http-ece==1.2.1",
