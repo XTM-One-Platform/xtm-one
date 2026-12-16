@@ -36,7 +36,6 @@ from app.agents.gate_answered import (
     GATE_REMINDER_PREFIX,
     INHERIT_SWITCH_FROM_KEY,
     gate_answered_assignment,
-    gate_reminder_assignment,
 )
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
