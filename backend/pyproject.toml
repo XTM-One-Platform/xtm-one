@@ -177,7 +177,7 @@ dev = [
   "vulture==2.16",
   # Type checking (dev/CI only). Scoped strictly to app/services/evaluation/extraction
   # by [tool.mypy] below; the legacy backend is deliberately not checked.
-  "mypy==1.19.1",
+  "mypy==1.20.2",
   # PyYAML's typeshed stubs: without them mypy reports every `import yaml` as
   # import-untyped on the lines the sandbox's backend-types check reads.
   "types-PyYAML==6.0.12.20261122",
