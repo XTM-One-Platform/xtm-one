@@ -1026,6 +1026,27 @@ def refuse_run_pointer(correlation_key: object, ask: object) -> None:
             )
 
 
+def refuse_accept_on_mobilize(correlation_key: object, ask: object) -> None:
+    """``ValueError`` when a ``ctem.mobilize`` card offers an option that accepts the risk (#5892). Pure.
+
+    The mobilize gate applies no accept (``ctem_gate_answer.ACCEPT_GATES``): a card offering one would
+    record an answer the platform never applies. The accept goes on its own card, keyed
+    ``ctem:accept-risk:<case id>``. Any other gate, or a card without such an option, passes.
+    """
+    found = gate_of(correlation_key)
+    if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
+        return
+    from app.services.ctem_gate_answer import accepts_risk
+
+    for option in ask.get("options") or []:
+        if isinstance(option, Mapping) and accepts_risk(option.get("key"), option.get("label")):
+            raise ValueError(
+                f"the mobilize card offers the option {str(option.get('key') or option.get('label'))!r}, which "
+                "accepts the risk, and the mobilize gate applies no accept: remove it and file the accept as its "
+                f"own decision keyed ctem:accept-risk:{found[1]}; nothing was written"
+            )
+
+
 __all__ = [
     "CLOSE_WITHOUT_RETEST",
     "EVIDENCE_HOLD_STATES",
@@ -1049,6 +1070,7 @@ __all__ = [
     "open_gate_item_keys",
     "pending_decisions",
     "prerequisite_keys",
+    "refuse_accept_on_mobilize",
     "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
