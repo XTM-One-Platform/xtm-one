@@ -360,22 +360,25 @@ def _source(relative: str) -> str:
 
 
 def test_a_chat_run_builds_and_hands_over_under_its_effective_scope():
-    chat = _source("app/services/agent_chat.py")
-    assert (
+    # Whitespace-normalised on both sides: the formatter is free to join or
+    # explode these calls without breaking the assertion.
+    chat = " ".join(_source("app/services/agent_chat.py").split())
+    scope_block = (
         "_run_scope = agent_run_scope(\n"
         '        getattr(agent, "integration_element_bindings", None),\n'
         '        getattr(agent, "integration_element_enforcement", None),\n'
         "        handover_context,\n"
         "    )\n"
         "    _element_scope = _run_scope.enforced"
-    ) in chat
+    )
+    assert " ".join(scope_block.split()) in chat
     # The three pipeline loads and the prompt hint.
     assert chat.count("scope_headers, element_scope=_element_scope") == 3
     assert "format_element_bindings_prompt(_run_scope.prompt)" in chat
     # The main tool build and the consult and transfer contexts...
     assert chat.count('"element_scope": _element_scope,') == 3
     # ... and every background task the spawn tool creates.
-    assert "element_scope=_element_scope,\n                )" in chat
+    assert "element_scope=_element_scope, )" in chat
     assert "agent.integration_element_bindings or {}" not in chat
 
 

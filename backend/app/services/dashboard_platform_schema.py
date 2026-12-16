@@ -434,8 +434,8 @@ async def _aev_properties(client, entities: list[str]) -> list[dict]:
         "GET",
         f"{_aev_prefix(client)}/engine/schemas",
         client.headers,
-        params=params or None,
-        what="OpenAEV",  # type: ignore[arg-type]
+        params=params or None,  # type: ignore[arg-type]
+        what="OpenAEV",
     )
     out = []
     for item in answer if isinstance(answer, list) else []:

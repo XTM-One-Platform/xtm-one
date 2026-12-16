@@ -147,7 +147,9 @@ def test_the_tool_is_only_built_with_the_flag_on():
         ),
         (
             "assignment_engine.py",
-            'if "custom_dashboards" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("DASHBOARD_STUDIO"):',
+            # The gate is a parenthesised multi-line if; the condition is the
+            # gate, formatted or not.
+            '"custom_dashboards" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("DASHBOARD_STUDIO")',
         ),
         (
             "general_chat.py",

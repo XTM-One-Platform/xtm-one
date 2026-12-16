@@ -2288,7 +2288,7 @@ def test_rest_and_parent_wake_turns_publish_their_progress():
     phase = rest_src[rest_src.index("assistant_msg = await store_message(") :]
     offer_at = phase.index("_rest_publisher.offer(_rest_done_payload)")
     assert phase.index("await db.commit()") < offer_at
-    assert offer_at < phase.index("await _rest_end_turn(\n            follow_up=")
+    assert offer_at < phase.index("await _rest_end_turn(follow_up=")
     # The pre-loop failure (history load, compaction) closes the same way.
     assert rest_src.count("terminal=chat_turn_stream.interrupted_frame()") == 2
 

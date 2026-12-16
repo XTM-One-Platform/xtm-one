@@ -394,7 +394,7 @@ def test_only_the_platforms_own_text_is_restored_as_the_user_turn():
     for path in ("app/services/agent_chat.py", "app/services/general_chat.py"):
         source = _source(path)
         assert "restore_user_message: bool = False" in source, path
-        assert "if restore_user_message\n" in source and "else defuse_secret_markers(user_message)" in source, path
+        assert "if restore_user_message else defuse_secret_markers(user_message)" in " ".join(source.split()), path
     # A parent's wake-up (an agent or the General Assistant), only when the platform wrote its text,
     # and a sub-agent's task.
     wake = _source("app/services/parent_wake.py")

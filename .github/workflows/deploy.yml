@@ -135,7 +135,11 @@ jobs:
           directory: backend
       - name: Lint with ruff
         working-directory: backend
-        run: ruff check . && ruff format --check
+        run: ruff check .
+
+      - name: Check backend formatting
+        working-directory: backend
+        run: ruff format --check .
 
   frontend-check:
     name: Frontend Check

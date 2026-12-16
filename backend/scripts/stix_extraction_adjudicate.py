@@ -84,9 +84,9 @@ async def _judge(llm: object, model: str, passage: str, items: list[str]) -> lis
     native = build_native_structured_output(llm, _SCHEMA)
     if native is not None:
         kwargs["structured_output"] = native
-    response = await llm.chat(
+    response = await llm.chat(  # type: ignore[attr-defined]
         [ChatMessage(role="system", content=_SYSTEM), ChatMessage(role="user", content=user)], **kwargs
-    )  # type: ignore[attr-defined]
+    )
     parsed, _ = validate_and_parse(response.content or "", _SCHEMA)
     verdicts = {v.get("id"): bool(v.get("supported")) for v in (parsed or {}).get("verdicts", [])}
     return [verdicts.get(f"I{i}", False) for i in range(len(items))]

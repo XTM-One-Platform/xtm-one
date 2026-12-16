@@ -1772,7 +1772,7 @@ affected_narrows_args = true
 affected_whole_repository = true
 pre_push = ["*.py"]
 
-# The formatter, advisory: CI does not gate it and main is not format-clean.
+# The formatter: CI gates it (the Backend lint job runs ruff format --check .).
 # Run it with affected=true: affected = "lines" hands scripts/format_changed.py
 # the Python files the checkout changed, a modified one as PATH:A-B,C-D (the
 # lines the change wrote), and it formats the file once through stdin and
