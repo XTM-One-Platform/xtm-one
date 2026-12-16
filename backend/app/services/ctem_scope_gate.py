@@ -2225,16 +2225,21 @@ def decide(
     ]
     if name_only:
         record["scope"]["name_only_hops"] = len(name_only)
+    # #5889: whether the primary-asset reach is presence only, whatever the other sources say. A risk
+    # scenario found from the same hosts sets the scope criticality but proves no reach: read on the
+    # overall criticality, such a threat skipped the hunt and validation rules below and failed
+    # min_primary_asset_criticality as null (watchlist), a worse outcome than with no scenario.
+    presence_only = bool(name_only) and not pa_rows
     if hunted and (
-        (name_only and not criticality)
+        presence_only
         or (threat_path and unproven_reach and not proven and confidence == "low" and resolution.primary_assets)
     ):
         # #5680: a threat the PIR desk hunts that reaches inventory software by name only (or with no
         # running version proven) opens its case like an unreached one, reach unproven (P3); the
         # name-only hops stay in ``scope.name_only_hops`` as the possible reach, never its criticality.
         return hunt_case()
-    if name_only and not criticality:
-        # Only software-name hops reach the organization: a candidate to validate, never a case.
+    if presence_only:
+        # Only software-name hops reach the organization's primary assets: a candidate to validate, never a case.
         assets = len({h["asset"] for h in name_only})
         return done(
             "to_validate",
