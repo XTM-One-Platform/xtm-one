@@ -155,18 +155,49 @@ def _product_name(identity: str, vendor: str) -> str:
     return name
 
 
+#: A product name that ends with the version it reports, introduced by the word ``version``
+#: (``Ollama version 0.40.21``, what Intune shows for some Windows apps, #5870).
+_VERSION_SUFFIX = re.compile(r"^(.*?\S)[\s-]+(?:version|ver\.?)\s+v?(\d+(?:\.\d+){1,3})$", re.IGNORECASE)
+
+
+def version_suffix(product: str) -> str:
+    """The version a product name ends with after the word ``version`` (#5870), ``""`` when none.
+
+    ``Ollama version 0.40.21`` reads ``0.40.21``: the version of an installation reported
+    without one of its own.
+    """
+    found = _VERSION_SUFFIX.match(str(product or "").strip())
+    return found.group(2) if found else ""
+
+
+def without_version_suffix(product: str) -> str:
+    """*product* without a trailing ``version <x.y.z>`` (#5870); unchanged when no name is left before it.
+
+    ``Ollama version 0.40.21`` reads ``Ollama``; ``Version Control Tool`` and ``Python 3`` stay.
+    """
+    found = _VERSION_SUFFIX.match(product)
+    return found.group(1) if found else product
+
+
 def normalize_software(vendor: Any, product: Any) -> dict[str, str]:
     """The stored ``vendor`` and ``product`` of one reported pair, and the raw strings it replaced.
 
     Answers ``vendor``, ``product``, ``raw_vendor`` and ``raw_product``; the raw keys are empty
-    when nothing changed. Only a pair whose publisher is a certificate subject is rewritten.
+    when nothing changed. A pair whose publisher is a certificate subject is rewritten (#4148),
+    and a product that ends with ``version <x.y.z>`` loses that suffix (#5870): the version is
+    the installation's own, so every version of the product is one software.
     """
     vendor_text = str(vendor or "").strip()
     product_text = str(product or "").strip()
-    unchanged = {"vendor": vendor_text, "product": product_text, "raw_vendor": "", "raw_product": ""}
     from_certificate = certificate_vendor(vendor_text)
     if from_certificate is None:
-        return unchanged
+        short = without_version_suffix(product_text)
+        return {
+            "vendor": vendor_text,
+            "product": short,
+            "raw_vendor": "",
+            "raw_product": product_text if short != product_text else "",
+        }
     new_vendor = from_certificate
     if not new_vendor and _PACKAGE_ID.match(product_text):
         new_vendor = PACKAGE_VENDORS.get(product_text.split(".", 1)[0].casefold(), "")
