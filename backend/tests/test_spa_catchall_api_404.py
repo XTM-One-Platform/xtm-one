@@ -281,7 +281,9 @@ def test_a_policy_that_is_off_sends_no_header_with_the_origins(csp_client):
     assert "content-security-policy-report-only" not in resp.headers
 
 
-@pytest.mark.parametrize("forged", ["https://evil.example.com/x y", "javascript:alert(1)", "https://a.example.com; script-src *", ""])
+@pytest.mark.parametrize(
+    "forged", ["https://evil.example.com/x y", "javascript:alert(1)", "https://a.example.com; script-src *", ""]
+)
 def test_a_forged_origin_never_reaches_the_header(csp_client, monkeypatch, forged: str):
     monkeypatch.setattr(main_module, "xtm_hub_connect_origins", lambda: (forged, "https://hub.example.com"))
     sources = _connect_src(csp_client("enforce").get("/"))
@@ -293,6 +295,7 @@ def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, mo
     """No stub: flag off, the document's policy is what it was; flag on, it names the default Hub."""
     from app.core.config import settings
     from app.core.csp import ContentSecurityPolicyMiddleware
+
     frontend_dir = tmp_path / "frontend_dist"
     frontend_dir.mkdir()
     application = FastAPI()
