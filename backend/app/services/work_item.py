@@ -2534,6 +2534,8 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
+            # A mobilize card never offers an accept the gate does not apply (#5892).
+            ctem_gate_order.refuse_accept_on_mobilize(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
@@ -3296,6 +3298,7 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
+                ctem_gate_order.refuse_accept_on_mobilize(item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 
