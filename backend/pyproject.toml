@@ -35,7 +35,7 @@ dependencies = [
   # outbound A2A registration impersonates a partner's service account
   # (app/a2a/client/credentials.py). Already present transitively; pinned here
   # because it is now depended on by name.
-  "google-auth==2.56.3",
+  "google-auth==2.63.5",
   "boto3>=1.35.0",  # AWS Bedrock (optional — only needed for bedrock provider)
 
   # MCP (Model Context Protocol) – tool calling support
