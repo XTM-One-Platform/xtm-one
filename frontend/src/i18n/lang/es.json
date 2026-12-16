@@ -25019,5 +25019,10 @@
   "Other trigger": "Otro disparador",
   "Re-running": "Volviendo a ejecutar",
   "Could not re-run this run: {reason}": "No se pudo volver a ejecutar esta ejecución: {reason}",
-  "Ended {time}": "Terminada {time}"
+  "Ended {time}": "Terminada {time}",
+  "Partner task": "Tarea de socio",
+  "External reference": "Referencia externa",
+  "This work item could not be shown.": "No se puede mostrar este elemento de trabajo.",
+  "A tag releases it once a matching tag carries the change.": "Una etiqueta lo libera en cuanto una etiqueta coincidente incluye el cambio.",
+  "A partner task releases it once it ends.": "Una tarea de socio lo libera en cuanto termina."
 }
