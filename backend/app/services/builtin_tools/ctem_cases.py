@@ -896,6 +896,13 @@ async def case_read_extra(
         state=getattr(case, "state", None),
         fixed_version=getattr(case, "fixed_version", None),
     )
+    # #5740: with no gate waited, ``waiting_on`` names the open decisions, as the case page reads it.
+    if not (rendered.get("waiting_on") or {}).get("gate") and extra["pending_decisions"]:
+        extra["waiting_on"] = ctem_gate_order.decisions_wait(
+            rendered.get("waiting_on"),
+            [{**p, "waiting": True, "asked_at": None} for p in extra["pending_decisions"]],
+            getattr(case, "owner_user_id", None),
+        )
     from app.services import ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
