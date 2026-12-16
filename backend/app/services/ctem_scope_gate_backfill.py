@@ -246,7 +246,9 @@ def _policy_leaves(record: dict[str, Any]) -> bool:
     code = str(record.get("reason_code") or "")
     if code in POLICY_CODES:
         return True
-    return code == INFERRED_VERSION_CODE and (record.get("reconcile") or {}).get("version_basis") == "inferred"
+    basis = (record.get("reconcile") or {}).get("version_basis")
+    # #5986: ``none``: the recording agent stated no version fact, a fact of the signal as ``inferred`` is.
+    return code == INFERRED_VERSION_CODE and basis in ("inferred", gate.NO_VERSION_BASIS)
 
 
 async def _apply_cases(
@@ -523,7 +525,9 @@ async def apply(
 #: #4876: the cases opened on a signal whose recorder inferred the version close at the next boot.
 #: #5723: the side findings an agent recorded under its own id, held ``score_missing``, are decided again with the
 #: evaluator / fallback reader at the next boot.
-UPGRADE_REPAIR_VERSION = "5723"
+#: #5986: the cases opened on an agent's signal naming a host with no version fact close at the next boot
+#: (``reconcile.version_basis`` ``none``); a case with a running version in range stays.
+UPGRADE_REPAIR_VERSION = "5986"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"

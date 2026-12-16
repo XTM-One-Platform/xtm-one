@@ -210,6 +210,9 @@ class SignalFacts:
     #: read by the store with one keyed lookup when that list is capped. ``None``: not read (absence of an
     #: evidence host then cannot be told, ``unmatched_assets_skipped``); ``()``: read, none found.
     evidence_inventory: tuple[AssetEntry, ...] | None = None
+    #: #5986: how the signal was recorded (``api``, ``tool`` or ``listener``); ``""`` when not read. An agent's
+    #: ``tool`` row naming hosts with no version fact is a hypothesis (:func:`unversioned_tool_reach`).
+    recorded_via: str = ""
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -873,7 +876,7 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
         return 0
     if version_unverified_reach(facts, resolution):
         return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
-    if inferred_version_reach(facts, resolution):
+    if inferred_version_reach(facts, resolution) or unversioned_tool_reach(facts, resolution):
         totals = sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values())
         return max(1, len({a.name for a in resolution.assets}), totals)
     return 0
@@ -905,6 +908,43 @@ def version_inferred(evidence: Any) -> bool:
     if basis in INFERRED_VERSION_BASES:
         return True
     return evidence.get("version_verified") is False
+
+
+#: #5986: the ``version_basis`` value a decision records for an agent's row that states no version fact at all.
+NO_VERSION_BASIS = "none"
+
+
+def has_version_fact(evidence: Any) -> bool:
+    """Whether *evidence* states a version fact of the reached assets (pure, #5986).
+
+    A ``running_version`` or ``installed_version``, a ``fixes`` entry with ``running_versions``, or a
+    ``version_basis`` that says the version was read (any value outside :data:`INFERRED_VERSION_BASES`).
+    A ``fixed_version`` alone says what fixes the CVE, never what runs.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    if any(str(evidence.get(key) or "").strip() for key in ("running_version", "installed_version")):
+        return True
+    fixes = evidence.get("fixes")
+    if isinstance(fixes, list) and any(isinstance(f, dict) and f.get("running_versions") for f in fixes):
+        return True
+    basis = str(evidence.get("version_basis") or "").strip().lower()
+    return bool(basis) and basis not in INFERRED_VERSION_BASES
+
+
+def unversioned_tool_reach(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether an agent's ``new_vulnerability`` row reached assets with no version fact at all (#5986).
+
+    Recorded through the signal tool (``recorded_via`` ``tool``), the evidence states no running or
+    installed version and no read basis, and no reached hop is ``version_verified``: the host the
+    evidence names proves the host, not the version, so KEV never proves it. A listener or API row
+    (a scanner, an EDR) keeps today's path.
+    """
+    if facts.trigger_path not in VERSION_PATHS or facts.recorded_via != "tool":
+        return False
+    if has_version_fact(facts.evidence) or version_inferred(facts.evidence):
+        return False
+    return not any(hop.get("version_verified") for hop in resolution.primary_assets)
 
 
 def inferred_version_reach(facts: SignalFacts, resolution: Resolution) -> bool:
@@ -1841,6 +1881,8 @@ FINDING_CLASS_REASONS: dict[str, str] = {
 FINDING_SEVERITY_CAP: dict[str, str] = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P3"}
 #: #4557: the name of that cap on the decision record.
 INFERRED_LINK_CAP = "finding_severity_inferred_link"
+#: #5986: the cap of a P1 whose criticality comes from an inferred primary asset link with nothing proven.
+INFERRED_BASIS_UNPROVEN_CAP = "inferred_basis_unproven"
 
 
 def is_openaev_finding(facts: SignalFacts) -> bool:
@@ -1922,6 +1964,8 @@ def decide(
         or name_only_reach(resolution)
         or version_unverified_reach(facts, resolution)
         or inferred_version_reach(facts, resolution)
+        # #5986: nor an agent's row naming a host with no version fact: KEV never proves it.
+        or unversioned_tool_reach(facts, resolution)
     )
     confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach or coverage)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
@@ -2146,6 +2190,15 @@ def decide(
             return done(
                 "to_validate",
                 "version not verified: the signal says its running version was inferred, no installed row reads it",
+                code="version_not_verified",
+                params={"assets": unverified},
+            )
+        if unversioned_tool_reach(facts, resolution) and not version_unverified_reach(facts, resolution):
+            # #5986: an agent's row names a host and no version: a candidate to read, never a case, KEV or not.
+            record["reconcile"]["version_basis"] = NO_VERSION_BASIS
+            return done(
+                "to_validate",
+                "version not verified: the recording agent stated no running version, no installed row reads it",
                 code="version_not_verified",
                 params={"assets": unverified},
             )
@@ -2469,6 +2522,11 @@ def decide(
         record.setdefault("severity_uncapped", severity)
         record["severity_capped_by"] = COVERAGE_INFERRED_CAP
         severity = NO_EXPOSURE_SEVERITY
+    if severity == "P1" and not proven and record["scope"].get("primary_asset_basis") == "inferred":
+        # #5986: an inferred primary asset link with no proving fact never makes a P1; the record names the cap.
+        record.setdefault("severity_uncapped", severity)
+        record["severity_capped_by"] = INFERRED_BASIS_UNPROVEN_CAP
+        severity = "P2"
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(

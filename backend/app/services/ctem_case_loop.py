@@ -3530,7 +3530,12 @@ def record_evidence_request(
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem_gate_order import EVIDENCE_READERS, NO_READER, evidence_reader_value
+    from app.services.ctem_gate_order import (
+        EVIDENCE_READERS,
+        NO_READER,
+        evidence_reader_value,
+        unconfirmed_reader_none_refusal,
+    )
 
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -3550,6 +3555,11 @@ def record_evidence_request(
     if next_try and rules.as_utc(_parse_when(next_try)) is None:
         raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
     remediation = str(request.get("remediation") or "").strip()
+    if status == "open" and reader == NO_READER and history is not None:
+        # #5986: below the bar with exposure unproven, an unknown fact is read or settled, never mobilized.
+        refusal = unconfirmed_reader_none_refusal(history)
+        if refusal:
+            raise rules.CaseRuleError(refusal)
     if status == "open" and reader == NO_READER and not remediation:
         raise rules.CaseRuleError(
             "an evidence_request no connected source reads (reader none) names the remediation proposed and the "

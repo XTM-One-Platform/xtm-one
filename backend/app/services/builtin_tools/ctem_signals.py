@@ -49,7 +49,8 @@ EVIDENCE_DESCRIPTION = (
     "Facts and a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
     "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
-    "not read. Others are text."
+    "not read. A new_vulnerability row naming hosts with no running_version and no version_basis is a "
+    "candidate to validate, never a case. Others are text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (
