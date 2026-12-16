@@ -105,7 +105,7 @@ dependencies = [
   "azure-identity==1.25.1",
 
   # News / RSS feed parsing
-  "feedparser==6.0.12",
+  "feedparser==6.0.14",
 
   # MITRE ATLAS data parsing (integrations/providers/mitre_atlas.py) — the
   # provider imports yaml directly; pinned explicitly instead of relying on
