@@ -34,10 +34,9 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tracing::{debug, warn};
 
-/// The one place the ring provider is built. rustls 0.23.48 deprecated it for
-/// lacking post-quantum key exchange, but the whole stack (reqwest,
-/// tokio-tungstenite) is on ring, and aws-lc-rs would add a C toolchain to every
-/// release target. Revisit when the dependencies move.
+/// The one place the ring provider is built. rustls deprecated it (no
+/// post-quantum), but reqwest and tokio-tungstenite are on ring and aws-lc-rs
+/// would add a C toolchain to every release target.
 #[allow(deprecated)]
 fn ring_provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
