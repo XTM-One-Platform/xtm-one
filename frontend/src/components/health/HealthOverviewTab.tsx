@@ -23,7 +23,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useMemo, useState, type ComponentProps } from "react";
 import type { IntlShape } from "react-intl";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Icon, Textarea } from "@filigran/design-system";
+import { Icon, Spinner, Textarea } from "@filigran/design-system";
+import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
@@ -49,7 +50,7 @@ import {
   useRestoreHealthFindings,
 } from "@/hooks/api/useHealthApi";
 import { useFormatter } from "@/i18n";
-import { EVALUATION_CHART_COLORS } from "@/lib/constants";
+import { EVALUATION_CHART_COLORS, TRIGGER_LABELS } from "@/lib/constants";
 import {
   HEALTH_MODULE_LABELS,
   categoryLabel,
@@ -147,50 +148,111 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
 }
 
 /** One run the lost runs finding lists (#5738). */
-type LostRun = { run_id: string; trigger?: string | null; reference?: string | null };
+type LostRun = {
+  run_id: string;
+  trigger?: string | null;
+  reference?: string | null;
+  assignment_id?: string | null;
+  assignment_name?: string | null;
+  ended_at?: string | null;
+};
+
+/** Where a lost run stands after a Re-run click: queued, refused (409), or failed with its reason (retry kept). */
+type LostRunOutcome = { kind: "rerun" } | { kind: "refused" } | { kind: "failed"; reason: string };
 
 /**
- * The runs the lost runs finding names, each with its trigger and correlation key, and a Re-run action
- * that replays it once with its own trigger payload (#5738). A run re-run shows as such; one refused
- * (no longer lost, assignment or agent gone) names why.
+ * The runs the lost runs finding names, each with its translated trigger, its assignment (linked) and its
+ * correlation key, or its end time when it has none, never the run id; and a Re-run action that replays it
+ * once with its own trigger payload (#5738). Only a 409 is a refusal; any other failure names its reason and
+ * keeps Re-run to retry. The row being re-run shows its own pending state (UX round 1 B1 to B5 on #5825).
  */
 function LostRunsList({ runs }: { runs: LostRun[] }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const rerun = useRerunLostRun();
-  const [done, setDone] = useState<Record<string, "rerun" | "refused">>({});
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [outcomes, setOutcomes] = useState<Record<string, LostRunOutcome>>({});
+  const otherTrigger = t_i18n("Other trigger");
+  const settle = (runId: string, outcome: LostRunOutcome) => {
+    setPendingId(null);
+    setOutcomes((prev) => ({ ...prev, [runId]: outcome }));
+  };
   return (
     <div className="space-y-1" data-testid="health-lost-runs">
       <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Lost runs")}</h4>
       <ul className="space-y-1 content-compact">
-        {runs.map((run) => (
-          <li key={run.run_id} className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1">
-              <TruncatedText text={[run.trigger, run.reference ?? run.run_id].filter(Boolean).join(" · ")} />
-            </span>
-            {done[run.run_id] === "rerun" ? (
-              <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
-            ) : done[run.run_id] === "refused" ? (
-              <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={rerun.isPending}
-                onClick={() =>
-                  rerun.mutate(
-                    { runId: run.run_id },
-                    {
-                      onSuccess: () => setDone((prev) => ({ ...prev, [run.run_id]: "rerun" })),
-                      onError: () => setDone((prev) => ({ ...prev, [run.run_id]: "refused" })),
-                    },
-                  )
-                }
-              >
-                {t_i18n("Re-run")}
-              </Button>
-            )}
-          </li>
-        ))}
+        {runs.map((run) => {
+          const outcome = outcomes[run.run_id];
+          const inFlight = pendingId === run.run_id;
+          const trigger = run.trigger && TRIGGER_LABELS[run.trigger] ? t_i18n(TRIGGER_LABELS[run.trigger]) : otherTrigger;
+          const detail = run.reference ?? (run.ended_at ? t_i18n("Ended {time}", { time: evidenceTime(run.ended_at, intl, t_i18n) }) : null);
+          return (
+            <li key={run.run_id} className="flex min-h-8 min-w-0 items-center gap-2" data-testid="health-lost-run">
+              <span className="flex min-w-0 flex-1 items-center gap-1">
+                <span className="shrink-0 text-default-primary">{trigger}</span>
+                {run.assignment_name ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-default-secondary">·</span>
+                    {run.assignment_id ? (
+                      <Link to={`/agents/assignments/${run.assignment_id}`} className="min-w-0 max-w-[40%] text-accent hover:underline">
+                        <TruncatedText text={run.assignment_name} />
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 max-w-[40%]">
+                        <TruncatedText text={run.assignment_name} />
+                      </span>
+                    )}
+                  </>
+                ) : null}
+                {detail ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-default-secondary">·</span>
+                    <span className="min-w-0 flex-1 text-default-secondary">
+                      <TruncatedText text={detail} />
+                    </span>
+                  </>
+                ) : null}
+              </span>
+              {outcome?.kind === "rerun" ? (
+                <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
+              ) : outcome?.kind === "refused" ? (
+                <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
+              ) : (
+                <>
+                  {outcome?.kind === "failed" ? (
+                    <span className="min-w-0 max-w-[40%] text-feedback-error-primary" role="alert">
+                      <TruncatedText text={t_i18n("Could not re-run this run: {reason}", { reason: outcome.reason })} />
+                    </span>
+                  ) : null}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pendingId !== null}
+                    aria-busy={inFlight || undefined}
+                    onClick={() => {
+                      setPendingId(run.run_id);
+                      rerun.mutate(
+                        { runId: run.run_id },
+                        {
+                          onSuccess: () => settle(run.run_id, { kind: "rerun" }),
+                          onError: (failure: Error & { status?: number }) =>
+                            settle(run.run_id, failure.status === 409 ? { kind: "refused" } : { kind: "failed", reason: failure.message }),
+                        },
+                      );
+                    }}
+                  >
+                    {inFlight ? (
+                      <>
+                        <Spinner size="sm" tone="inherit" /> {t_i18n("Re-running")}
+                      </>
+                    ) : (
+                      t_i18n("Re-run")
+                    )}
+                  </Button>
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

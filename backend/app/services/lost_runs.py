@@ -8,7 +8,7 @@ resumed (``lost_to_restarts``), and nothing queued it again. Its event, timer or
 nobody re-sends it.
 
 :func:`lost_runs` lists those of the last :data:`LOOKBACK_SECONDS` with what the owning fleet needs to
-act: the assignment, the trigger kind, the correlation key or event reference and the trigger payload.
+act: the assignment and its name, the trigger kind, the correlation key or event reference and the trigger payload.
 The Platform Health check ``xtm_one.runs_lost_unstarted`` shows them, and :func:`rerun` replays one of
 them once with its own trigger payload, on an administrator's request (the Platform Health re-run
 action). Nothing is replayed automatically: a lost run is re-run by a person or a fleet that knows
@@ -63,6 +63,16 @@ def _payload(run: Any) -> Any:
     return payload if len(text) <= PAYLOAD_CHARS else text[:PAYLOAD_CHARS]
 
 
+async def _assignment_names(db: Any, ids: set[Any]) -> dict[Any, str]:
+    """The name of each assignment of *ids*, what a person reads a lost run by (UX round 1 B2 on #5825)."""
+    from app.models.assignment import Assignment
+
+    if not ids:
+        return {}
+    rows = (await db.execute(select(Assignment.id, Assignment.name).where(Assignment.id.in_(ids)))).all()
+    return {row[0]: row[1] for row in rows}
+
+
 async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, Any]]:
     """The lost runs of the last day, oldest first (see the module)."""
     from app.models.assignment import AssignmentRun
@@ -88,15 +98,16 @@ async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, A
         .scalars()
         .all()
     )
+    lost_rows = [run for run in rows if is_lost_run(run)]
+    names = await _assignment_names(db, {run.assignment_id for run in lost_rows if run.assignment_id})
     lost: list[dict[str, Any]] = []
-    for run in rows:
-        if not is_lost_run(run):
-            continue
+    for run in lost_rows:
         context = run.trigger_context if isinstance(run.trigger_context, dict) else {}
         lost.append(
             {
                 "run_id": str(run.id),
                 "assignment_id": str(run.assignment_id) if run.assignment_id else None,
+                "assignment_name": names.get(run.assignment_id),
                 "trigger": context.get("type"),
                 "reference": _reference(run),
                 "cause": "lost_to_restarts" if context.get(LOST_TO_RESTARTS_KEY) else "expired_not_started",

@@ -170,12 +170,14 @@ def test_which_runs_are_lost(context: dict[str, Any], stop_reason: str | None, e
 
 
 class _Db:
-    def __init__(self, runs: list[Any]) -> None:
+    def __init__(self, runs: list[Any], names: dict[Any, str] | None = None) -> None:
         self._runs = runs
+        self._names = names or {}
 
     async def execute(self, *_a: Any, **_k: Any) -> Any:
         runs = self._runs
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: runs))
+        names = list(self._names.items())
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: runs), all=lambda: names)
 
     async def get(self, _model: Any, key: Any) -> Any:
         return next((r for r in self._runs if r.id == key), None)
@@ -186,11 +188,12 @@ async def test_a_lost_run_is_listed_with_its_assignment_trigger_key_and_payload(
     payload = {"correlation_key": "deck-bootstrap:board-q1", "event": "timer.due"}
     lost = _run({"type": "platform_event", "event": "timer.due"}, assignment_id=assignment, trigger_payload=payload)
     re_run = _run({"type": "webhook", "requeued_as": "r3"})
-    rows = await lost_runs.lost_runs(_Db([lost, re_run]), now=NOW)
+    rows = await lost_runs.lost_runs(_Db([lost, re_run], {assignment: "Deck bootstrap"}), now=NOW)
     assert rows == [
         {
             "run_id": str(lost.id),
             "assignment_id": str(assignment),
+            "assignment_name": "Deck bootstrap",
             "trigger": "platform_event",
             "reference": "deck-bootstrap:board-q1",
             "cause": "expired_not_started",
