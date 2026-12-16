@@ -292,8 +292,10 @@ async def test_decide_again_answers_its_phase_durations(no_io: None) -> None:
     # The slowest row's keys exist only when its decision took a measurable time (rounded to the
     # millisecond), which depends on the runner: they are allowed, never required.
     named = {key for key in phases if key != "slowest_row" and not key.startswith("slowest_row_")}
-    assert named == {"profile", "prefetch", "scenarios", "decide", "rows_prepared"}
+    # #5988: the decision step also answers how many of its rows it decided.
+    assert named == {"profile", "prefetch", "scenarios", "decide", "rows_prepared", "rows_decided"}
     assert phases["rows_prepared"] == 2
+    assert phases["rows_decided"] == 2
     assert all(seconds >= 0 for seconds in phases.values())
 
 
