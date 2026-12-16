@@ -1254,6 +1254,14 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     from app.services.ctem_fixed_version import compare_versions, parse_version, release_lines
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
+    if isinstance(raw, dict):
+        # #5928: ``{product: version}`` (or ``{product: [version, ...]}``), the shape a recorded signal may carry.
+        raw = [
+            {"product": product, "fixed_version": version}
+            for product, value in raw.items()
+            for version in (value if isinstance(value, list) else [value])
+            if isinstance(product, str) and isinstance(version, (str, int, float))
+        ]
     by_product: dict[str, list[dict[str, Any]]] = {}
     for entry in raw if isinstance(raw, list) else ():
         if not isinstance(entry, dict):
@@ -2362,6 +2370,27 @@ def _plain_name(value: object) -> str:
     if not text or ":" in text or _CVE_ID.search(text):
         return ""
     return text
+
+
+def signal_products(signal: Any) -> list[str]:
+    """Every product name a signal reports, as written, each once (#5928, pure).
+
+    The plain ``software`` / ``products`` values, the products its ``fixes`` name, then a software
+    subject's plain name: the products a patch case must compare before the inventory may close it.
+    """
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    found: list[str] = []
+    for name in _PRODUCT_KEYS:
+        raw = evidence.get(name)
+        found += [p for item in (raw if isinstance(raw, list) else [raw]) if (p := _plain_name(item))]
+    found += [f["product"] for f in signal_fixes_of(evidence)]
+    if getattr(signal, "subject_kind", None) == "software" and (p := _plain_name(getattr(signal, "subject_ref", None))):
+        found.append(p)
+    folded: dict[str, str] = {}
+    for product in found:
+        folded.setdefault(_fold(product), product)
+    return list(folded.values())
 
 
 def signal_product(signal: Any) -> str:

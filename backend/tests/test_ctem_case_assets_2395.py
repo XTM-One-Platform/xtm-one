@@ -65,7 +65,10 @@ class _AssetDb:
     async def execute(self, statement: Any) -> _Result:
         self.reads += 1
         if self.reads % 2 == 1:
-            keys = statement.whereclause.clauses[1].right.value
+            names = statement.whereclause.clauses[1]
+            # #5928: the exact and the loose keys are read in one or_; the exact ``in_`` comes first.
+            exact = names.clauses[0] if hasattr(names, "clauses") else names
+            keys = exact.right.value
             rows = [(aid, name, key) for key in keys for name, ids in self.assets.items() for aid in ids if key == name]
             return _Result(rows)
         return _Result([(aid, src, f"{src}-{aid}") for aid, src in self.sources.items()])
