@@ -6715,17 +6715,6 @@ export interface WorkItemAsk {
   links?: WorkItemAskLink[];
 }
 
-/** One drafted rule a decision approves, shown as an artifact on its card (#5742; `decision_artifacts.artifact_of`). */
-export interface DecisionArtifact {
-  /** The folded card's key; empty for the decision's own draft. */
-  key: string;
-  title: string;
-  technique?: string | null;
-  /** The rule language as the draft names it (kql, spl, sigma...). */
-  language?: string | null;
-  code: string;
-}
-
 /** One source of a decision card, shown as a button under the question (#834). */
 interface WorkItemAskLink {
   label: string;
@@ -6807,8 +6796,6 @@ export interface WorkItem {
   ask?: WorkItemAsk | null;
   /** Set when the item needs a person and its ask is missing or incomplete (#834). */
   card_fallback?: WorkItemCardFallback | null;
-  /** The drafted rules its decision approves, shown as artifacts on the card (#5742); empty when none. */
-  decision_artifacts?: DecisionArtifact[];
   /** The CTEM case the item is about, when the reader may read it (#2370); only on the single-item read. */
   ctem_case?: WorkItemCtemCase | null;
   /** Every CTEM case the item serves, in order (#5627); only on the single-item read. */
@@ -15239,8 +15226,17 @@ export interface XtmHubRegistration {
   default_hub_url: string;
   registered_at: string | null;
   last_check_at: string | null;
-  /** What the Hub last answered: `active`, `inactive`, `unreachable` or `refused`. */
+  /** What the Hub last answered: `active`, `inactive`, `not_found`, `unreachable` or `refused`. */
   last_check_result: string | null;
+  /** XTM One mode only (absent or `null` otherwise): whether the Hub confirms the registration. */
+  connected?: boolean | null;
+  /** Why the platform is not connected: its identifier changed, or the Hub stopped confirming it. */
+  not_connected_reason?: "platform_id_changed" | "connectivity_lost" | null;
+  /** Who connected the platform; `null` for the deployer's automatic registration. */
+  connected_by_name?: string | null;
+  connected_by_id?: string | null;
+  /** The Hub organization, as last answered by the Hub; `null` until it has answered. */
+  hub_organization_name?: string | null;
   /** The public values the Hub's register page is opened with. */
   register_params: {
     platform_id: string;
@@ -15255,6 +15251,8 @@ export interface XtmHubRegistrationStatusInfo {
   hub_url: string | null;
   /** The backend's `XTM_HUB_DEFAULT_URL`: the XTM Hub the product switcher links to. */
   default_hub_url: string;
+  /** Whether the backend reaches the Hub; `null` in Copilot mode, where nothing is sent. */
+  hub_reachable?: boolean | null;
 }
 
 // --- Agent accounts ---------------------------------------------

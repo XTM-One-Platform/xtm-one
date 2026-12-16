@@ -723,19 +723,6 @@ def card_brief(description: str | None) -> str:
     return text[:CARD_FALLBACK_CHARS].rsplit(" ", 1)[0].rstrip() + "..."
 
 
-def _decision_artifacts(item: Any) -> list[dict[str, Any]]:
-    """The drafted artefacts of an item that waits for a person (#5742), else ``[]``."""
-    from app.services.decision_artifacts import decision_artifacts
-
-    if not getattr(item, "needs_human", None):
-        return []
-    return decision_artifacts(
-        getattr(item, "payload", None),
-        title=getattr(item, "title", None) or "",
-        description=getattr(item, "description", None),
-    )
-
-
 def _card_fallback(item: WorkItem) -> dict | None:
     """The readable card of a needs_human item whose ask is missing or incomplete, else ``None``.
 
@@ -819,8 +806,6 @@ def serialize_work_item(
         # What a decision card shows when its ask is missing or incomplete:
         # the brief and its links, never the bare title (#834). No model call.
         "card_fallback": _card_fallback(item),
-        # The drafted rules a decision card shows as artifacts (#5742): read from the payload, no write.
-        "decision_artifacts": _decision_artifacts(item),
         "blocked_why": blocked_why(item),
         # The agents its completion is routed to; None when nobody.
         "fleet_impact": getattr(item, "fleet_impact", None) or None,
@@ -2492,6 +2477,10 @@ async def create_work_item(
         # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
         # so its accept options say how many injects each removes from the case's re-run (#5646).
         payload = await resolve_failed_injects_at_create(db, key, payload, reader)
+        # A validation gate targets its case's own assets only (#5760): an outside host is refused.
+        from app.services.ctem_validation_targets import refuse_targets_outside_case
+
+        await refuse_targets_outside_case(db, key, payload, structured_ask)
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
         from app.services.ctem_execution_failure_link import fault_card_at_create
 
@@ -2747,6 +2736,7 @@ async def create_work_item(
                 description=description,
                 person=waits_for or user_uuid,
                 now=now,
+                ask=structured_ask,
             )
             if fold is not None:
                 await db.commit()
