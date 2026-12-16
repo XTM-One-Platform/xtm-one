@@ -34,14 +34,22 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tracing::{debug, warn};
 
+/// The one place the ring provider is built. rustls deprecated it (no
+/// post-quantum), but reqwest and tokio-tungstenite are on ring and aws-lc-rs
+/// would add a C toolchain to every release target.
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(ring_provider())
 }
 
 /// Make ring the process-wide provider, for any TLS client built without an
 /// explicit configuration. Idempotent.
 pub fn install_default_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
 }
 
 /// The certificates of a PEM bundle; refused when it holds none.
