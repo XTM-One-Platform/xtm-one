@@ -78,7 +78,7 @@ dependencies = [
   "python-pptx==1.0.2",
   "openpyxl==3.1.5",
   "xlrd==2.0.2",
-  "beautifulsoup4==4.14.3",
+  "beautifulsoup4==4.15.0",
   "trafilatura==2.0.0",
   "tld==0.13.2",  # Public suffix list (offline): a domain IOC must end on a real TLD (services/stix_extraction/iocs.py)
   "markdown==3.10.2",  # Markdown → HTML rendering for agent PDF/HTML file generation
