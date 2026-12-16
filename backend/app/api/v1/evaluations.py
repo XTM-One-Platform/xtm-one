@@ -4217,6 +4217,11 @@ async def update_evaluation(
         placebo_error = placebo_mode_error(stored_placebo, evaluation.execution_mode)
         if placebo_error:
             raise HTTPException(status_code=422, detail=placebo_error)
+    # The variants are checked against the new mode as at save time.
+    if evaluation.execution_mode != execution_mode_before:
+        variant_error = await variant_store.mode_error(db, evaluation)
+        if variant_error:
+            raise HTTPException(status_code=422, detail=variant_error)
 
     # Disabled model IDs stay a subset of the configured models.
     if body.model_ids is not None or body.disabled_model_ids is not None:

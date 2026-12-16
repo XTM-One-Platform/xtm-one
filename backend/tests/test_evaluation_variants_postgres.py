@@ -10,6 +10,7 @@ evaluation. The catalog alone: ``tests/test_evaluation_variant_ops.py``.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -210,6 +211,39 @@ async def test_a_variant_no_run_would_apply_is_refused(agent_fields, execution_m
             response = await client.post(_url(seed), json=_body(seed, changes=changes))
         assert response.status_code == 422
         assert message in response.json()["detail"]
+
+
+async def test_switching_to_llm_only_is_refused_while_a_variant_would_not_apply():
+    async with _scratch("variants_mode_switch") as scratch:
+        seed = await _seed(scratch.sessions)
+        evaluation_url = f"/api/v1/evaluations/{seed.evaluation_id}"
+        async with _client(scratch.sessions, seed.admin) as client:
+            guardrails = [{"op": "set", "target": "guardrails", "value": "Never guess."}]
+            created = await client.post(_url(seed), json=_body(seed, "Stricter", guardrails, enabled=False))
+            refused = await client.put(evaluation_url, json={"execution_mode": "llm_only"})
+            await client.delete(_url(seed, created.json()["id"]))
+            await client.post(_url(seed), json=_body(seed, "Cooler"))
+            accepted = await client.put(evaluation_url, json={"execution_mode": "llm_only"})
+
+        assert refused.status_code == 422, refused.text
+        assert "'Stricter' cannot run on an LLM Only evaluation" in refused.json()["detail"]
+        assert accepted.status_code == 200, accepted.text
+        async with scratch.sessions() as db:
+            assert (await db.get(Evaluation, uuid.UUID(seed.evaluation_id))).execution_mode == "llm_only"
+
+
+async def test_two_variants_of_one_name_at_once_store_one_and_refuse_the_other():
+    async with _scratch("variants_race") as scratch:
+        seed = await _seed(scratch.sessions)
+        async with _client(scratch.sessions, seed.admin) as client:
+            responses = await asyncio.gather(
+                client.post(_url(seed), json=_body(seed, "Cooler")),
+                client.post(_url(seed), json=_body(seed, "cooler")),
+            )
+
+        assert sorted(response.status_code for response in responses) == [201, 422]
+        async with scratch.sessions() as db:
+            assert len((await db.execute(select(EvaluationVariant))).scalars().all()) == 1
 
 
 async def test_names_are_unique_per_agent_and_never_the_reference_label():

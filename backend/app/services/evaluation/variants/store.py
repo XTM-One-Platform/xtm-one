@@ -33,8 +33,8 @@ from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationVariant
 from app.models.prompt import Prompt
-from app.services.evaluation.variants.ops import ChangeRefusedError, check_changes, check_name, parse_target
-from app.services.evaluation.variants.resolve import ResolvedChange, resolve_changes
+from app.services.evaluation.variants.ops import Change, ChangeRefusedError, check_changes, check_name, parse_target
+from app.services.evaluation.variants.resolve import check_against_agent
 
 # Enough for any sensitivity sweep a launch's execution cap lets run.
 MAX_VARIANTS_PER_AGENT = 20
@@ -47,11 +47,11 @@ class VariantNotFoundError(LookupError):
 @dataclass(frozen=True)
 class CheckedVariant:
     name: str
-    changes: list[ResolvedChange]
+    changes: list[Change]
 
     @property
     def stored_changes(self) -> list[dict[str, object]]:
-        return [resolved.change.as_dict() for resolved in self.changes]
+        return [change.as_dict() for change in self.changes]
 
 
 def runs_llm_only(evaluation: Evaluation) -> bool:
@@ -86,6 +86,9 @@ async def checked_variant(
     """
     agent = await _linked_agent(db, evaluation.id, agent_id)
     checked_name = check_name(name)
+    # The evaluation's row is locked until the write commits, so two requests at
+    # once never both pass the name check or the per-agent cap.
+    await db.execute(select(Evaluation.id).where(Evaluation.id == evaluation.id).with_for_update())
     siblings = select(EvaluationVariant).where(
         EvaluationVariant.evaluation_id == evaluation.id, EvaluationVariant.agent_id == agent_id
     )
@@ -97,7 +100,24 @@ async def checked_variant(
     if variant_id is None and len(others) >= MAX_VARIANTS_PER_AGENT:
         raise ChangeRefusedError(f"An agent has at most {MAX_VARIANTS_PER_AGENT} variants in an evaluation")
     parsed = check_changes(changes, llm_only=runs_llm_only(evaluation))
-    return CheckedVariant(checked_name, await resolve_changes(db, agent, parsed))
+    await check_against_agent(db, agent, parsed)
+    return CheckedVariant(checked_name, parsed)
+
+
+async def mode_error(db: AsyncSession, evaluation: Evaluation) -> str | None:
+    """Why the evaluation's variants cannot run in its execution mode, or ``None``.
+
+    Checked when the mode changes, as at save time: a variant LLM Only would not
+    apply is refused, never silently ignored.
+    """
+    if not runs_llm_only(evaluation):
+        return None
+    for variant in await list_variants(db, evaluation.id):
+        try:
+            check_changes(list(variant.changes or []), llm_only=True)
+        except ChangeRefusedError as exc:
+            return f"The variant '{variant.name}' cannot run on an LLM Only evaluation: {exc}"
+    return None
 
 
 async def list_variants(db: AsyncSession, evaluation_id: uuid.UUID) -> list[EvaluationVariant]:
