@@ -861,14 +861,24 @@ async def case_hosts(db: AsyncSession, organization_id: uuid.UUID | None, names:
     listed = list(dict.fromkeys(n for n in names if n))
     if organization_id is None or len(listed) < 2:
         return listed
+    found = await host_assets(db, organization_id, listed)
+    return listed if found is None else host_names(listed, *found)
+
+
+async def host_assets(
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+) -> tuple[AffectedHosts, dict[str, set[Any]]] | None:
+    """The distinct hosts of *names* and the canonical assets of each name (#5924); ``None`` when unreadable.
+
+    The one host join of the owner ratio, the patch title and the case's asset count.
+    """
     try:
         async with db.begin_nested():
-            _assets, _rank, _exclude, by_name = await _case_assets(db, organization_id, listed)
-        hosts, assets = await _affected_hosts(db, organization_id, listed, by_name)
-    except Exception:  # the inventory never breaks a title
+            _assets, _rank, _exclude, by_name = await _case_assets(db, organization_id, names)
+        return await _affected_hosts(db, organization_id, names, by_name)
+    except Exception:  # the inventory never breaks a read
         logger.info("CTEM case hosts unavailable", exc_info=True)
-        return listed
-    return host_names(listed, hosts, assets)
+        return None
 
 
 def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: str | None = None) -> Any:

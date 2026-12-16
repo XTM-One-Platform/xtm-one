@@ -119,6 +119,31 @@ async def test_names_no_inventory_asset_answers_keep_one_device_each(monkeypatch
     assert await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names) == owner_of.Route()
 
 
+@pytest.mark.asyncio
+async def test_the_case_asset_count_counts_one_laptop_on_two_unreconciled_assets_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The partner's case: a Defender asset and an Intune asset of one laptop, never merged; the matcher
+    # answers the name ambiguous, so the fold left it unresolved and the case read asset_count 2.
+    defender, intune = uuid.uuid4(), uuid.uuid4()
+    _reads(monkeypatch, {"laptop-01": {defender, intune}, "laptop-01.corp.example": {intune}})
+
+    async def matcher(_db: Any, _org: Any, names: Any, **_kw: Any) -> dict[str, tuple[str, str]]:
+        return {}
+
+    monkeypatch.setattr(case_assets, "inventory_names", matcher)
+    issue = SimpleNamespace(assets=("laptop-01", "laptop-01.corp.example"), assets_not_in_inventory=())
+    issues: dict[str, Any] = {"s-1": issue}
+    monkeypatch.setattr(
+        case_assets, "fold_issue", lambda i, r: SimpleNamespace(assets=tuple(case_assets.fold_names(i.assets, r)[0]))
+    )
+    assert await case_assets.fold_issues(cast("Any", Session()), uuid.uuid4(), issues) == 1
+    assert issues["s-1"].assets == ("laptop-01",)
+    # The owner basis names the duplicate.
+    hosts, _assets = await owner_of.host_assets(cast("Any", Session()), uuid.uuid4(), ["laptop-01"]) or (None, None)
+    assert hosts is not None and hosts.count == 1 and hosts.unreconciled == ("laptop-01",)
+
+
 def test_the_hosts_join_names_sharing_an_asset_and_count_a_name_on_two_assets_once() -> None:
     a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     hosts = owner_of.affected_hosts(["x", "x.corp", "y", "z"], {"x": {a, b}, "x.corp": {b}, "y": {c}})
