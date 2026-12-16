@@ -15,7 +15,7 @@ dependencies = [
   # Web framework
   "fastapi==0.136.1",
   "uvicorn[standard]==0.47.0",
-  "python-multipart==0.0.31",
+  "python-multipart==0.0.34",
 
   # Database
   "sqlalchemy[asyncio]==2.0.49",
