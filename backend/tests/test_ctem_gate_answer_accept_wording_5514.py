@@ -281,6 +281,9 @@ class _RepairDb:
             return _Result([self.case.id])
         if self.reads == 2:
             return _Result([self.case])
+        if "decisions" in str(stmt):
+            # The asked cards (#5966): none recorded for this case.
+            return _Result([])
         if "work_items" in str(stmt):
             return _Result(self.payloads)
         if "evidence_request" in stmt.compile().params.values():
