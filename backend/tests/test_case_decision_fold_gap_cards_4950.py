@@ -77,6 +77,11 @@ async def test_four_gap_cards_fold_into_one_decision_idempotently(monkeypatch: p
     monkeypatch.setattr(fold, "_case_is_open", is_open)
     monkeypatch.setattr(fold, "open_case_decisions", decisions)
     monkeypatch.setattr(fold, "note_line", lambda text_, now: text_)
+
+    async def never_refiled(db: object, key: object, cid: object) -> None:
+        return None
+
+    monkeypatch.setattr(fold, "_refiled_before", never_refiled)
     for _ in range(2):
         for technique in TECHNIQUES:
             folded = await fold.fold_into_open_decision(

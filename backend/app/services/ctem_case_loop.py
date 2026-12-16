@@ -1972,21 +1972,58 @@ JOINED_OPEN_CASE_CODE = "joined_open_case"
 RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
 
 
-async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
-    """The open upgrade case that already covers *signal*'s fix, ``None`` when none does (#4840).
+def cve_case_keys(signal: Any) -> set[str]:
+    """The ``patch:vulnerability/<cve>`` keys of the CVEs *signal* names, canonical (#5760, pure).
 
-    The case holds the fix's key, one of its aliases, or a key of its family (the same package in
-    the same repository, #3197), and its target ``fixed_version`` is at or above the version the
-    signal needs: upgrading to the case's target fixes the signal too. A version that cannot be
-    compared never matches (doubt opens nothing). Reads only; the caller joins.
+    Read from its fix key and its evidence and subject (:func:`signal_cves`).
     """
+    fix_key = str(getattr(fix_of(signal), "key", "") or "")
+    cves = [*signal_cves(signal), *(m.group(0).upper() for m in _CVE_ID.finditer(fix_key))]
+    return {canonical_key(f"patch:vulnerability/{cve}") for cve in cves}
+
+
+def _covers_cve(case: CtemCase, wanted: set[str]) -> bool:
+    """Whether *case* is an open patch case keyed on one of the CVE keys *wanted* (#5760, pure)."""
+    if case.remediation_kind != "patch" or not wanted:
+        return False
+    return any(canonical_key(k) in wanted for k in case.keys or [] if k.startswith("patch:vulnerability/"))
+
+
+def _found_on(signal: Any) -> str:
+    evidence = getattr(signal, "evidence", None)
+    return str(evidence.get("found_on_case") or "").strip() if isinstance(evidence, dict) else ""
+
+
+async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
+    """The open case that already covers *signal*'s fix, ``None`` when none does (#4840, #5760).
+
+    An upgrade case holds the fix's key, one of its aliases, or a key of its family (the same package
+    in the same repository, #3197), and its target ``fixed_version`` is at or above the version the
+    signal needs: upgrading to the case's target fixes the signal too. A version that cannot be
+    compared never matches (doubt opens nothing).
+
+    #5760: a patch case keyed ``patch:vulnerability/<cve>`` covers any signal naming that CVE (its
+    fix key or its CVEs), whatever ``fixed_version`` holds: a CVE case is one remediation for every
+    device it names. The case a side finding was found on (``evidence.found_on_case``) wins when it
+    is such a case. Reads only; the caller joins.
+    """
+    cases = await _open_cases(db, signal.organization_id, vertical)
+    cve_keys = cve_case_keys(signal)
+    if cve_keys:
+        found_on = _found_on(signal)
+        covering = [c for c in cases if _covers_cve(c, cve_keys)]
+        for case in covering:
+            if found_on and str(case.id) == found_on:
+                return case
+        if covering:
+            return covering[0]
     fix = fix_of(signal)
     if fix.kind != "upgrade" or not fix.fixed_version:
         return None
     from app.services.ctem_fixed_version import compare_versions
 
     wanted = {fix.key, canonical_key(fix.key), *fix.aliases}
-    for case in await _open_cases(db, signal.organization_id, vertical):
+    for case in cases:
         if case.remediation_kind != "upgrade" or not case.fixed_version:
             continue
         keys = case.keys or []
@@ -2009,10 +2046,13 @@ async def join_held_signal(
     """Join a signal the gate held on an admission threshold to the open case covering its fix (#4840).
 
     A signal held only on ``score_missing``, ``score_below_policy`` or ``dev_dependency`` whose fix an
-    open upgrade case already covers (:func:`covering_case`) is the same remediation: it joins that
-    case (its CVE then shows among the case's CVEs through the signal row) instead of the watchlist,
-    and its decision says so. Any other hold, a signal already in a case, no covering case, or case
-    opening paused for *vertical* (#1951) leaves the signal as the gate decided it. The caller commits.
+    open upgrade case, or an open CVE patch case (#5760), already covers (:func:`covering_case`) is
+    the same remediation: it joins that case (its CVE then shows among the case's CVEs through the
+    signal row) instead of the watchlist, and its decision says so. Joining a CVE case, the signal
+    records the CVE scores the case's members already hold (``case_scores``, #5760), so the case never
+    reads "no score read" for a CVE it scored. Any other hold, a signal already in a case, no covering
+    case, or case opening paused for *vertical* (#1951) leaves the signal as the gate decided it. The
+    caller commits.
     """
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     held = decision.get("reason_code")
@@ -2028,11 +2068,17 @@ async def join_held_signal(
     if case is None:
         return None
     fix = fix_of(signal)
-    if fix.key not in (case.keys or []):
+    cve_join = case.remediation_kind == "patch"
+    # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
+    if not cve_join and fix.key not in (case.keys or []):
         case.keys = [*(case.keys or []), fix.key]
     held_key = (case.keys or [fix.key])[0]
+    extra: dict[str, Any] = {}
+    if cve_join and (scores := await case_scores(db, case)):
+        extra["case_scores"] = scores
     signal.decision = {
         **decision,
+        **extra,
         "outcome": "case",
         "state": "confirmed",
         "reason": f"joined open case {held_key}; admission thresholds not applied"[:COLUMN_MAX],
@@ -2043,6 +2089,31 @@ async def join_held_signal(
     _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
+
+
+async def case_scores(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
+    """The highest CVSS and EPSS the signals of *case* hold, with their sources (#5760).
+
+    Read from each member signal's own facts (``ctem_cases_source.signal_own_facts``); a score no
+    member holds is left out (#2225: unknown, never 0). ``{}`` when the store cannot be read.
+    """
+    from app.services.ctem_cases_source import signal_own_facts
+
+    try:
+        async with db.begin_nested():
+            rows = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
+    except Exception:  # a score read never refuses a join
+        logger.info("CTEM case scores unreadable for case %s", getattr(case, "id", None), exc_info=True)
+        return {}
+    out: dict[str, Any] = {}
+    for row in rows:
+        facts = signal_own_facts(getattr(row, "evidence", None), getattr(row, "decision", None))
+        for name in ("cvss", "epss"):
+            value = facts.get(name)
+            if value is not None and (out.get(name) is None or value > out[name]):
+                out[name] = value
+                out[f"{name}_source"] = facts.get(f"{name}_source") or "case"
+    return out
 
 
 async def join_threat_hits(

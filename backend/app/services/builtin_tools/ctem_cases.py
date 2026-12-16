@@ -2965,6 +2965,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                     )
                     await db.commit()
+                    # #5741: a folded change re-filed before this apply was recorded is not asked again.
+                    from app.services.work_item_case_decision_fold import settle_refiled_after_answer
+
+                    await settle_refiled_after_answer(case.id, now=now)
                     refreshed = await _shown(db, wanted, org_id, vertical)
                     gaps = (refreshed[2] if refreshed else {}).get("detection_gaps") or []
                     return _dump({"case_id": str(case.id), "gap": next((g for g in gaps if g["key"] == gap_key), None)})
