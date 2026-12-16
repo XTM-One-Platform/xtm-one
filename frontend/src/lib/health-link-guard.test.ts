@@ -82,6 +82,7 @@ const DYNAMIC: Readonly<Record<string, string>> = {
   "components/health/ImprovementEvidence.tsx": "the evidence links the server resolves for this reader (hidden ones carry no href)",
   "pages/xtm-one/DashboardNotices.tsx": "its sharing notice opens /integrations[/<id>], a page with no route guard; not a Health link",
   "components/health/ModuleAnalysisSummary.tsx": "HEALTH_ANALYSIS_SETTINGS_PATH: the analysis switch in Settings > Platform Health, an administrator page on an administrator surface (#2961)",
+  "components/health/HealthOverviewTab.tsx": "the lost-runs row opens /agents/assignments/<id> of the run's own assignment, shown only to the administrators who read Platform Health (#5738)",
   "pages/settings/HealthStatusBlock.tsx": "ANALYSIS_BLOCKER_LINKS: /settings/platform, /settings/ai or the spend group's anchor, administrator pages on an administrator surface",
 };
 
