@@ -53,7 +53,7 @@
 # Stage 1: builder — compiles/installs dependencies. Never shipped: neither
 # final target inherits FROM this stage, only specific files are COPY'd out.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
+FROM docker.io/library/python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 ARG APT_FILE=apt.sandbox.base.txt
 ARG REQ_FILE=requirements.sandbox.base.txt
@@ -124,7 +124,7 @@ RUN mkdir -p /opt/console-scripts && \
 # hardened: no compilers/*-dev headers (only $RUNTIME_APT_FILE's shared-lib
 # subset is installed here), non-root by default.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS final-full
+FROM docker.io/library/python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS final-full
 
 ARG RUNTIME_APT_FILE=apt.sandbox.extended.runtime.txt
 
@@ -244,7 +244,7 @@ RUN set -eux; \
       | grep -vE '/(libc|libm|libdl|libpthread|librt|libutil|libresolv|libgcc_s|libstdc\+\+|libssl|libcrypto|libz|libzstd|libpython3\.14)\.so' \
       | while read -r lib; do cp -L "$lib" "/rootfs$libdir/$(basename "$lib")"; done
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:83b9b50586253821cf63ffcec87d3d94265a093ad30da232039af962dd8f4edf AS final-minimal
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS final-minimal
 
 COPY --from=busybox /rootfs/bin/ /bin/
 COPY --from=python-runtime /rootfs/ /
