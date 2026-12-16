@@ -1788,6 +1788,12 @@ async def open_from_signal(
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
+    # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
+    from app.services.ctem_accepted_device import hold_on_accepted
+
+    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
+        return None
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
@@ -2084,6 +2090,12 @@ async def join_held_signal(
     if case is None:
         return None
     fix = fix_of(signal)
+    # #5935: a device accepted as a risk for this CVE or fix joins no covering case either: the held signal
+    # stays on the watchlist, now on the acceptance, and the accepted case records the sighting.
+    from app.services.ctem_accepted_device import hold_on_accepted
+
+    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now or datetime.now(UTC)) is not None:
+        return None
     cve_join = case.remediation_kind == "patch"
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
     if not cve_join and fix.key not in (case.keys or []):
