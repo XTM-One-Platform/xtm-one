@@ -123,7 +123,13 @@ async def run_in_cpu_lane[T](work: Callable[[], T], *, lane: Literal["gate", "bu
     """
     from app.services.ctem_signal_inbox import add_lane_cpu
 
+    queued = time.monotonic()
     async with _cpu_lane(lane):
+        # #5988: the seconds a gate decision waited for a place of the lane, named in its timings: a cut
+        # decision of the lookup retry said nothing of the 5-7 s it spent queued behind prefetch resolves.
+        timings = _EVALUATE_TIMINGS.get()
+        if timings is not None:
+            timings["lane_wait"] = round(timings.get("lane_wait", 0.0) + time.monotonic() - queued, 3)
         answer, seconds = await asyncio.to_thread(_timed_cpu, work)
     add_lane_cpu(getattr(getattr(work, "func", work), "__name__", "work"), seconds)
     return answer
@@ -1594,8 +1600,22 @@ async def _prepare_rows(
         db, rows, profiles=profiles, release=release, deadline=deadline, states=states, stats=stats
     )
     # #4524: the threat software and fixed versions of every row in one access per reader, concurrently.
+    # #5988: the lookup retry (*row_seconds*) takes the threat and fix reads of the head rows its window can
+    # prepare (:func:`prefetch_row_bound`), never of its whole chunk: the resolves of 25 rows queued on the
+    # CPU lane outlived the window, the prefetch answered nothing, and the decisions waited behind them.
+    head = rows if row_seconds is None else rows[: prefetch_row_bound(len(rows), deadline)]
+    if stats is not None and row_seconds is not None:
+        stats["rows_bulk"] = round(stats.get("rows_bulk", 0.0) + len(head), 3)
     await _prefetch_rows_bulk(
-        db, rows, profiles=profiles, links=links, release=release, deadline=deadline, states=states, stats=stats
+        db,
+        head,
+        profiles=profiles,
+        links=links,
+        release=release,
+        deadline=deadline,
+        states=states,
+        stats=stats,
+        measure=row_seconds is not None,
     )
     for index, row in enumerate(rows):
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
@@ -1661,6 +1681,43 @@ def _row_read_deadline(row_seconds: float | None, deadline: float | None) -> Ite
 
 #: #4409 fourth reopen: the share of the prefetch window the bulk CVE read may take; the rest is the rows' own work.
 BULK_READ_SHARE = 0.5
+#: #5988: the CPU seconds one row's bulk threat and fix prefetch is taken to cost until a pass of this process
+#: measured it: a cold resolve on a large profile is about 1 s, run :data:`CPU_LANE_SIZE` at a time.
+PREFETCH_ROW_SECONDS = 1.0
+#: #5988: the CPU seconds per row the bounded bulk prefetches of this process measured (``None``: not yet).
+_prefetch_row_cost: list[float | None] = [None]
+
+
+def prefetch_row_bound(rows: int, deadline: float | None) -> int:
+    """#5988: how many of *rows* the lookup retry's bulk threat and fix prefetch takes before *deadline*.
+
+    :data:`BULK_READ_SHARE` of the seconds left, times the :data:`CPU_LANE_SIZE` resolves run at once, over
+    the measured cost per row (:data:`PREFETCH_ROW_SECONDS` before any measure); at least one row, so the
+    rows behind the bound are still prepared one by one within their row limit.
+    """
+    if deadline is None or rows <= 0:
+        return max(0, rows)
+    cost = max(0.01, _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS)
+    # A quarter of the window is kept as margin: a prefetch its window cuts seeds nothing at all.
+    window = max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE * 0.75
+    return max(1, min(rows, int(window * CPU_LANE_SIZE / cost)))
+
+
+def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
+    """#5988: fold one bounded bulk prefetch of *rows* rows that took *seconds* into the cost per row.
+
+    A prefetch its deadline *cut* doubles the cost known (its own figure says nothing of the rows not reached);
+    one that answered averages its own cost with the cost known.
+    """
+    if rows <= 0:
+        return
+    known = _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS
+    if cut:
+        measured = max(known * 2, seconds * CPU_LANE_SIZE / rows)
+    else:
+        measured = seconds * CPU_LANE_SIZE / rows
+        measured = measured if _prefetch_row_cost[0] is None else (measured + known) / 2
+    _prefetch_row_cost[0] = min(60.0, max(0.01, measured))
 #: #5949: the phase key suffix a bulk CVE read that answered nothing is counted under, by its lookup state.
 BULK_UNANSWERED = {
     "no reader": "no_reader",
@@ -1776,8 +1833,11 @@ async def _prefetch_rows_bulk(
     deadline: float | None,
     states: tuple[str, ...],
     stats: dict[str, float] | None = None,
+    measure: bool = False,
 ) -> int:
     """#4524: the threat software and the CVE fixed versions of *rows*, read up front; never raises.
+
+    *measure* (#5988, the lookup retry) folds its seconds into the cost per row :func:`prefetch_row_bound` reads.
 
     After the bulk CVE read, each row still read its threat software (#2523) and its fixed versions
     (#2829) one by one, each with its own credential lookup and HTTP client (~0.14 s a row on a production
@@ -1870,8 +1930,13 @@ async def _prefetch_rows_bulk(
                 found = (answer, gate.LOOKUP_READ) if answer is not None else None
                 seeded += _seed_read(db, key, found, failed)
         stats["row_keys_seeded"] = round(stats.get("row_keys_seeded", 0.0) + seeded, 3)
+        if measure:
+            _measure_prefetch(len(rows), time.monotonic() - started, cut=False)
         return seeded
     except ReadDeadlinePassedError:
+        if measure:
+            _measure_prefetch(len(rows), time.monotonic() - started, cut=True)
+        stats["row_bulk_cut"] = round(stats.get("row_bulk_cut", 0.0) + 1, 3)
         return 0
     except Exception:
         logger.warning("CTEM scope gate: bulk threat and fix prefetch not taken", exc_info=True)
@@ -2598,6 +2663,10 @@ async def _decide_again(
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
+    #5988: with *rotate* and *row_seconds*, a row the decision bound cut after it ran at least
+    :data:`LOOKUP_CUT_MIN_SECONDS` is rotated with its attempt counted too when the call decided no row, so
+    the same head rows never use up run after run; *phases* gets ``rows_decided``.
+
     *prefetched*: the caller already took the OpenCTI reads of *rows* outside its savepoint
     (:func:`prefetch_held`), so they are not prepared again here (#2781).
 
@@ -2687,6 +2756,7 @@ async def _decide_again(
     # #4409 third reopen: the rows the decision step got and the slowest row's seconds by step, in the outcome.
     slowest: dict[str, float] = {}
     cut = [] if cut is None else cut
+    bound_cut: list[tuple[Any, Any]] = []
     try:
         await _decide_rows(
             db,
@@ -2704,8 +2774,12 @@ async def _decide_again(
             slowest,
             row_seconds=row_seconds,
             cut=cut,
+            bound_cut=bound_cut,
         )
         if rotate:
+            # #5988: no row decided: the rows the decision bound cut after a real try are charged and rotated too.
+            if not _decided(counts):
+                cut.extend(bound_cut)
             # A cut row's savepoint rolled back: it is only written here, never read (its attributes may be expired).
             held = {id(row) for row, _previous in cut}
             for row, previous in cut:
@@ -2720,6 +2794,7 @@ async def _decide_again(
             for step, seconds in spent.items():
                 phases[step] = round(phases.get(step, 0.0) + seconds, 3)
             phases["rows_prepared"] = phases.get("rows_prepared", 0) + len(rows)
+            phases["rows_decided"] = phases.get("rows_decided", 0) + _decided(counts)
             if slowest and slowest.get("total", 0.0) > phases.get("slowest_row", 0.0):
                 for step in [key for key in phases if key.startswith("slowest_row_")]:
                     del phases[step]
@@ -2728,6 +2803,16 @@ async def _decide_again(
                     if step != "total":
                         phases[f"slowest_row_{step}"] = seconds
     return counts
+
+
+def _decided(counts: dict[str, int]) -> int:
+    """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``)."""
+    return sum(n for state, n in counts.items() if state not in ("deferred", "failed"))
+
+
+#: #5988: the seconds a row's decision must have run before a cut by the decision bound charges it an attempt
+#: (when its call decided no row): a row cut a moment after it started was never really tried.
+LOOKUP_CUT_MIN_SECONDS = 1.0
 
 
 async def _decide_rows(
@@ -2747,6 +2832,7 @@ async def _decide_rows(
     *,
     row_seconds: float | None = None,
     cut: list[tuple[Any, Any]] | None = None,
+    bound_cut: list[tuple[Any, Any]] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
@@ -2759,6 +2845,8 @@ async def _decide_rows(
     #4409 third reopen: *slowest* gets the slowest row's seconds by step of :func:`evaluate` and its ``total``.
     #5949: *row_seconds* (with *isolate*) cuts one row's decision past these seconds or *deadline*; the row
     is counted ``deferred`` and added to *cut* with the decision it held before, for the caller to rotate.
+    #5988: a row *deadline* cut first, after :data:`LOOKUP_CUT_MIN_SECONDS`, goes to *bound_cut* instead; a cut
+    row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     """
     since = 0
     last_commit = time.monotonic()
@@ -2828,6 +2916,12 @@ async def _decide_rows(
                 counts["deferred"] = counts.get("deferred", 0) + 1
                 if cut is not None and row_seconds is not None and limit >= row_seconds:
                     cut.append((row, previous))
+                elif bound_cut is not None and row_seconds is not None and limit >= LOOKUP_CUT_MIN_SECONDS:
+                    bound_cut.append((row, previous))
+                timings["unfinished"] = round(
+                    max(0.0, time.monotonic() - started - sum(timings.values())),
+                    3,
+                )
                 continue
             except Exception as exc:
                 if session_unusable(exc):
