@@ -27,6 +27,7 @@ TOOLS = (
     "move_microsoft_drive_file",
     "delete_microsoft_drive_file",
     "convert_microsoft_drive_file_to_pdf",
+    "create_microsoft_drive_folder",
 )
 
 
