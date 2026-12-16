@@ -24953,6 +24953,7 @@
   "Finding not found": "検出事項が見つかりません",
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
+  "Device with no name": "名前のないデバイス",
   "Sensor coverage": "センサーのカバレッジ",
   "Last check-in": "最終チェックイン",
   "The EDR still sees this device check in, but its sensor has sent no activity since {date}.": "EDR はこのデバイスのチェックインを引き続き確認していますが、センサーは {date} 以降アクティビティを送信していません。",
@@ -24988,6 +24989,17 @@
   "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
   "Drafted rule": "作成済みルール",
   "Drafted rules": "作成済みルール",
-  "{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}": "{count, plural, other {{sources} の # 件のシグナルはデバイスを ID でのみ示しています}}",
-  "{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}": "{count, plural, other {# 件のシグナルはデバイスを ID でのみ示しています}}"
+  "Open card": "カードを開く",
+  "Decision {n}": "判断 {n}",
+  "Decisions in this step": "このステップの判断",
+  "A decision on this case": "このケースの判断事項",
+  "Waiting for: {decision} and {more, plural, other {# more}}": "待機中: {decision} ほか {more, plural, other {# 件}}",
+  "{count, plural, one {# decision} other {# decisions}} in this step, {waiting, plural, =0 {none waiting for you} other {# waiting for you}}": "このステップの判断 {count, plural, other {# 件}}、{waiting, plural, =0 {あなたの回答待ちはありません} other {# 件があなたの回答待ち}}",
+  "Whether the failed execution is fixed or accepted, before the case's next re-run": "ケースの次回再実行の前に、失敗した実行を修正済みとするか受け入れるか",
+  "How to close the detection gap the case found": "ケースが見つけた検知のギャップをどう埋めるか",
+  "Whether the detection rule goes to production": "検知ルールを本番に適用するか",
+  "Related intelligence": "関連インテリジェンス",
+  "Intelligence drafts linked to this case. They are not decisions of the case.": "このケースに関連付けられたインテリジェンスの下書きです。ケースの判断ではありません。",
+  "Intelligence draft": "インテリジェンスの下書き",
+  "Whether the hunt package for this threat goes to the live graph": "この脅威のハントパッケージを本番グラフに反映するかの判断"
 }
