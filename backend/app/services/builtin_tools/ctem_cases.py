@@ -1181,6 +1181,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     version_history.with_asset_count(row, history.get(uuid.UUID(row["id"]), []))
                     # The case page on the XTM One host (#3063), as get_ctem_case serves it.
                     row["url"] = case_page_url(row["id"])
+                from app.services import ctem_version_match as version_match
+
+                # #5903: the inventory's running versions clear "no running version reported", as get_ctem_case reads it.
+                await version_match.reconcile_rows_unverified(db, rows)
                 from .ctem_signals import case_signal_scope
 
                 # Which signal rule applied, so an empty list is never read as no case (#1359), and the

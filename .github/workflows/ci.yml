@@ -9,10 +9,16 @@ name: CI
 # them with the static checks again, since two pull requests each green on
 # their own can still land a failure together. In the queue each suite runs
 # only what the merge group's change reaches (the select job,
-# backend/tests/selection.py, dev-docs/ci-test-selection.md); any other run -
-# the nightly one on main, a manual one, a push to main - runs every job.
+# backend/tests/selection.py, dev-docs/ci-test-selection.md); a manual run
+# given a `base` runs only what its branch changed since it left that ref; any
+# other run - the nightly one on main, a push to main - runs every job.
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Run only what the branch changed since it left this ref (main, a branch, a SHA); empty runs everything"
+        required: false
+        default: ""
   pull_request:
   # The merge queue tests the exact commit main moves to, so a merge does not
   # run the suites again. main runs them to refresh the caches the queue
@@ -249,7 +255,8 @@ jobs:
         uses: ./.github/actions/fail-fast
 
   # Sizes every suite from the merge group's own change (base_sha..sha), which
-  # is safe only under ALLGREEN grouping; every other event runs everything.
+  # is safe only under ALLGREEN grouping, or from a manual run's `base`; every
+  # other event runs everything.
   # Rules and that dependency: dev-docs/ci-test-selection.md.
   select:
     name: Test selection
@@ -273,13 +280,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # The checkout is one commit deep: the base is fetched on its own, and
-      # the diff of two commits needs no history between them.
-      - name: Fetch the merge group's base
-        if: github.event_name == 'merge_group'
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      - name: Fetch the selection base
+        id: base
+        uses: ./.github/actions/selection-base
+        with:
+          base: ${{ inputs.base }}
 
       - uses: ./.github/actions/backend-venv
 
@@ -308,9 +313,9 @@ jobs:
         working-directory: backend
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
-          if [ "$EVENT" = merge_group ]; then
+          if [ -n "$BASE_SHA" ]; then
             scope=(--base "$BASE_SHA")
           else
             scope=(--full "a $EVENT run runs every suite")

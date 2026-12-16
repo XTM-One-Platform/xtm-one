@@ -394,6 +394,9 @@ async def list_ctem_cases(
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
             version_history.with_asset_count(row, versions.get(case_id, []))
+    # #5903: the inventory's running versions clear "no running version reported", as the case read does.
+    async with view_of.timed("versions"):
+        await version_match.reconcile_rows_unverified(db, rows)
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
