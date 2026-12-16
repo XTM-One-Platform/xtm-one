@@ -26,6 +26,7 @@ from app.models.work_item import WorkItem
 from app.services import ctem_case_stall as stall
 from app.services import ctem_gate_order as order
 from app.services import pir_desk_case_fold as pir
+from app.services import work_item as work_item_service
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -72,11 +73,33 @@ def test_a_legacy_hits_or_followup_card_is_about_one_threat() -> None:
 
 
 def test_the_waiting_reader_counts_hunt_cards_and_never_filing_cards() -> None:
-    """F with the shared reader of #5834: one rule for pending_decisions, waiting_on and case_decisions."""
-    hunt = {"family": "pir_desk", "waiting": True, "scope": "hunt"}
-    filing = {"family": "pir_desk", "waiting": True, "scope": "filing"}
-    kept = [d for d in (hunt, filing) if d.get("family") != "pir_desk" or d.get("scope") == order.PIR_HUNT_SCOPE]
-    assert kept == [hunt]
+    """F with the shared reader of #5834: ``decisions_wait`` counts a hunt card, never a filing card."""
+    hunt = {"family": "pir_desk", "waiting": True, "scope": "hunt", "asked_at": "2026-12-16T09:00:00+00:00"}
+    filing = {"family": "pir_desk", "waiting": True, "scope": "filing", "asked_at": "2026-12-16T08:00:00+00:00"}
+    waited = order.decisions_wait(None, [hunt, filing], owner="owner-1")
+    assert waited == {"gate": None, "by": "owner-1", "since": hunt["asked_at"], "decisions": 1}
+    assert order.decisions_wait(None, [filing], owner="owner-1") is None
+
+
+async def test_pending_decisions_keeps_hunt_cards_and_drops_filing_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F: the real ``pending_decisions`` reads ``pir_card_scope`` on each PIR desk card of the case."""
+
+    async def no_cards(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    async def pir_cards(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {"work_item_id": "hunt", "scope": order.PIR_HUNT_SCOPE, "_at": "1"},
+            {"work_item_id": "filing", "scope": order.PIR_FILING_SCOPE, "_at": "2"},
+        ]
+
+    monkeypatch.setattr(order, "_open_execution_faults", no_cards)
+    monkeypatch.setattr(order, "_open_pir_desk_cards", pir_cards)
+    monkeypatch.setattr(order, "_open_detection_gap_cards", no_cards)
+    monkeypatch.setattr(order, "_open_rule_change_cards", no_cards)
+    monkeypatch.setattr(work_item_service, "list_work_items", no_cards)
+    found = await order.pending_decisions(CASE_T, user_id="u")
+    assert [d.get("work_item_id") for d in found] == ["hunt"]
 
 
 # -- the desk prompts (A, C) -----------------------------------------------------------------------
@@ -182,6 +205,30 @@ async def test_a_hunt_card_makes_its_case_wait_on_a_person() -> None:
         case_id = await _case(sessions, world)
         payload = {"draft_scope": "hunt", "threat_id": THREAT_T, "ctem_case_id": str(case_id)}
         await _card(sessions, world, DRAFT_KEY, payload)
+        assert await _waits(sessions, case_id)
+
+
+@pytest.mark.integration
+async def test_a_legacy_followup_card_makes_its_case_wait_on_a_person() -> None:
+    """E in the sweep: a hits or follow-up card with no ``draft_scope`` is a hunt card, as ``pir_card_scope`` reads it."""
+    async with _database() as sessions:
+        world = await _world(sessions)
+        case_id = await _case(sessions, world)
+        await _card(sessions, world, "opencti:pir-desk:followup:hits:rule-1", {"ctem_case_id": str(case_id)})
+        assert await _waits(sessions, case_id)
+
+
+@pytest.mark.integration
+async def test_a_legacy_single_threat_draft_card_makes_its_case_wait_and_a_mixed_one_does_not() -> None:
+    """E in the sweep: one threat and one case is hunt; several cases or threats is filing."""
+    async with _database() as sessions:
+        world = await _world(sessions)
+        case_id = await _case(sessions, world)
+        mixed = {"threat_ids": [THREAT_T, THREAT_U], "ctem_case_ids": [str(case_id)]}
+        await _card(sessions, world, DRAFT_KEY, mixed)
+        assert not await _waits(sessions, case_id)
+        single = {"threat_ids": [THREAT_T], "ctem_case_ids": [str(case_id)]}
+        await _card(sessions, world, f"{DRAFT_KEY}-2", single)
         assert await _waits(sessions, case_id)
 
 
