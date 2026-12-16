@@ -3974,6 +3974,20 @@ def build_tools(
 
             return format_entity_list(software, _fmt, noun="software")
 
+    def _same_recommendation_id(rec: dict[str, Any], recommendation_id: str) -> bool:
+        return str(rec.get("id", "")).casefold() == recommendation_id.casefold()
+
+    def _recommended_fix_suffix(rec: dict[str, Any]) -> str:
+        parts = [
+            f"{label}: {rec[key]}"
+            for key, label in (
+                ("recommendedVersion", "Recommended version"),
+                ("recommendedProgram", "Recommended program"),
+            )
+            if rec.get(key)
+        ]
+        return f"\n    {' | '.join(parts)}" if parts else ""
+
     async def list_defender_security_recommendations(
         count: int = 25, odata_filter: str = "", name_contains: str = ""
     ) -> str:
@@ -4019,6 +4033,7 @@ def build_tools(
                     f"    Public exploit: {r.get('publicExploit', '?')} | "
                     f"Active alert: {r.get('activeAlert', '?')} | "
                     f"Remediation: {r.get('remediationType', '?')}"
+                    f"{_recommended_fix_suffix(r)}"
                 )
 
             return format_entity_list(recs, _fmt, noun="recommendation")
@@ -4041,7 +4056,33 @@ def build_tools(
             if err:
                 return err
             r = resp.json()
+            if not _same_recommendation_id(r, recommendation_id):
+                # The single-object endpoint can resolve an id to another
+                # recommendation of the same product (a va- id answered with a
+                # scid- control, #5925): resolve it through the exact filter.
+                quoted = _odata_quote(recommendation_id)
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_MDE_BASE}/recommendations",
+                    _PROVIDER,
+                    f"find recommendation {recommendation_id}",
+                    headers=_headers(access_token),
+                    params={"$filter": f"id eq '{quoted}'"},
+                )
+                if err or resp is None:
+                    return err or f"Error: Defender gave no answer for recommendation {recommendation_id}."
+                matches = [m for m in resp.json().get("value", []) if _same_recommendation_id(m, recommendation_id)]
+                if len(matches) != 1:
+                    found = "no recommendation" if not matches else f"{len(matches)} recommendations"
+                    return (
+                        f"Error: Defender answered recommendation {r.get('id', '?')} for id "
+                        f"{recommendation_id}, and the exact id filter found {found}. "
+                        "Check the id with list_defender_security_recommendations."
+                    )
+                r = matches[0]
             lines = [
+                f"Id: {r.get('id', recommendation_id)}",
                 f"Recommendation: {r.get('recommendationName', '?')}",
                 f"Product: {r.get('vendor', '?')} {r.get('productName', '?')} | "
                 f"Recommended version: {r.get('recommendedVersion', 'N/A')}",
@@ -4054,6 +4095,8 @@ def build_tools(
                 f"Active alert: {r.get('activeAlert', '?')}",
                 f"Remediation type: {r.get('remediationType', '?')}",
             ]
+            if r.get("recommendedProgram"):
+                lines.append(f"Recommended program: {r['recommendedProgram']}")
             threats = r.get("associatedThreats", []) or []
             if threats:
                 lines.append(f"Associated threats: {', '.join(str(t) for t in threats)}")
