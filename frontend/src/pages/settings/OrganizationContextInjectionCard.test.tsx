@@ -18,8 +18,7 @@ const put = vi.mocked(api.put);
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization/injection")
-      return { enabled: true, categories: [], available_categories: ["primary_assets", "software"] };
+    if (path === "/organization/injection") return { enabled: true };
     throw new Error(`unexpected GET ${path}`);
   });
   put.mockImplementation(async (_path: string, body: unknown) => body);
@@ -33,7 +32,7 @@ describe("OrganizationContextInjectionCard", () => {
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
-  it("offers no preloaded categories, at rest or on Edit (#2443)", async () => {
+  it("offers no category selection, at rest or on Edit (#5929)", async () => {
     renderWithProviders(<OrganizationContextInjectionCard />);
     const card = await screen.findByTestId("settings.organization.injection");
     await waitFor(() => expect(card.textContent).toContain("On"));
