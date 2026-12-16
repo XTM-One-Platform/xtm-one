@@ -7,7 +7,8 @@
  *
  * Several cards read as tabs, one per decision, with the step's count in the heading, so the person moves from one
  * to the next without leaving the case. A tab's label is cut to its width with the full title in a `Tip`, and a
- * waiting tab says so to a screen reader too (UX round 1 on #5834, B1).
+ * waiting tab says so to a screen reader too (UX round 1 on #5834, B1). The tab keeps its own Tabs `data-state` under
+ * the Tip, so the selected tab reads in brand colour (UX round 2 on #5834, B6).
  *
  * Each card is drawn as the gate step next to it draws its decision (UX round 1 on #5834, B3): the shared status
  * row of `GateDecisionRecord` (the Waiting or Being applied chip, the wait and deadline, the explanation), then,
@@ -137,7 +138,7 @@ export function CaseRelatedIntelligence({ cards }: { cards: readonly CtemCaseDec
   if (list.length === 0) return null;
   const open = (id: string) => (openDecision ? openDecision(id) : navigate(workItemPath(id)));
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-label={t_i18n("Related intelligence")} data-testid="ctem-case-related-intelligence">
+    <section className="mt-4 flex min-w-0 flex-col gap-2 border-t border-elevation-subtle-soft pt-4" aria-label={t_i18n("Related intelligence")} data-testid="ctem-case-related-intelligence">
       <span className="font-medium">{t_i18n("Related intelligence")}</span>
       <span className="text-default-secondary">{t_i18n("Intelligence drafts linked to this case. They are not decisions of the case.")}</span>
       <ul className="flex min-w-0 flex-col gap-2">
@@ -186,9 +187,18 @@ export function CaseDecisionCards({ decisions }: { decisions: readonly CtemCaseD
         <TabsList className="max-w-full overflow-x-auto" aria-label={t_i18n("Decisions in this step")}>
           {cards.map((card, i) => {
             const label = card.title || t_i18n("Decision {n}", { n: i + 1 });
+            // The Tip's trigger slot writes its own `data-state` (closed, delayed-open) on the tab, which would hide
+            // the selected tab's style (UX round 2 on #5834, B6). A prop of the child wins over the slot's, so the tab
+            // states its Tabs state itself and the Tip still opens on hover and focus of the whole tab.
+            const selected = card.work_item_id === value;
             return (
               <Tip key={card.work_item_id} content={label}>
-                <TabsTrigger value={card.work_item_id} className="min-w-0 max-w-[220px]" data-testid="ctem-case-decision-card-tab">
+                <TabsTrigger
+                  value={card.work_item_id}
+                  data-state={selected ? "active" : "inactive"}
+                  className="min-w-0 max-w-[220px]"
+                  data-testid="ctem-case-decision-card-tab"
+                >
                   <span className="min-w-0 truncate">{label}</span>
                   {card.waiting && (
                     <>

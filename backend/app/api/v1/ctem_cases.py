@@ -1553,6 +1553,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # a row with no product reading says when each source last saw the asset.
             case_versions.set_apart_unaffected(affected)
             await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
+            # #5772: the members still affected, so a header can say "N members, 0 affected".
+            affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
         return {
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).

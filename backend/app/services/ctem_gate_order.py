@@ -133,6 +133,41 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     )
 
 
+#: A case note that says its next step waits on a person (#5873): "waits for a person", "waiting on a decider".
+_ANNOUNCED_PERSON_WAIT = re.compile(
+    r"\b(?:waits?|waiting)\s+(?:for|on)\s+(?:a|the|one)\s+(?:person|human|decider|approver)\b", re.IGNORECASE
+)
+
+
+def announces_person_wait(note: object) -> bool:
+    """Whether a case note says its next step waits on a person (#5873). Pure.
+
+    The caller reads the case's open decision keys only for such a note, so a plain
+    note costs no read.
+    """
+    return isinstance(note, str) and bool(_ANNOUNCED_PERSON_WAIT.search(note))
+
+
+def announced_wait_refusal(note: object, case_id: str, open_keys: set[str]) -> str | None:
+    """Why an agent's case note announcing a person's decision is refused, else ``None`` (#5873). Pure.
+
+    A loop run that writes "this waits for a person" and files no decision card leaves the
+    case with nobody asked: the note is refused until one open ``needs_human`` item keyed
+    ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`), so the run
+    files the card or fails visibly, never ends on the prose alone.
+    """
+    if not announces_person_wait(note):
+        return None
+    if any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
+        return None
+    return (
+        "the note says the next step waits for a person, and no open decision item of this case exists: file "
+        f"it first with create_work_item (correlation_key ctem:, then what it decides, then :{case_id}, for "
+        f"instance ctem:mobilize:{case_id}; needs_human true, an ask with its question, options and "
+        "recommendation, addressed to the person or team who decides), then write the note; nothing was written"
+    )
+
+
 def decision_deadline_of(item: Mapping[str, Any]) -> Any:
     """The deadline a decision item's card shows: ``ask.deadline``, else ``due_at`` (#4975).
 
@@ -276,47 +311,16 @@ PIR_HUNT_SCOPE = "hunt"
 PIR_FILING_SCOPE = "filing"
 
 
-#: #5875: the PIR desk keys that are about one threat by construction (a hunt rule's hits, a threat's follow-up).
-_PIR_THREAT_CARD_PREFIXES: tuple[str, ...] = (f"{PIR_DESK_PREFIX}followup:",)
-#: #5875: the PIR desk draft approval keys (``opencti_pir_desk.DRAFT_APPROVAL_PREFIX``).
-_PIR_DRAFT_CARD_PREFIX = f"{PIR_DESK_PREFIX}approval:draft:"
-
-
-def pir_card_scope(payload: object, key: object = None) -> str:
+def pir_card_scope(payload: object) -> str:
     """Whether a PIR desk card is a decision of its case (``hunt``) or outside cases (``filing``), #5875. Pure.
 
-    Read from the card's own ``payload.draft_scope``: ``hunt`` or ``filing`` when it says so. A legacy card
-    with no ``draft_scope`` (rule E of #5875, read time, nothing rewritten): a hits or follow-up card
-    (*key* under ``opencti:pir-desk:followup:``) is about one threat and stays ``hunt``; a draft card is
-    ``hunt`` only when it names exactly one case and exactly one threat (``threat_id`` or a one-entry
-    ``threat_ids``), else ``filing``. Anything unreadable answers ``filing``, so no card borrows a case's
-    priority, SLA or wait by default. The one place the rule lives: the case read, ``pending_decisions``,
-    ``decisions_wait`` and the stall sweep all ask it.
+    Read from the card's own ``payload.draft_scope``: ``hunt`` only when it says so; a filing card, a legacy
+    card with no ``draft_scope`` and anything unreadable answer ``filing``, so no card borrows a case's
+    priority, SLA or wait by default. The one place the rule lives: the case read, ``pending_decisions``
+    and ``decisions_wait`` all ask it.
     """
-    if not isinstance(payload, Mapping):
-        payload = {}
-    scope = str(payload.get("draft_scope") or "").strip().lower()
-    if scope in (PIR_HUNT_SCOPE, PIR_FILING_SCOPE):
-        return scope
-    text = str(key or "").strip()
-    if text.startswith(_PIR_THREAT_CARD_PREFIXES):
-        return PIR_HUNT_SCOPE
-    if text.startswith(_PIR_DRAFT_CARD_PREFIX) and _legacy_single_threat(payload):
-        return PIR_HUNT_SCOPE
-    return PIR_FILING_SCOPE
-
-
-def _legacy_single_threat(payload: Mapping[str, Any]) -> bool:
-    """A legacy draft card naming exactly one case and exactly one threat (#5875 E). Pure."""
-    from app.services.work_item_ctem_case import payload_case_ids
-
-    threats: set[str] = set()
-    if payload.get("threat_id"):
-        threats.add(str(payload.get("threat_id")).strip().lower())
-    listed = payload.get("threat_ids")
-    if isinstance(listed, list | tuple):
-        threats |= {str(v).strip().lower() for v in listed if v}
-    return len(threats) == 1 and len(payload_case_ids(dict(payload))) == 1
+    scope = payload.get("draft_scope") if isinstance(payload, Mapping) else None
+    return PIR_HUNT_SCOPE if str(scope or "").strip().lower() == PIR_HUNT_SCOPE else PIR_FILING_SCOPE
 
 
 async def _open_pir_desk_cards(
@@ -363,7 +367,7 @@ async def _open_pir_desk_cards(
                 "deadline": decision_deadline_of(item),
                 **decision_version(payload, fixed_version),
                 **({"family": "pir_desk", **_waiting(item)} if answered else {}),
-                "scope": pir_card_scope(payload, item.get("correlation_key")),
+                "scope": pir_card_scope(payload),
                 "_at": item.get("created_at") or "",
             }
         )

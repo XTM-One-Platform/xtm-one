@@ -1482,6 +1482,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
+                from app.services import ctem_gate_order
+
+                if note and ctem_gate_order.announces_person_wait(note):
+                    # A note that announces a person's decision comes with its card (#5873): the run
+                    # files it or the write fails visibly, never ends on the prose alone. A plain
+                    # note reads no decision key.
+                    refusal = ctem_gate_order.announced_wait_refusal(
+                        note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+                    )
+                    if refusal:
+                        raise rules.CaseRuleError(refusal)
                 owner = _uuid(owner_user_id)
                 team_id = _uuid(owner_group_id)
                 # #5399: the id's kind is read before any visibility check, so a team passed as a
@@ -2966,6 +2977,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                     )
                     await db.commit()
+                    # #5741: a folded change re-filed before this apply was recorded is not asked again.
+                    from app.services.work_item_case_decision_fold import settle_refiled_after_answer
+
+                    await settle_refiled_after_answer(case.id, now=now)
                     refreshed = await _shown(db, wanted, org_id, vertical)
                     gaps = (refreshed[2] if refreshed else {}).get("detection_gaps") or []
                     return _dump({"case_id": str(case.id), "gap": next((g for g in gaps if g["key"] == gap_key), None)})
