@@ -841,7 +841,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if err:
                 return err
         if lib:
-            drive_id = (item.get("parentReference") or {}).get("driveId") or "unknown"
+            drive_id = ((item or {}).get("parentReference") or {}).get("driveId") or "unknown"
             where = f"library '{lib}' (drive {drive_id})"
         else:
             where = "the SharePoint site's document library" if site else "OneDrive"
