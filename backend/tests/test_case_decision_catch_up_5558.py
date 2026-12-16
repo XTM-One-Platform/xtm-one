@@ -66,7 +66,9 @@ def test_a_folded_card_keeps_its_whole_draft_on_the_decision() -> None:
     assert LONG_RULE in kept["text"] and kept["technique"] == "T1046" and kept["root_cause"] == "no_rule"
     assert decision.ask["context"].startswith(fold.FOLDED_CONTEXT_LEAD + "1 folded card (T1046 no_rule)")
     assert "The case's rule change." in decision.ask["context"]
-    assert LONG_RULE[:4000] in decision.ask[FULL_CONTEXT_FIELD]
+    # The rule is an artifact of the card (#5742): Full context names it in one line, never repeats it.
+    assert LONG_RULE[:200] not in decision.ask[FULL_CONTEXT_FIELD]
+    assert "shown as an artifact on this card" in decision.ask[FULL_CONTEXT_FIELD]
     # Folding the same key again adds nothing; a second card adds its own entry and one line.
     fold.note_folded_card(decision, key=kept["key"], payload=card_payload, title="x", description="y", now=NOW)
     assert len(decision.payload[fold.FOLDED_ARTEFACTS_KEY]) == 1
@@ -101,7 +103,8 @@ def test_a_full_context_over_its_cap_says_it_is_cut() -> None:
             key=f"openaev:detection-desk:gap:a:T10{n}:no_rule",
             payload={"technique": f"T10{n}", "root_cause": "no_rule"},
             title="t",
-            description=f"Drafted rule (kql):\n{LONG_RULE}",
+            # A briefing with no drafted rule block stays text under Full context, so the cap is reached.
+            description=f"Briefing:\n{LONG_RULE}",
             now=NOW,
         )
     full = decision.ask[FULL_CONTEXT_FIELD]

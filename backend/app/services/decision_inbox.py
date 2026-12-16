@@ -62,6 +62,8 @@ class SourceNames:
     origin: str | None = None
     agent: str | None = None
     flow_id: uuid.UUID | None = None
+    #: The drafted artefacts a work item decision shows as artifacts (#5742).
+    artifacts: tuple[dict[str, Any], ...] = ()
 
 
 async def inbox_switch(db: AsyncSession, *, now: float | None = None) -> dict[str, Any]:
@@ -100,6 +102,7 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
     from app.models.flow import Flow
     from app.models.flow_run import FlowRun
     from app.models.work_item import WorkItem
+    from app.services.decision_artifacts import decision_artifacts
 
     by_type: dict[str, list[uuid.UUID]] = {}
     for row in rows:
@@ -122,12 +125,16 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
             names[("flow_run", run_id)] = SourceNames(origin=flow_name, flow_id=flow_id)
     if ids := by_type.get("work_item"):
         result = await db.execute(
-            select(WorkItem.id, WorkItem.title, Agent.name)
+            select(WorkItem.id, WorkItem.title, Agent.name, WorkItem.payload, WorkItem.description)
             .outerjoin(Agent, Agent.id == WorkItem.owner_agent_id)
             .where(WorkItem.id.in_(ids))
         )
-        for item_id, title, agent_name in result.all():
-            names[("work_item", item_id)] = SourceNames(origin=title, agent=agent_name)
+        for item_id, title, agent_name, payload, description in result.all():
+            names[("work_item", item_id)] = SourceNames(
+                origin=title,
+                agent=agent_name,
+                artifacts=tuple(decision_artifacts(payload, title=title or "", description=description)),
+            )
     return names
 
 
@@ -207,6 +214,8 @@ def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> di
         "link": decision_link(row.source_type, row.source_id, flow_id=names.flow_id),
         # False on a fleet read for a decision addressed to someone else: shown read only (#1493).
         "can_answer": can_answer,
+        # The drafted rules the decision approves, shown as artifacts on the card (#5742).
+        "artifacts": list(names.artifacts),
     }
 
 

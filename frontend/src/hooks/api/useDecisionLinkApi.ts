@@ -23,7 +23,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
-import type { WorkItemAskOption } from "@/types";
+import type { DecisionArtifact, WorkItemAskOption } from "@/types";
 
 /** Who answered, which option, when: shown once the decision is closed. */
 interface DecisionLinkDecided {
@@ -57,6 +57,8 @@ export interface DecisionLinkView {
   deadline: string | null;
   source_link: string | null;
   decided: DecisionLinkDecided | null;
+  /** The drafted rules an open work item decision approves, shown as artifacts on the card (#5742). */
+  artifacts?: DecisionArtifact[] | null;
   /**
    * On an answer: true when this click recorded it (a keep-waiting option leaves the decision open, #5653), false when
    * it was already closed.
