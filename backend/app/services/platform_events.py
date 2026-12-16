@@ -430,6 +430,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
         "filter_keys": _RUN_KEYS,
     },
+    "run.suppressed": {
+        "description": (
+            "A pushed delivery (a webhook, a provider notification) found its assignment busy with a run already "
+            "started while the event queue is off, so it did not run. It is recorded as a skipped run carrying "
+            "its payload (run_id, stop_reason overlap_suppressed), listed with the lost runs of Platform Health "
+            "and re-run from there. A delivery behind runs no worker has started yet is queued, never suppressed."
+        ),
+        "filter_keys": _RUN_KEYS,
+    },
     "run.friction_recorded": {
         "description": (
             "A friction of a run was first recorded (a tool error, an approval pause, a resumed turn, or the "

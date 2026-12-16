@@ -4,7 +4,8 @@
 
 A run is lost when no worker started it before its queue bound (``expired_not_started``, the cause
 ``deadline_exceeded_before_start``), or when its deadline was lost to worker restarts and it was never
-resumed (``lost_to_restarts``), and nothing queued it again. Its event, timer or schedule fire is gone:
+resumed (``lost_to_restarts``), or when it records a pushed delivery the overlap guard dropped behind a
+started run with the event queue off (``overlap_suppressed``, #5934), and nothing queued it again. Its event, timer or schedule fire is gone:
 nobody re-sends it.
 
 :func:`lost_runs` lists those of the last :data:`LOOKBACK_SECONDS` with what the owning fleet needs to
@@ -65,6 +66,15 @@ def _payload(run: Any) -> Any:
     return payload if len(text) <= PAYLOAD_CHARS else text[:PAYLOAD_CHARS]
 
 
+def _cause(run: Any, context: dict[str, Any], lost_key: str, suppressed: str) -> str:
+    """Why *run*'s trigger is lost: ``lost_to_restarts``, ``overlap_suppressed`` (#5934) or ``expired_not_started``."""
+    if context.get(lost_key):
+        return "lost_to_restarts"
+    if getattr(run, "stop_reason", None) == suppressed:
+        return "overlap_suppressed"
+    return "expired_not_started"
+
+
 async def _assignment_names(db: Any, ids: set[Any]) -> dict[Any, str]:
     """The name of each assignment of *ids*, what a person reads a lost run by (UX round 1 B2 on #5825)."""
     from app.models.assignment import Assignment
@@ -78,7 +88,11 @@ async def _assignment_names(db: Any, ids: set[Any]) -> dict[Any, str]:
 async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, Any]]:
     """The lost runs of the last day, oldest first (see the module)."""
     from app.models.assignment import AssignmentRun
-    from app.services.assignment_engine import EXPIRED_NOT_STARTED_STOP_REASON, is_lost_run
+    from app.services.assignment_engine import (
+        EXPIRED_NOT_STARTED_STOP_REASON,
+        OVERLAP_SUPPRESSED_STOP_REASON,
+        is_lost_run,
+    )
     from app.services.assignment_run_resume import LOST_TO_RESTARTS_KEY
 
     now = now or datetime.now(UTC)
@@ -88,7 +102,9 @@ async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, A
                 select(AssignmentRun)
                 .where(
                     or_(
-                        AssignmentRun.stop_reason == EXPIRED_NOT_STARTED_STOP_REASON,
+                        AssignmentRun.stop_reason.in_(
+                            (EXPIRED_NOT_STARTED_STOP_REASON, OVERLAP_SUPPRESSED_STOP_REASON)
+                        ),
                         AssignmentRun.trigger_context[LOST_TO_RESTARTS_KEY].isnot(None),
                     ),
                     # Re-queued runs are left out in SQL, before the READ_LIMIT cut: after an incident the
@@ -116,7 +132,7 @@ async def lost_runs(db: Any, *, now: datetime | None = None) -> list[dict[str, A
                 "assignment_name": names.get(run.assignment_id),
                 "trigger": context.get("type"),
                 "reference": _reference(run),
-                "cause": "lost_to_restarts" if context.get(LOST_TO_RESTARTS_KEY) else "expired_not_started",
+                "cause": _cause(run, context, LOST_TO_RESTARTS_KEY, OVERLAP_SUPPRESSED_STOP_REASON),
                 "ended_at": run.completed_at.isoformat() if run.completed_at else None,
                 "trigger_payload": _payload(run),
             }
