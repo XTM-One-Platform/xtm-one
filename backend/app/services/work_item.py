@@ -723,6 +723,19 @@ def card_brief(description: str | None) -> str:
     return text[:CARD_FALLBACK_CHARS].rsplit(" ", 1)[0].rstrip() + "..."
 
 
+def _decision_artifacts(item: Any) -> list[dict[str, Any]]:
+    """The drafted artefacts of an item that waits for a person (#5742), else ``[]``."""
+    from app.services.decision_artifacts import decision_artifacts
+
+    if not getattr(item, "needs_human", None):
+        return []
+    return decision_artifacts(
+        getattr(item, "payload", None),
+        title=getattr(item, "title", None) or "",
+        description=getattr(item, "description", None),
+    )
+
+
 def _card_fallback(item: WorkItem) -> dict | None:
     """The readable card of a needs_human item whose ask is missing or incomplete, else ``None``.
 
@@ -806,6 +819,8 @@ def serialize_work_item(
         # What a decision card shows when its ask is missing or incomplete:
         # the brief and its links, never the bare title (#834). No model call.
         "card_fallback": _card_fallback(item),
+        # The drafted rules a decision card shows as artifacts (#5742): read from the payload, no write.
+        "decision_artifacts": _decision_artifacts(item),
         "blocked_why": blocked_why(item),
         # The agents its completion is routed to; None when nobody.
         "fleet_impact": getattr(item, "fleet_impact", None) or None,

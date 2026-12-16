@@ -194,9 +194,12 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     question:
       ask?.question?.trim() ||
       (title ? t_i18n("Decision needed: {title}", { title }) : t_i18n("An agent waits for your decision on this work item.")),
-    context: (ask?.context ?? "").split("\n"),
+    // One Markdown document, as written (#5742).
+    context: ask?.context ?? null,
     // The whole context when the card's cap cut it (#2800).
     fullContext: ask?.context_full ?? null,
+    // The drafted rules it approves, shown as artifacts (#5742).
+    artifacts: item.decision_artifacts ?? [],
     options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label, item.correlation_key),
     recommendation: ask?.recommendation ?? null,
     deadline: ask?.deadline ?? null,

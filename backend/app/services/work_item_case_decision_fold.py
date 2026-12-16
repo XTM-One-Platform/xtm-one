@@ -478,6 +478,16 @@ def _without_folded_lines(text_: object) -> list[str]:
     return [part for part in str(text_ or "").split("\n") if not part.startswith(FOLDED_CONTEXT_LEAD)]
 
 
+def _folded_draft_text(entry: Mapping[str, Any]) -> str:
+    """What Full context says of one folded entry: a reference line when the card shows it as an artifact (#5742)."""
+    from app.services.decision_artifacts import artifact_of, reference_line
+
+    artifact = artifact_of(entry)
+    if artifact is not None:
+        return reference_line(artifact)
+    return str(entry.get("text") or "").strip()
+
+
 def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> object:
     """*ask* with its folded-drafts line first in the context and the drafts under Full context. Pure.
 
@@ -495,10 +505,7 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
         .split("\n\nFolded draft ", 1)[0]
         .replace(FULL_CONTEXT_CUT_MARKER, "")
     )
-    drafts = [
-        f"Folded draft {entry.get('key')}:\n{str(entry.get('rule_draft') or entry.get('text') or '').strip()}"
-        for entry in artefacts
-    ]
+    drafts = [f"Folded draft {entry.get('key')}:\n{_folded_draft_text(entry)}" for entry in artefacts]
     full = "\n\n".join(p for p in (f"{line}\n{whole.strip()}".strip(), *drafts) if p)
     if len(full) > MAX_FULL_CONTEXT_CHARS:
         # Never a silent cut: the person approving the card is told the shown draft stops here.
@@ -882,15 +889,19 @@ def _refiled_ask(
     and the changes of the same technique the case already applied. An artefact folded before
     #5741 kept no ask: the generic Apply / Decline ask of #5611.
     """
+    from app.services.decision_artifacts import artifact_of, reference_line
     from app.services.decision_ask import FULL_CONTEXT_FIELD, with_full_context
 
     what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
     title = str(entry.get("title") or what or "a folded card").strip()
-    draft = str(entry.get("rule_draft") or entry.get("text") or "").strip()
+    artifact = artifact_of(entry)
+    # A draft the card shows as an artifact is named by one line, never repeated as text (#5742).
+    draft = reference_line(artifact) if artifact is not None else str(entry.get("text") or "").strip()
+    where = "shown as an artifact on this card" if artifact is not None else "kept whole under Full context"
     lead = (
         f"This drafted change ({what or title}) was folded into decision {decision.id} "
         f"({str(decision.title or '')[:120]}), which {said}. That answer did not decide this change, "
-        "so it is asked again here." + _overlap_line(overlaps)
+        f"so it is asked again here; the drafted text is {where}." + _overlap_line(overlaps)
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
@@ -899,7 +910,7 @@ def _refiled_ask(
         kept["context"] = f"{lead} {str(own.get('context') or '').strip()}".strip()[:_ASK_CONTEXT_CHARS]
         full = "\n\n".join(p for p in (lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
         return with_full_context(kept, full)
-    context = f"{lead} The drafted text is kept whole under Full context."
+    context = lead
     ask = {
         "question": f"Apply the drafted change of {title}?"[:300],
         "context": context[:_ASK_CONTEXT_CHARS],
