@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5892"
+UPGRADE_REPAIR_VERSION = "5939"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -127,6 +127,10 @@ _SENTENCES = re.compile(r"(?<=[.!?;])\s+|\n+")
 _CLAUSES = re.compile(r"[,:()]|\s-\s")
 #: The refusals of an accept answer missing what the case page's Accept risk dialog asks (#5174).
 ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
+#: The note the boot repair writes when it gives an accepted case back the reason its card proposed (#5939).
+REASON_CORRECTED_NOTE = (
+    "Accepted reason corrected: the card's proposed reason replaces the option text recorded at the accept. {reason}"
+)
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
 ACCEPT_NEEDS_PERSON = "only a person accepts risk"
 #: The result of a remediation decision answered with an accepted risk (#5174): the case is closed by the answer.
@@ -371,6 +375,21 @@ def _person_id(by: object) -> uuid.UUID | None:
         return None
 
 
+def proposed_reason(gate: str, ask: dict[str, Any] | None, option: dict[str, Any] | None) -> str | None:
+    """The justification an accept card proposes on *gate*, else ``None`` (#5939). Pure.
+
+    The chosen option's own ``reason`` when it carries one; on the dedicated :data:`ACCEPT_RISK_GATE`,
+    else the card's context (``ask.context``): the text the option's effect calls "the reason above".
+    Never the option's effect nor its label: they say what the click does, not why the risk is accepted.
+    """
+    own = " ".join(str((option or {}).get("reason") or "").split())
+    if own:
+        return own
+    if gate != ACCEPT_RISK_GATE:
+        return None
+    return " ".join(str((ask or {}).get("context") or "").split()) or None
+
+
 def option_acceptance(
     gate: str,
     option: dict[str, Any],
@@ -379,13 +398,15 @@ def option_acceptance(
     accepted_until: datetime | None,
     now: datetime,
     carried: bool = False,
+    proposed: str | None = None,
 ) -> tuple[str | None, datetime | None]:
     """The reason and review date of a card's accept answer on *gate* (#5298). Pure.
 
     The remediation card asks both in its panel (#5174): what the person sent is kept as is.
     The dedicated :data:`ACCEPT_RISK_GATE` card shows the options alone, so what the person
-    did not type is what the option carries: the reason is the typed *text*, else the option's
-    effect, else its label; the review date is the date sent, else the end of the UTC day N days
+    did not type is what the card carries: the reason is the typed *text*, else the reason the card
+    *proposed* (:func:`proposed_reason`, #5939), else the option's label as a last resort, never its
+    effect; the review date is the date sent, else the end of the UTC day N days
     ahead, N read from the option (``accept_90d``, "in 90 days"), else the acceptance horizon.
     *carried*: the remediation answer came from a channel that asks no reason nor date (inbox, chat,
     free text, #5483): what the person did not send is carried the same way.
@@ -395,7 +416,7 @@ def option_acceptance(
     words = " ".join((text or "").split())
     if gate != ACCEPT_RISK_GATE and not carried:
         return words or None, accepted_until
-    reason = words or " ".join(str(option.get("effect") or option.get("label") or "").split()) or None
+    reason = words or " ".join((proposed or "").split()) or " ".join(str(option.get("label") or "").split()) or None
     if accepted_until is None:
         named = (_SEPARATORS.sub(" ", str(option.get(f) or "")).casefold() for f in ("key", "label", "effect"))
         found = next((m for v in named if (m := _REVIEW_DAYS.search(v))), None)
@@ -645,6 +666,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     withdrawn = 0
     accepted = 0
     handed_back = 0
+    reasons_corrected = 0
     cases_seen = 0
     case_ids = [
         row
@@ -697,6 +719,9 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                     # #4879: a decision cancelled before #4777 shipped left its wait open on an open case.
                     withdrawn += 1
             if closed:
+                if await _correct_accepted_reason(db, case, events, now=now):
+                    # #5939: an accept recorded the option's effect or label as the reason.
+                    reasons_corrected += 1
                 continue
             if await _apply_missed_accept(db, case, events, now=now):
                 accepted += 1
@@ -710,6 +735,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
         "withdrawn_waits_ended": withdrawn,
         "missed_accepts_applied": accepted,
         "answered_cases_handed_back": handed_back,
+        "accepted_reasons_corrected": reasons_corrected,
     }
 
 
@@ -906,10 +932,17 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     if given.get("actor"):
         # Answered by a component on the person's behalf (a delegated agent): never an acceptance.
         return False
-    chosen = {"key": option, "label": given.get("label")}
-    reason, until = option_acceptance(gate, chosen, text=text, accepted_until=None, now=answered_at, carried=True)
+    # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
+    ask, card_option = _card_option(await _decision_asks(db, keys), option)
+    chosen = card_option or {"key": option, "label": given.get("label")}
+    proposed = proposed_reason(gate, ask, chosen)
+    reason, until = option_acceptance(
+        gate, chosen, text=text, accepted_until=None, now=answered_at, carried=True, proposed=proposed
+    )
     if until is None or until <= now:
-        reason, until = option_acceptance(gate, chosen, text=text, accepted_until=None, now=now, carried=True)
+        reason, until = option_acceptance(
+            gate, chosen, text=text, accepted_until=None, now=now, carried=True, proposed=proposed
+        )
     if until is None:
         return False
     words = " ".join((reason or "").split()) or f"accepted at the {gate} gate ({option or 'free text'})"
@@ -918,6 +951,76 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     except rules.CaseRuleError as exc:
         logger.warning("CTEM #5483 repair: accept of case %s not applied (%s)", case.id, exc)
         return False
+    return True
+
+
+async def _decision_asks(db: AsyncSession, keys: Iterable[str] | None) -> list[dict[str, Any]]:
+    """The asks of the decision items keyed *keys* (#5939): what each card showed the person."""
+    from app.models.work_item import WorkItem
+
+    wanted = list(keys or ())
+    if not wanted:
+        return []
+    rows = (await db.execute(select(WorkItem.ask).where(WorkItem.correlation_key.in_(wanted)))).scalars().all()
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _card_option(asks: list[dict[str, Any]], option: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The ask that offered *option* and that option, else the first ask and ``None`` (#5939). Pure."""
+    wanted = (option or "").casefold()
+    if wanted:
+        for ask in asks:
+            for offered in ask.get("options") or []:
+                if isinstance(offered, dict) and str(offered.get("key") or "").casefold() == wanted:
+                    return ask, offered
+    return (asks[0] if asks else None), None
+
+
+async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: list[Any], *, now: datetime) -> bool:
+    """#5939: give back an accepted case the reason its accept card proposed; ``True`` when written.
+
+    Before #5939 an accept answered on the :data:`ACCEPT_RISK_GATE` card with no typed text recorded the
+    chosen option's effect (or label) as ``accepted_reason``: what the click does, not why the risk is
+    accepted. Only on a case in ``accepted_risk`` whose newest answer of that gate names a person and an
+    option, whose ``accepted_reason`` still equals that option's effect or label, and whose decision card
+    proposes a reason (:func:`proposed_reason`): the reason is rewritten and a ``note`` event says so.
+    Idempotent: once rewritten the reason no longer equals the effect or the label.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import waited_item_keys
+
+    current = " ".join(str(getattr(case, "accepted_reason", None) or "").split())
+    if case.state != "accepted_risk" or not current:
+        return False
+    answers = [
+        e
+        for e in gate_events
+        if getattr(e, "from_value", None) == ACCEPT_RISK_GATE and getattr(e, "to_value", None) == _ANSWERED
+    ]
+    if not answers:
+        return False
+    newest = max(answers, key=lambda e: _utc(getattr(e, "at", None)))
+    option = str(getattr(newest, "evidence", None) or "")
+    if not option or _person_id(getattr(newest, "reason", None)) is None:
+        return False
+    ask, chosen = _card_option(await _decision_asks(db, waited_item_keys(ACCEPT_RISK_GATE, str(case.id))), option)
+    if chosen is None:
+        return False
+    boilerplate = {" ".join(str(chosen.get(f) or "").split()) for f in ("effect", "label")} - {""}
+    proposed = proposed_reason(ACCEPT_RISK_GATE, ask, chosen)
+    if current not in boilerplate or not proposed or proposed == current:
+        return False
+    case.accepted_reason = proposed[:2000]
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor=rules.SYSTEM_ACTOR,
+            kind="note",
+            reason=REASON_CORRECTED_NOTE.format(reason=proposed[:1500]),
+            at=now,
+        )
+    )
     return True
 
 
@@ -1015,6 +1118,7 @@ __all__ = [
     "hand_back_after_evidence",
     "option_acceptance",
     "pair_withdrawn",
+    "proposed_reason",
     "repair",
     "run_upgrade_repair",
     "starts_work",
