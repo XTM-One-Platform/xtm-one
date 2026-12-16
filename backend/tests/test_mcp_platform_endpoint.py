@@ -377,14 +377,15 @@ def _stub_tools() -> tuple[list[ToolDefinition], ScopedToolExecutor]:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_refuses_initialize_ping_and_unknown_methods(monkeypatch):
-    """The handshake methods are gone: each is an unknown method."""
-    for req_id, method in enumerate(("initialize", "ping", "bogus/method"), start=1):
-        body = mcp_platform.MCPRequest(jsonrpc="2.0", id=req_id, method=method)
-        result = await _dispatch_platform_mcp(
-            body, "opencti", None, _fake_registration(), _fake_user()
-        )
-        assert result["error"]["code"] == -32601, method
+async def test_dispatch_initialize_and_unknown_method(monkeypatch):
+    body = mcp_platform.MCPRequest(jsonrpc="2.0", id=1, method="initialize")
+    result = await _dispatch_platform_mcp(body, "opencti", None, _fake_registration(), _fake_user())
+    assert result["result"]["serverInfo"]["name"].startswith("OpenCTI")
+    assert result["result"]["protocolVersion"]
+
+    body = mcp_platform.MCPRequest(jsonrpc="2.0", id=2, method="bogus/method")
+    result = await _dispatch_platform_mcp(body, "opencti", None, _fake_registration(), _fake_user())
+    assert result["error"]["code"] == -32601
 
 
 @pytest.mark.asyncio
