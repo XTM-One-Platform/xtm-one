@@ -133,7 +133,7 @@ def json_safe_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
     """
     if details is None:
         return None
-    return _json_safe(details)
+    return {str(key): _json_safe(item) for key, item in details.items()}
 
 
 def audit_entry(

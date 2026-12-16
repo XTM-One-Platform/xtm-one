@@ -14,7 +14,6 @@ from app.core.database import json_serializer
 from app.models.audit_log import AuditLog
 from app.services.audit import json_safe_details
 from app.services.builtin_tools import organization_write as module
-
 from tests.test_organization_context_write import _all_write_tools, _stored_sync, _SyncSession
 
 _ADMIN_ID = "00000000-0000-4000-8000-000000005886"
@@ -24,7 +23,7 @@ class _Colour(Enum):
     RED = "red"
 
 
-def test_json_safe_details_writes_dates_uuids_decimals_and_enums_as_text():
+def test_json_safe_details_writes_dates_uuids_decimals_and_enums_as_text() -> None:
     at = datetime(2026, 12, 16, 11, 32, tzinfo=UTC)
     ident = uuid.uuid4()
     details = {
@@ -47,11 +46,11 @@ def test_json_safe_details_writes_dates_uuids_decimals_and_enums_as_text():
     assert json_safe_details(None) is None
 
 
-def _audited(session) -> list[AuditLog]:
+def _audited(session: _SyncSession) -> list[AuditLog]:
     return [row for row in session.added if isinstance(row, AuditLog)]
 
 
-def _run_dates() -> dict:
+def _run_dates() -> dict[str, datetime]:
     now = datetime.now(UTC)
     return {"last_run_at": now - timedelta(hours=3), "next_run_at": now + timedelta(hours=21)}
 
@@ -66,7 +65,9 @@ def _run_dates() -> dict:
     ],
     ids=["excluded_external_ids", "enabled", "remove_gone"],
 )
-async def test_update_inventory_sync_saves_a_sync_that_has_run(monkeypatch, change):
+async def test_update_inventory_sync_saves_a_sync_that_has_run(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
+) -> None:
     from app.core import database
 
     stored = _stored_sync(paused_reason="", **_run_dates())
@@ -89,15 +90,15 @@ async def test_update_inventory_sync_saves_a_sync_that_has_run(monkeypatch, chan
 
 
 @pytest.mark.asyncio
-async def test_create_inventory_sync_of_an_enabled_sync_saves_its_audit_row(monkeypatch):
+async def test_create_inventory_sync_of_an_enabled_sync_saves_its_audit_row(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
     from app.services import module_run_as
     from app.services.inventory import sync as osync
 
-    async def _no_global(_db):
+    async def _no_global(_db: object) -> bool:
         return False
 
-    async def _resolve(_db, *, actor, raw, providers):
+    async def _resolve(_db: object, *, actor: object, raw: object, providers: object) -> uuid.UUID:
         return uuid.UUID(str(raw))
 
     session = _SyncSession()
@@ -105,9 +106,7 @@ async def test_create_inventory_sync_of_an_enabled_sync_saves_its_audit_row(monk
     monkeypatch.setattr(osync, "global_sync_exists", _no_global)
     monkeypatch.setattr(module_run_as, "resolve", _resolve)
     _, executor = _all_write_tools(user_id=_ADMIN_ID, caller_is_admin=True, agent_name="Ops")
-    raw = await executor.handler(module.ORGANIZATION_CREATE_SYNC_TOOL)(
-        section="assets", source="opencti", run_as="me"
-    )
+    raw = await executor.handler(module.ORGANIZATION_CREATE_SYNC_TOOL)(section="assets", source="opencti", run_as="me")
     answer = json.loads(raw)
     assert answer["saved"] is True, raw
     assert session.committed
