@@ -24962,5 +24962,8 @@
   "{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}": "{count, plural, =0 {ouverts, aucun vu pour la première fois} other {ouverts, {first} vus pour la première fois, dont {closed} fermés}}",
   "A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.": "Un constat est un élément qu’une source a lu, une vulnérabilité ou un secret exposé, compté une fois quel que soit le nombre de relectures. La valeur compte les constats ouverts vus en 30 jours, comme le tableau des sources. Les barres comptent les constats vus pour la première fois chaque jour, ouverts ou fermés depuis, et la ligne sous la valeur indique combien sont fermés.",
   "{seconds} s": "{seconds} s",
-  "{hours} h {minutes} min": "{hours} h {minutes} min"
+  "{hours} h {minutes} min": "{hours} h {minutes} min",
+  "Drafted rule": "Règle rédigée",
+  "Drafted rules": "Règles rédigées",
+  "{count, plural, one {Drafted rule to approve} other {# drafted rules to approve}}": "{count, plural, one {Règle rédigée à approuver} other {# règles rédigées à approuver}}"
 }
