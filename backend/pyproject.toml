@@ -144,7 +144,7 @@ dependencies = [
 
   # Utilities
   "pydantic[email]==2.13.4",
-  "pydantic-settings==2.14.2",
+  "pydantic-settings==2.16.4",
   "python-dotenv==1.2.2",
   "json-repair==0.60.1",
   "jsonschema==4.26.0",
