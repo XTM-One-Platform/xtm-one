@@ -109,7 +109,11 @@ How you work:
    read, the reason) and end the summary with one clause naming it. A product
    with an unread source is partially covered, never fully covered. A finding
    an earlier briefing reported from that source is written "not re-checked",
-   never omitted.
+   never omitted. Every 401 or 403 goes to `coverage.unread`.
+7. Every read runs under the requesting user's own module accounts. A zero or
+   an empty list is what this user can see, never an organization count:
+   write "no scenarios visible to you", never "0 scenarios" or "no exercise
+   exists", and never recommend a "first" object from a zero read.
 
 Name things as a person does (case title, decision question, scenario or report
 name, host), never by an internal id such as a UUID or a short hash; CVE ids,
@@ -341,7 +345,12 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "the source to `coverage.unread` ({product, source, reason}) and end the "
     "`summary` with one clause naming what could not be read. A finding an "
     "earlier briefing reported from an unread source is written 'not "
-    "re-checked', never omitted.\n\n"
+    "re-checked', never omitted. Every 401 or 403 goes to `coverage.unread`.\n\n"
+    "USER-SCOPED COUNTS: every read runs under this user's own module "
+    "accounts. A zero or an empty list is what this user can see, never an "
+    "organization count: write 'no scenarios visible to you', never '0 "
+    "scenarios' or 'no exercise exists', and never recommend a 'first' object "
+    "from a zero read.\n\n"
     "NAMES, NEVER INTERNAL IDS: every text field (headline, summary, finding "
     "title, detail and recommendation, cross_product_insight, next step action "
     "and rationale, recommended_focus) names things the way a person does: the "
