@@ -840,13 +840,311 @@ def reopen_reason(case: CtemCase) -> str:
     return "the case was reopened"
 
 
-def reopen_comment(case: CtemCase, *, base_url: str = "") -> str:
-    """The comment every automatic reopen writes on the ticket (#4935): the case and the reason (#5688: linked)."""
-    return (
+def reopen_comment(case: CtemCase, *, base_url: str = "", others: Sequence[CtemCase] = ()) -> str:
+    """The comment every automatic reopen writes on the ticket (#4935): the case and the reason (#5688: linked).
+
+    #5937: it names no transition (the workflow may not offer one from the current status), and on a
+    ticket shared by several open cases it names them, since a closure reaches every one of them.
+    """
+    text = (
         f"Reopened by XTM One: {case_reference(case, base_url)} is open again because "
-        f"{reopen_reason(case)}. Close this ticket as Won't Do (or Cancelled) if no action is expected from you: "
+        f"{reopen_reason(case)}. If no action is expected from you, close this ticket without doing the work: "
         "XTM One then detaches it from the case and never reopens it."
     )
+    if others:
+        text += " " + shared_closure_line(others, base_url=base_url)
+    return text
+
+
+# --- Shared tickets (#5937): one ticket followed by several open cases ---------------
+
+#: #5937: how many other cases a shared ticket names at most (the body sections, the comments).
+SHARED_LIMIT = 20
+#: #5937: the heading of each case's section in the body of a shared ticket.
+SHARED_SECTION_PREFIX = "## Case: "
+#: #5937: the outcome code of a terminal case taken off a ticket other open cases still follow.
+DETACHED_SHARED = "detached_shared"
+
+
+def _linked_ticket(case: CtemCase, integration: str, key: str) -> dict[str, Any] | None:
+    """The managed ticket of *case* that is *integration*:*key* (#5937), else ``None`` (pure)."""
+    for ticket in managed_tickets(case):
+        if str(ticket.get("key") or "") == key and str(ticket.get("integration") or "") == integration:
+            return ticket
+    return None
+
+
+async def linked_cases(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[CtemCase]:
+    """The other open cases whose managed ticket is *ticket* too (#5937), oldest first.
+
+    One read of the organization's open cases whose ticket list names the key, then the exact
+    match on the managed ticket (same integration and key, never a retired or detached one). A
+    session that cannot read (a unit fake with no ``execute``) answers none.
+    """
+    key = str(ticket.get("key") or "")
+    integration = str(ticket.get("integration") or "")
+    execute = getattr(db, "execute", None)
+    if not key or execute is None:
+        return []
+    from sqlalchemy import String, select
+    from sqlalchemy import cast as sql_cast
+
+    statement = (
+        select(CtemCase)
+        .where(
+            CtemCase.organization_id == case.organization_id,
+            CtemCase.demo.is_(False),
+            CtemCase.id != case.id,
+            CtemCase.state.in_(OPEN_STATES),
+            sql_cast(CtemCase.tickets, String).contains(f'"{key}"', autoescape=True),
+        )
+        .order_by(CtemCase.id)
+        .limit(SHARED_LIMIT)
+    )
+    result = await execute(statement)
+    scalars = getattr(result, "scalars", None)
+    if scalars is None:
+        return []
+    rows = scalars().all()
+    found = [
+        row
+        for row in rows
+        if isinstance(row, CtemCase)
+        and row.id != case.id
+        and row.state in OPEN_STATES
+        and _linked_ticket(row, integration, key) is not None
+    ]
+    return ordered_cases(found)
+
+
+def ordered_cases(cases: Sequence[CtemCase]) -> list[CtemCase]:
+    """*cases* in the stable order of a shared ticket (#5937): creation, then id (pure)."""
+    floor = datetime.min.replace(tzinfo=UTC)
+
+    def _key(c: CtemCase) -> tuple[datetime, str]:
+        made = c.created_at if isinstance(c.created_at, datetime) else None
+        return ((made if made is None or made.tzinfo else made.replace(tzinfo=UTC)) or floor, str(c.id))
+
+    return sorted(cases, key=_key)
+
+
+def shared_signature(cases: Sequence[CtemCase]) -> str:
+    """The set of cases a shared ticket was rendered for (#5937): their correlations, in order (pure)."""
+    return ",".join(correlation_of(c) for c in ordered_cases(cases))
+
+
+def shared_title(cases: Sequence[CtemCase]) -> str:
+    """The summary of a ticket shared by *cases* (#5937): the first case's title and how many more (pure)."""
+    ordered = ordered_cases(cases)
+    more = len(ordered) - 1
+    tail = f" (and {more} more CTEM case{'s' if more != 1 else ''})" if more > 0 else ""
+    return ticket_title(ordered[0].title)[: 250 - len(tail)] + tail
+
+
+def shared_closure_line(others: Sequence[CtemCase], *, base_url: str = "") -> str:
+    """The sentence naming the other cases a closure of a shared ticket reaches (#5937)."""
+    names = "; ".join(case_reference(c, base_url) for c in ordered_cases(others)[:SHARED_LIMIT])
+    return (
+        f"This ticket is also followed by {names}: closing it reaches every one of these cases. "
+        "To take one case off this ticket, detach the ticket from that case in XTM One."
+    )
+
+
+def _demoted(description: str) -> list[str]:
+    """A case body as one section of a shared body (#5937): headings one level down, no separator."""
+    out: list[str] = []
+    for line in description.split("\n"):
+        if line == "---":
+            continue
+        out.append(f"#{line}" if line.startswith("## ") else line)
+    return out
+
+
+def shared_draft(
+    cases: Sequence[CtemCase],
+    sync: Any,
+    *,
+    correlation: str,
+    base_url: str = "",
+    provider: str = "jira",
+    now: datetime | None = None,
+) -> TicketDraft:
+    """The one rendering of a ticket followed by several open *cases* (#5937), whichever case syncs it (pure).
+
+    The summary is :func:`shared_title`; the body opens with a line saying the ticket covers several
+    cases, then one section per case in a stable order (its title linked to its own page, its own
+    Why / Steps / Done when / Links and its own reference), then the ticket's correlation as the footer.
+    Priority, due date and fields are those of the most severe case; the labels carry ``xtm-ctem`` and
+    every case's correlation. Steps, preconditions and asset lists stay on each case's page.
+    """
+    now = now or datetime.now(UTC)
+    ordered = ordered_cases(cases)
+    drafts = [draft_of(c, sync, base_url=base_url, provider=provider, now=now) for c in ordered]
+    lead = min(range(len(ordered)), key=lambda i: (SEVERITY_RANK.get(drafts[i].severity, 9), i))
+    footer = ["---", reference_line(correlation)]
+    lines = [
+        f"This ticket covers {len(ordered)} XTM One CTEM cases, one section each. Each case closes on its own "
+        "re-test; closing this ticket reaches every case below.",
+        "",
+    ]
+    for case, draft in zip(ordered, drafts, strict=True):
+        title = " ".join(str(case.title or "").split()) or "CTEM case"
+        lines += [SHARED_SECTION_PREFIX + md_link(title, draft.link), "", *_demoted(draft.description), ""]
+    limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
+    body = "\n".join(lines)
+    room = limit - len("\n".join(footer)) - 2
+    if len(body) > room:
+        body = body[: max(room - 40, 0)].rstrip() + "\n\n(cut: every case is listed in XTM One)"
+    labels = tuple(dict.fromkeys([*drafts[lead].labels, "xtm-ctem", *(correlation_of(c) for c in ordered)]))
+    return replace(
+        drafts[lead],
+        title=shared_title(ordered),
+        description=body + "\n\n" + "\n".join(footer),
+        correlation=correlation,
+        labels=labels,
+    )
+
+
+def _adopted(ticket: dict[str, Any] | None) -> bool:
+    """A ticket record brought onto its case from outside the sync (#5541): its body is a person's."""
+    sync = (ticket or {}).get("sync") or {}
+    return bool(sync.get("adopted") or sync.get("adopted_from"))
+
+
+async def render_shared(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    sync: Any,
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+    others: Sequence[CtemCase] | None = None,
+) -> bool:
+    """Write the one rendering of a shared open ticket (#5937) when its set of cases changed; ``True`` when written.
+
+    *others* are the other open cases following *ticket* (read with :func:`linked_cases` when not given).
+    Several cases: the summary, the body (:func:`shared_draft`) and the labels, then ``body_format`` and
+    ``shared_signature`` stamped on every linked case's record together, so no case rewrites it alone.
+    A ticket rendered shared and now followed by *case* alone gets *case*'s own body back. Nothing is
+    written when the signature is unchanged, on a closed ticket, on a ticket every case adopted (a
+    person's body), or on a provider with no ``rewrite_body``. A failed write is logged, retried next sync.
+    """
+    write = getattr(adapter, "rewrite_body", None)
+    if write is None or str(ticket.get("status") or "open") not in ("open", "in_progress"):
+        return False
+    now = now or datetime.now(UTC)
+    others = list(others) if others is not None else await linked_cases(db, case, ticket)
+    record = ticket.get("sync") or {}
+    key = str(ticket.get("key") or "")
+    integration = str(ticket.get("integration") or "")
+    correlation = str(record.get("correlation") or correlation_of(case))
+    provider = getattr(adapter, "provider", "jira")
+    group: list[tuple[CtemCase, dict[str, Any]]] = [(case, ticket)]
+    for other in others:
+        entry = _linked_ticket(other, integration, key)
+        if entry is not None:
+            group.append((other, entry))
+    if len(group) > 1:
+        if all(_adopted(entry) for _member, entry in group):
+            return False
+        signature = shared_signature([member for member, _entry in group])
+        if record.get("shared_signature") == signature and record.get("body_format") == BODY_FORMAT:
+            return False
+        draft = shared_draft(
+            [member for member, _entry in group],
+            sync,
+            correlation=correlation,
+            base_url=base_url,
+            provider=provider,
+            now=now,
+        )
+    else:
+        if not record.get("shared_signature"):
+            return False
+        signature = ""
+        draft = draft_of(case, sync, base_url=base_url, provider=provider, now=now)
+        if correlation != draft.correlation:
+            lines = [
+                reference_line(correlation) if line.startswith(REFERENCE_PREFIX) else line
+                for line in draft.description.split("\n")
+            ]
+            draft = replace(draft, correlation=correlation, description="\n".join(lines))
+    try:
+        if not (len(group) == 1 and _adopted(ticket)):
+            await adapter.update(key, draft, status=None)
+            await write(key, draft)
+        if len(group) > 1:
+            await _label_shared(adapter, key, draft)
+    except TicketingError as exc:
+        logger.warning("CTEM shared ticket %s not rendered: %s", key, exc)
+        return False
+    for member, entry in group:
+        case_loop.record_ticket(
+            db,
+            member,
+            integration=integration,
+            key=key,
+            url=entry.get("url"),
+            status=str(entry.get("status") or "open"),
+            now=now,
+            sync={**(entry.get("sync") or {}), "body_format": BODY_FORMAT, "shared_signature": signature},
+        )
+    return True
+
+
+async def leave_shared_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    sync: Any,
+    others: Sequence[CtemCase],
+    *,
+    reason: str,
+    base_url: str = "",
+    now: datetime | None = None,
+) -> list[str]:
+    """After *case* left a ticket *others* still follow (#5937): say it on the ticket and re-render it for them.
+
+    One comment naming the case that left and the cases still following, then the rendering of the
+    remaining cases (:func:`render_shared` from the oldest of them). Answers the notes for the caller;
+    a failed comment is logged, never raised.
+    """
+    now = now or datetime.now(UTC)
+    key = str(ticket.get("key") or "")
+    integration = str(ticket.get("integration") or "")
+    remaining = ordered_cases(others)
+    names = "; ".join(case_reference(c, base_url) for c in remaining[:SHARED_LIMIT])
+    comment = getattr(adapter, "comment", None)
+    if comment is not None and key:
+        try:
+            await comment(
+                key,
+                f"XTM One: {case_reference(case, base_url)} no longer follows this ticket ({reason}). "
+                f"Still followed by {names}.",
+            )
+        except TicketingError as exc:
+            logger.warning("CTEM shared ticket %s: the leave comment was not written: %s", key, exc)
+    if remaining:
+        first = remaining[0]
+        entry = _linked_ticket(first, integration, key)
+        if entry is not None:
+            await render_shared(db, first, entry, adapter, sync, base_url=base_url, now=now, others=remaining[1:])
+    titles = ", ".join(f'"{" ".join(str(c.title or "").split())}"' for c in remaining[:SHARED_LIMIT])
+    return [f"the ticket {key} stays linked to {len(remaining)} other case(s): {titles}"]
+
+
+async def _label_shared(adapter: Any, key: str, draft: TicketDraft) -> None:
+    """Add every case's correlation to a shared ticket's labels (#5937), never removing one; best effort."""
+    add_labels = getattr(adapter, "add_labels", None)
+    if add_labels is None:
+        return
+    try:
+        await add_labels(key, list(draft.labels))
+    except TicketingError as exc:
+        logger.warning("CTEM shared ticket %s labels not written: %s", key, exc)
 
 
 def is_retired(ticket: object) -> bool:
@@ -1217,7 +1515,7 @@ def _target_extra(target: str) -> dict[str, str]:
 
 
 #: The keys a person's move or adopt (#5541) writes on a sync record, kept by every later pull and push.
-_PIN_KEYS = ("pinned", "moved_from", "adopted_from", "body_format")
+_PIN_KEYS = ("pinned", "moved_from", "adopted_from", "body_format", "shared_signature")
 
 
 def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
@@ -1562,7 +1860,38 @@ async def push_case_state(
     wanted = target_status(case)
     reopen = needs_reopen(case, ticket)
     correlation = (ticket.get("sync") or {}).get("correlation") or correlation_of(case)
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now)
+    # #5937: a ticket other open cases follow too is never moved, nor rewritten, for one case alone.
+    others = await linked_cases(db, case, ticket) if (wanted or reopen) else []
+    if wanted and others:
+        # A terminal state on one case takes that case off the ticket; the ticket and the other cases stay.
+        detach_ticket(
+            db,
+            case,
+            ticket,
+            now,
+            reason=f"the case is {humanize(case.state).lower()} while {len(others)} other open case(s) follow the ticket",
+        )
+        outcome.updated = True
+        outcome.code = DETACHED_SHARED
+        outcome.notes.append("the ticket is shared: this case left it, its status was not changed")
+        outcome.notes += await leave_shared_ticket(
+            db,
+            case,
+            ticket,
+            adapter,
+            sync,
+            others,
+            reason=f"the case is {humanize(case.state).lower()}",
+            base_url=base_url,
+            now=now,
+        )
+        return outcome
+    if others:
+        draft = shared_draft(
+            [case, *others], sync, correlation=correlation, base_url=base_url, provider=adapter.provider, now=now
+        )
+    else:
+        draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now)
     on_reopen = getattr(sync, "on_reopen", "reopen")
     if reopen and on_reopen == "off":
         # #4935: the settings never reopen a ticket: one case note, and the ticket waits for a newer failed re-test.
@@ -1596,7 +1925,7 @@ async def push_case_state(
     gated = await ctem_gate_order.waits_on_gate(db, case)
     try:
         if reopen and on_reopen == "linked":
-            linked = await adapter.create(draft)
+            linked = await adapter.create(draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now))
             await adapter.comment(
                 linked.key, f"Reopened from {ticket.get('key')}. {reopen_comment(case, base_url=base_url)}"
             )
@@ -1629,11 +1958,19 @@ async def push_case_state(
         if moved:
             # #4935: every automatic reopen says on the ticket which case and why.
             try:
-                await adapter.comment(str(ticket["key"]), reopen_comment(case, base_url=base_url))
+                await adapter.comment(str(ticket["key"]), reopen_comment(case, base_url=base_url, others=others))
             except TicketingError as exc:
                 logger.warning("CTEM ticket %s reopened without its comment: %s", ticket.get("key"), exc)
     except TicketingError as exc:
-        _mark(db, case, ticket, adapter, "error", now, error=str(exc), fix=exc.fix, fix_code=exc.fix_code)
+        fix, fix_code = exc.fix, exc.fix_code
+        if others:
+            # #5937: never a fix hint (a status mapping) that would move a ticket other cases follow.
+            fix = (
+                f"the ticket is shared with {len(others)} other open case(s); detach it from this case "
+                "instead of changing the ticket"
+            )
+            fix_code = "relink_case"
+        _mark(db, case, ticket, adapter, "error", now, error=str(exc), fix=fix, fix_code=fix_code)
         outcome.error = str(exc)
         return outcome
     case_loop.record_ticket(
@@ -1698,7 +2035,15 @@ async def rewrite_body_once(
     """
     ticket = managed_ticket(case, target)
     write = getattr(adapter, "rewrite_body", None)
-    if ticket is None or write is None or not body_rewrite_due(ticket):
+    if ticket is None or write is None:
+        return False
+    if str(ticket.get("status") or "open") in ("open", "in_progress"):
+        # #5937: a ticket other open cases follow (or one rendered for several) is written as one shared
+        # rendering, never with this case's body alone; a pre-fix shared ticket is rebuilt at its next sync.
+        others = await linked_cases(db, case, ticket)
+        if others or (ticket.get("sync") or {}).get("shared_signature"):
+            return await render_shared(db, case, ticket, adapter, sync, base_url=base_url, now=now, others=others)
+    if not body_rewrite_due(ticket):
         return False
     now = now or datetime.now(UTC)
     from app.services import ctem_case_versions
@@ -1820,10 +2165,17 @@ async def pull_ticket_status(
     refreshed = managed_ticket(case, target)
     if refreshed is not None and closed_by_owner(refreshed):
         # #4935: closed by its owner without the work done: no re-test, detached, never reopened.
+        others = await linked_cases(db, case, refreshed)
         detach_ticket(db, case, refreshed, now, reason=owner_closure_reason(refreshed))
         outcome.updated = True
         outcome.code = DETACHED_BY_OWNER
         outcome.notes.append("the ticket was closed by its owner without the work done: detached from the case")
+        if others:
+            # #5937: the closure reaches every case following the ticket: the answer names them.
+            titles = ", ".join(f'"{" ".join(str(c.title or "").split())}"' for c in others[:SHARED_LIMIT])
+            outcome.notes.append(
+                f"the ticket was shared: {len(others)} other case(s) are detached from it at their next sync: {titles}"
+            )
         return outcome
     if (
         outcome.updated
@@ -3159,7 +3511,22 @@ async def sync_one(
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
     elif detach:
         # #4935: one ticket out of the sync, without linking or opening another.
+        current = managed_ticket(case)
+        others = await linked_cases(db, case, current) if current is not None else []
         outcome = detach_managed_ticket(db, case, now=now, actor=actor, reason=detach_reason)
+        if others and current is not None and outcome.action == "detached":
+            # #5937: this case alone leaves the ticket; the others stay linked, told on the ticket, re-rendered.
+            outcome.notes += await leave_shared_ticket(
+                db,
+                case,
+                current,
+                adapter,
+                default.sync if default is not None else None,
+                others,
+                reason=f"detached by {actor}",
+                base_url=base_url,
+                now=now,
+            )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     elif relink_key.strip() or recreate:
         outcome = await relink_ticket(
