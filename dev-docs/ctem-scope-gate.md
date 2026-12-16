@@ -321,9 +321,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    runs) goes `to_validate` with `version_not_verified` and
    `reconcile.version_basis: none` unless a reached hop is `version_verified`
    or a proving verdict holds: KEV never sets `proven` on it. A listener or API
-   row (a scanner, an EDR) keeps today's path. A case whose criticality comes
-   from an `inferred` primary asset link with nothing proven is capped at P2
-   (`severity_capped_by: inferred_basis_unproven`). The boot repair (version
+   row (a scanner, an EDR) keeps today's path. A vulnerability case
+   (`new_vulnerability`) whose criticality comes from an `inferred` primary
+   asset link with nothing proven is capped at P2
+   (`severity_capped_by: inferred_basis_unproven`); exposure paths keep the
+   table and the #4243 cap. The boot repair (version
    `5986`) closes the open cases built only from such signals, as for #4876.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or

@@ -2522,8 +2522,14 @@ def decide(
         record.setdefault("severity_uncapped", severity)
         record["severity_capped_by"] = COVERAGE_INFERRED_CAP
         severity = NO_EXPOSURE_SEVERITY
-    if severity == "P1" and not proven and record["scope"].get("primary_asset_basis") == "inferred":
-        # #5986: an inferred primary asset link with no proving fact never makes a P1; the record names the cap.
+    if (
+        severity == "P1"
+        and facts.trigger_path in VERSION_PATHS
+        and not proven
+        and record["scope"].get("primary_asset_basis") == "inferred"
+    ):
+        # #5986: a vulnerability signal whose criticality comes from an inferred primary asset link, with no
+        # proving fact, never makes a P1; the record names the cap. Exposure paths keep the table (#4243).
         record.setdefault("severity_uncapped", severity)
         record["severity_capped_by"] = INFERRED_BASIS_UNPROVEN_CAP
         severity = "P2"
