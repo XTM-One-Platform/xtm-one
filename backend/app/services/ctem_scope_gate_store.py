@@ -1530,6 +1530,7 @@ async def prepare_cve_reads(
     deadline: float | None = None,
     states: tuple[str, ...] = GATED_STATES,
     stats: dict[str, float] | None = None,
+    row_seconds: float | None = None,
 ) -> int:
     """Take the OpenCTI software reads of *rows* now (CVEs #2171, threats #2523), before any row is written.
 
@@ -1559,17 +1560,17 @@ async def prepare_cve_reads(
     #4125 also reads the ``case_opened`` rows it decides again without moving them.
 
     *stats* (#4409 fifth reopen, when given) gathers the bulk CVE read's figures (:func:`_prefetch_cves_bulk`).
+
+    *row_seconds* (#5972, the lookup retry): each row's own reads end by these seconds (never past *deadline*),
+    so one heavy row is cut like a failed read and the rows behind it are prepared in the same window.
     """
     from app.services.ctem_cve_software import read_deadline
 
+    kw: dict[str, Any] = {"states": states, "stats": stats, "row_seconds": row_seconds}
     if deadline is None:
-        return await _prepare_rows(
-            db, rows, profiles=profiles, links=links, release=release, states=states, stats=stats
-        )
+        return await _prepare_rows(db, rows, profiles=profiles, links=links, release=release, **kw)
     with read_deadline(deadline):
-        return await _prepare_rows(
-            db, rows, profiles=profiles, links=links, release=release, deadline=deadline, states=states, stats=stats
-        )
+        return await _prepare_rows(db, rows, profiles=profiles, links=links, release=release, deadline=deadline, **kw)
 
 
 async def _prepare_rows(
@@ -1582,6 +1583,7 @@ async def _prepare_rows(
     deadline: float | None = None,
     states: tuple[str, ...] = GATED_STATES,
     stats: dict[str, float] | None = None,
+    row_seconds: float | None = None,
 ) -> int:
     """:func:`prepare_cve_reads` under its read deadline."""
     _forget_failures(db)
@@ -1617,15 +1619,18 @@ async def _prepare_rows(
                 primary_assets = links[org]
             else:
                 primary_assets = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
-            # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
-            # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
-            read = await _with_remote_software(
-                db, row, facts, profile, primary_assets, release=release, reuse_failure=True
-            )
-            # #4409 third reopen: the resolve the decision runs on the facts read (a fixed version included)
-            # is started here, inside the prefetch bound, so the decision step finds it done.
-            if isinstance(read, gate.SignalFacts) and read is not facts and not _read_deadline_passed():
-                await resolve_off_loop(profile, read, primary_assets)
+            # #5972: one row's reads end by *row_seconds* too (never past *deadline*): a heavy row's reads
+            # are cut like a failed read and the rows behind it are still prepared within the window.
+            with _row_read_deadline(row_seconds, deadline):
+                # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
+                # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
+                read = await _with_remote_software(
+                    db, row, facts, profile, primary_assets, release=release, reuse_failure=True
+                )
+                # #4409 third reopen: the resolve the decision runs on the facts read (a fixed version included)
+                # is started here, inside the prefetch bound, so the decision step finds it done.
+                if isinstance(read, gate.SignalFacts) and read is not facts and not _read_deadline_passed():
+                    await resolve_off_loop(profile, read, primary_assets)
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
@@ -1636,6 +1641,22 @@ async def _prepare_rows(
             # the deadline refused as failed. Its reads that answered stay in the kept cache for the next pass.
             return index
     return len(rows)
+
+
+@contextmanager
+def _row_read_deadline(row_seconds: float | None, deadline: float | None) -> Iterator[None]:
+    """#5972: the reads of one prepared row end by *row_seconds* from now, never past *deadline*.
+
+    Without *row_seconds* the reads keep the pass read deadline :func:`prepare_cve_reads` set.
+    """
+    from app.services.ctem_cve_software import read_deadline
+
+    if row_seconds is None:
+        yield
+        return
+    bound = time.monotonic() + max(0.0, row_seconds)
+    with read_deadline(bound if deadline is None else min(bound, deadline)):
+        yield
 
 
 #: #4409 fourth reopen: the share of the prefetch window the bulk CVE read may take; the rest is the rows' own work.
@@ -1666,7 +1687,8 @@ async def _prefetch_cves_bulk(
     the window, and each row's answer lands under the very key :func:`_with_cve_software` and
     :func:`_with_cve_scores` read (shared across the passes of a bulk caller, :func:`shared_reads`).
     A CVE OpenCTI did not answer is left uncached: its row reads it one by one, as before. Answers the
-    number of row keys seeded.
+    number of row keys seeded. #5972: a CVE whose software a full relations page left unread (``None``)
+    leaves only the software keys naming it unseeded; its scores and every other CVE are seeded.
 
     #4409 fifth reopen: *stats* (when given) adds ``bulk_cves_requested``, ``bulk_keys``, ``bulk_keys_seeded``,
     ``bulk_elapsed`` (seconds) and the round trip figures of :func:`ctem_cve_software.cves_bulk`, so a pass's
@@ -1724,6 +1746,9 @@ async def _prefetch_cves_bulk(
             if any(part is None for part in parts):
                 continue
             if kind == "cve_software":
+                if any(software is None for software, _nodes in parts):  # type: ignore[misc]
+                    # #5972: a CVE a full relations page left unread: this row reads its software itself.
+                    continue
                 names: list[str] = []
                 for software, _nodes in parts:  # type: ignore[misc]
                     names += [name for name in software if name not in names]
@@ -2598,7 +2623,8 @@ async def _decide_again(
     own limit keeps (and reports) the rows already decided instead of rolling the batch back.
 
     *row_seconds* (#5949, :func:`recheck_lookup_failed`, with *isolate*): each row's decision is cut past
-    these seconds or the decision bound, whichever comes first, its savepoint rolled back; with *rotate*
+    these seconds or the decision bound, whichever comes first (#5972: and each row's prefetch reads too),
+    its savepoint rolled back; with *rotate*
     the row is rotated with its attempt counted (:func:`mark_lookup_cut`) and counted ``deferred``. One
     slow row then never uses up the decision window, nor carries the pass into its own stop. *cut* (when
     given) gets each such row with the decision it held before, so the caller tells them from the rows a
@@ -2635,12 +2661,14 @@ async def _decide_again(
         until = None if deadline is None else deadline - decide_reserve(len(rows), deadline - time.monotonic())
         # #4409 fifth reopen: the bulk CVE read's figures go into the pass phases (``bulk_*``).
         bulk: dict[str, float] = {}
+        # #5972: the lookup retry bounds each row's reads by its row limit, as it bounds each decision.
+        reads: dict[str, Any] = {"profiles": profiles, "links": links, "deadline": until, "row_seconds": row_seconds}
         if phases is not None:
-            prepared = await prepare_cve_reads(db, rows, profiles=profiles, links=links, deadline=until, stats=bulk)
+            prepared = await prepare_cve_reads(db, rows, stats=bulk, **reads)
             for step, value in bulk.items():
                 phases[step] = round(phases.get(step, 0.0) + value, 3)
         else:
-            prepared = await prepare_cve_reads(db, rows, profiles=profiles, links=links, deadline=until)
+            prepared = await prepare_cve_reads(db, rows, **reads)
         if isinstance(prepared, int) and prepared < len(rows):
             counts["deferred"] = len(rows) - prepared
             if rotate:
