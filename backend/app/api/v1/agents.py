@@ -243,7 +243,6 @@ from app.services.integration_credentials import (
     flatten_binding_ids,
     require_pipeline_refs_visible,
 )
-from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.prompt_versioning import (
     build_version_diff,
     get_active_agent_persona_version_number,
@@ -858,7 +857,6 @@ async def create_agent(
         temperature=body.temperature,
         reasoning_effort=body.reasoning_effort,
         organization_context_mode=body.organization_context_mode or "inherit",
-        organization_context_categories=_checked_org_categories(body.organization_context_categories),
         max_iterations=(
             clamp_max_iterations(body.max_iterations)
             if body.max_iterations is not None
@@ -2176,9 +2174,6 @@ async def update_agent(
     # organization_context_mode: null goes back to "inherit" (#11533).
     if "organization_context_mode" in body.model_fields_set:
         agent.organization_context_mode = body.organization_context_mode or "inherit"
-    # organization_context_categories: null inherits the platform's list (#11533).
-    if "organization_context_categories" in body.model_fields_set:
-        agent.organization_context_categories = _checked_org_categories(body.organization_context_categories)
 
     # budget_config accepts null as meaningful (null = inherit the platform
     # budget entirely), so model_fields_set distinguishes "not provided" from
@@ -4859,7 +4854,6 @@ def _to_response(
         temperature=a.temperature,
         reasoning_effort=a.reasoning_effort,
         organization_context_mode=getattr(a, "organization_context_mode", None) or "inherit",
-        organization_context_categories=getattr(a, "organization_context_categories", None),
         max_iterations=a.max_iterations,
         wait_policy=getattr(a, "wait_policy", None) or None,
         human_in_the_loop=a.human_in_the_loop,

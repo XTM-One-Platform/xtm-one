@@ -3135,7 +3135,6 @@ def build_agent_builder_tool(
         temperature: str = "",
         reasoning_effort: str = "",
         organization_context_mode: str = "",
-        organization_context_categories: object = None,
         builtin_tool_ids: str = "",
         tool_deny_list: str = "",
         prompt_ids: str = "",
@@ -3194,7 +3193,6 @@ def build_agent_builder_tool(
                 "temperature": temperature,
                 "reasoning_effort": reasoning_effort,
                 "organization_context_mode": organization_context_mode,
-                "organization_context_categories": organization_context_categories,
                 "builtin_tool_ids": builtin_tool_ids,
                 "tool_deny_list": tool_deny_list,
                 "prompt_ids": prompt_ids,
@@ -4495,7 +4493,6 @@ def build_agent_builder_tool(
         activation_check: str | dict | None = "",
         wait_policy: object = "",
         organization_context_mode: str = "",
-        organization_context_categories: object = None,
     ) -> str:
         from app.models.assignment import Assignment, assignment_text_length_error
         from app.services.assignment_activation_check import parse_activation_check
@@ -4684,13 +4681,6 @@ def build_agent_builder_tool(
                         _org_mode = check_mode(organization_context_mode)
                     except ValueError as exc:
                         return f"Invalid {exc}."
-                # organization_context_categories: omitted / "inherit" = inherit (#11533).
-                from app.services.organization.categories import check_categories
-
-                try:
-                    _org_categories = check_categories(organization_context_categories)
-                except ValueError as exc:
-                    return f"Invalid {exc}."
 
                 # Guard the boolean execution settings too: tool-call kwargs are
                 # forwarded verbatim, so a stringified "true"/"false" (truthy in
@@ -4791,7 +4781,6 @@ def build_agent_builder_tool(
                     max_iterations=max_iterations,
                     wait_policy=_wp_val,
                     organization_context_mode=_org_mode,
-                    organization_context_categories=_org_categories,
                     timeout_seconds=timeout_seconds,
                     enabled=enabled,
                 )
@@ -5264,12 +5253,6 @@ def build_agent_builder_tool(
                 f"  • Reasoning effort: {_g('reasoning_effort', None) or 'Default'}",
                 f"  • Organization context: {_g('organization_context_mode', None) or 'inherit'}"
                 f" (effective: {'on' if _org_context_on else 'off'})",
-                "  • Organization categories preloaded: "
-                + (
-                    "inherit"
-                    if _g("organization_context_categories", None) is None
-                    else (", ".join(_g("organization_context_categories", None)) or "none")
-                ),
                 # max_iterations is the per-agent agentic-loop cap; NULL falls
                 # back to the platform default (an assignment can override it).
                 "  • Max iterations: "
@@ -5781,7 +5764,6 @@ def build_agent_builder_tool(
         temperature: str = "",
         reasoning_effort: str = "",
         organization_context_mode: str = "",
-        organization_context_categories: object = None,
         knowledge_base_ids: str = "",
         knowledge_base_permissions: str = "",
         mcp_server_ids: str = "",
@@ -5980,7 +5962,6 @@ def build_agent_builder_tool(
                 ("llm_model_source", llm_model_source),
                 ("reasoning_effort", reasoning_effort),
                 ("organization_context_mode", organization_context_mode),
-                ("organization_context_categories", organization_context_categories),
                 ("knowledge_base_ids", knowledge_base_ids),
                 ("mcp_server_ids", mcp_server_ids),
                 ("custom_tool_ids", custom_tool_ids),
@@ -6644,15 +6625,6 @@ def build_agent_builder_tool(
                 except ValueError as exc:
                     return f"Invalid {exc}."
                 updated.append("organization_context_mode")
-            # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
-            if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization.categories import check_categories
-
-                try:
-                    agent.organization_context_categories = check_categories(organization_context_categories)
-                except ValueError as exc:
-                    return f"Invalid {exc}."
-                updated.append("organization_context_categories")
 
             # temperature — float 0.0-2.0, or none/default/inherit to clear.
             _temp_val, _temp_err, _temp_provided = _parse_optional_float_arg(
@@ -8062,12 +8034,6 @@ def build_agent_builder_tool(
                 f"  • Organization context: "
                 f"{getattr(assignment, 'organization_context_mode', None) or 'inherit'}"
                 f" (effective: {'on' if _org_context_on else 'off'})",
-                "  • Organization categories preloaded: "
-                + (
-                    "inherit"
-                    if getattr(assignment, "organization_context_categories", None) is None
-                    else (", ".join(assignment.organization_context_categories) or "none")
-                ),
             ]
 
             # Schedules: the next fire in the cron's zone and in UTC, computed
@@ -8216,7 +8182,6 @@ def build_agent_builder_tool(
         activation_check: str | dict | None = "",
         wait_policy: object = "",
         organization_context_mode: str = "",
-        organization_context_categories: object = None,
         mode: str = "replace",
         field: str = "",
         edits: list[dict[str, object]] | None = None,
@@ -8326,7 +8291,6 @@ def build_agent_builder_tool(
                     ("activation_check", activation_check),
                     ("wait_policy", wait_policy),
                     ("organization_context_mode", organization_context_mode),
-                    ("organization_context_categories", organization_context_categories),
                     ("field", field),
                     ("edits", edits),
                     ("section", section),
@@ -8663,15 +8627,6 @@ def build_agent_builder_tool(
                 except ValueError as exc:
                     return f"Invalid {exc}."
                 updated.append("organization_context_mode")
-            # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
-            if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization.categories import check_categories
-
-                try:
-                    assignment.organization_context_categories = check_categories(organization_context_categories)
-                except ValueError as exc:
-                    return f"Invalid {exc}."
-                updated.append("organization_context_categories")
 
             if not updated:
                 return "No fields to update. Provide at least one field."
@@ -14550,7 +14505,6 @@ def build_agent_builder_tool(
                         ),
                     },
                     "organization_context_mode": {"enum": ["inherit", "always", "off"]},
-                    "organization_context_categories": {"type": ["array", "string"]},
                     "max_iterations": {
                         "type": ["integer", "null"],
                         "description": (
@@ -15170,7 +15124,6 @@ def build_agent_builder_tool(
                         "default": "",
                     },
                     "organization_context_mode": {"enum": ["inherit", "always", "off"]},
-                    "organization_context_categories": {"type": ["array", "string"]},
                     "builtin_tool_ids": {
                         "type": "string",
                         "description": (
@@ -15816,7 +15769,6 @@ def build_agent_builder_tool(
                         ),
                     },
                     "organization_context_mode": {"enum": ["inherit", "always", "off"]},
-                    "organization_context_categories": {"type": ["array", "string"]},
                     "max_iterations": {
                         "type": ["string", "integer"],
                         "description": (

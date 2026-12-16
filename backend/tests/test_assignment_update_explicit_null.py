@@ -52,8 +52,6 @@ _DEDICATED_BLOCK_FIELDS = frozenset(
         "run_as_user_id",
         # null or {} clears the override (inherit the agent's).
         "wait_policy",
-        # null inherits the agent's, then the platform's list (#11533).
-        "organization_context_categories",
         # null goes back to "inherit" (#11533): see _NULL_NORMALISED_FIELDS.
         "organization_context_mode",
     }

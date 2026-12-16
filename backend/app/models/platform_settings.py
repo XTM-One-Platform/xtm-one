@@ -246,11 +246,6 @@ class PlatformSettings(Base):
     organization_context_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
-    # The categories every inheriting agent preloads after the basic block
-    # (#11533, ``services/organization/categories.py``); none by default.
-    organization_context_categories: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list, server_default=text("'[]'::json")
-    )
 
     # --- XTM Hub signing key ──────────────────────────────────────────────
     # The version of the Ed25519 key this instance signs its XTM Hub calls

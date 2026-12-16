@@ -176,7 +176,7 @@ def _seeded_builtin(**customer) -> SimpleNamespace:
         tool_deny_list=[], builtin_tool_ids=[], integration_template_bindings=[],
         integration_template_read_only=None, available_channel_types=["web"], tags=["builtin"],
         supported_intents={}, temperature=None, reasoning_effort=None,
-        organization_context_categories=None, finalize_tool_ref=None, prepare_tool_ref=None,
+        finalize_tool_ref=None, prepare_tool_ref=None,
         skip_llm=False, config=None, memory_short_term_enabled=True,
         memory_medium_term_enabled=True, memory_persistent_enabled=True, memory_user_enabled=True,
         mcp_server_ids=None, knowledge_base_ids=None, skill_ids=None, custom_tool_ids=None,

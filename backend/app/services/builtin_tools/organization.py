@@ -24,7 +24,7 @@ the agent or the assignment (``organization_context_injection.tools_enabled``,
 
 One tool rather than a sibling (#11533): the categories the prompt announces
 are read with the same call the agent already knows. ``category`` names one
-(``organization_context_categories.CATEGORIES``, generated from the model),
+(``organization.categories.CATEGORIES``, generated from the model),
 ``query`` keeps the rows holding a text (a vendor, a product, a CPE, a primary
 asset), ``offset`` and ``limit`` page it so a list of any length is read
 whole; ``category="*"`` lists the categories with their sizes.
@@ -215,7 +215,7 @@ def build_organization_context_tool(
         name=ORGANIZATION_CONTEXT_TOOL,
         description=(
             "Read the organization profile: sector, regions, size, primary assets and business "
-            "services, software, PIRs, risk appetite, loaded hourly rate and "
+            "services, PIRs, risk appetite, loaded hourly rate and "
             "currency, ticketing target, and the fields not filled. Read it before ranking, "
             "scoping or estimating; cite the fields you used and name the missing ones, never guess them. "
             'Long lists are categories: category="*" lists them with their sizes; category="pirs" (any listed name) '
@@ -231,15 +231,15 @@ def build_organization_context_tool(
                 "category": {
                     "type": "string",
                     "description": (
-                        "One category of your organization (e.g. software, primary_assets, assets_exposure, "
-                        "prioritization_policy, enterprise_knowledge); '*' lists them."
+                        "One category of your organization (e.g. primary_assets, pirs, enterprise_knowledge); "
+                        "'*' lists them."
                     ),
                 },
                 "query": {
                     "type": "string",
                     "description": (
-                        "With category: keep the rows holding this text (assets_exposure also takes field:value, "
-                        "e.g. os_family:windows category:host); with enterprise_knowledge, the passages' topic."
+                        "With category: keep the rows holding this text; with enterprise_knowledge, the "
+                        "passages' topic."
                     ),
                 },
                 "offset": {"type": "integer", "description": "With category: first row (default 0)."},

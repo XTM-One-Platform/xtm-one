@@ -50,7 +50,7 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
   });
 
   it.each([
-    // The whole form's Edit (formEdit): drawn in the Organization profile header in Settings and in the
+    // The whole form's Edit (formEdit): drawn in the Identity card header in Settings (#5929) and in the
     // Risk appetite and costs card header on the Validation & Risk tab (#5511).
     ["Organization profile", ["pages", "settings", "OrganizationSection.tsx"], "!reader && !editing ? (", "</Tip>"],
     ["Departments", ["pages", "settings", "DepartmentsSection.tsx"], '<div className="ml-4 flex shrink-0 gap-2">', "</div>"],
@@ -62,12 +62,16 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
     for (const button of buttons) expect(button).not.toContain('size="sm"');
   });
 
-  it("Organization profile header holds Edit alone: no Draft, no overflow menu (#5187)", () => {
+  it("Organization profile Edit alone, in the Identity card header: no page header, no Draft, no overflow menu (#5187, #5929)", () => {
     const src = read("pages", "settings", "OrganizationSection.tsx");
     expect(src).not.toContain("<OverflowMenu");
     expect(src).not.toContain("settings.organization.draft-open");
+    expect(src).not.toContain("<InfoTip");
+    expect(src).not.toContain('t_i18n("Organization profile")');
     const header = slice(src, "const formEdit = ", "</Tip>");
     expect(header).toContain('data-testid="settings.organization.edit"');
+    const identity = slice(src, 'title={t_i18n("Identity")}', ">\n");
+    expect(identity).toContain('action={full ? formEdit("secondary") : undefined}');
   });
 
   it("General Assistant edit labels at body size, help lines at 12 px (UX r1 B2 on #10088)", () => {

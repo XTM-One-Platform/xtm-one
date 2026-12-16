@@ -361,9 +361,7 @@ def _sync_agent_fields(
     agent.reasoning_effort = data.get("reasoning_effort")
     # Organization context (#11533): every seeded agent inherits the platform
     # default (on), so the seed never writes the mode and a person's opt-out
-    # survives a refresh; a definition's preloaded categories are its own.
-    if "organization_context_categories" in data:
-        agent.organization_context_categories = list(data["organization_context_categories"])
+    # survives a refresh.
     agent.finalize_tool_ref = data.get("finalize_tool_ref")
     agent.prepare_tool_ref = data.get("prepare_tool_ref")
     agent.skip_llm = data.get("skip_llm", False)

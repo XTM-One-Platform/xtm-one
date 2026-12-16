@@ -38,7 +38,7 @@ def test_an_array_without_items_gets_empty_items() -> None:
 
 
 def test_an_array_or_string_union_gets_empty_items() -> None:
-    """``organization_context_categories``: the union keeps ``array``."""
+    """An array-or-string parameter: the union keeps ``array``."""
     cleaned = _clean_schema_for_gemini({"type": ["array", "string"]})
     assert cleaned == {"type": "array", "items": {}}
 
