@@ -236,6 +236,10 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
             row["next_check"] = check
 
 
+#: #5875: the PIR desk draft approval keys (``opencti_pir_desk.DRAFT_APPROVAL_PREFIX``).
+PIR_DESK_DRAFT_KEY_PREFIX = "opencti:pir-desk:approval:draft:"
+
+
 def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder of the case (``waiting_on`` in SQL)."""
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
@@ -259,11 +263,20 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
+    # #5875: a PIR desk hunt draft card is a decision of its hunting case (``draft_scope`` hunt, its
+    # ``ctem_case_id`` the case); a filing card never is, so a case whose only card is one stays stalled.
+    hunt_card = exists().where(
+        WorkItem.needs_human.is_(True),
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        WorkItem.correlation_key.like(f"{PIR_DESK_DRAFT_KEY_PREFIX}%"),
+        WorkItem.payload["draft_scope"].as_string() == "hunt",
+        WorkItem.payload["ctem_case_id"].as_string() == case_id_text,
+    )
     reminded = exists().where(
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
     )
-    return or_(gated, reminded, _cancel_holds(case_id_text))
+    return or_(gated, hunt_card, reminded, _cancel_holds(case_id_text))
 
 
 def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
