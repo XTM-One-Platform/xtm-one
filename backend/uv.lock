@@ -2330,17 +2330,18 @@ wheels = [
 
 [[package]]
 name = "opensandbox"
-version = "0.1.12"
+version = "0.1.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx" },
+    { name = "httpx-sse" },
     { name = "pydantic" },
     { name = "python-dateutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/65/ba/2637d78939606fdb953dc5508c43cccb0b5343231476e557cfb1735f0cd9/opensandbox-0.1.12.tar.gz", hash = "sha256:fc04bb1502f84d79b398ddc1b02ef51e8baff45888e71808315adf902759e462", size = 184424, upload-time = "2026-06-22T08:22:49.57Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/15/3db0638f9a4f2ace097e8ebfc9a592eff5a864f36933ee0579fce88350b5/opensandbox-0.1.16.tar.gz", hash = "sha256:b9253a58eb9f01bff522fccf317746b464805893c56a6ad447e0f1cc7f37276c", size = 253711, upload-time = "2026-08-26T04:07:41.242Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/81/ea/29905129de5a4a3ca7bbf608564dbdbf2ba1a138f101e79b5fd7f4694a9d/opensandbox-0.1.12-py3-none-any.whl", hash = "sha256:8b3636725890a9ea0767f81c3abd1bb76dc99236967942c2c0456041d449561e", size = 424240, upload-time = "2026-06-22T08:22:46.27Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/a3/5431e516c1ed4027c4b011b1969b46b7ec6754c47e2b5a1427a99f8827a6/opensandbox-0.1.16-py3-none-any.whl", hash = "sha256:2e3b7e18e52f69f9696cb563713e2581e10a727d4dc83edc0ec27b1c725c3ce0", size = 583522, upload-time = "2026-08-26T04:07:39.503Z" },
 ]
 
 [[package]]
@@ -4200,7 +4201,7 @@ requires-dist = [
     { name = "numpy", specifier = "==2.4.6" },
     { name = "openai", specifier = "==2.38.0" },
     { name = "openpyxl", specifier = "==3.1.5" },
-    { name = "opensandbox", specifier = "==0.1.12" },
+    { name = "opensandbox", specifier = "==0.1.16" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "==1.35.0" },
     { name = "opentelemetry-sdk", specifier = "==1.35.0" },
     { name = "packaging", specifier = "==26.3" },
