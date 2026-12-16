@@ -842,7 +842,7 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.integration-shards) }}
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: copilot
           POSTGRES_USER: copilot
@@ -855,7 +855,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: mirror.gcr.io/library/redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -875,10 +875,13 @@ jobs:
       - name: Start RustFS (S3 object storage)
         run: |
           # Pulled first, three attempts 10 s then 20 s apart, so a transient
-          # Docker Hub reset on a blob download is retried, not a red job.
+          # reset on a blob download is retried, not a red job. Every CI image
+          # comes through mirror.gcr.io (Google's Docker Hub cache): anonymous
+          # Docker Hub pulls from runners hit its 429 rate limit (deploy run
+          # 49896673096), and a services: container cannot be retried.
           for attempt in 1 2 3; do
-            docker pull --quiet rustfs/rustfs:1.0.7 && break
-            [ "$attempt" -eq 3 ] && { echo "::error::docker pull rustfs/rustfs failed after 3 attempts"; exit 1; }
+            docker pull --quiet mirror.gcr.io/rustfs/rustfs:1.0.7 && break
+            [ "$attempt" -eq 3 ] && { echo "::error::docker pull mirror.gcr.io/rustfs/rustfs failed after 3 attempts"; exit 1; }
             echo "::warning::docker pull failed (attempt $attempt of 3), retrying in $((attempt * 10))s"
             sleep $((attempt * 10))
           done
@@ -888,7 +891,7 @@ jobs:
             -e RUSTFS_SECRET_KEY=copilot_dev_secret \
             -e RUSTFS_OBS_LOG_DIRECTORY= \
             -e RUSTFS_CHECK_UPDATE=false \
-            rustfs/rustfs:1.0.7
+            mirror.gcr.io/rustfs/rustfs:1.0.7
           # A storage that never came up must fail here, not minutes later in
           # whichever test first touches S3.
           ready=0
@@ -983,7 +986,7 @@ jobs:
       actions: write
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: copilot
           POSTGRES_USER: copilot
