@@ -146,7 +146,7 @@ dependencies = [
   "pydantic[email]==2.13.4",
   "pydantic-settings==2.14.2",
   "python-dotenv==1.2.2",
-  "json-repair==0.60.1",
+  "json-repair==0.64.10",
   "jsonschema==4.26.0",
 
   # Filigran
