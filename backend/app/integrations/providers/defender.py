@@ -810,6 +810,13 @@ def _tactic_key(name: Any) -> str:
 
 
 _ATTACK_TACTICS = {_tactic_key(name): name for name in _ATTACK_TACTIC_NAMES}
+# ATT&CK tactics the catalogue names that Defender still files under an older category (#5897):
+# ATT&CK split Defense Evasion into Stealth (TA0005) and Defense Impairment (TA0112), Defender
+# kept DefenseEvasion. An older catalogue release still says defense-evasion, which maps to itself.
+_CATALOGUE_TACTIC_CATEGORIES = {
+    "stealth": "defenseevasion",
+    "defenseimpairment": "defenseevasion",
+}
 # How long a rule check waits for the ATT&CK catalogue before it goes on without it.
 _CATALOGUE_TIMEOUT_SECONDS = 20.0
 
@@ -884,16 +891,24 @@ async def _techniques_outside(category: str, techniques: list[str]) -> list[tupl
     outside: list[tuple[str, str]] = []
     for tid in techniques:
         tactics = catalogue.get(str(tid).upper().split(".", 1)[0])
-        if tactics and key not in tactics:
-            fits = ", ".join(sorted(_ATTACK_TACTICS[k] for k in tactics if k in _ATTACK_TACTICS)) or "another tactic"
-            outside.append((str(tid), fits))
+        if not tactics:
+            continue
+        categories = {_CATALOGUE_TACTIC_CATEGORIES.get(k, k) for k in tactics}
+        if key in categories:
+            continue
+        fitting = sorted(_ATTACK_TACTICS[k] for k in categories if k in _ATTACK_TACTICS)
+        if fitting:
+            fits = f"the categor{'y' if len(fitting) == 1 else 'ies'} {', '.join(fitting)}"
+        else:
+            fits = f"the ATT&CK tactic {', '.join(sorted(tactics))}, which has no Defender category"
+        outside.append((str(tid), fits))
     return outside
 
 
 def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
     return [
         f"MITRE technique {tid} belongs to {fits}, not to the category {category} "
-        "(Defender refuses it): use one of those categories or drop the technique"
+        "(Defender refuses it): file it under the category that fits or drop the technique"
         for tid, fits in outside
     ]
 
