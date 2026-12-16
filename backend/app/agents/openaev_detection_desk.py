@@ -51,7 +51,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import gate_answered_assignment
+from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
 from app.agents.retest_end_of_run import (
     RETEST_CASE_GATE_RULE,
     RETEST_END_OF_RUN_RULE,
@@ -791,6 +791,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + " Answer with the run JSON."
         ),
     },
+    # The CTEM loop's reminder on a gate decision this desk owns (#5969).
+    gate_reminder_assignment(_COMMON, inherit_switch_from="Simulation finished"),
     gate_answered_assignment(
         _COMMON,
         prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX, RULE_CHANGE_PREFIX),

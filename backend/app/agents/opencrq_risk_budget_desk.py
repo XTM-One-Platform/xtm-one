@@ -55,7 +55,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import gate_answered_assignment
+from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
 from app.services import opencrq_job_events
 from app.services.builtin_tool_wiring import seed_selection
 
@@ -389,6 +389,8 @@ RISK_BUDGET_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "reviews, and the decisions to ask. Answer with the run JSON."
         ),
     },
+    # The CTEM loop's reminder on a gate decision this desk owns (#5969).
+    gate_reminder_assignment(_COMMON, inherit_switch_from="Weekly investment review"),
     gate_answered_assignment(
         _COMMON,
         prefixes=DECISION_PREFIXES,
