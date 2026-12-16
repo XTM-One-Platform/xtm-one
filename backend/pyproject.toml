@@ -102,7 +102,7 @@ dependencies = [
 
   # Defender XDR Streaming API: the tenant's Azure Event Hub (AMQP over WebSockets)
   "azure-eventhub==5.15.1",
-  "azure-identity==1.25.1",
+  "azure-identity==1.27.1",
 
   # News / RSS feed parsing
   "feedparser==6.0.12",
