@@ -38,6 +38,13 @@ def _stub(monkeypatch: pytest.MonkeyPatch, sources: dict[str, int] | None = None
                 if (sources or {}).get(source) is not None
             ]
             return {"stixCoreObjects": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
+        if "RulesDerivedFrom" in query:
+            # #5968: the item's sources have one converted rule, ``rule-r``.
+            edges = [
+                {"node": {"from": {"id": "rule-r", "entity_type": "Indicator"}, "to": {"id": s}}}
+                for s in variables["toId"]
+            ]
+            return {"stixCoreRelationships": {"edges": edges}}, None
         if "fieldPatch" in query:
             sent.append(("patch", {"id": variables["id"], **variables["input"][0]}))
             return {"stixDomainObjectEdit": {"fieldPatch": {"id": variables["id"], "entity_type": "Indicator"}}}, None
@@ -98,7 +105,8 @@ async def test_update_mode_patches_confidence_on_each_target(monkeypatch: pytest
     item = {"pattern": "title: fixed", "source_indicator_ids": ["ind-a", "ind-b"]}
     await _handler()(items=[item], mode="update", confidence=50)
     patches = [p for kind, p in sent if kind == "patch" and p["key"] == "confidence"]
-    assert [(p["id"], p["value"]) for p in patches] == [("ind-a", ["50"]), ("ind-b", ["50"])]
+    # Matched by its sources, each item patches the rules derived from them (#5968).
+    assert [(p["id"], p["value"]) for p in patches] == [("rule-r", ["50"])]
     # No confidence given: update mode leaves it alone.
     sent.clear()
     await _handler()(items=[item], mode="update")

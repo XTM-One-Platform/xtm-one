@@ -93,6 +93,8 @@ from .collected_writes import (
     main_observable_type_of,
     match_targets,
     pattern_digest,
+    rule_label,
+    stix_pattern_problem,
     text_field,
 )
 from .draft_scope import draft_writes, not_found_message
@@ -4693,6 +4695,82 @@ def register_knowledge(
                 stored.append((str(node["id"]), value))
         return pairs, stored, None
 
+    async def _rules_derived_from(sources: list[str]) -> tuple[dict[str, dict[str, Any]], str | None]:
+        """The Indicators holding a derived-from (or legacy related-to) link TO *sources* (#5968).
+
+        Keyed by the rule's internal id: ``{id, name, pattern_type, sources}``,
+        *sources* being the requested ids the rule derives from. A rule is the
+        ``fromId`` of the link, a source its ``toId``; the sources themselves
+        are never answered as their own rule.
+        """
+        query = (
+            "query RulesDerivedFrom($toId: [String], $types: [String], $fromTypes: [String], $first: Int) {"
+            "  stixCoreRelationships(toId: $toId, relationship_type: $types, fromTypes: $fromTypes, first: $first) {"
+            "    edges { node { relationship_type"
+            "      from { ... on BasicObject { id entity_type } ... on StixObject { standard_id }"
+            "        ... on Indicator { name pattern_type } }"
+            "      to { ... on BasicObject { id } ... on StixObject { standard_id } } } }"
+            "  }"
+            "}"
+        )
+        wanted = list(dict.fromkeys(sources))
+        variables = {
+            "toId": wanted,
+            "types": [_RULE_SOURCE_LINK, "related-to"],
+            "fromTypes": ["Indicator"],
+            "first": 500,
+        }
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, variables)
+        if err:
+            return {}, err
+        source_keys = {s.lower(): s for s in wanted}
+        rules: dict[str, dict[str, Any]] = {}
+        for node in _edges(data, "stixCoreRelationships"):
+            origin = node.get("from") or {}
+            target = node.get("to") or {}
+            rule_id = str(origin.get("id") or "")
+            if not rule_id or {rule_id.lower(), str(origin.get("standard_id") or "").lower()} & source_keys.keys():
+                continue
+            if origin.get("entity_type") not in (None, "Indicator"):
+                continue
+            keys = (str(target.get("id") or "").lower(), str(target.get("standard_id") or "").lower())
+            matched = [source_keys[k] for k in keys if k in source_keys]
+            rule = rules.setdefault(
+                rule_id,
+                {
+                    "id": rule_id,
+                    "standard_id": str(origin.get("standard_id") or ""),
+                    "name": str(origin.get("name") or ""),
+                    "pattern_type": str(origin.get("pattern_type") or ""),
+                    "sources": set(),
+                },
+            )
+            rule["sources"].update(matched)
+        return rules, None
+
+    async def _container_object_ids(container_id: str) -> tuple[set[str] | None, str | None]:
+        """The internal and standard ids of the Indicators *container_id* holds (#5968)."""
+        query = (
+            "query ContainerIndicators($id: String!, $first: Int) {"
+            '  container(id: $id) { id objects(first: $first, types: ["Indicator"]) {'
+            "    edges { node { ... on BasicObject { id } ... on StixObject { standard_id } } } } }"
+            "}"
+        )
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, {"id": container_id, "first": 5000})
+        if err:
+            return None, err
+        container = (data or {}).get("container") or {}
+        if not container:
+            return None, f"container '{container_id}' not found"
+        ids: set[str] = set()
+        for node in _edges(container, "objects"):
+            for key in ("id", "standard_id"):
+                if node.get(key):
+                    ids.add(str(node[key]).lower())
+        return ids, None
+
     async def _lower_link_confidence(
         index: int, stored: list[tuple[str, int]], confidence: int, lines: list[str]
     ) -> tuple[int, int]:
@@ -4790,6 +4868,17 @@ def register_knowledge(
         the collected list ``output_key`` names, e.g. ``$collected.rules``: the model never types an item's text).
         ``mode="create"`` creates one indicator per item; ``mode="update"``
         patches the existing indicator(s) the item names in ``match_field``.
+
+        Update targets (#5968): matched by ``source_indicator_ids`` (the
+        default), the targets are the Indicators ``derived-from`` (or legacy
+        ``related-to``) those sources, narrowed to ``container_id`` when given,
+        never the sources; none fails the item with nothing written; several
+        keep the one deriving from every source, then the one of the item's
+        ``pattern_type``, else the item fails listing them. Each item is
+        validated before its first write (a non-STIX pattern on a ``stix``
+        indicator is refused); a failed field write stops the item, its line
+        names the fields written before it, and no marking or link is added.
+        Each line names the matched entity (id, name, pattern type).
         ``field_map`` maps an indicator field (name, description, pattern,
         pattern_type, confidence) to the item key holding it. Markings come from
         ``object_marking``, else from ``container_id``'s markings.
@@ -4984,6 +5073,66 @@ def register_knowledge(
                 kept += f", {lowered} lowered to the rule's confidence"
             return f"; links: {made} created / {failed} failed{kept} (confidence {level})"
 
+        container_indicators: dict[str, set[str] | None] = {}
+
+        async def derived_rule_targets(source_ids: list[str], wanted_type: str) -> tuple[list[dict[str, Any]], str]:
+            """The rule an update item names by its sources (#5968), or why none is patched.
+
+            The Indicators derived from *source_ids* (narrowed to ``container_id``
+            when given); several: the one of *wanted_type*, else none with the
+            candidates listed.
+            """
+            named = ", ".join(source_ids)
+            found, err = await _rules_derived_from(source_ids)
+            if err:
+                return [], f"rules derived from {named} not read: {err.splitlines()[0][:200]}"
+            candidates = sorted(found.values(), key=lambda r: r["id"])
+            # The item's converted rule derives from every one of its sources: prefer those.
+            covering = [r for r in candidates if set(source_ids) <= r["sources"]]
+            candidates = covering or candidates
+            if container_id and candidates:
+                if "ids" not in container_indicators:
+                    held, cerr = await _container_object_ids(container_id)
+                    if cerr:
+                        return [], f"objects of container {container_id} not read: {cerr.splitlines()[0][:200]}"
+                    container_indicators["ids"] = held
+                held = container_indicators["ids"] or set()
+                candidates = [r for r in candidates if {r["id"].lower(), r["standard_id"].lower()} & held]
+            if not candidates:
+                scope = f" in container {container_id}" if container_id else ""
+                return [], f"no rule derived from {named}{scope}"
+            if len(candidates) > 1:
+                typed = [r for r in candidates if wanted_type and r["pattern_type"].lower() == wanted_type.lower()]
+                if len(typed) != 1:
+                    listed = "; ".join(f"{r['id']} ({rule_label(r)})" for r in candidates)
+                    return [], f"several rules derived from {named}, none chosen by pattern_type: {listed}"
+                candidates = typed
+            return candidates, ""
+
+        async def named_targets(ids: list[str]) -> tuple[list[dict[str, Any]], str]:
+            """The Indicators an update item names by id (#5968), read before any write.
+
+            A target read as another entity type is refused; one the read does not
+            answer keeps an unknown pattern type (the write itself then reports it).
+            """
+            selection = "id standard_id x_opencti_stix_ids entity_type ... on Indicator { name pattern_type }"
+            nodes, err = await _read_by_ids("RuleTargets", "stixCoreObjects", selection, ids)
+            rules: list[dict[str, Any]] = []
+            for ident in dict.fromkeys(ids):
+                node = {} if err else (nodes.get(ident) or {})
+                if node.get("entity_type") not in (None, "Indicator"):
+                    return [], f"target {ident} is a {node.get('entity_type')}, not an Indicator"
+                rules.append(
+                    {
+                        "id": ident,
+                        "standard_id": str(node.get("standard_id") or ""),
+                        "name": str(node.get("name") or ""),
+                        "pattern_type": str(node.get("pattern_type") or ""),
+                        "sources": set(),
+                    }
+                )
+            return rules, ""
+
         for index, item in enumerate(records):
             item_confidence, problem = confidence_value(item.get(fmap["confidence"]))
             if problem:
@@ -5056,14 +5205,28 @@ def register_knowledge(
                     f"pattern sha256 {digest}{marking_note}{note}{indicates_note}"
                 )
                 continue
-            targets = match_targets(item.get(match_field))
-            if not targets:
+            requested = match_targets(item.get(match_field))
+            if not requested:
                 counts["failed"] += 1
                 lines.append(f"[{index}] failed: the item carries no '{match_field}'")
                 continue
-            # Matched by its sources, the target is one of them: only the indicated links apply.
-            sources = [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
-            for target in targets:
+            # Validate first, write after (#5968): every target is resolved and checked
+            # before the first write. Matched by its sources, the target is the rule
+            # derived from them, never a source itself.
+            if match_field == "source_indicator_ids":
+                sources = requested
+                rules, problem = await derived_rule_targets(requested, ptype)
+            else:
+                sources = match_targets(item.get("source_indicator_ids"))
+                rules, problem = await named_targets(requested)
+            problem = problem or stix_pattern_problem(rules, pattern, ptype)
+            if problem:
+                counts["failed"] += 1
+                lines.append(f"[{index}] failed: {problem}; nothing written")
+                continue
+            for rule in rules:
+                target = rule["id"]
+                entity = rule_label(rule)
                 outcomes: list[str] = []
                 # The rule's floor also counts the sources it is already linked to (#3816).
                 linked, _stored, links_err = await _existing_link_targets(target)
@@ -5074,6 +5237,8 @@ def register_knowledge(
                     patches.append(("confidence", str(item_confidence)))
                 if obs_type or obs_cleared:
                     patches.append(("x_opencti_main_observable_type", obs_type))
+                written: list[str] = []
+                failure = ""
                 for field, value in patches:
                     if not value and not (field == "x_opencti_main_observable_type" and obs_cleared):
                         continue
@@ -5082,14 +5247,25 @@ def register_knowledge(
                         outcomes.append("unchanged")
                     elif answer.startswith("Updated"):
                         outcomes.append("updated")
+                        written.append(field)
                     else:
-                        outcomes.append("failed")
-                        lines.append(f"[{index}] {target} {field} failed: {answer.splitlines()[0][:200]}")
+                        failure = f"{field} failed: {answer.splitlines()[0][:200]}"
+                        break
+                if failure:
+                    # The rest of the item is not written: no further field, no marking, no link.
+                    counts["failed"] += 1
+                    lines.append(
+                        f"[{index}] {target} ({entity}) {failure}; fields written before it: "
+                        f"{', '.join(written) or 'none'}; markings and links not written"
+                    )
+                    continue
                 for marking in rule_markings:
                     answer = await add_opencti_marking(entity_id=target, marking_definition_id=marking)
                     if not answer.startswith("Marking definition "):
                         outcomes.append("failed")
-                        lines.append(f"[{index}] {target} marking {marking} failed: {answer.splitlines()[0][:200]}")
+                        lines.append(
+                            f"[{index}] {target} ({entity}) marking {marking} failed: {answer.splitlines()[0][:200]}"
+                        )
                 if "failed" in outcomes:
                     counts["failed"] += 1
                     continue
@@ -5102,7 +5278,8 @@ def register_knowledge(
                     note += f"; {obs_note}"
                 links = await link_note(index, target, sources, indicated, True, item_confidence, rule_markings)
                 lines.append(
-                    f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}{indicates_note}"
+                    f"[{index}] {state} {target} ({entity}){note}; pattern sha256 {digest}{marking_note}{links}"
+                    f"{indicates_note}"
                 )
         summary = ", ".join(f"{k} {v}" for k, v in counts.items())
         if link_sources:
@@ -8867,7 +9044,7 @@ def register_knowledge(
                 "in one call: the platform reads the collected list output_key names (e.g. $collected.rules) server side, so "
                 "no item text is typed. mode 'create' creates one indicator per item "
                 "(name, description, pattern taken from the item); mode 'update' patches "
-                "the existing indicator(s) each item names in match_field (default "
+                "the rule(s) derived from each item's match_field ids (default "
                 "source_indicator_ids), to repair a draft. Markings: object_marking, else "
                 "the markings of container_id, raised per type to the strictest marking of the item's sources "
                 "and indicates_ids (never lowered; the raise and a rule stricter than container_id are reported). "

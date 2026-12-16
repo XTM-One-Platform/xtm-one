@@ -103,6 +103,38 @@ def main_observable_type_of(
     return "", "main observable type unset"
 
 
+def rule_label(rule: dict[str, Any]) -> str:
+    """The matched entity an update line names (#5968): its name and pattern type."""
+    name = str(rule.get("name") or "").strip() or "unnamed"
+    ptype = str(rule.get("pattern_type") or "").strip() or "pattern type unknown"
+    return f"{name}, {ptype}"
+
+
+def looks_like_stix_pattern(pattern: str) -> bool:
+    """Whether *pattern* reads as a STIX pattern: one or more ``[...]`` comparison expressions."""
+    text = (pattern or "").strip()
+    return text.startswith("[") and "]" in text
+
+
+def stix_pattern_problem(rules: list[dict[str, Any]], pattern: str, pattern_type: str) -> str:
+    """Why *pattern* may not be written on one of *rules*, else ``""`` (#5968).
+
+    A ``stix`` indicator only takes a STIX pattern: a KQL, SPL or Sigma text
+    (or a call or item ``pattern_type`` other than stix) is refused before
+    any write, so the item is never half applied.
+    """
+    if not pattern:
+        return ""
+    other_type = bool(pattern_type) and pattern_type.strip().lower() != "stix"
+    for rule in rules:
+        if str(rule.get("pattern_type") or "").strip().lower() != "stix":
+            continue
+        if other_type or not looks_like_stix_pattern(pattern):
+            given = f"a {pattern_type.strip()} pattern" if other_type else "a pattern that is not STIX"
+            return f"{rule.get('id')} ({rule_label(rule)}) is a stix indicator and the item carries {given}"
+    return ""
+
+
 def pattern_digest(pattern: str) -> str:
     """The sha256 prefix the receipt shows for a written pattern."""
     return hashlib.sha256((pattern or "").encode("utf-8")).hexdigest()[:12]

@@ -43,6 +43,13 @@ class _Graph:
                 return {}, "Error: relation not allowed"
             self.links.append(payload)
             return {"stixCoreRelationshipAdd": {"id": f"rel-{len(self.links)}"}}, None
+        if "RulesDerivedFrom" in query:
+            edges = [
+                {"node": {"from": {"id": link["fromId"], "entity_type": "Indicator"}, "to": {"id": link["toId"]}}}
+                for link in self.links
+                if link["toId"] in variables["toId"] and link["relationship_type"] in variables["types"]
+            ]
+            return {"stixCoreRelationships": {"edges": edges}}, None
         if "RuleLinks" in query:
             (rule_id,) = variables["fromId"]
             edges = [
@@ -238,9 +245,14 @@ async def test_a_stricter_item_target_raises_the_rule_marking_4748(monkeypatch: 
 
 
 @pytest.mark.asyncio
-async def test_update_matched_by_sources_never_links_a_source_to_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_update_matched_by_sources_links_the_derived_rule_never_the_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5968: matched by its sources, the item updates the rule derived from them."""
     graph = _Graph()
+    graph.links.append({"fromId": "rule-r", "toId": "ind-a", "relationship_type": "derived-from"})
     item = {"pattern": "p", "source_indicator_ids": ["ind-a"]}
     answer = await _handler(monkeypatch, graph)(items=[item], mode="update", indicates_ids=["M"])
-    assert _pairs(graph, "ind-a") == [("indicates", "M")]
-    assert "links: 1 created / 0 failed, 0 already present" in answer
+    assert _pairs(graph, "rule-r") == [("derived-from", "ind-a"), ("indicates", "M")]
+    assert _pairs(graph, "ind-a") == []
+    assert "links: 1 created / 0 failed, 1 already present" in answer
