@@ -101,7 +101,8 @@ describe("decision view helpers", () => {
     const view = workItemDecisionView(item, t);
     expect(view.question).toBe("Ship it?");
     expect(view.recommendation).toBe("A");
-    expect(view.context).toEqual(["line 1", "line 2"]);
+    // One Markdown document as written (#5742): the renderer's line breaks keep one line per line.
+    expect(view.context).toBe("line 1\nline 2");
     expect(view.technical).toBeTruthy();
   });
 

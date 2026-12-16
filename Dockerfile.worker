@@ -38,8 +38,9 @@ WORKDIR /app
 
 # System dependencies (libxmlsec1 for SAML, git for VCS installs, ffmpeg for
 # the Video Studio's recordings and renders, tesseract-ocr for the
-# labels a recording reads on a graph canvas, libmagic for
-# python-magic, which pycti imports)
+# labels a recording reads on a graph canvas, libmagic, which pycti
+# stopped needing in 7.261210.0 and is kept until an image build shows
+# nothing else loads it)
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     build-essential libpq-dev git \
     pkg-config libxml2-dev libxmlsec1-dev libxmlsec1-openssl \
@@ -97,9 +98,8 @@ RUN for attempt in 1 2 3; do \
     && rm libbrotlicommon-* \
     && ln -sf "/usr/lib/$(uname -m)-linux-gnu/libbrotlidec.so.1" libbrotlidec-*
 
-# pycti loads python-magic, which needs libmagic as soon as it is imported,
-# and the STIX tools derive standard ids through pycti: a missing
-# system library fails the build here, never an agent at runtime.
+# The STIX tools derive standard ids through pycti: a pycti that cannot be
+# imported fails the build here, never an agent at runtime.
 RUN python -c "import pycti"
 
 # tiktoken's cl100k_base encoding (document chunking, workset search): its first

@@ -33,6 +33,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseAffectedAsset, CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
+import { readableAliases } from "@/lib/asset-identifier";
 import { cn } from "@/lib/utils";
 import { SourceMark, VERSION_STATUS_LABEL, VERSION_STATUS_RANK, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
@@ -87,6 +88,11 @@ const SECONDARY_HIDE_BELOW = "4xl" as const;
  */
 const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-[26rem]";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
+/**
+ * The Other name cap (#5869): a short hostname fits, a longer list cuts with its tooltip so the table never scrolls
+ * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874).
+ */
+const ALIAS_CAP = "max-w-[7.5rem] @4xl:max-w-[18rem]";
 
 /** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
 export function affectedAssetCaps(paired: boolean): { asset: string; version: string } {
@@ -141,8 +147,14 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean,
 
 export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
   const { t_i18n, intl } = useFormatter();
-  /** The other names of a row's inventory asset, one line under its name (#4295), joined the locale's way (ja 、). */
-  const aliasText = (asset: CtemCaseAffectedAsset): string => intl.formatList(asset.aliases ?? [], { type: "unit" });
+  /**
+   * The other names of a row's inventory asset a person reads (#5869): its own column, bare identifiers
+   * (a device GUID, a hex or numeric id) left out, joined by one translated separator (a comma) (ja 、;
+   * UX r1 B2 on #5874: formatList's unit type joins ja with a bare space and adds "et" / "y"). The search and
+   * the export keep every alias.
+   */
+  const aliasText = (asset: CtemCaseAffectedAsset): string =>
+    readableAliases(asset.aliases).reduce((previous, next) => (previous ? t_i18n("{previous}, {next}", { previous, next }) : next), "");
   // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
   const [searchParams, setSearchParams] = useSearchParams();
   const showFixed = searchParams.get(SHOW_FIXED_PARAM) === "1";
@@ -219,6 +231,8 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       .map((s) => t_i18n("Asset last seen by {source} on {date}", { source: sourceNames([s.source]), date: dateText(s.seen_at) }))
       .join("; ");
   };
+  // The Other name column is drawn only when a listed asset has a name a person reads (#5869).
+  const withReadableAlias = data.assets.some((a) => readableAliases(a.aliases).length > 0);
   const syncedAt = (a: CtemCaseAffectedAsset) => a.version_reading?.synced_at ?? a.asset_seen?.[0]?.seen_at ?? "";
 
   const columns: DataTableColumn<CtemCaseAffectedAsset>[] = [
@@ -226,33 +240,23 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       key: "name",
       header: "Asset",
       // Whole from a 4xl table, cut with a tooltip below it: the trailing Sources column takes only the width left over.
-      cell: (a) =>
-        a.aliases?.length ? (
-          <span className="flex min-w-[10rem] flex-col">
-            <TruncatedText text={a.name} className={assetCap} />
-            {/* #4295: the other names of this one inventory asset, never a second row. The w-0 min-w-full wrapper
-                takes the column width instead of giving it: a long alias line cuts with its tooltip, and the 10rem floor of the
-                cell keeps a short one whole when the asset name is shorter than the line. */}
-            <span data-testid="ctem-case-affected-asset-aliases" className="block w-0 min-w-full">
-              <TruncatedText
-                text={t_i18n("Also named {names}", { names: aliasText(a) })}
-                className={cn(assetCap, "text-default-secondary")}
-              />
-            </span>
-          </span>
-        ) : (
-          <TruncatedText text={a.name} className={assetCap} />
-        ),
+      cell: (a) => <TruncatedText text={a.name} className={assetCap} />,
       sortValue: (a) => a.name.toLowerCase(),
       csv: (a) => a.name,
     },
     {
       key: "aliases",
-      header: "Other names",
-      cell: (a) => aliasText(a),
+      header: "Other name",
+      // #5869: its own column right after Asset, never a second line under the name; cut on one line with the full list in
+      // the tooltip. Drawn only when a listed asset has a readable other name; the export keeps every alias, ids included.
+      cell: (a) => {
+        const text = aliasText(a);
+        return text ? <TruncatedText text={text} className={ALIAS_CAP} /> : null;
+      },
+      sortValue: (a) => aliasText(a).toLowerCase(),
       csv: (a) => (a.aliases ?? []).join("; "),
-      // CSV only: the names are drawn under the asset name (#4295).
-      exportOnly: true,
+      exportOnly: !withReadableAlias,
+      hideable: true,
     },
     {
       key: "open",

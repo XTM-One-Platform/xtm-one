@@ -151,6 +151,24 @@ describe("DecisionLink", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("shows the drafted rules the context refers to as artifacts (#5742)", async () => {
+    api.get.mockResolvedValue(
+      view({
+        option: "text",
+        option_label: null,
+        ask: { ...ASK, context: "Drafted text of gap:a (kql T1046): shown as an artifact on this card." },
+        artifacts: [
+          { key: "gap:a", title: "Gap T1046", technique: "T1046", language: "kql", code: 'DeviceProcessEvents\n|   where FileName =~ "nmap.exe"' },
+        ],
+      }),
+    );
+    draw();
+    const artifacts = await screen.findByTestId("decision-link-card-artifacts");
+    expect(artifacts.textContent).toContain("Gap T1046");
+    expect(artifacts.textContent).toContain("nmap.exe");
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it("answers an option picked on the text link's card", async () => {
     api.get.mockResolvedValue(view({ option: "text", option_label: null }));
     api.post.mockResolvedValue(view({ option: "text", status: "answered", decided: { ...DECIDED, option: "B", label: "Wait for Monday" }, answered_now: true }));

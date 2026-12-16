@@ -26,12 +26,11 @@ import { Icon } from "@filigran/design-system";
 // this app also uses. The subpath is ~2 kB of pure string helpers with no
 // React import.
 import { markdownUrlTransform, parseInlineMarkerHref, prepareMarkdown } from "@filigran/chatbot/markdown";
-import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
 import { useFormatter } from "@/i18n";
 import { cn, saveBlobAs } from "@/lib/utils";
 import { api, getToken } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
-import { Button } from "@/components/ui/button";
+import { CodeBlock } from "@/components/ui/code-block";
 import { withBasePath } from "@/lib/base-path";
 import { downloadErrorDescription } from "@/lib/download-error";
 // Both are plain, React-light modules (a context object; string parsing) —
@@ -273,71 +272,6 @@ function ChatFileLink({
   );
 }
 
-/* ---------- Copy button for code blocks ---------- */
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text || "");
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPY_FEEDBACK_DELAY);
-    } catch {
-      console.warn("Clipboard write failed");
-    }
-  };
-
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      aria-label={copied ? "Copied" : "Copy code"}
-      onClick={handleCopy}
-      className="gap-1.5"
-    >
-      {copied ? (
-        <>
-          <Icon name="check" size={16} className="text-feedback-success-primary" />
-          <span className="text-feedback-success-primary">Copied</span>
-        </>
-      ) : (
-        <>
-          <Icon name="copy" size={16} />
-          Copy
-        </>
-      )}
-    </Button>
-  );
-}
-
-/* ---------- Fenced code block ---------- */
-
-function CodeBlock({
-  language,
-  children,
-}: {
-  language?: string;
-  children: string;
-}) {
-  return (
-    <div data-testid="chat-code-block" className="group my-4 rounded-sm border border-elevation-subtle-soft bg-elevation-hover overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2 border-b border-elevation-subtle-soft bg-elevation-hover">
-        <span className="text-[11px] text-default-secondary font-mono-plex">
-          {language || "plaintext"}
-        </span>
-        <CopyButton text={children} />
-      </div>
-      <div className="overflow-x-auto p-4">
-        <code className="block text-[13px] font-mono-plex leading-[1.7] text-default-secondary whitespace-pre">
-          {children}
-        </code>
-      </div>
-    </div>
-  );
-}
-
 /* ---------- Links ---------- */
 
 /**
@@ -437,7 +371,7 @@ function MarkdownCode({
 
   if (insidePre) {
     return (
-      <CodeBlock language={match?.[1]}>{codeString}</CodeBlock>
+      <CodeBlock code={codeString} language={match?.[1]} className="group my-4" testId="chat-code-block" />
     );
   }
 
