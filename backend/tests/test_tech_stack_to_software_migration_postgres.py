@@ -132,7 +132,6 @@ async def test_every_tech_stack_row_becomes_a_software_and_the_downgrade_removes
                     id=agent_id,
                     user_id=user_id,
                     name="vuln",
-                    organization_context_categories=["tech_stack", "primary_assets", "software"],
                 )
             )
             for oid, name in ((org, "Us"), (other, "Them")):
@@ -209,18 +208,9 @@ async def test_every_tech_stack_row_becomes_a_software_and_the_downgrade_removes
         assert chrome["id"] == synced and chrome["origin"] == "synced"
         assert chrome["cpe_override"] == "cpe:2.3:a:google:chrome:*"
         assert await _software(engine, other) == {}
-        assert await _selection(engine, agent_id) == ["software", "primary_assets"], "tech_stack reads software"
+        # The category selection column is gone since #5929: the revision skips it when absent.
 
         await _migrate(engine, revision.downgrade)
         back = await _software(engine, org)
         assert sorted(back) == ["Google Chrome"], "the hand-typed software the revision added are gone"
         assert back["Google Chrome"]["cpe_override"] == "", "the override it set is cleared"
-        assert await _selection(engine, agent_id) == ["tech_stack", "primary_assets"]
-
-
-async def _selection(engine: AsyncEngine, agent_id: uuid.UUID) -> Any:
-    agents = cast(Table, Agent.__table__)
-    async with engine.connect() as conn:
-        return (
-            await conn.execute(select(agents.c.organization_context_categories).where(agents.c.id == agent_id))
-        ).scalar_one()

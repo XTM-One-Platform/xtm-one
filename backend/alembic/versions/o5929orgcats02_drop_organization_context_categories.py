@@ -45,7 +45,7 @@ _TABLES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _column_exists(conn, table: str, column: str) -> bool:
+def _column_exists(conn: sa.Connection, table: str, column: str) -> bool:
     # Scoped to the active schema: information_schema.columns spans all of them.
     return bool(
         conn.execute(
