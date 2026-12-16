@@ -224,6 +224,21 @@ async def test_an_active_signal_with_no_new_fact_opens_no_case(opening: dict[str
 
 
 @pytest.mark.asyncio
+async def test_a_signal_observed_before_the_settled_close_is_held_too(opening: dict[str, Any]) -> None:
+    # Partner evidence (ctem.one, 16 Dec 2026): a signal first seen before its case closed not_relevant, still
+    # pending at the close, reaches the opening later: the settled verdict weighed it, so it opens no case.
+    signal = _signal()
+    signal.observed_at = CLOSED - timedelta(hours=6)
+    signal.last_seen_at = NOW
+    session = _Session()
+    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert opening["taken"] == 0
+    assert signal.state == "watchlist" and signal.case_id is None
+    assert (signal.decision or {})["reason_code"] == "settled_not_relevant"
+    assert not any(isinstance(r, CtemCase) for r in session.added)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "evidence",
     [{"kev": True}, {"epss": 0.25}, {"cvss": 9.1}, {"pir_floor_met": True}, {"verdict": "exploitable"}],
