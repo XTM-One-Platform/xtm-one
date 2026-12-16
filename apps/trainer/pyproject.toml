@@ -21,7 +21,7 @@ gpu = [
   # package it imports is missing, even one only a generation path uses.
   "transformers==5.26.0",
   "kernels==0.19.1",
-  "huggingface-hub==2.6.0",
+  "huggingface-hub==2.7.0",
   "trl==1.19.0",
   "peft==0.22.0",
   "datasets==5.2.0",
