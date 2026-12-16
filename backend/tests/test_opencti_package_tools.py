@@ -614,6 +614,231 @@ async def test_group_update_names_an_ignored_field_and_writes_the_rest(monkeypat
     assert fake.writes(), result.content
 
 
+_TLP_CLEAR = {"id": "m-clear", "definition": "TLP:CLEAR", "definition_type": "TLP"}
+_TLP_GREEN = {"id": "m-green", "definition": "TLP:GREEN", "definition_type": "TLP"}
+_PAP_RED = {"id": "m-pap", "definition": "PAP:RED", "definition_type": "PAP"}
+
+
+class _MarkingOpenCTI:
+    """Stateful ``_graphql`` stub for the marking access of one group (id g1, or g2 once created)."""
+
+    def __init__(self, allowed=None, defaults=None, shareable=None, not_shareable=None):
+        self.catalog = [_TLP_CLEAR, _TLP_GREEN, _PAP_RED]
+        self.allowed: list[str] = list(allowed or [])
+        self.defaults: dict[str, list[str]] = dict(defaults or {})
+        self.shareable: list[dict] = list(shareable or [])
+        for t in not_shareable or []:
+            self.shareable.append({"type": t, "value": "none"})
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def writes(self) -> list[tuple[str, dict]]:
+        return [(q, v) for q, v in self.calls if q.lstrip().startswith("mutation")]
+
+    def _m(self, mid: str) -> dict:
+        return next(m for m in self.catalog if m["id"] == mid)
+
+    def _group(self, gid: str) -> dict:
+        return {
+            "id": gid,
+            "name": "probe",
+            "description": "",
+            "default_assignation": False,
+            "auto_new_marking": False,
+            "group_confidence_level": {"max_confidence": 100, "overrides": []},
+            "roles": {"edges": []},
+            "members": {"edges": []},
+            "allowed_marking": [self._m(i) for i in self.allowed],
+            "default_marking": [
+                {"entity_type": t, "values": [self._m(i) for i in ids]} for t, ids in self.defaults.items()
+            ],
+            "max_shareable_marking": [self._m(s["value"]) for s in self.shareable if s["value"] != "none"],
+            "not_shareable_marking_types": [s["type"] for s in self.shareable if s["value"] == "none"],
+        }
+
+    async def __call__(self, client, base_url, headers, query, variables=None):
+        self.calls.append((query, variables))
+        if "markingDefinitions" in query:
+            return {"markingDefinitions": {"edges": [{"node": m} for m in self.catalog]}}, None
+        if "relationAdd" in query:
+            self.allowed.append(variables["input"]["toId"])
+            return {"groupEdit": {"relationAdd": {"id": "r"}}}, None
+        if "relationDelete" in query:
+            self.allowed.remove(variables["toId"])
+            return {"groupEdit": {"relationDelete": {"id": variables["id"]}}}, None
+        if "editDefaultMarking" in query:
+            self.defaults[variables["input"]["entity_type"]] = list(variables["input"]["values"])
+            return {"groupEdit": {"editDefaultMarking": {"id": variables["id"]}}}, None
+        if "fieldPatch" in query:
+            for edit in variables["input"]:
+                if edit["key"] == "max_shareable_markings":
+                    self.shareable = list(edit["value"])
+            return {"groupEdit": {"fieldPatch": {"id": variables["id"], "name": "probe"}}}, None
+        if "groupAdd" in query:
+            return {
+                "groupAdd": {
+                    "id": "g2",
+                    "name": variables["input"]["name"],
+                    "group_confidence_level": variables["input"]["group_confidence_level"],
+                }
+            }, None
+        if "group(id:" in query:
+            return {"group": self._group(variables["id"])}, None
+        raise AssertionError(f"unexpected query: {query}")
+
+
+async def test_group_get_shows_allowed_default_and_max_shareable_markings(monkeypatch):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI(
+        allowed=["m-clear", "m-green"],
+        defaults={"GLOBAL": ["m-clear"], "Report": ["m-green"]},
+        shareable=[{"type": "TLP", "value": "m-green"}],
+        not_shareable=["PAP"],
+    )
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(executor, "manage_opencti_group", {"action": "get", "group_id": "g1"})
+    assert not result.is_error, result.content
+    assert "  allowed_markings: TLP:CLEAR (id: m-clear), TLP:GREEN (id: m-green)" in result.content
+    assert "  default_markings: GLOBAL: TLP:CLEAR (id: m-clear); Report: TLP:GREEN (id: m-green)" in result.content
+    assert "  max_shareable_markings: TLP:GREEN (id: m-green, type TLP); not shareable: PAP" in result.content
+    query = fake.calls[-1][0]
+    assert "allowed_marking" in query and "default_marking" in query and "max_shareable_marking" in query
+
+
+async def test_group_create_with_markings_writes_them_and_reads_back(monkeypatch):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI()
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(
+        executor,
+        "manage_opencti_group",
+        {
+            "action": "create",
+            "name": "probe",
+            "allowed_marking_ids": ["TLP:CLEAR"],
+            "default_markings": [{"entity_type": "Report", "marking_ids": ["m-clear"]}],
+            "max_shareable_marking_ids": ["tlp:clear"],
+        },
+    )
+    assert not result.is_error, result.content
+    assert "does not apply" not in result.content, result.content
+    kinds = [q.split("(")[0].split()[-1] for q, _ in fake.writes()]
+    assert kinds == ["GroupAdd", "GroupMarkingAdd", "GroupDefaultMarking", "GroupShareable"], kinds
+    assert fake.writes()[1][1]["input"] == {"relationship_type": "accesses-to", "toId": "m-clear"}
+    assert fake.writes()[2][1]["input"] == {"entity_type": "Report", "values": ["m-clear"]}
+    assert fake.writes()[3][1]["input"] == [
+        {"key": "max_shareable_markings", "value": [{"type": "TLP", "value": "m-clear"}]}
+    ]
+    assert "Created group 'probe' (id: g2)" in result.content
+    assert "  allowed_markings: TLP:CLEAR (id: m-clear)" in result.content
+    assert "  default_markings: Report: TLP:CLEAR (id: m-clear)" in result.content
+
+
+async def test_group_update_allowed_markings_replaces_the_set(monkeypatch):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI(allowed=["m-clear"])
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(
+        executor,
+        "manage_opencti_group",
+        {"action": "update", "group_id": "g1", "allowed_marking_ids": ["m-green"]},
+    )
+    assert not result.is_error, result.content
+    kinds = [q.split("(")[0].split()[-1] for q, _ in fake.writes()]
+    # The missing marking is added before the extra one is removed.
+    assert kinds == ["GroupMarkingAdd", "GroupMarkingDelete"], kinds
+    assert fake.allowed == ["m-green"]
+    assert "  allowed_markings: TLP:GREEN (id: m-green)" in result.content
+
+
+async def test_group_update_max_shareable_keeps_the_not_shareable_types(monkeypatch):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI(not_shareable=["PAP"])
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(
+        executor,
+        "manage_opencti_group",
+        {"action": "update", "group_id": "g1", "max_shareable_marking_ids": ["TLP:GREEN"]},
+    )
+    assert not result.is_error, result.content
+    assert fake.shareable == [{"type": "TLP", "value": "m-green"}, {"type": "PAP", "value": "none"}]
+    assert "max_shareable_markings: TLP:GREEN (id: m-green, type TLP); not shareable: PAP" in result.content
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param(
+            {"default_markings": [{"entity_type": "Report", "marking_ids": ["m-green"]}]},
+            "default markings must be among the allowed markings; TLP:GREEN",
+            id="default-not-allowed",
+        ),
+        pytest.param(
+            {"allowed_marking_ids": []},
+            "default markings must be among the allowed markings; TLP:CLEAR",
+            id="removing-a-default",
+        ),
+        pytest.param(
+            {"allowed_marking_ids": ["TLP:AMBER"]},
+            "no marking definition matches TLP:AMBER",
+            id="unknown-marking",
+        ),
+        pytest.param(
+            {"max_shareable_marking_ids": ["TLP:CLEAR", "TLP:GREEN"]},
+            "one marking per type; TLP named more than once",
+            id="two-per-type",
+        ),
+        pytest.param(
+            {"default_markings": [{"entity_type": "Report"}]},
+            "default_markings must be a list of",
+            id="bad-default-shape",
+        ),
+        pytest.param(
+            {"allowed_marking_ids": "TLP:CLEAR"},
+            "allowed_marking_ids must be a list",
+            id="bad-allowed-shape",
+        ),
+    ],
+)
+async def test_group_update_refuses_a_marking_value_it_cannot_apply(monkeypatch, args, expected):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI(allowed=["m-clear"], defaults={"GLOBAL": ["m-clear"]})
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(executor, "manage_opencti_group", {"action": "update", "group_id": "g1", **args})
+    assert expected in result.content, result.content
+    assert "Nothing was written" in result.content or "nothing was written" in result.content
+    assert "ignored" not in result.content
+    assert fake.writes() == []
+
+
+async def test_group_create_refuses_a_default_marking_outside_the_allowed_set(monkeypatch):
+    from app.integrations.providers.opencti import access
+
+    executor, _ = _build()
+    fake = _MarkingOpenCTI()
+    monkeypatch.setattr(access, "_graphql", fake)
+    result = await _run(
+        executor,
+        "manage_opencti_group",
+        {
+            "action": "create",
+            "name": "probe",
+            "default_markings": [{"entity_type": "GLOBAL", "marking_ids": ["TLP:CLEAR"]}],
+        },
+    )
+    assert "default markings must be among the allowed markings" in result.content, result.content
+    assert fake.writes() == []
+
+
 async def test_group_update_rejects_out_of_range_confidence(monkeypatch):
     from app.integrations.providers.opencti import access
 

@@ -4,7 +4,7 @@ Consolidated, action-based tools over the core schema
 (``config/schema/opencti.graphql``, ``src/domain/user.js`` / ``group.js``):
 
 * ``manage_opencti_user``        - full CRUD + group/organization membership
-* ``manage_opencti_group``       - full CRUD + role assignment
+* ``manage_opencti_group``       - full CRUD + role assignment + marking access
 * ``manage_opencti_role``        - full CRUD + capability assignment
 * ``list_opencti_capabilities``  - read the capability catalog (ids for roles)
 * ``manage_opencti_profile``     - read/update the authenticated user (me/meEdit)
@@ -78,8 +78,29 @@ _USER_APPLIES: dict[str, frozenset[str]] = {
 _GROUP_APPLIES: dict[str, frozenset[str]] = {
     "list": frozenset({"search", "limit"}),
     "get": frozenset({"group_id"}),
-    "create": frozenset({"name", "description", "max_confidence", "confidence_overrides"}),
-    "update": frozenset({"group_id", "name", "description", "max_confidence", "confidence_overrides"}),
+    "create": frozenset(
+        {
+            "name",
+            "description",
+            "max_confidence",
+            "confidence_overrides",
+            "allowed_marking_ids",
+            "default_markings",
+            "max_shareable_marking_ids",
+        }
+    ),
+    "update": frozenset(
+        {
+            "group_id",
+            "name",
+            "description",
+            "max_confidence",
+            "confidence_overrides",
+            "allowed_marking_ids",
+            "default_markings",
+            "max_shareable_marking_ids",
+        }
+    ),
     "delete": frozenset({"group_id"}),
     "add_role": frozenset({"group_id", "role_id"}),
     "remove_role": frozenset({"group_id", "role_id"}),
@@ -276,6 +297,178 @@ _EFFECTIVE_FIELDS = (
     " source { type object { ... on User { entity_type id name }"
     " ... on Group { entity_type id name } } }"
 )
+
+
+# A group's marking access (OpenCTI Group: allowed_marking through 'accesses-to'
+# relations, default_marking per entity type, max_shareable_markings by type).
+_REL_ACCESSES_TO = "accesses-to"
+_MARKING_NODE = "id definition definition_type"
+_GROUP_MARKINGS_SELECTION = (
+    f"allowed_marking {{ {_MARKING_NODE} }}"
+    f" default_marking {{ entity_type values {{ {_MARKING_NODE} }} }}"
+    f" max_shareable_marking {{ {_MARKING_NODE} }} not_shareable_marking_types"
+)
+_MARKING_CATALOG_SIZE = 500
+
+
+def _marking_label(marking: dict[str, Any]) -> str:
+    return f"{marking.get('definition') or '?'} (id: {marking.get('id')})"
+
+
+def _group_marking_lines(group: dict[str, Any]) -> list[str]:
+    """The allowed, default and max shareable markings of a group, one line each."""
+    allowed = ", ".join(_marking_label(m) for m in group.get("allowed_marking") or []) or "none"
+    defaults = (
+        "; ".join(
+            f"{d.get('entity_type')}: {', '.join(_marking_label(v) for v in d.get('values') or []) or 'none'}"
+            for d in group.get("default_marking") or []
+        )
+        or "none"
+    )
+    shareable = (
+        ", ".join(
+            f"{m.get('definition') or '?'} (id: {m.get('id')}, type {m.get('definition_type') or '?'})"
+            for m in group.get("max_shareable_marking") or []
+        )
+        or "no limit"
+    )
+    not_shareable = group.get("not_shareable_marking_types") or []
+    if not_shareable:
+        shareable += f"; not shareable: {', '.join(not_shareable)}"
+    return [
+        f"  allowed_markings: {allowed}",
+        f"  default_markings: {defaults}",
+        f"  max_shareable_markings: {shareable}",
+    ]
+
+
+def _check_marking_args(allowed: object, defaults: object, shareable: object) -> str | None:
+    """Shape check of the three marking fields; an error names the field."""
+    for field, value in (("allowed_marking_ids", allowed), ("max_shareable_marking_ids", shareable)):
+        if value is not None and (
+            not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value)
+        ):
+            return f"Error: {field} must be a list of marking ids or definitions; nothing was written."
+    if defaults is None:
+        return None
+    seen: set[str] = set()
+    for entry in defaults if isinstance(defaults, list) else [None]:
+        entity_type = entry.get("entity_type") if isinstance(entry, dict) else None
+        ids = entry.get("marking_ids") if isinstance(entry, dict) else None
+        if (
+            not isinstance(entity_type, str)
+            or not entity_type.strip()
+            or not isinstance(ids, list)
+            or not all(isinstance(v, str) and v.strip() for v in ids)
+        ):
+            return (
+                "Error: default_markings must be a list of {entity_type (GLOBAL or a type such "
+                "as Report), marking_ids}; nothing was written."
+            )
+        if entity_type.strip() in seen:
+            return f"Error: default_markings names {entity_type.strip()} twice; nothing was written."
+        seen.add(entity_type.strip())
+    return None
+
+
+def _resolve_markings(refs: list[str], catalog: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
+    """Each reference (a marking id or its definition, e.g. TLP:CLEAR) to its marking."""
+    by_id = {m.get("id"): m for m in catalog if m.get("id")}
+    found: list[dict[str, Any]] = []
+    missing: list[str] = []
+    ambiguous: list[str] = []
+    for ref in refs:
+        ref = ref.strip()
+        if ref in by_id:
+            marking = by_id[ref]
+        else:
+            same = [m for m in catalog if (m.get("definition") or "").casefold() == ref.casefold()]
+            if len(same) > 1:
+                ambiguous.append(ref)
+                continue
+            if not same:
+                missing.append(ref)
+                continue
+            marking = same[0]
+        if marking not in found:
+            found.append(marking)
+    if missing or ambiguous:
+        parts = []
+        if missing:
+            parts.append(f"no marking definition matches {', '.join(missing)}")
+        if ambiguous:
+            parts.append(f"{', '.join(ambiguous)} names several markings (pass the id)")
+        return [], f"Error: {'; '.join(parts)}. Nothing was written."
+    return found, None
+
+
+def _plan_group_markings(
+    current: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    allowed: list[str] | None,
+    defaults: list[dict[str, Any]] | None,
+    shareable: list[str] | None,
+) -> tuple[dict[str, Any], str | None]:
+    """What to write for the marking fields passed, checked before any write.
+
+    allowed replaces the set; defaults replace the entity types they name (the other
+    stored types are kept); shareable replaces the max shareable markings, one per
+    marking type, keeping the stored 'not shareable' types it does not name. The
+    default markings must stay among the allowed ones.
+    """
+    plan: dict[str, Any] = {}
+    if allowed is not None:
+        found, err = _resolve_markings(allowed, catalog)
+        if err:
+            return {}, err
+        plan["allowed"] = [m["id"] for m in found]
+    if defaults is not None:
+        entries = []
+        for entry in defaults:
+            found, err = _resolve_markings(entry["marking_ids"], catalog)
+            if err:
+                return {}, err
+            entries.append((entry["entity_type"].strip(), found))
+        plan["defaults"] = entries
+    if shareable is not None:
+        found, err = _resolve_markings(shareable, catalog)
+        if err:
+            return {}, err
+        types = [m.get("definition_type") for m in found]
+        if not all(types):
+            return {}, "Error: a max shareable marking has no marking type; nothing was written."
+        doubled = sorted({t for t in types if types.count(t) > 1})
+        if doubled:
+            return {}, (
+                "Error: max_shareable_marking_ids takes one marking per type; "
+                f"{', '.join(doubled)} named more than once. Nothing was written."
+            )
+        kept = [t for t in current.get("not_shareable_marking_types") or [] if t not in types]
+        plan["shareable"] = [{"type": m["definition_type"], "value": m["id"]} for m in found] + [
+            {"type": t, "value": "none"} for t in kept
+        ]
+    final_allowed = (
+        set(plan["allowed"]) if "allowed" in plan else {m.get("id") for m in current.get("allowed_marking") or []}
+    )
+    final_defaults: dict[str, list[dict[str, Any]]] = {
+        d.get("entity_type"): list(d.get("values") or []) for d in current.get("default_marking") or []
+    }
+    for entity_type, found in plan.get("defaults", []):
+        final_defaults[entity_type] = found
+    outside = sorted(
+        {
+            m.get("definition") or m.get("id")
+            for values in final_defaults.values()
+            for m in values
+            if m.get("id") not in final_allowed
+        }
+    )
+    if outside:
+        return {}, (
+            "Error: default markings must be among the allowed markings; "
+            f"{', '.join(outside)} would not be allowed. Nothing was written."
+        )
+    return plan, None
 
 
 def _edits(pairs: list[tuple[str, object]]) -> list[dict]:
@@ -587,6 +780,9 @@ def register(
         search: str = "",
         limit: int = 20,
         confidence_overrides: list[dict[str, Any]] | None = None,
+        allowed_marking_ids: list[str] | None = None,
+        default_markings: list[dict[str, Any]] | None = None,
+        max_shareable_marking_ids: list[str] | None = None,
         **extra: object,
     ) -> str:
         action = (action or "").strip().lower()
@@ -602,11 +798,106 @@ def register(
                 "search": search,
                 "limit": None if limit == _DEFAULT_LIMIT else limit,
                 "confidence_overrides": confidence_overrides,
+                "allowed_marking_ids": allowed_marking_ids,
+                "default_markings": default_markings,
+                "max_shareable_marking_ids": max_shareable_marking_ids,
             },
             extra,
         )
         if refused:
             return refused
+        sets_markings = action in ("create", "update") and any(
+            v is not None for v in (allowed_marking_ids, default_markings, max_shareable_marking_ids)
+        )
+        if sets_markings:
+            shape_err = _check_marking_args(allowed_marking_ids, default_markings, max_shareable_marking_ids)
+            if shape_err:
+                return shape_err
+
+        async def _read_marking_catalog() -> tuple[list[dict[str, Any]], str | None]:
+            query = (
+                "query MarkingCatalog($first: Int) {"
+                "  markingDefinitions(first: $first) { edges { node {"
+                f" {_MARKING_NODE} }} }} }} }}"
+            )
+            data, err = await _gql(query, {"first": _MARKING_CATALOG_SIZE})
+            if err:
+                return [], err
+            return _edges(data, "markingDefinitions"), None
+
+        async def _read_group_markings(gid: str) -> tuple[dict[str, Any] | None, str | None]:
+            query = f"query GroupMarkings($id: String!) {{  group(id: $id) {{ id name {_GROUP_MARKINGS_SELECTION} }} }}"
+            data, err = await _gql(query, {"id": gid})
+            if err:
+                return None, err
+            return data.get("group"), None
+
+        async def _plan_markings(current: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+            catalog, err = await _read_marking_catalog()
+            if err:
+                return {}, f"{err} Nothing was written."
+            return _plan_group_markings(
+                current, catalog, allowed_marking_ids, default_markings, max_shareable_marking_ids
+            )
+
+        async def _apply_markings(gid: str, current: dict[str, Any], plan: dict[str, Any]) -> str:
+            """Write the plan (allowed added first, extra allowed removed last, so the
+            default markings always stay allowed); answers the stored markings."""
+            stored_allowed = {m.get("id") for m in current.get("allowed_marking") or []}
+            wanted = plan.get("allowed")
+            steps: list[tuple[str, dict[str, Any], str]] = []
+            for mid in [m for m in wanted or [] if m not in stored_allowed]:
+                steps.append(
+                    (
+                        "mutation GroupMarkingAdd($id: ID!, $input: InternalRelationshipAddInput!) {"
+                        "  groupEdit(id: $id) { relationAdd(input: $input) { id } } }",
+                        {"id": gid, "input": {"relationship_type": _REL_ACCESSES_TO, "toId": mid}},
+                        f"allowed marking {mid} added",
+                    )
+                )
+            for entity_type, found in plan.get("defaults", []):
+                steps.append(
+                    (
+                        "mutation GroupDefaultMarking($id: ID!, $input: DefaultMarkingInput!) {"
+                        "  groupEdit(id: $id) { editDefaultMarking(input: $input) { id } } }",
+                        {"id": gid, "input": {"entity_type": entity_type, "values": [m["id"] for m in found]}},
+                        f"default markings of {entity_type} set",
+                    )
+                )
+            if "shareable" in plan:
+                steps.append(
+                    (
+                        "mutation GroupShareable($id: ID!, $input: [EditInput]!) {"
+                        "  groupEdit(id: $id) { fieldPatch(input: $input) { id } } }",
+                        {"id": gid, "input": [{"key": "max_shareable_markings", "value": plan["shareable"]}]},
+                        "max shareable markings set",
+                    )
+                )
+            if wanted is not None:
+                for mid in sorted(m for m in stored_allowed if m and m not in wanted):
+                    steps.append(
+                        (
+                            "mutation GroupMarkingDelete($id: ID!, $toId: StixRef!, $rt: String!) {"
+                            "  groupEdit(id: $id) { relationDelete(toId: $toId,"
+                            "    relationship_type: $rt) { id } } }",
+                            {"id": gid, "toId": mid, "rt": _REL_ACCESSES_TO},
+                            f"allowed marking {mid} removed",
+                        )
+                    )
+            done: list[str] = []
+            failure = ""
+            for query, variables, label in steps:
+                _, err = await _gql(query, variables)
+                if err:
+                    failure = (
+                        f" Marking write stopped at '{label}': {err} (done before it: {', '.join(done) or 'nothing'})."
+                    )
+                    break
+                done.append(label)
+            stored, read_err = await _read_group_markings(gid)
+            if read_err or not stored:
+                return f"{failure} Markings read back failed: {read_err or 'group not found'}"
+            return f"{failure} Read back from OpenCTI:\n" + "\n".join(_group_marking_lines(stored))
 
         async def _read_group_confidence() -> tuple[dict[str, Any] | None, str | None]:
             query = (
@@ -646,6 +937,7 @@ def register(
                 "query Group($id: String!) {"
                 "  group(id: $id) { id name description default_assignation"
                 f"    auto_new_marking group_confidence_level {{ {_LEVEL_FIELDS} }}"
+                f"    {_GROUP_MARKINGS_SELECTION}"
                 "    roles { edges { node { id name } } }"
                 f"    members(first: {_GROUP_MEMBERS_SHOWN}) {{ edges {{ node {{"
                 "      id name user_email user_service_account } }"
@@ -667,6 +959,7 @@ def register(
                     f"  default_assignation: {g.get('default_assignation')}",
                     f"  auto_new_marking: {g.get('auto_new_marking')}",
                     f"  group_confidence_level: {_format_level(g.get('group_confidence_level'))}",
+                    *_group_marking_lines(g),
                     f"  roles: {roles}",
                     *_group_member_lines(g),
                 ]
@@ -680,6 +973,12 @@ def register(
             )
             if level_err:
                 return level_err
+            empty: dict[str, Any] = {}
+            plan: dict[str, Any] = {}
+            if sets_markings:
+                plan, plan_err = await _plan_markings(empty)
+                if plan_err:
+                    return plan_err
             query = (
                 "mutation GroupAdd($input: GroupAddInput!) {"
                 f"  groupAdd(input: $input) {{ id name group_confidence_level {{ {_LEVEL_FIELDS} }} }} }}"
@@ -693,10 +992,13 @@ def register(
             if err:
                 return err
             g = data.get("groupAdd") or {}
-            return (
+            message = (
                 f"Created group '{g.get('name')}' (id: {g.get('id')}), "
                 f"group_confidence_level: {_format_level(g.get('group_confidence_level'))}."
             )
+            if sets_markings and g.get("id"):
+                message += await _apply_markings(g["id"], empty, plan)
+            return message
 
         if action == "update":
             if not group_id:
@@ -724,8 +1026,27 @@ def register(
                         "with the overrides. Nothing was written."
                     )
                 edits.append({"key": "group_confidence_level", "value": [level]})
+            current_markings: dict[str, Any] = {}
+            marking_plan: dict[str, Any] = {}
+            if sets_markings:
+                read, read_err = await _read_group_markings(group_id)
+                if read_err:
+                    return read_err
+                if read is None:
+                    return f"Group {group_id} not found."
+                current_markings = read
+                marking_plan, plan_err = await _plan_markings(current_markings)
+                if plan_err:
+                    return plan_err
+            if not edits and not sets_markings:
+                return (
+                    "Provide at least one of name, description, max_confidence, confidence_overrides, "
+                    "allowed_marking_ids, default_markings or max_shareable_marking_ids to update."
+                )
             if not edits:
-                return "Provide at least one of name, description, max_confidence or confidence_overrides to update."
+                return f"Updated group {group_id} (markings)." + await _apply_markings(
+                    group_id, current_markings, marking_plan
+                )
             query = (
                 "mutation GroupPatch($id: ID!, $input: [EditInput]!) {"
                 "  groupEdit(id: $id) { fieldPatch(input: $input) { id name } } }"
@@ -744,6 +1065,8 @@ def register(
                         " Read back from OpenCTI: group_confidence_level "
                         f"{_format_level(stored_group.get('group_confidence_level'))}."
                     )
+            if sets_markings:
+                message += await _apply_markings(group_id, current_markings, marking_plan)
             return message
 
         if action == "delete":
@@ -1152,7 +1475,7 @@ def register(
                 "'update' (group_id + any of name/description/max_confidence/"
                 "confidence_overrides; the answer reads the stored level back), "
                 "'delete' (group_id), 'add_role'/'remove_role' (group_id + role_id). "
-                "'get' shows the group's max confidence, overrides and members "
+                "'get' shows the group's max confidence, overrides, markings and members "
                 "(name, id, email, service account). A field the "
                 "action does not apply is refused with nothing written."
             ),
@@ -1176,6 +1499,28 @@ def register(
                         "description": "Group max confidence level (create, default 100; update).",
                     },
                     "confidence_overrides": _OVERRIDES_SCHEMA,
+                    "allowed_marking_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Allowed markings (ids or definitions, e.g. TLP:CLEAR); replaces the set.",
+                    },
+                    "default_markings": {
+                        "type": "array",
+                        "description": "Per entity type (GLOBAL or e.g. Report) default markings; must be allowed.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity_type": {"type": "string"},
+                                "marking_ids": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["entity_type", "marking_ids"],
+                        },
+                    },
+                    "max_shareable_marking_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Max shareable marking per marking type (ids or definitions).",
+                    },
                     "role_id": {"type": "string", "description": "Role ID for add_role/remove_role."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
