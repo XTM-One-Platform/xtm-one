@@ -196,6 +196,8 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
         subject_label=row.subject_label,
         evidence=dict(row.evidence or {}),
         dedupe_key=str(getattr(row, "dedupe_key", "") or ""),
+        # #5986: an agent's tool row naming a host with no version fact is a hypothesis, never a KEV case.
+        recorded_via=str(getattr(row, "recorded_via", "") or ""),
     )
 
 

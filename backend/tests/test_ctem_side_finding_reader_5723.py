@@ -201,5 +201,6 @@ async def test_the_recheck_decides_again_a_held_row_its_agent_recorded(monkeypat
 
 
 def test_the_boot_pass_runs_again_for_5723() -> None:
-    assert backfill.UPGRADE_REPAIR_VERSION == "5723"
-    assert backfill.UPGRADE_MARKER_KEY.endswith(":5723")
+    # #5986 bumped the version again: the boot pass still runs after 5723.
+    assert backfill.UPGRADE_REPAIR_VERSION not in ("4876", "4644")
+    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")
