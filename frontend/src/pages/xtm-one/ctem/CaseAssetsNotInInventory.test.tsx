@@ -50,7 +50,7 @@ describe("CaseAssetsNotInInventory", () => {
     expect(isRawDeviceId("deadbeef")).toBe(false);
   });
 
-  it("a Defender signal with no device name is no row: the card goes, one muted line counts it (#5869)", () => {
+  it("a Defender signal with no device name is no row: the titled card holds one muted line alone (#5869, #5887 B2)", () => {
     const guid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     renderWithProviders(
       <MemoryRouter>
@@ -59,8 +59,28 @@ describe("CaseAssetsNotInInventory", () => {
     );
     expect(screen.queryByText("Device with no name")).toBeNull();
     expect(screen.queryByText(guid)).toBeNull();
-    expect(screen.queryByTestId("ctem-case-assets-not-in-inventory")).toBeNull();
+    const card = screen.getByTestId("ctem-case-assets-not-in-inventory");
+    expect(card).toHaveTextContent("Named in evidence, not in inventory");
+    expect(screen.queryByTestId("ctem-case-asset-not-in-inventory-row")).toBeNull();
+    expect(screen.queryByText(/they are blind spots until an inventory source reports them/)).toBeNull();
     expect(screen.getByTestId("ctem-case-assets-unnamed-signals")).toHaveTextContent("1 signal from Microsoft Defender XDR names a device by its ID only");
+    expect(card).toContainElement(screen.getByTestId("ctem-case-assets-unnamed-signals"));
+  });
+
+  it("joins the sources of the id-only signals with the locale's list separator, never a literal comma (#5887 B1)", () => {
+    const guid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+    const issues = [
+      { assets_not_in_inventory: [guid], source_provider: "defender" },
+      { assets_not_in_inventory: ["a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"], source_provider: "manual" },
+    ];
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsNotInInventory names={[guid]} issues={issues} />
+      </MemoryRouter>,
+    );
+    const line = screen.getByTestId("ctem-case-assets-unnamed-signals").textContent ?? "";
+    expect(line).toMatch(/^2 signals from Microsoft Defender XDR and .+ name devices by their IDs only$/);
+    expect(line).not.toContain("XDR,");
   });
 
   it("keeps the named hosts as rows and counts the id-only signals under the table (#5869)", () => {

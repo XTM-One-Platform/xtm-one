@@ -13,8 +13,8 @@
  *
  * #5869 (Sam, 16 Dec 2026): a host known only by a raw device id (a GUID or a long hex machine
  * id no asset holds) is not named in evidence, so it is never a row (no placeholder, never the id
- * as a name). Its signals are counted on one muted line under the table, or in place of the card
- * when no named host remains, with the sources that sent them.
+ * as a name). Its signals are counted on one muted line under the table, or alone in the titled
+ * card when no named host remains, with the sources that sent them (#5887).
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -22,6 +22,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { SourceBadge } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { formatCount } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
@@ -101,19 +102,36 @@ export function CaseAssetsNotInInventory({
   const unnamed = rawIdSignals(issues);
   if (named.length === 0 && more === 0 && unnamed.count === 0) return null;
   const providerNames = (providers: string[]) => providers.map((p) => signalProviderName(p, t_i18n)).join(", ");
+  // The sentence joins its sources with the locale's list separator (#5887, UX round 1 B1).
+  const sourceList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
   const unnamedLine =
     unnamed.count > 0 ? (
       <p data-testid="ctem-case-assets-unnamed-signals" className="content-compact text-default-secondary">
         {unnamed.sources.length > 0
           ? t_i18n("{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}", {
               count: unnamed.count,
-              sources: providerNames(unnamed.sources),
+              sources: sourceList(unnamed.sources),
             })
           : t_i18n("{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}", { count: unnamed.count })}
       </p>
     ) : null;
-  // No named host left: the muted line stands alone, no empty card (#5869).
-  if (named.length === 0 && more === 0) return unnamedLine;
+  const header = (
+    <CardHeader>
+      <CardTitle>
+        <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Named in evidence, not in inventory")}</CaseCardTitleText>
+      </CardTitle>
+    </CardHeader>
+  );
+  // No named host left: the card keeps its title and holds the line alone, no table and no
+  // "these hosts" sentence, never bare text between cards (#5887, UX round 1 B2).
+  if (named.length === 0 && more === 0) {
+    return (
+      <Card data-testid="ctem-case-assets-not-in-inventory" className="flex flex-col">
+        {header}
+        <CardContent className="flex flex-1 flex-col gap-3 content-base">{unnamedLine}</CardContent>
+      </Card>
+    );
+  }
   const rows = notInInventoryRows(named, issues);
   const sourceNames = (r: Row) => providerNames(r.sources);
   const columns: DataTableColumn<Row>[] = [
@@ -154,11 +172,7 @@ export function CaseAssetsNotInInventory({
   ];
   return (
     <Card data-testid="ctem-case-assets-not-in-inventory" className="flex flex-col">
-      <CardHeader>
-        <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Named in evidence, not in inventory")}</CaseCardTitleText>
-        </CardTitle>
-      </CardHeader>
+      {header}
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         <p className="text-default-secondary">
           {t_i18n("A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.")}
