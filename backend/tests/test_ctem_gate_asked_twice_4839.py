@@ -91,8 +91,10 @@ def test_the_evidence_park_is_served_in_open_wait_and_position() -> None:
 def test_one_answer_pairs_both_asks_so_the_gate_is_no_longer_named() -> None:
     rows = _history(evidence_park=False)
     served = audit.open_wait(_served(rows), OWNER)
-    assert served is not None and served["gate"] is None
-    assert view_of.case_position(rows, VIEW, OWNER)["waiting_on"] == served
+    # The answer moved the case to analyzing at T1: the T0 park is over too, so the case waits
+    # on nobody (#5873) and the answered gate is never named.
+    assert served is None
+    assert view_of.case_position(rows, VIEW, OWNER)["waiting_on"] is None
 
 
 def test_annotate_names_the_answer_on_both_asks_and_the_first_ask_on_the_answer() -> None:
