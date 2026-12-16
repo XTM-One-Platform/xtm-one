@@ -56,6 +56,8 @@ _NOT_TOOLS = {
     "lookup_retry",
     # A ``record_ctem_case_detection_gap`` answer (#5530): the production-change gate does not wait.
     "apply_now",
+    # A field of the openaev-payload-creator's delegated repair item (#5945): the update tool's answer word for word.
+    "update_answer",
 }
 
 
