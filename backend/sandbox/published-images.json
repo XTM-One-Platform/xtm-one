@@ -6,9 +6,9 @@
     "sandbox-nodejs": "52c821506bb384ededf463544a2b1949f6b9309a848670cb676db85b6c0aba74"
   },
   "toolchain": {
-    "version": "0.11",
+    "version": "0.12",
     "inputs": {
-      "sandbox-toolchain": "8325badb2a835c56e252dfbeac4cd310a6a63c05d62f3f62518b507d7b769996"
+      "sandbox-toolchain": "d02a6f99ee7d9d01748ddcf45dbf55cc725f8e8789ac218b44d029e5c1a8300d"
     }
   },
   "dev": {
