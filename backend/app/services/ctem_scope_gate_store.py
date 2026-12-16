@@ -1692,12 +1692,12 @@ def prefetch_row_bound(rows: int, deadline: float | None) -> int:
     """#5988: how many of *rows* the lookup retry's bulk threat and fix prefetch takes before *deadline*.
 
     :data:`BULK_READ_SHARE` of the seconds left, times the :data:`CPU_LANE_SIZE` resolves run at once, over
-    the measured cost per row (:data:`PREFETCH_ROW_SECONDS` before any measure); at least one row, so the
-    rows behind the bound are still prepared one by one within their row limit.
+    the measured cost per row (:data:`PREFETCH_ROW_SECONDS` before any measure, and never below it); at least
+    one row, so the rows behind the bound are still prepared one by one within their row limit.
     """
     if deadline is None or rows <= 0:
         return max(0, rows)
-    cost = max(0.01, _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS)
+    cost = max(PREFETCH_ROW_SECONDS, _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS)
     # A quarter of the window is kept as margin: a prefetch its window cuts seeds nothing at all.
     window = max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE * 0.75
     return max(1, min(rows, int(window * CPU_LANE_SIZE / cost)))
@@ -1707,7 +1707,10 @@ def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
     """#5988: fold one bounded bulk prefetch of *rows* rows that took *seconds* into the cost per row.
 
     A prefetch its deadline *cut* doubles the cost known (its own figure says nothing of the rows not reached);
-    one that answered averages its own cost with the cost known.
+    one that answered averages its own cost with the cost known. The cost is floored at
+    :data:`PREFETCH_ROW_SECONDS`: the estimate is process-wide, and a prefetch that answered fast because it
+    had little to resolve (memoized resolves, a small organization) must not shrink the bound a large profile
+    gets back to the whole chunk.
     """
     if rows <= 0:
         return
@@ -1717,7 +1720,9 @@ def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
     else:
         measured = seconds * CPU_LANE_SIZE / rows
         measured = measured if _prefetch_row_cost[0] is None else (measured + known) / 2
-    _prefetch_row_cost[0] = min(60.0, max(0.01, measured))
+    _prefetch_row_cost[0] = min(60.0, max(PREFETCH_ROW_SECONDS, measured))
+
+
 #: #5949: the phase key suffix a bulk CVE read that answered nothing is counted under, by its lookup state.
 BULK_UNANSWERED = {
     "no reader": "no_reader",

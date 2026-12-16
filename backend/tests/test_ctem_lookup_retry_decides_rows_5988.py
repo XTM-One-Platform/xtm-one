@@ -202,11 +202,20 @@ def test_the_prefetch_bound_follows_the_window_and_the_measured_cost(monkeypatch
     assert store.prefetch_row_bound(3, deadline) == 3
     assert store.prefetch_row_bound(25, None) == 25
     assert store.prefetch_row_bound(25, time.monotonic() - 1) == 1  # the head row, whatever the clock
-    store._measure_prefetch(4, 1.0, cut=False)  # 4 rows in 1 s on 2 places: 0.5 s a row
-    assert store._prefetch_row_cost[0] == pytest.approx(0.5)
-    assert store.prefetch_row_bound(25, time.monotonic() + 10.0) == 14
     store._measure_prefetch(14, 3.75, cut=True)  # cut by its window: the cost known at least doubles
-    assert store._prefetch_row_cost[0] == pytest.approx(1.0)
+    assert store._prefetch_row_cost[0] == pytest.approx(2.0)
+    assert store.prefetch_row_bound(25, time.monotonic() + 10.0) == 3
+    store._measure_prefetch(4, 2.0, cut=False)  # 4 rows in 2 s on 2 places: 1 s a row, averaged with 2 s
+    assert store._prefetch_row_cost[0] == pytest.approx(1.5)
+
+
+def test_a_cheap_prefetch_never_collapses_the_cost_per_row() -> None:
+    # Review of #5991: prefetches that answered fast (little to resolve) must not shrink the estimate toward
+    # zero, or the next large profile gets the whole chunk again and its window cuts it with nothing seeded.
+    for _ in range(10):
+        store._measure_prefetch(25, 0.01, cut=False)
+    assert store._prefetch_row_cost[0] == pytest.approx(store.PREFETCH_ROW_SECONDS)
+    assert store.prefetch_row_bound(25, time.monotonic() + 10.0) == 7
 
 
 def _slow_rows(monkeypatch: pytest.MonkeyPatch, db: _Db, slow: set[str]) -> None:
