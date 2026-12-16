@@ -2859,7 +2859,7 @@ class FailoverLLMProvider(BaseLLMProvider):
         *,
         model: str | None,
         kwargs: dict,
-        max_tokens: int | None | str = _MAX_TOKENS_UNSET,
+        max_tokens: int | str | None = _MAX_TOKENS_UNSET,
         same_provider: bool = False,
     ) -> dict:
         """Build sanitized kwargs for a fallback provider call.

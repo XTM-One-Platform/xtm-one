@@ -372,6 +372,26 @@ async def retry(admin: Any, *, section: str, source: str) -> tuple[dict[str, Any
     )
 
 
+async def forget(section: str, source: str) -> bool:
+    """Drop the ended import of *section* from *source*, its record and its index entry: ``True`` when one was dropped.
+
+    Called when the sync it ran is deleted (#5919): the Sources and syncs table lists every import of the last day
+    that matches no row, so a kept job would draw the deleted sync's row back, in its last state. A queued or running
+    import is left alone (its run ends and is listed as any other); a Redis error is logged, never raised.
+    """
+    try:
+        redis = await _redis()
+        job = await _read(redis, section, source)
+        if job is not None and (await _settled(redis, job)).get("state") in ACTIVE_STATES:
+            return False
+        await redis.delete(_job_key(section, source))
+        await redis.srem(_INDEX, _slot(section, source))
+    except Exception as exc:
+        logger.warning("Organization import of a deleted sync not forgotten: %s", format_exception_message(exc))
+        return False
+    return job is not None
+
+
 async def _dispatch(job: dict[str, Any]) -> None:
     """Hand *job* to the worker when one holds the background work (#4191), else to a task of this process."""
     from app.services.background_role import web_runs_background_work

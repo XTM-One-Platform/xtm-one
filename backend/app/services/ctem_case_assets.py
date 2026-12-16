@@ -551,13 +551,17 @@ async def fold_issues(
     *index* is the inventory's identifier index when the caller already read it (#4152).
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
-    names = {
-        a
-        for issue in issues.values()
-        for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
-    }
+    # Ordered (#5924): the host join names a host by its first name met.
+    names = list(
+        dict.fromkeys(
+            a
+            for issue in issues.values()
+            for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+        )
+    )
     extra = {} if index is None else {"index": index}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
+    resolved = {**resolved, **await host_identities(db, organization_id, names, resolved)}
     changed = 0
     for member_id, issue in list(issues.items()):
         folded = fold_issue(issue, resolved) if resolved else issue
@@ -565,6 +569,47 @@ async def fold_issues(
             issues[member_id] = folded
             changed += 1
     return changed
+
+
+#: Most names the host join of a fold reads (#5924): past it the fold keeps the matcher's answer alone.
+HOST_JOIN_MAX = 1000
+
+
+async def host_identities(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
+) -> dict[str, tuple[str, str]]:
+    """Per name of a host several names or canonical assets carry, the one identity the fold counts (#5924).
+
+    The matcher leaves a name on two unreconciled assets (two device ids of one laptop) unresolved,
+    and two names of one host each resolve alone: the case then counted the host twice. Names that
+    share a canonical asset (:func:`ctem_case_owner.affected_hosts`) get one ``(id, name)``: the
+    first matcher answer of the host, else its first asset and first name. Merging the records
+    stays an inventory matter. ``{}`` when nothing joins or the inventory cannot be read.
+    """
+    from app.services.ctem_case_owner import host_assets
+
+    listed = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
+    if organization_id is None or not 1 < len(listed) <= HOST_JOIN_MAX:
+        return {}
+    found = await host_assets(db, organization_id, listed)
+    if found is None:
+        return {}
+    hosts, assets = found
+    members: dict[Any, list[str]] = {}
+    for name in listed:
+        host = next((hosts.host_of[a] for a in assets.get(name, ()) if a in hosts.host_of), None)
+        if host is not None:
+            members.setdefault(host, []).append(name)
+    out: dict[str, tuple[str, str]] = {}
+    for group in members.values():
+        held = {a for n in group for a in assets.get(n, ())}
+        if len(group) < 2 and len(held) < 2:
+            continue
+        first = next((resolved[n] for n in group if n in resolved), None)
+        identity = first or (str(min(held, key=str)), group[0])
+        for name in group:
+            out[name] = identity
+    return out
 
 
 #: The case ids a repair answer names, at most.

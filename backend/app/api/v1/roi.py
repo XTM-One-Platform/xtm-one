@@ -528,9 +528,12 @@ async def export_roi_report(
             agent_id=scope_id if scope == roi_report.SCOPE_AGENT else None,
             fleet_viewers=True,
         )
-    elif scope == roi_report.SCOPE_PLATFORM and not user.is_admin:
-        if not (await get_platform_settings(db)).roi_org_totals_visible:
-            raise HTTPException(status_code=403, detail=ORG_TOTALS_HIDDEN_DETAIL)
+    elif (
+        scope == roi_report.SCOPE_PLATFORM
+        and not user.is_admin
+        and not (await get_platform_settings(db)).roi_org_totals_visible
+    ):
+        raise HTTPException(status_code=403, detail=ORG_TOTALS_HIDDEN_DETAIL)
     viewer = await roi_ledger.viewer_for(db, user_id=user.id, is_admin=user.is_admin)
     result = await roi_ledger.figures(
         db, scope=scope, viewer=viewer, scope_id=scope_id, window=window, currency=currency

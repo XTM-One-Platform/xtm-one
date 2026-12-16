@@ -109,7 +109,7 @@ async def test_a_process_kill_is_refused(monkeypatch: pytest.MonkeyPatch) -> Non
 
 @pytest.mark.asyncio
 async def test_validate_checks_an_applicable_rule_and_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    graph = _Graph((200, _STORED_RULE))
+    graph = _Graph((200, {"value": []}), (200, _STORED_RULE))
     executor = _executor(monkeypatch, graph)
 
     created = await _call(

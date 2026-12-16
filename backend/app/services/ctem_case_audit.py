@@ -76,10 +76,6 @@ KIND_PHASE: dict[str, str] = {
     "signal": STAGE_DISCOVERY,
     "issue_added": STAGE_DISCOVERY,
     "issue_reopened": STAGE_DISCOVERY,
-    "retargeted": STAGE_DISCOVERY,
-    "merge": STAGE_DISCOVERY,
-    "merged": STAGE_DISCOVERY,
-    "split": STAGE_DISCOVERY,
     "exploitation": STAGE_PRIORITIZATION,
     "attack_path": STAGE_PRIORITIZATION,
     # The data behind the case's asset groups and the owner's confirmation (#3879).
@@ -125,8 +121,23 @@ GATE_PHASE: dict[str, str] = {
 
 #: Kinds that happen in whatever phase the case is in (state, owner, due, SLA, a note).
 CARRY_KINDS: frozenset[str] = frozenset(
-    # loop_requested: a person or a supervising run asked the loop to run again (#4353).
-    {"state", "owner", "due", "note", "sla_breached", "owner_requested", "stalled", "loop_requested"}
+    {
+        "state",
+        "owner",
+        "due",
+        "note",
+        "sla_breached",
+        "owner_requested",
+        "stalled",
+        # loop_requested: a person or a supervising run asked the loop to run again (#4353).
+        "loop_requested",
+        # Bookkeeping of the case's membership and target: a merge, a fold, a split or a new
+        # target, dated when it was written, never moves a case past discovery back to it (#5917).
+        "retargeted",
+        "merge",
+        "merged",
+        "split",
+    }
 )
 
 #: Kinds that record a change of the case (rendered with from -> to).

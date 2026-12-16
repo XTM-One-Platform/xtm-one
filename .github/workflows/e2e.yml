@@ -14,6 +14,10 @@ on:
         description: "Branch, tag, or commit SHA to test"
         required: false
         default: ""
+      base:
+        description: "Run only the projects the change since this ref reaches (main, a branch, a SHA); empty runs every project"
+        required: false
+        default: ""
   # The merge queue tests the exact commit main moves to, so a merge does not
   # run the suite again. main runs it to refresh the caches the queue restores,
   # which only main can save (an entry a merge group saves is readable by that
@@ -109,15 +113,19 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
       run: ${{ steps.select.outputs.run }}
     steps:
+      # Given a base, the selection measures the commit the shards test (its
+      # tooling included); otherwise the run's own commit, so a full run of an
+      # older ref needs nothing this job's tooling added since.
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.base && inputs.ref || github.sha }}
           persist-credentials: false
 
-      - name: Fetch the merge group's base
-        if: github.event_name == 'merge_group'
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      - name: Fetch the selection base
+        id: base
+        uses: ./.github/actions/selection-base
+        with:
+          base: ${{ inputs.base }}
 
       # The selection reads the backend with the standard library alone, but
       # parses it with the interpreter it is written for.
@@ -154,7 +162,7 @@ jobs:
         working-directory: backend
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           # Project and shard only, so the values GitHub appends to the shard
           # job's name stay those two. Evaluation runs only in copilot or dev
           # mode with EVALUATION on: its specs get a stack of their own
@@ -168,7 +176,7 @@ jobs:
             {"project": "a2a", "shard": "1/2"}, {"project": "a2a", "shard": "2/2"},
             {"project": "evaluation", "shard": "1/1"}, {"project": "video-studio", "shard": "1/1"}]
         run: |
-          if [ "$EVENT" = merge_group ]; then
+          if [ -n "$BASE_SHA" ]; then
             scope=(--base "$BASE_SHA")
           else
             scope=(--full "a $EVENT run runs every project")

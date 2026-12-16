@@ -1021,7 +1021,7 @@ async def test_sync_github_repo_non_string_branch_falls_back_to_main(
 
 
 async def _run_url_normalization_crawl(
-    monkeypatch, *, raw_url: str | None | int
+    monkeypatch, *, raw_url: str | int | None
 ) -> list[str]:
     """Run ``sync_website`` with *raw_url* and return the list of URLs that
     ``_fetch_with_retry`` was actually called with (i.e. after normalization).

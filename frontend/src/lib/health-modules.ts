@@ -85,6 +85,8 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.version_behind": "Version behind",
   "xtm_one.worker_absent": "Worker absent",
   "xtm_one.worker_restarts": "Worker restarting",
+  "xtm_one.worker_memory_high": "Worker memory high",
+  "xtm_one.runs_lost_unstarted": "Runs lost before start",
 } as const;
 
 /**
@@ -115,6 +117,7 @@ const HEALTH_EVIDENCE_LABELS = {
   ingestion_lag_seconds: "Ingestion lag (seconds)",
   installed: "Installed version",
   memory_used_percent: "Memory used at the last stop (%)",
+  memory_percent: "Memory used (%)",
   items: "Items",
   job: "Job",
   judged_runs_read: "Rated runs read",
@@ -133,6 +136,7 @@ const HEALTH_EVIDENCE_LABELS = {
   oauth_status: "OAuth status",
   offline: "Offline",
   oldest_age_seconds: "Oldest wait",
+  high_for_seconds: "High for",
   overdue_since: "Overdue since",
   owner_active: "Owner active",
   period: "Period",
@@ -176,6 +180,7 @@ const HEALTH_EVIDENCE_LABELS = {
   WARNING: "Warnings",
   window_hours: "Window (hours)",
   withdrawn: "Findings withdrawn",
+  workers: "Workers",
   works_in_error: "Works in error",
 } as const;
 
@@ -248,7 +253,11 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.trace_backlog": "Check the trace store: traces are queued until it accepts them again.",
   "xtm_one.version_behind": "Upgrade XTM One to the latest release; its release notes list what changed.",
   "xtm_one.worker_absent": "Start the worker deployment, or read its logs for why it stopped.",
-  "xtm_one.worker_restarts": "Read the worker's container events: give an OOMKilled worker a higher memory limit, or lower WORKER_MEMORY_SOFT_LIMIT_PERCENT so it stops taking work sooner.",
+  "xtm_one.worker_restarts": "Read the worker's container events: give an OOMKilled worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory for a leak.",
+  "xtm_one.worker_memory_high":
+    "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the last hours for a leak: it keeps claiming work whatever its memory.",
+  "xtm_one.runs_lost_unstarted":
+    "Each run listed names its trigger, assignment and correlation key or event: re-run it if its trigger still holds, or re-drive it from its fleet, then check that the workers claim.",
 } as const;
 
 /**
@@ -331,7 +340,7 @@ export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: st
   return signalProviderName(value, t);
 }
 /** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
-const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag"]);
+const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
 
 /**
  * A duration in seconds in the app language: "45 s", "10 min", "1 h 12 min", never a raw 4-digit number of

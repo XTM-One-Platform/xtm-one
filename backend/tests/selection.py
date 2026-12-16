@@ -2,8 +2,9 @@
 
 The merge queue runs a suite only where its change reaches. The ``select``
 job of ``ci.yml`` and of ``e2e.yml`` calls this module on the merge group's
-own change (``merge_group.base_sha..sha``) and the jobs read its answer. Any
-other event runs everything (``--full``), and the nightly run on main is the
+own change (``merge_group.base_sha..sha``), or a manual run given a ``base``
+on its branch's change since it left that ref, and the jobs read its answer.
+Any other event runs everything (``--full``), and the nightly run on main is the
 full pass that catches what the rules below cannot see.
 
 Backend tests are read from the source, not from a coverage run. A module

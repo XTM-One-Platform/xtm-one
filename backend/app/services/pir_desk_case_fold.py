@@ -76,12 +76,8 @@ LAST_REPORT_KEY = "ctem:pir-desk-case-fold:last-report"
 #: #5122: the periodic pass runs once per window on one replica (cards that start waiting after the marker).
 PERIODIC_WINDOW_SECONDS = 3600
 _PERIODIC_KEY = "ctem:pir-desk-case-fold:periodic"
-#: #5122: the case key of a desk draft or rule that stages or indicates no threat (one case per subject).
-SUBJECT_CASE_KEY = "manual:pir-desk-{kind}/{subject}"
-SUBJECT_CASE_TITLES = {
-    "draft": "Review PIR desk draft {subject} (no threat staged)",
-    "hits": "Review PIR desk hunt hits of rule {subject} (no threat indicated)",
-}
+#: #5875 D: a draft or rule with no threat no longer gets a subject case (#5122 withdrawn); the cases keyed
+#: ``manual:pir-desk-<kind>/<id>`` opened before stay as they are.
 #: #5122: the threat a card is about, first: an intrusion set or actor, then a campaign, then a malware.
 _THREAT_RANK: tuple[str, ...] = ("intrusion-set", "threat-actor", "campaign", "malware")
 
@@ -137,7 +133,7 @@ COUNT_KEYS: tuple[str, ...] = (
     "cancelled_not_relevant",
     "kept_new_fact",
     "kept_closed",
-    "subject_cases",
+    "outside_cases",
     "agent_owned_linked",
     "unresolvable",
     "unresolved",
@@ -315,8 +311,6 @@ class Resolution:
     opened: bool = False
     reason: str = ""
     terminal: bool = False
-    #: #5122: the case is the card's own subject case (a draft or rule with no threat).
-    subject: bool = False
 
 
 #: How a card's entities are read: ``(db, card item, card) -> EntityRead`` (a test passes its own).
@@ -920,57 +914,6 @@ async def open_hunt_case(
     return Resolution(case=case, opened=True)
 
 
-async def open_subject_case(
-    db: Any, organization_id: uuid.UUID | None, item: Any, card: Card, reason: str, now: datetime
-) -> Resolution:
-    """#5122: the case of a desk draft that stages, or a rule that indicates, no threat: one case per subject.
-
-    Keyed :data:`SUBJECT_CASE_KEY` (``manual:pir-desk-<kind>/<OpenCTI id>``), any state: a second card on the
-    same draft or rule joins it, and a draft whose case was closed not relevant is ended as for a threat. The
-    case says why it exists (*reason*), so the waiting decision is visible on a case, never on none.
-    """
-    from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_loop as loop
-
-    if organization_id is None or card.kind not in SUBJECT_CASE_TITLES:
-        return Resolution(reason=reason, terminal=True)
-    key = SUBJECT_CASE_KEY.format(kind=card.kind, subject=card.subject.lower())
-    await loop.hold_key_lock(db, organization_id, "cyber", key)
-    query = (
-        select(CtemCase)
-        .where(CtemCase.organization_id == organization_id, cast(CtemCase.keys, Text).contains(key))
-        .order_by(CtemCase.created_at.asc())
-    )
-    for case in (await db.execute(query)).scalars().all():
-        if key in (case.keys or []):
-            return Resolution(case=case)
-    case = CtemCase(
-        id=uuid.uuid4(),
-        organization_id=organization_id,
-        vertical="cyber",
-        title=SUBJECT_CASE_TITLES[card.kind].format(subject=card.subject)[:300],
-        remediation_kind="manual",
-        trigger_path="relevant_threat",
-        keys=[key],
-        pinned_issues=[],
-        state="new",
-        state_since=now,
-    )
-    db.add(case)
-    await db.flush()
-    db.add(
-        loop._event(
-            case.id,
-            "system",
-            "created",
-            now,
-            to_value="manual",
-            reason=f"PIR desk card {item.correlation_key}: {reason} (#5122)"[:1000],
-        )
-    )
-    return Resolution(case=case, opened=True, subject=True)
-
-
 async def resolve_by_entities(
     db: Any, organization_id: uuid.UUID | None, item: Any, card: Card, now: datetime, read: EntityReader
 ) -> Resolution:
@@ -981,7 +924,7 @@ async def resolve_by_entities(
     included; else the case of the next threat; else the case the first threat's desk hunt signal opens,
     titled with its name (#5088). Only when OpenCTI cannot be read are the ids the card names in its
     payload, ask and text used, and only the first of them that has a case. A draft or rule with no
-    threat gets its own subject case (:func:`open_subject_case`).
+    threat stays outside cases (#5875 D): terminal, its card in Waiting for you.
     """
     got = await read(db, item, card)
     if got.threats:
@@ -998,7 +941,9 @@ async def resolve_by_entities(
     if case is not None:
         return Resolution(case=case)
     if got.no_threat:
-        return await open_subject_case(db, organization_id, item, card, got.gone, now)
+        # #5875 D: a draft or rule with no threat has no subject that brings context: its card stays outside
+        # cases, in Waiting for you. No subject case is opened any more; the ones opened before are left as is.
+        return Resolution(reason=got.gone or "no threat", terminal=True)
     if got.gone:
         return Resolution(reason=got.gone, terminal=True)
     return Resolution(reason=got.error or "no OpenCTI entity found")
@@ -1012,20 +957,10 @@ def _unresolvable_reason(payload: object) -> str:
     return ""
 
 
-#: #5236: the reasons a fold before #5138 stamped on a draft that staged, or a rule that indicated, no threat.
-_NO_THREAT_REASONS: tuple[str, ...] = ("stages no threat", "indicates no threat")
-
-
-def stamped_no_threat(payload: object, card: Card) -> bool:
-    """Whether *card* was stamped unresolvable only because its draft or rule held no threat (pure, #5236).
-
-    Before #5138 such a card was terminal; it now has a subject case (:func:`open_subject_case`), so the
-    stamp is read again instead of skipping the card. Every other unresolvable reason stays terminal.
-    """
-    if card.kind not in SUBJECT_CASE_TITLES:
-        return False
-    reason = _unresolvable_reason(payload)
-    return bool(reason) and any(reason.endswith(tail) for tail in _NO_THREAT_REASONS)
+def _filing_card(payload: object) -> bool:
+    """A draft card that says it is the rolling filing draft's (``draft_scope: filing``, #5875 C). Pure."""
+    scope = payload.get("draft_scope") if isinstance(payload, Mapping) else None
+    return str(scope or "").strip().lower() == "filing"
 
 
 def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> None:
@@ -1097,13 +1032,13 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
         waits = fold.waits_for_a_person(
             needs_human=item.needs_human, owner_agent_id=item.owner_agent_id, status=item.status, due_at=item.due_at
         )
-        if (
-            linked_case(item.payload) is None
-            and _unresolvable_reason(item.payload)
-            and not stamped_no_threat(item.payload, card)
-        ):
+        if card.kind == "draft" and _filing_card(item.payload):
+            # #5875 C: a rolling filing draft's card is a decision outside any case: never linked, never folded.
+            counts["outside_cases"] += 1
+            continue
+        if linked_case(item.payload) is None and _unresolvable_reason(item.payload):
             # #5074: recorded unresolvable by this version: its entities cannot exist any more.
-            # #5236: a no-threat draft or rule stamped before #5138 is read again for its subject case.
+            # #5875 D: a no-threat stamp is final too (no subject case any more): the card stays outside cases.
             counts["unresolvable"] += 1
             continue
         case = None
@@ -1123,11 +1058,6 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
             # #5074: a card filed before the desk recorded signals, through the entities it is about.
             found = await resolve_by_entities(db, organization_id, item, card, now, read)
             case = found.case
-            if found.subject and case is not None:
-                counts["subject_cases"] += 1
-                if isinstance(item.payload, Mapping) and UNRESOLVABLE_KEY in item.payload:
-                    # #5236: the pre-#5138 no-threat stamp gives way to the subject case.
-                    item.payload = {k: v for k, v in item.payload.items() if k != UNRESOLVABLE_KEY}
             if found.opened:
                 counts["opened"] += 1
             elif case is None and found.terminal:
@@ -1367,7 +1297,6 @@ __all__ = [
     "COUNT_KEYS",
     "HUNT_TITLE",
     "LAST_REPORT_KEY",
-    "SUBJECT_CASE_KEY",
     "UNRESOLVABLE_KEY",
     "UPGRADE_MARKER_KEY",
     "UPGRADE_REPAIR_VERSION",
@@ -1393,7 +1322,6 @@ __all__ = [
     "name_key_tail",
     "open_hunt_case",
     "open_parked_hunt_case",
-    "open_subject_case",
     "organization_reader",
     "ranked_threats",
     "read_card_entities",

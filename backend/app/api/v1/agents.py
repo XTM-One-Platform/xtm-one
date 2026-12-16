@@ -1238,21 +1238,22 @@ async def channel_routing_summary(
                             "is_company_managed": a.is_company_managed,
                         }
                     )
-            elif not a.channel_config:
+            elif (
+                not a.channel_config
+                and a.available_channel_types is not None
+                and ch in (a.available_channel_types or [])
+            ):
                 # Legacy fallback: available_channel_types (no channel_config).
                 # NULL is treated as "web only" — agents must explicitly opt-in
                 # to external channels via channel_config.
-                if a.available_channel_types is not None and ch in (
-                    a.available_channel_types or []
-                ):
-                    receive_agents.append(
-                        {
-                            "id": str(a.id),
-                            "name": a.name,
-                            "icon": a.icon,
-                            "is_company_managed": a.is_company_managed,
-                        }
-                    )
+                receive_agents.append(
+                    {
+                        "id": str(a.id),
+                        "name": a.name,
+                        "icon": a.icon,
+                        "is_company_managed": a.is_company_managed,
+                    }
+                )
         # General Assistant routing
         ga_enabled = False
         if ga_config:

@@ -55,8 +55,11 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, String, and_, cast, exists, func, literal, or_, select
+from sqlalchemy import case as sql_case
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
+from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 if TYPE_CHECKING:
@@ -238,6 +241,64 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
             row["next_check"] = check
 
 
+#: #5875: the PIR desk draft approval keys (``opencti_pir_desk.DRAFT_APPROVAL_PREFIX``).
+PIR_DESK_DRAFT_KEY_PREFIX = "opencti:pir-desk:approval:draft:"
+#: #5875: the PIR desk keys about one threat by construction (a hunt rule's hits, a threat's follow-up).
+PIR_DESK_FOLLOWUP_KEY_PREFIX = "opencti:pir-desk:followup:"
+
+
+def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: an open PIR desk card waiting for a person that is a decision of the case (#5875).
+
+    The SQL form of ``ctem_gate_order.pir_card_scope`` on the cards naming the case (``ctem_case_id``
+    or ``ctem_case_ids``): a card whose ``draft_scope`` says ``hunt``; a legacy follow-up or hits card
+    (no ``draft_scope``); a legacy draft card naming exactly one case and exactly one threat. A filing
+    card, or a legacy draft serving several cases or threats, never makes the case wait. A payload
+    PostgreSQL cannot parse reads as no card (``when_json_parseable``).
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_gate_order import PIR_FILING_SCOPE, PIR_HUNT_SCOPE
+
+    payload = WorkItem.payload
+    scope = func.lower(func.trim(func.coalesce(payload["draft_scope"].as_string(), "")))
+    legacy = scope.not_in((PIR_HUNT_SCOPE, PIR_FILING_SCOPE))
+    case_ids = cast(payload["ctem_case_ids"], JSONB)
+    threat_ids = cast(payload["threat_ids"], JSONB)
+    # The length of a list, 0 when absent or not a list (jsonb_array_length errors on a scalar).
+    cases = sql_case((func.jsonb_typeof(case_ids) == "array", func.jsonb_array_length(case_ids)), else_=0)
+    threats = sql_case((func.jsonb_typeof(threat_ids) == "array", func.jsonb_array_length(threat_ids)), else_=0)
+    one_case = payload["ctem_case_id"].as_string() == case_id_text
+    listed_case = case_ids.op("@>")(func.jsonb_build_array(case_id_text))
+    threat = payload["threat_id"].as_string()
+    single_case = or_(
+        and_(cases == 0, one_case),
+        and_(cases == 1, listed_case, or_(payload["ctem_case_id"].as_string().is_(None), one_case)),
+    )
+    single_threat = or_(
+        and_(threat.is_not(None), threats == 0),
+        and_(threat.is_(None), threats == 1),
+        and_(threat.is_not(None), threats == 1, threat_ids.op("@>")(func.jsonb_build_array(threat))),
+    )
+    hunt = or_(
+        and_(
+            WorkItem.correlation_key.like(f"{PIR_DESK_DRAFT_KEY_PREFIX}%"),
+            scope == PIR_HUNT_SCOPE,
+            or_(one_case, listed_case),
+        ),
+        and_(
+            WorkItem.correlation_key.like(f"{PIR_DESK_FOLLOWUP_KEY_PREFIX}%"),
+            or_(scope == PIR_HUNT_SCOPE, legacy),
+            or_(one_case, listed_case),
+        ),
+        and_(WorkItem.correlation_key.like(f"{PIR_DESK_DRAFT_KEY_PREFIX}%"), legacy, single_case, single_threat),
+    )
+    return exists().where(
+        WorkItem.needs_human.is_(True),
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        when_json_parseable(payload, hunt),
+    )
+
+
 def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL)."""
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
@@ -261,13 +322,16 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
+    # #5875: a PIR desk hunt card is a decision of its hunting case (the rule of ``pir_card_scope``, legacy
+    # follow-up and single-threat draft cards included); a filing card never is, so the sweep sees the case.
+    hunt_card = _pir_hunt_card(case_id_text)
     reminded = exists().where(
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
         # A reminder due after the case's SLA is no wait (#5873): the stall branches still see the case.
         or_(CtemCase.sla_due_at.is_(None), PlatformTimer.due_at <= CtemCase.sla_due_at),
     )
-    return or_(gated, reminded, _cancel_holds(case_id_text))
+    return or_(gated, hunt_card, reminded, _cancel_holds(case_id_text))
 
 
 def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:

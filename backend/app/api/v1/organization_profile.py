@@ -3218,6 +3218,7 @@ async def delete_organization_sync(
         summary=f"Organization sync of {row.section} deleted, its rows {_ROWS_VERB[rows]}"[:500],
         details={"rows": rows, **(plan_summary or {})},
     )
+    section, source = row.section, row.source
     await db.delete(row)
     try:
         await db.commit()
@@ -3226,6 +3227,11 @@ async def delete_organization_sync(
         raise HTTPException(
             status_code=409, detail="Another save came in at the same time. Delete it again."
         ) from None
+    if owns_rows:
+        # #5919: the last import of the deleted sync would draw its row back in the table (its import of the last day).
+        from app.services.inventory import import_jobs
+
+        await import_jobs.forget(section, source)
 
 
 #: How the audit summary names what became of a deleted sync's rows.

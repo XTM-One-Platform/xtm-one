@@ -856,12 +856,11 @@ class BedrockProvider(BaseLLMProvider):
                             shown = markup.feed(text)
                             if shown:
                                 await on_token(shown)
-                elif "toolUse" in delta:
-                    if current_tool is not None:
-                        fragment = delta["toolUse"].get("input", "")
-                        current_tool["arguments"].append(fragment)
-                        if fragment and tool_call_deltas_wanted():
-                            await report_tool_call_delta(current_tool["id"], current_tool["name"], fragment)
+                elif "toolUse" in delta and current_tool is not None:
+                    fragment = delta["toolUse"].get("input", "")
+                    current_tool["arguments"].append(fragment)
+                    if fragment and tool_call_deltas_wanted():
+                        await report_tool_call_delta(current_tool["id"], current_tool["name"], fragment)
 
             elif "contentBlockStop" in event:
                 if current_tool is not None:

@@ -3198,46 +3198,34 @@ async def _read_rows(
         *package_case_rows(soft, case_id),
         *ecosystem_rows(soft, ecosystems),
     )
-    joined = family is not None
-
-    def base(statement: Select[Any]) -> Select[Any]:
-        return statement.join(asset, asset.id == soft.asset_id) if joined else statement
+    source = func.jsonb_array_elements_text(soft.sources).label("source")
+    grouped = select(
+        soft.vendor_key,
+        soft.product_key,
+        soft.version,
+        func.min(soft.vendor),
+        func.min(soft.product),
+        func.array_agg(func.distinct(soft.asset_id)),
+    )
+    sourced = select(soft.vendor_key, soft.product_key, soft.version, source)
+    listed = select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path)
+    if family is not None:
+        # Plain statements joined here (not through a helper) so the route commit analysis reads them as SELECTs.
+        grouped = grouped.join(asset, asset.id == soft.asset_id)
+        sourced = sourced.join(asset, asset.id == soft.asset_id)
+        listed = listed.join(asset, asset.id == soft.asset_id)
 
     counted = list(
-        (
-            await db.execute(
-                base(
-                    select(
-                        soft.vendor_key,
-                        soft.product_key,
-                        soft.version,
-                        func.min(soft.vendor),
-                        func.min(soft.product),
-                        func.array_agg(func.distinct(soft.asset_id)),
-                    )
-                )
-                .where(*where)
-                .group_by(soft.vendor_key, soft.product_key, soft.version)
-            )
-        ).all()
+        (await db.execute(grouped.where(*where).group_by(soft.vendor_key, soft.product_key, soft.version))).all()
     )
     named: dict[tuple[str, str, str], set[str]] = {}
     manifests: dict[tuple[str, str, str], list[str]] = {}
     if not counted:
         return counted, named, manifests
-    source = func.jsonb_array_elements_text(soft.sources).label("source")
-    for vk, pk, version, name in (
-        await db.execute(base(select(soft.vendor_key, soft.product_key, soft.version, source)).where(*where).distinct())
-    ).all():
+    for vk, pk, version, name in (await db.execute(sourced.where(*where).distinct())).all():
         named.setdefault((vk, pk, version), set()).add(str(name))
     # #4827: the manifests each version's rows name (one path per line), stored at the code sync.
-    for vk, pk, version, text in (
-        await db.execute(
-            base(select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path))
-            .where(*where, soft.manifest_path != "")
-            .distinct()
-        )
-    ).all():
+    for vk, pk, version, text in (await db.execute(listed.where(*where, soft.manifest_path != "").distinct())).all():
         paths = manifests.setdefault((vk, pk, version), [])
         for path in str(text or "").splitlines():
             if path.strip() and path.strip() not in paths:

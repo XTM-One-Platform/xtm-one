@@ -134,6 +134,37 @@ async def test_a_purge_deletes_the_sync_rows_in_the_records_and_keeps_a_person_r
     assert gone is None
 
 
+async def test_deleting_a_failed_once_sync_drops_its_import_so_no_row_stays_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5919: a Once sync whose import failed (0 rows) is deleted: its import of the last day leaves the list too."""
+    from app.services.inventory import import_jobs as jobs
+    from tests.test_organization_import_jobs_5216 import FakeRedis
+
+    redis = FakeRedis()
+
+    async def fake_redis() -> FakeRedis:
+        return redis
+
+    async def fake_dispatch(job: dict[str, Any]) -> None:
+        return None
+
+    monkeypatch.setattr(jobs, "_redis", fake_redis)
+    monkeypatch.setattr(jobs, "_dispatch", fake_dispatch)
+    async with _database() as db:
+        _org, admin, sync_id = await _setup(db.sessions, frequency="once", rows=0)
+        job, _ = await jobs.start(admin, section="assets", source="defender", filters={}, sync_id=str(sync_id))
+        await jobs._write(redis, {**job, "state": jobs.FAILED, "error": "HTTP 403", "ended_at": jobs._now()})
+        await redis.delete(jobs._lock_key("assets", "defender"))
+        assert [j["source"] for j in await jobs.list_jobs()] == ["defender"]
+        async with db.sessions() as session:
+            await api.delete_organization_sync(sync_id, rows="purge", db=session, admin=admin)
+        async with db.sessions() as session:
+            gone = await session.get(OrganizationContextSync, sync_id)
+    assert gone is None
+    assert await jobs.list_jobs() == [], "no import of the deleted sync is listed: the table draws no row for it"
+
+
 async def test_a_purge_takes_the_rows_of_its_source_no_sync_stamped() -> None:
     """Rows imported before the stamp count as the sync's (``plan_rows``), in the records too."""
     async with _database() as db:
