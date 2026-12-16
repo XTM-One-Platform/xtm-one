@@ -3210,6 +3210,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="XTM Hub registration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-xtm-hub-card-of-filigran-experience" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The XTM Hub card of Filigran Experience
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -4467,6 +4484,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="XTM Hub registration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-xtm-hub-card-of-filigran-experience" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The XTM Hub card of Filigran Experience
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -5203,13 +5237,13 @@
 <li><code>Favicon</code> (the browser tab icon, up to 64 KB) and <code>Social Preview Image (OG Image)</code> (shown when the platform's address is shared, up to 512 KB).</li>
 </ul>
 </li>
-<li>the XTM Hub registration (XTM One, below). With <a href="../../deployment/configuration/#feature-flags">Filigran Experience</a> turned on, this card is also in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code>.</li>
+<li>the XTM Hub registration (XTM One, below). With <a href="../../deployment/configuration/#feature-flags">Filigran Experience</a> turned on, the same registration is also shown, laid out as in OpenCTI and OpenAEV, in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code>.</li>
 <li><code>Instance ID</code>, with a button to copy it.</li>
 </ul>
 <p>When the left menu is collapsed, it shows the product's mark instead of its logo. With a logo of your own, the mark is the favicon you upload next to it: upload one so the collapsed menu carries your brand. Without one, the collapsed menu shows the left end of your logo.</p>
 <p>The instance ID is especially important during licensing and support work. The page can also show whether the active license comes from the environment or from a value stored in the platform, and which edition the deployment runs. A license carries your agentic capacity and the edition of each connected module; it never switches individual features on or off. See <a href="../editions-and-licensing/">Editions and licensing</a>.</p>
 <h3 id="xtm-hub-registration">XTM Hub registration</h3>
-<p>The card is the same wherever it is shown. It is on <code>Settings</code> → <code>Parameters</code>, and also in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> once that page is turned on (<code>FILIGRAN_EXPERIENCE</code>, see <a href="../../deployment/configuration/#feature-flags">Configuration</a>): it is the same registration in both places, and the <code>Open XTM Hub</code> link next to the page's card opens the XTM Hub.</p>
+<p>The card is on <code>Settings</code> → <code>Parameters</code>. Once the Filigran Experience page is turned on (<code>FILIGRAN_EXPERIENCE</code>, see <a href="../../deployment/configuration/#feature-flags">Configuration</a>), the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> shows the same registration on a card laid out like the one of OpenCTI and OpenAEV, described <a href="#the-xtm-hub-card-of-filigran-experience">below</a>. Both cards read and change one registration.</p>
 <p>Like OpenCTI and OpenAEV, XTM One can register itself with the <a href="https://hub.filigran.io">XTM Hub</a>: it then appears among your organization's platforms on the XTM Hub. <code>Register on the XTM Hub</code> opens the XTM Hub in a new window, where you sign in and choose the organization; the XTM Hub then hands the platform's registration token back to XTM One, which stores it encrypted and never shows it again. Allow pop-ups for the platform if the browser blocks the window. When the XTM Hub cannot hand the token back to the page (it shows the token instead), paste it under <code>The XTM Hub showed a platform token instead</code>. Set the XTM Hub URL before registering only for another XTM Hub than the default one, <code>https://hub.filigran.io</code> unless <a href="../../deployment/configuration/#xtm-hub-registration"><code>XTM_HUB_DEFAULT_URL</code></a> names another; it must be an <code>https</code> address. Register only with an XTM Hub you trust: the XTM Hub window can send the registration back to this page only because it stays linked to it, which also lets that XTM Hub navigate this page.</p>
 <p>XTM One checks the registration with the XTM Hub every hour, and <code>Check now</code> asks at once:</p>
 <ul>
@@ -5220,7 +5254,15 @@
 <p>XTM One also checks that its backend reaches the XTM Hub. When the XTM Hub runs on an address XTM One must reach differently from the one people use (an internal address), set <a href="../../deployment/configuration/#xtm-hub-registration"><code>XTM_HUB_API_URL</code></a>: it is used by XTM One only and is never shown here.</p>
 <p>XTM One also keeps who connected the platform (the name and account of the administrator whose session registered it, never anything the XTM Hub window sent) and the name of the XTM Hub organization the platform is linked to. The XTM Hub names the organization at every check, so a change on the XTM Hub shows up at the next one; a check that names none keeps the last name known. A registration made by the trial's deployer has no person, only the organization. Both are shown to administrators only (the home dashboard pill, which every member sees, stays as it is), are removed with the registration (<code>Forget locally</code>, or the XTM Hub no longer knowing it), and are not recorded or shown by a platform running in Copilot mode. A registration that must be made again, because the instance ID changed, is reported as not connected, with that reason.</p>
 <p>When the XTM Hub no longer knows the registration (it was removed on the XTM Hub), XTM One forgets it and records it in the audit log. <code>Unregister</code> removes the registration on the XTM Hub, from an XTM Hub window, and then here; <code>Forget locally</code> only removes it here, for an XTM Hub that cannot be reached. The home dashboard shows the registration next to OpenCTI, OpenAEV and OpenCRQ.</p>
-<p>An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see <a href="../../deployment/configuration/#xtm-hub-registration">XTM Hub registration</a>). With a trial licence, like OpenCTI, the registration cannot be removed from the card (on <code>Settings</code> → <code>Parameters</code>, and in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> when that page is on): <code>Unregister</code> and <code>Forget locally</code> are not offered, and the XTM Hub URL is the default one, shown read-only.</p>
+<p>An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see <a href="../../deployment/configuration/#xtm-hub-registration">XTM Hub registration</a>). With a trial licence, like OpenCTI, the registration cannot be removed from the card on <code>Settings</code> → <code>Parameters</code>: <code>Unregister</code> and <code>Forget locally</code> are not offered, and the XTM Hub URL is the default one, shown read-only.</p>
+<h4 id="the-xtm-hub-card-of-filigran-experience">The XTM Hub card of Filigran Experience</h4>
+<p>With the Filigran Experience page on, <code>Administration</code> → <code>Filigran Experience</code> → <code>XTM Hub</code> shows the connection in one of three states. The XTM Hub is asked once each time the page opens (there is no <code>Check now</code> button); the card shows a short wait meanwhile, and keeps what it knew, with an error message, if the XTM Hub cannot be asked.</p>
+<ul>
+<li><code>Connected</code>: the XTM Hub confirms the registration. The card lists the <code>Connection date</code>, the <code>Last check</code>, <code>Connected by</code> (the administrator whose session connected the platform, <code>Not applicable</code> for a platform its deployer registered automatically) and the <code>Workspace</code>, the XTM Hub organization the platform is linked to. The <code>Workspace</code> stays empty until the XTM Hub has named it. Actions: <code>Disconnect from XTM Hub</code> and <code>Open XTM Hub</code>.</li>
+<li><code>Connectivity lost</code>: the XTM Hub did not confirm the registration at the last check. The card shows the <code>Last check</code> and the last known <code>Workspace</code>. Actions: <code>Connect to XTM Hub</code> and <code>Open XTM Hub</code>.</li>
+<li><code>Not connected</code>: no registration, the XTM Hub no longer knows it (the registration and what was recorded about it are removed), or the platform's instance ID changed since it was registered, in which case the card explains that the platform must be connected again. No workspace is shown. Actions: <code>Open XTM Hub</code> and <code>Connect to XTM Hub</code>, which targets the XTM Hub the platform was registered with, else the default one (set another XTM Hub on <code>Settings</code> → <code>Parameters</code>).</li>
+</ul>
+<p><code>Connect to XTM Hub</code> and <code>Disconnect from XTM Hub</code> open the XTM Hub in a window, as the registration of <code>Settings</code> → <code>Parameters</code> does. They stay visible but disabled, with the reason shown, while XTM One cannot reach the XTM Hub, or while your browser cannot (the card checks both). A browser that cannot tell, for example because the page's security policy blocked the check, does not disable them. With a trial licence the card offers neither of them, only <code>Open XTM Hub</code>. If the browser blocks the XTM Hub window, or the XTM Hub cannot send its answer back to the page, use the registration of <code>Settings</code> → <code>Parameters</code>, which also accepts a pasted platform token.</p>
 <p><code>Default Presentation Template</code> is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the <code>XTM One Brand Deck</code> on an XTM One platform, the <code>Filigran Brand Deck</code> on Filigran XTM One; clearing the field returns to it, and so does a default template that has been removed. See <a href="../../usage/resources/templates/">Templates</a>.</p>
 <h3 id="brand-asset-source">Brand asset source</h3>
 <p><code>Brand asset source</code> names a GitHub folder of brand asset packs that the built-in templates read, in addition to the packs the platform ships: logos, badges or pictures a deployment keeps in a private repository. Enter the folder's address, <code>https://github.com/&lt;owner&gt;/&lt;repository&gt;/tree/&lt;branch&gt;/&lt;folder&gt;</code> (without <code>/tree/...</code>, the root of the default branch), and choose a connected GitHub integration that can read the repository (a token with <code>Contents: Read</code>) and shares its account. Each sub-folder holding a <code>manifest.json</code> is a pack, in the format of the platform's own packs.</p>
@@ -6190,7 +6232,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 15:27:43 UTC"><span class="timeago" datetime="2026-12-11T15:27:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 15:27:43 UTC">2026-12-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 16, 2026 09:31:04 UTC"><span class="timeago" datetime="2026-12-16T09:31:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 16, 2026 09:31:04 UTC">2026-12-16</span>
   </span>
 
     
