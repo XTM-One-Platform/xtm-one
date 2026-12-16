@@ -97,6 +97,8 @@ const REASON_SENTENCE = {
   resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
   // #5902: a signal that adds nothing to a fix scoping settled below the relevance bar.
   settled_not_relevant: "Seen again with nothing new since its case was closed as not relevant to your organization",
+  // #5961: a member's signal that adds nothing to a case a person closed by decision.
+  decided_no_new_fact: "Seen again with nothing new since a person closed its case by decision",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -160,6 +162,8 @@ const NEXT_STEP = {
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
   settled_not_relevant:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  decided_no_new_fact:
+    "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
