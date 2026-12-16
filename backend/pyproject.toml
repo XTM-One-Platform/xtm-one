@@ -42,7 +42,7 @@ dependencies = [
   "mcp==1.30.0",
 
   # Auth & security
-  "pyjwt==2.14.0",
+  "pyjwt==2.15.1",
   "cryptography==50.0.0",
   # Web Push payload encryption (RFC 8188 / 8291) for linked phones
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
@@ -86,11 +86,13 @@ dependencies = [
 
   # Observability
   "langfuse==4.6.1",
-  "prometheus_client==0.25.0",
+  "prometheus_client==0.26.0",
   # Usage telemetry — anonymous adoption metrics exported via OTLP/HTTP to the
   # Filigran telemetry collector (see services/telemetry.py). Already pulled in
   # transitively by langfuse; pinned explicitly so telemetry is a first-class
   # dependency and the OTLP HTTP exporter is guaranteed present.
+  # Held at 1.35.x: pycti pins opentelemetry-sdk~=1.35.0 (checked at 7.261215.0), which
+  # blocks fastapi 0.168+ and langfuse 4.18+ (they need OTel >= 1.44 / 1.45).
   "opentelemetry-sdk==1.35.0",
   "opentelemetry-exporter-otlp-proto-http==1.35.0",
 
@@ -150,7 +152,7 @@ dependencies = [
   "jsonschema==4.26.0",
 
   # Filigran
-  "pycti==7.260529.0",
+  "pycti==7.261210.0",
 
   # Evaluation metric suite (vendored). The suite itself lives at
   # app/evaluation_metrics/; these are the third-party packages it imports.

@@ -773,7 +773,7 @@ async def test_a_repaired_id_is_the_standard_id_pycti_gives(caplog):
 
 @pytest.mark.asyncio
 async def test_without_pycti_a_repaired_id_falls_back_and_says_why_once(monkeypatch, caplog):
-    """An image without libmagic cannot import pycti: the id is the
+    """An image where pycti cannot be imported: the id is the
     platform's own, and a warning says so once rather than never."""
     import sys
 

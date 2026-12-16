@@ -88,6 +88,10 @@ def test_the_sla_repair_needs_a_decision_filed_at_or_after_the_breach() -> None:
     assert not fold.filed_by_breach(SimpleNamespace(created_at=breach), SimpleNamespace(sla_breached_at=None))
 
 
+async def _never_refiled(db: object, key: object, case_id: object) -> None:
+    return None
+
+
 async def test_a_refiled_card_key_leaves_one_note(monkeypatch: pytest.MonkeyPatch) -> None:
     person, case_id = uuid.uuid4(), uuid.uuid4()
     decision = SimpleNamespace(
@@ -107,6 +111,7 @@ async def test_a_refiled_card_key_leaves_one_note(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(fold, "_case_is_open", is_open)
     monkeypatch.setattr(fold, "open_case_decisions", decisions)
     monkeypatch.setattr(fold, "note_line", lambda text_, now: text_)
+    monkeypatch.setattr(fold, "_refiled_before", _never_refiled)
     key = f"sla-brief:{case_id}"
     first = await fold.fold_into_open_decision(
         None, key=key, payload=None, title="SLA briefing", description="one", person=person, now=NOW

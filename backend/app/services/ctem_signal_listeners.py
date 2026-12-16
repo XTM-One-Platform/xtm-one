@@ -1692,6 +1692,28 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     return None
 
 
+#: #5820: the subject kinds whose ``ref`` is what the signal is about (a CVE, a threat), never an asset: such a
+#: signal is a finding only when its evidence names the asset.
+REF_IS_NO_ASSET: frozenset[str] = frozenset({"vulnerability", "threat"})
+
+
+def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
+    """The asset key of the finding a signal carries, ``""`` when it names none (pure).
+
+    The first named asset of the evidence, else its repository, else its host; else the signal's ``ref`` only when
+    the ref is an asset (a code or asset subject). #5820: an OpenCTI vulnerability, its ``has`` relationship or its
+    sighting names a CVE and no asset: it stays a signal, never a finding keyed on its CVE.
+    """
+    evidence: Mapping[str, Any] = fields.get("evidence") or {}
+    assets = [str(a).strip() for a in (evidence.get("assets") or []) if a and str(a).strip()]
+    if assets:
+        return assets[0]
+    named = str(evidence.get("repository") or evidence.get("host") or "").strip()
+    if named or subject_kind in REF_IS_NO_ASSET:
+        return named
+    return str(fields.get("ref") or "").strip()
+
+
 async def _keep_finding(
     db: Any,
     organization_id: Any,
@@ -1703,20 +1725,24 @@ async def _keep_finding(
     *,
     used: bool,
     replay: bool,
+    subject_kind: str = "",
 ) -> bool:
     """Write the finding one delivery carries to the exposure findings layer (#4642); never raises.
 
     A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay
     (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
     was written (no asset, a replay). The caller checked the integration's intake.
+
+    #5820: the asset is :func:`finding_asset`; a vulnerability or threat signal whose evidence names no asset
+    writes nothing (it stays a signal).
     """
     from app.services import exposure_findings
 
     if replay:
         return False
-    evidence = fields.get("evidence") or {}
-    assets = [str(a) for a in (evidence.get("assets") or []) if a]
-    asset = assets[0] if assets else str(evidence.get("repository") or evidence.get("host") or fields.get("ref") or "")
+    asset = finding_asset(fields, subject_kind)
+    if not asset:
+        return False
     finding = exposure_findings.from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path)
     if finding is None:
         return False
@@ -1874,7 +1900,16 @@ async def note_event(
             # #4642: the finding first, whatever the routing.
             lap = record_step("exclusions", lap)
             kept = await _keep_finding(
-                db, primary.id, provider, kind, row.trigger_path, fields, integration_id, used=routed, replay=replay
+                db,
+                primary.id,
+                provider,
+                kind,
+                row.trigger_path,
+                fields,
+                integration_id,
+                used=routed,
+                replay=replay,
+                subject_kind=row.subject_kind,
             )
             lap = record_step("finding", lap)
             if not routed:

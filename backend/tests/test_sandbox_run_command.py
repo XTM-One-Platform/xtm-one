@@ -942,6 +942,95 @@ async def test_a_rerun_that_could_not_start_is_tried_again_by_the_next_poll(api,
     assert first.run_id not in (await workspace.latest_kernel_state()).get(commands.LOST_RUNS, {})
 
 
+async def test_a_run_lost_with_its_container_keeps_its_output_so_far_and_names_the_cause(api, monkeypatch):
+    """#5847: the container is killed mid-run; the poll answers the stdout and junit written so far and why it went."""
+    workspace = _workspace()
+    script = (
+        "import os, sys, time; os.makedirs('.xtm', exist_ok=True); "
+        "open('.xtm/unit.xml', 'w').write('<testsuite tests=\"1\"><testcase name=\"t1\"/></testsuite>'); "
+        "print('partial-line-one', flush=True); "
+        "time.sleep(0 if os.path.exists('again') else 5); print('rerun-done')"
+    )
+    toml = f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\nreport = "junit"\nreport_path = ".xtm/unit.xml"\n'
+    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode())])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 1.5)
+    first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
+    assert first.running and first.run_id, first.text
+    staged = await workspace.entries(refresh=True)
+    assert f".xtm/runs/{first.run_id}/stdout.txt" in staged and f".xtm/runs/{first.run_id}/run.json" not in staged
+    (container,) = api.containers.values()
+    killed_id = container.id
+    await container.kill()  # the container goes mid-run, as with a deploy or an OOM kill
+
+    async def info(sandbox_id: str) -> SimpleNamespace:
+        assert sandbox_id == killed_id
+        return SimpleNamespace(
+            status=SimpleNamespace(
+                state="Terminated", reason="OOMKilled", message="container exceeded its memory limit"
+            )
+        )
+
+    api.info = info
+    await workspace.put_tree([("co/again", b"1")])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    polled = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
+    assert polled.exit_code == 0 and "rerun-done" in polled.text, polled.text
+    assert "Cause: out of memory" in polled.text and "OOMKilled" in polled.text, polled.text
+    assert "partial-line-one" in polled.text and "Output staged before the container went" in polled.text
+    assert "partial-unit.xml: the report written so far" in polled.text, polled.text
+    _entry, junit = await workspace.get_bytes(f".xtm/runs/{first.run_id}/partial-unit.xml")
+    assert b'testcase name="t1"' in junit
+    _entry, lost = await workspace.get_bytes(f".xtm/runs/{first.run_id}/{commands.LOST_FILE}")
+    assert "out of memory" in json.loads(lost)["cause"]
+
+
+async def test_a_second_loss_in_a_row_is_answered_at_once_with_no_third_start(api, monkeypatch):
+    """#5847: the rerun is lost the same way: the poll answers lost again, names both runs and starts nothing."""
+    workspace = _workspace()
+    script = "import time; print('so-far', flush=True); time.sleep(30)"
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 1.5)
+    first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
+    assert first.running and first.run_id, first.text
+    for container in list(api.containers.values()):
+        await container.kill()
+    rerun = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
+    assert rerun.running and rerun.run_id and rerun.run_id != first.run_id, rerun.text
+    assert "The sandbox server gave no cause" in rerun.text
+    for container in list(api.containers.values()):
+        await container.kill()
+    created = len(api.containers)
+    again = await commands.poll_run(rerun.run_id, workspace=workspace, sandbox_api=api)
+    assert again.lost and again.repeated_loss and not again.refused, again.text
+    assert "lost again" in again.text and first.run_id in again.text and "not started a third time" in again.text
+    assert "so-far" in again.text, again.text
+    assert len(api.containers) == created  # no third container, no third start
+    assert commands.in_flight_lines(await workspace.latest_kernel_state()) == []
+    # The same check asked again (a resumed turn) is a new run on purpose: never blocked by the old losses.
+    assert rerun.run_id not in ((await workspace.latest_kernel_state()) or {}).get(commands.LOST_RUNS, {})
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "message", "expected"),
+    [
+        ("Terminated", "OOMKilled", "", "out of memory"),
+        ("Failed", "Evicted", "node drained", "node drain or eviction"),
+        ("Terminated", "Expired", "lifetime ended", "idle reap"),
+        ("Terminated", "", "sandbox server rollout", "a deploy or restart"),
+        ("Terminated", "", "", "sandbox server: Terminated"),
+        ("Running", "", "", ""),
+    ],
+    ids=["oom", "drain", "idle-reap", "deploy", "state-only", "running-says-nothing"],
+)
+def test_the_cause_of_a_lost_container_is_named_from_the_server_status(
+    state: str, reason: str, message: str, expected: str
+) -> None:
+    words = commands.loss_cause_words(state, reason, message)
+    assert (expected in words) if expected else words == ""
+
+
 async def test_a_second_check_of_the_same_container_queues_behind_the_running_one(api, monkeypatch):
     """Two checks of one checkout in one round: the second waits for the first within its budget, then runs."""
     workspace = _workspace()
