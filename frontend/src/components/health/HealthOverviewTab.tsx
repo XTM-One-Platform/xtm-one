@@ -23,7 +23,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useMemo, useState, type ComponentProps } from "react";
 import type { IntlShape } from "react-intl";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Icon, Textarea } from "@filigran/design-system";
+import { Icon, Spinner, Textarea } from "@filigran/design-system";
+import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
@@ -35,6 +36,8 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { StatCard } from "@/components/ui/stat-card";
 import { InfoTip } from "@/components/ui/info-tip";
+import { AiLockedFooter } from "@/components/ui/enterprise-upsell";
+import { useAiLockReason } from "@/hooks/useAiLockReason";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { ModuleAnalysisSummary, analysisRowFor } from "@/components/health/ModuleAnalysisSummary";
 import { ANALYST_MODULES, AnalystRecommendationBlock, ModuleAnalystBlock } from "@/components/health/ModuleAnalystParts";
@@ -45,10 +48,11 @@ import {
   useHealthFindings,
   useHealthHistory,
   useHealthOverview,
+  useRerunLostRun,
   useRestoreHealthFindings,
 } from "@/hooks/api/useHealthApi";
 import { useFormatter } from "@/i18n";
-import { EVALUATION_CHART_COLORS } from "@/lib/constants";
+import { EVALUATION_CHART_COLORS, TRIGGER_LABELS } from "@/lib/constants";
 import {
   HEALTH_MODULE_LABELS,
   categoryLabel,
@@ -143,6 +147,122 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
   if (threshold !== undefined && threshold !== null)
     lines.push([evidenceLabel("threshold", t), checkDurationEvidenceValue(finding.check_id, "threshold", threshold, t) ?? evidenceValue(threshold, t)]);
   return lines;
+}
+
+/** One run the lost runs finding lists (#5738). */
+type LostRun = {
+  run_id: string;
+  trigger?: string | null;
+  reference?: string | null;
+  assignment_id?: string | null;
+  assignment_name?: string | null;
+  ended_at?: string | null;
+};
+
+/** Where a lost run stands after a Re-run click: queued, refused (409), or failed with its reason (retry kept). */
+type LostRunOutcome = { kind: "rerun" } | { kind: "refused" } | { kind: "failed"; reason: string };
+
+/**
+ * The runs the lost runs finding names, each with its translated trigger, its assignment (linked) and its
+ * correlation key, or its end time when it has none, never the run id; and a Re-run action that replays it
+ * once with its own trigger payload (#5738). Only a 409 is a refusal; any other failure names its reason and
+ * keeps Re-run to retry. The row being re-run shows its own pending state (UX round 1 B1 to B5 on #5825).
+ * A re-run starts an agent run, so it is an AI affordance: when AI cannot run the rows stay listed with no
+ * Re-run, and one locked footer under the list says why (UX round 4 B1 on #5825).
+ */
+export function LostRunsList({ runs }: { runs: LostRun[] }) {
+  const { t_i18n, intl } = useFormatter();
+  const rerun = useRerunLostRun();
+  const aiLock = useAiLockReason();
+  const aiOff = Boolean(aiLock);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [outcomes, setOutcomes] = useState<Record<string, LostRunOutcome>>({});
+  const otherTrigger = t_i18n("Other trigger");
+  const settle = (runId: string, outcome: LostRunOutcome) => {
+    setPendingId(null);
+    setOutcomes((prev) => ({ ...prev, [runId]: outcome }));
+  };
+  return (
+    <div className="space-y-1" data-testid="health-lost-runs">
+      <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Lost runs")}</h4>
+      <ul className="space-y-1 content-compact">
+        {runs.map((run) => {
+          const outcome = outcomes[run.run_id];
+          const inFlight = pendingId === run.run_id;
+          const trigger = run.trigger && TRIGGER_LABELS[run.trigger] ? t_i18n(TRIGGER_LABELS[run.trigger]) : otherTrigger;
+          const detail = run.reference ?? (run.ended_at ? t_i18n("Ended {time}", { time: evidenceTime(run.ended_at, intl, t_i18n) }) : null);
+          return (
+            <li key={run.run_id} className="flex min-h-8 min-w-0 items-center gap-2" data-testid="health-lost-run">
+              <span className="flex min-w-0 flex-1 items-center gap-1">
+                <span className="shrink-0 text-default-primary">{trigger}</span>
+                {run.assignment_name ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-default-secondary">·</span>
+                    {run.assignment_id ? (
+                      <Link to={`/agents/assignments/${run.assignment_id}`} className="min-w-0 max-w-[40%] text-accent hover:underline">
+                        <TruncatedText text={run.assignment_name} />
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 max-w-[40%]">
+                        <TruncatedText text={run.assignment_name} />
+                      </span>
+                    )}
+                  </>
+                ) : null}
+                {detail ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-default-secondary">·</span>
+                    <span className="min-w-0 flex-1 text-default-secondary">
+                      <TruncatedText text={detail} />
+                    </span>
+                  </>
+                ) : null}
+              </span>
+              {aiOff ? null : outcome?.kind === "rerun" ? (
+                <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
+              ) : outcome?.kind === "refused" ? (
+                <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
+              ) : (
+                <>
+                  {outcome?.kind === "failed" ? (
+                    <span className="min-w-0 max-w-[40%] text-feedback-error-primary" role="alert">
+                      <TruncatedText text={t_i18n("Could not re-run this run: {reason}", { reason: outcome.reason })} />
+                    </span>
+                  ) : null}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={aiOff || pendingId !== null}
+                    aria-busy={inFlight || undefined}
+                    onClick={() => {
+                      setPendingId(run.run_id);
+                      rerun.mutate(
+                        { runId: run.run_id },
+                        {
+                          onSuccess: () => settle(run.run_id, { kind: "rerun" }),
+                          onError: (failure: Error & { status?: number }) =>
+                            settle(run.run_id, failure.status === 409 ? { kind: "refused" } : { kind: "failed", reason: failure.message }),
+                        },
+                      );
+                    }}
+                  >
+                    {inFlight ? (
+                      <>
+                        <Spinner size="sm" tone="inherit" /> {t_i18n("Re-running")}
+                      </>
+                    ) : (
+                      t_i18n("Re-run")
+                    )}
+                  </Button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <AiLockedFooter reason={aiLock} />
+    </div>
+  );
 }
 
 /** A cell's text: one line, ended with an ellipsis when cut and then named whole by the design-system tooltip. */
@@ -267,6 +387,10 @@ function FindingDetail({
 }) {
   const { t_i18n, intl } = useFormatter();
   const lines = evidenceLines(finding, intl, t_i18n);
+  const lostRuns =
+    finding.check_id === "xtm_one.runs_lost_unstarted" && finding.status === "open" && Array.isArray(finding.evidence?.runs)
+      ? (finding.evidence.runs as LostRun[])
+      : [];
   return (
     <div className="space-y-3 px-1 py-2" data-testid="health-finding-detail">
       {finding.recommendation ? (
@@ -291,6 +415,7 @@ function FindingDetail({
           </dl>
         </div>
       ) : null}
+      {lostRuns.length ? <LostRunsList runs={lostRuns} /> : null}
       <p className="content-compact text-default-secondary">
         {t_i18n("Check: (health check id)")} <span className="font-mono-plex">{finding.check_id}</span>
       </p>

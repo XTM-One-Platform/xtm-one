@@ -42,6 +42,8 @@ Check                              Severity    Category       Fails when
 ``xtm_one.ctem_source_unresolved`` warning     availability   half or more of one source's CTEM signals of 24 h (5 at least) resolve to no asset (#5579)
 ``xtm_one.worker_restarts``        warning     availability   more than 3 worker starts in an hour, or one after a stop without shutdown (OOMKilled) (#5703)
 ``xtm_one.assignment_dispatch_lag`` warning    capacity       the oldest queued assignment run waits more than 10 minutes (#5703)
+``xtm_one.worker_memory_high``     warning     capacity       a worker's working set stays at or above 80 % of its limit for 10 minutes (#5738)
+``xtm_one.runs_lost_unstarted``    warning     availability   a run of the last day lost its trigger: never started, or lost to restarts, never re-run (#5738)
 =================================  ==========  =============  ==============================================
 
 The per-subject checks answer one result per subject (an integration, a server, a
@@ -693,7 +695,7 @@ async def worker_restarts(db: AsyncSession, now: datetime) -> list[CheckResult]:
             evidence={"values": values, "threshold": WORKER_RESTARTS_PER_HOUR, "source": worker_memory.RESTARTS_KEY},
             recommendation=(
                 "Read the worker's container events: an OOMKilled worker needs a higher memory limit or a lower "
-                "WORKER_CONCURRENCY."
+                "WORKER_CONCURRENCY; read its memory for a leak."
             ),
         )
     ]
@@ -701,6 +703,68 @@ async def worker_restarts(db: AsyncSession, now: datetime) -> list[CheckResult]:
 
 #: The oldest queued assignment delivery past this many seconds raises a warning (#5703).
 DISPATCH_LAG_WARNING_SECONDS = 600
+
+
+#: Seconds a worker's working set stays at or above 80 % of its limit before it is reported (#5738).
+WORKER_MEMORY_HIGH_SECONDS = 600
+
+
+async def worker_memory_high(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """A worker's working set stays at or above 80 % of its limit for 10 minutes: an OOM kill is near (#5738).
+
+    Seen only: the worker never stops claiming on memory.
+    """
+    from app.services import worker_memory
+
+    marks = await worker_memory.memory_high_workers()
+    if marks is None:  # Redis down is the dependency check's finding
+        return []
+    lasting = [(host, seconds, share) for host, seconds, share in marks if seconds >= WORKER_MEMORY_HIGH_SECONDS]
+    values: dict[str, Any] = {"workers": len(lasting)}
+    if lasting:
+        values["memory_percent"] = round(max(share for _host, _seconds, share in lasting) * 100)
+        values["high_for_seconds"] = int(max(seconds for _host, seconds, _share in lasting))
+    return [
+        _result(
+            "xtm_one.worker_memory_high",
+            "warning",
+            "capacity",
+            bool(lasting),
+            evidence={
+                "values": values,
+                # The time above the line (80 % of the limit, MEMORY_HIGH_SHARE), drawn as a duration.
+                "threshold": WORKER_MEMORY_HIGH_SECONDS,
+                "source": worker_memory.MEMORY_HIGH_KEY,
+            },
+            recommendation=(
+                "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the "
+                "last hours for a leak: it keeps claiming work whatever its memory."
+            ),
+        )
+    ]
+
+
+async def runs_lost_unstarted(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """Assignment runs of the last day whose trigger was lost: never started before their queue bound, or
+    lost to restarts and never resumed, and never queued again (#5738). Each can be re-run once."""
+    from app.services import lost_runs
+
+    lost = await lost_runs.lost_runs(db, now=now)
+    values: dict[str, Any] = {"runs": len(lost)}
+    samples = lost[: lost_runs.LOST_SAMPLES]
+    return [
+        _result(
+            "xtm_one.runs_lost_unstarted",
+            "warning",
+            "availability",
+            bool(lost),
+            evidence={"values": values, "runs": samples, "source": "assignment runs"},
+            recommendation=(
+                "Each run listed names its trigger, assignment and correlation key or event: re-run it if its "
+                "trigger still holds, or re-drive it from its fleet, then check that the workers claim."
+            ),
+        )
+    ]
 
 
 async def assignment_dispatch_lag(db: AsyncSession, now: datetime) -> list[CheckResult]:
@@ -1039,6 +1103,8 @@ for _check_id, _run in (
     ("xtm_one.trace_backlog", trace_backlog),
     ("xtm_one.worker_absent", worker_absent),
     ("xtm_one.worker_restarts", worker_restarts),
+    ("xtm_one.worker_memory_high", worker_memory_high),
+    ("xtm_one.runs_lost_unstarted", runs_lost_unstarted),
     ("xtm_one.assignment_dispatch_lag", assignment_dispatch_lag),
     ("xtm_one.provider_error_rate", provider_error_rate),
     ("xtm_one.maintenance_stalled", maintenance_stalled),

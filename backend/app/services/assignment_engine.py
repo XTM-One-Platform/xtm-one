@@ -353,6 +353,47 @@ async def requeue_after_expiry(db: AsyncSession, run: AssignmentRun) -> str | No
     return fresh_id
 
 
+#: ``trigger_context`` key of a run an administrator re-ran from the lost runs of Platform Health (#5738):
+#: the id of the lost run it replays. A lost run is re-run once.
+RERUN_OF_LOST_KEY = "rerun_of_lost"
+
+
+def is_lost_run(run: Any) -> bool:
+    """Whether *run*'s trigger is lost unless someone re-runs it (#5738): it never started before its
+    queue bound (``expired_not_started``), or its deadline was lost to worker restarts and it was never
+    resumed (``lost_to_restarts``); and it was never queued again (``requeued_as``, by the #4347 or #3378
+    replay or by hand). A run of any trigger kind."""
+    context = getattr(run, "trigger_context", None)
+    context = context if isinstance(context, dict) else {}
+    expired = getattr(run, "stop_reason", None) == EXPIRED_NOT_STARTED_STOP_REASON
+    lost_to_restarts = bool(context.get(assignment_run_resume.LOST_TO_RESTARTS_KEY))
+    return (expired or lost_to_restarts) and not context.get("requeued_as")
+
+
+async def rerun_lost_run(db: AsyncSession, run: AssignmentRun) -> str | None:
+    """Queue *run*, a lost run, once more with its trigger payload: the Platform Health re-run (#5738).
+
+    Never automatic: an administrator asks for it. Refused (``None``) when *run* is not lost, its
+    assignment is gone or disabled, its agent disabled or its owner deactivated. Flushes; the caller commits.
+    """
+    if not is_lost_run(run):
+        return None
+    try:
+        assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+        if assignment is None or not assignment.enabled:
+            return None
+        agent = await db.get(Agent, assignment.agent_id)
+        if agent is None or not agent.enabled:
+            return None
+    except Exception as exc:
+        logger.warning("Lost run %s not re-run: %s", run.id, format_exception_message(exc))
+        return None
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=RERUN_OF_LOST_KEY)
+    if fresh_id is not None:
+        logger.info("Lost assignment run %s re-run from Platform Health as run %s", run.id, fresh_id)
+    return fresh_id
+
+
 async def _queue_fresh_run(
     db: AsyncSession, assignment: Assignment, agent: Any, run: AssignmentRun, *, marker_key: str
 ) -> str | None:
@@ -374,7 +415,7 @@ async def _queue_fresh_run(
         context = assignment_run_resume.without_resume_state(without_charge_state(run.trigger_context)) or {}
         # The expired run's queue record (``started: false``) is its own, never the replay's.
         dropped = {assignment_run_resume.LOST_TO_RESTARTS_KEY}
-        if marker_key == REQUEUED_AFTER_EXPIRY_KEY:
+        if marker_key in (REQUEUED_AFTER_EXPIRY_KEY, RERUN_OF_LOST_KEY):
             dropped.add("queue")
         context = {k: v for k, v in context.items() if k not in dropped}
         context[marker_key] = str(run.id)
