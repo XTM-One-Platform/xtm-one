@@ -156,12 +156,11 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       ...FROM_INVENTORY,
       assets: [{ ...FROM_INVENTORY.assets[0], name: longName, versions: ["18.20.4-lts.windows-x64-msi"], status: undefined }],
     };
-    // Stacked (not pairable): capped below the 896 px container width, whole from it, so 1080 never scrolls sideways,
-    // in fr and es too: 11rem leaves the 26 to 33 px their longer headers take (UX r1 B1 on #4344); from it the
-    // Asset cap stays 26rem, so the eight columns of 1728 (Status, Version synced shown) fit in es (#4344 r2 self-check).
-    expect(affectedAssetCaps(false)).toEqual({ asset: "max-w-[11rem] @4xl:max-w-[26rem]", version: "max-w-[10rem] @4xl:max-w-none" });
-    // Paired: the data already fits a half, drawn whole on one line, never cut.
-    expect(affectedAssetCaps(true)).toEqual({ asset: "whitespace-nowrap", version: "whitespace-nowrap" });
+    // Asset is the fill column in both layouts (#5911): a block cut at the width the others leave. Stacked, the version
+    // is capped below the 896 px container width and whole from it, so 1080 never scrolls sideways (UX r2 B4 on #2758).
+    expect(affectedAssetCaps(false)).toEqual({ asset: "block", version: "max-w-[10rem] @4xl:max-w-none" });
+    // Paired: the versions already fit a half, drawn whole on one line, never cut.
+    expect(affectedAssetCaps(true)).toEqual({ asset: "block", version: "whitespace-nowrap" });
     // The whole text stays in the cell in both layouts (the tooltip names it when cut).
     for (const paired of [false, true]) {
       const view = draw(longData, paired);
@@ -169,6 +168,15 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       expect(within(view.container).getByText("18.20.4-lts.windows-x64-msi")).toBeInTheDocument();
       view.unmount();
     }
+  });
+
+  it("gives the free width to the Asset name column, never to the icon-only Sources column (design standards s.3, #5911)", () => {
+    const view = draw(FROM_INVENTORY);
+    const fillHeaders = Array.from(view.container.querySelectorAll('th[data-fill="fill"]'));
+    expect(fillHeaders).toHaveLength(1);
+    expect(fillHeaders[0]).toHaveTextContent("Asset");
+    const sourcesHeader = Array.from(view.container.querySelectorAll("th")).find((th) => th.textContent?.includes("Sources"));
+    expect(sourcesHeader).toHaveAttribute("data-fill", "fit");
   });
 
   // A patch case (#3885): the exposed assets by default, the fixed ones behind a switch, the version's reading named.
