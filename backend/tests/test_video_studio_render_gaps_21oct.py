@@ -304,14 +304,14 @@ def test_contended_pages_draw_at_the_rate_contended_pages_measured():
         measured_contended, size=UHD, quality="ultra", pages=3, cpus=8
     ) / 3 == pytest.approx(full)
     # The renders read are those of the regime asked when any was measured in it.
-    row = lambda pages, cpus, seconds: (
+    row = lambda pages, cpus, seconds: (  # noqa: E731
         "ultra",
         3840,
         2160,
         30_000,
         {"pages": pages, "cpus": cpus, "frames": 1800, "seconds": seconds},
         None,
-    )  # noqa: E731
+    )
     rows = [row(3, 8, 900), row(7, 8, 300)]
     asked = asyncio.run(render_preflight.measured_rates(_Rows(rows), "ultra", contended_pages=True))
     assert asked.contended is True and asked.measured == 1

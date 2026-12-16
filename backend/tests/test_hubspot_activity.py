@@ -524,13 +524,13 @@ async def test_a_stage_the_options_do_not_name_is_read_from_the_pipelines():
 @pytest.mark.asyncio
 async def test_unreadable_definitions_leave_raw_values_and_say_why():
     api = _contact_api()
-    forbidden = lambda r: httpx.Response(
+    forbidden = lambda r: httpx.Response(  # noqa: E731
         403,
         json={
             "message": "no",
             "errors": [{"message": "x", "context": {"missingScopes": ["crm.schemas.contacts.read"]}}],
         },
-    )  # noqa: E731
+    )
     api.routes[("POST", "/crm/v3/properties/contacts/batch/read")] = forbidden
     api.routes[("GET", "/crm/v3/properties/contacts")] = forbidden
     _defs, executor = _tools()

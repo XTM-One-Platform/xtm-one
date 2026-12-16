@@ -378,7 +378,7 @@ class _Container:
             if argv[0] == "python":
                 argv[0] = sys.executable
             try:
-                done = subprocess.run(
+                done = subprocess.run(  # noqa: S603
                     argv,
                     cwd=cwd,
                     env=env,
@@ -386,7 +386,7 @@ class _Container:
                     text=True,
                     check=False,
                     timeout=opts.timeout.total_seconds(),
-                )  # noqa: S603
+                )
             except subprocess.TimeoutExpired:
                 return SimpleNamespace(exit_code=-1, logs=SimpleNamespace(stdout=[], stderr=[]))
         return SimpleNamespace(

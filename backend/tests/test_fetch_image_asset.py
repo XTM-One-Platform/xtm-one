@@ -915,8 +915,11 @@ _FAILURE_NUDGE_PREFIX = al._REPEATED_FAILURE_NUDGE.split("]", 1)[0]
 
 @pytest.mark.asyncio
 async def test_a_throttled_host_never_takes_the_tool_away_from_other_hosts(
-    monkeypatch, _open_policy, _http, _quiet_langfuse
-):  # noqa: F811
+    monkeypatch,
+    _open_policy,
+    _http,
+    _quiet_langfuse,  # noqa: F811
+):
     """The 26 Sep 2026 run, one call a step: a 429 put ``fetch_image_asset`` on
     cooldown for EVERY host and each refusal counted toward the failure brake.
     Five refusals in a row, then a logo from another host: the tool stays
@@ -949,8 +952,11 @@ async def test_a_throttled_host_never_takes_the_tool_away_from_other_hosts(
 
 @pytest.mark.asyncio
 async def test_a_throttled_host_in_a_parallel_batch_withdraws_nothing(
-    monkeypatch, _open_policy, _http, _quiet_langfuse
-):  # noqa: F811
+    monkeypatch,
+    _open_policy,
+    _http,
+    _quiet_langfuse,  # noqa: F811
+):
     """The same in one parallel batch - the shape the model actually sends."""
     png = _png()
     routes = {f"https://media.test/{i}.svg": (429, {}, b"") for i in range(5)}

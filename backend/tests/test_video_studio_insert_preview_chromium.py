@@ -147,9 +147,9 @@ def _probe(rounds: int = 7) -> float:
 
 def _lavfi(path: Path, source: str) -> None:
     args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", source, "-t", str(CLIP_SECONDS)]
-    subprocess.run(
+    subprocess.run(  # noqa: S603
         [*args, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=300
-    )  # noqa: S603
+    )
 
 
 def _preview(directory: Path, keyed: bool) -> tuple[dict, object, tuple[int, int], object]:

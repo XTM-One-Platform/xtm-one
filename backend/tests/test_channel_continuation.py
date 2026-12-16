@@ -1438,8 +1438,8 @@ class _AgentAwareSession(_FakeSession):
 @pytest.mark.parametrize("linked", [True, False], ids=["linked-agent", "no-link"])
 async def test_a_web_turn_of_a_slack_conversation_is_its_linked_agents_as_in_slack(
     monkeypatch,
-    ws_env,
-    linked,  # noqa: F811
+    ws_env,  # noqa: F811
+    linked,
 ):
     """The web answers an unbound Slack conversation with the agent standing in
     for the General Assistant, asked through the one rule for this conversation

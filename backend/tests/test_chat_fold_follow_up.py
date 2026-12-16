@@ -100,8 +100,8 @@ async def _rest_send(env, content: str = "summarise the risks"):
 
 async def test_a_fold_taken_after_the_last_leftover_check_is_followed_up(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     _patch_general_chat(monkeypatch, _answers("final answer"))
     folded = _fold_while_the_reply_is_stored(monkeypatch)
@@ -119,8 +119,8 @@ async def test_a_fold_taken_after_the_last_leftover_check_is_followed_up(
 
 async def test_a_rest_turn_follows_up_a_fold_taken_as_it_stores_its_reply(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     _patch_general_chat(monkeypatch, _answers("final answer"))
     folded = _fold_while_the_reply_is_stored(monkeypatch)
@@ -166,8 +166,8 @@ def _stop_while_the_reply_is_stored(monkeypatch, stop) -> list[bool]:
 
 async def test_a_stop_during_the_persistence_follows_nothing_up(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     """The Stop route reaches the turn on its replica while no pass reads its
     frames: the turn guard's record of the Stop still asks no follow-up. The
@@ -195,8 +195,8 @@ async def test_a_stop_during_the_persistence_follows_nothing_up(
 
 async def test_a_rest_turn_stopped_during_its_persistence_follows_nothing_up(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     async def _stop(conversation_id: str) -> None:
         async def _request_cancel() -> bool:
@@ -275,11 +275,11 @@ def _unchanged(_account) -> None:
 )
 async def test_a_rest_turn_follows_up_only_for_an_account_still_allowed_to_chat(
     monkeypatch,
-    ws_env,
+    ws_env,  # noqa: F811
     follow_ups,
     change,
     session,
-    followed,  # noqa: F811
+    followed,
 ):
     """A follow-up is new work on the account's behalf: the REST turn checks
     the account before asking one, like the streamed turn. A password change
@@ -303,8 +303,8 @@ async def test_a_rest_turn_follows_up_only_for_an_account_still_allowed_to_chat(
 
 async def test_a_stop_recorded_before_the_turn_took_the_lock_is_not_its_own(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     from datetime import UTC, datetime, timedelta
 
@@ -320,8 +320,8 @@ async def test_a_stop_recorded_before_the_turn_took_the_lock_is_not_its_own(
 
 async def test_a_fold_the_bridge_queued_after_the_loop_is_followed_up(
     monkeypatch,
-    ws_env,
-    follow_ups,  # noqa: F811
+    ws_env,  # noqa: F811
+    follow_ups,
 ):
     """A fold the bridge reads while the turn finishes - after the loop
     returned, before its end stops the bridge - lands on a queue no loop

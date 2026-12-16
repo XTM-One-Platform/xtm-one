@@ -81,8 +81,8 @@ def _stored_user_meta(state) -> dict:
 
 async def test_a_web_send_stores_its_references_and_every_answering_agent_reads_the_brief(
     monkeypatch,
-    mention_env,
-    references,  # noqa: F811
+    mention_env,  # noqa: F811
+    references,
 ):
     general_calls: list[dict] = []
 
@@ -114,8 +114,8 @@ async def test_a_web_send_stores_its_references_and_every_answering_agent_reads_
 
 async def test_a_web_send_without_references_is_answered_as_before(
     monkeypatch,
-    mention_env,
-    references,  # noqa: F811
+    mention_env,  # noqa: F811
+    references,
 ):
     general_calls: list[dict] = []
 
@@ -134,8 +134,8 @@ async def test_a_web_send_without_references_is_answered_as_before(
 
 async def test_a_rest_send_returns_its_references_and_the_agent_reads_the_brief(
     monkeypatch,
-    mention_env,
-    references,  # noqa: F811
+    mention_env,  # noqa: F811
+    references,
 ):
     general_calls: list[dict] = []
 

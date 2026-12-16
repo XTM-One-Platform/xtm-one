@@ -158,8 +158,8 @@ async def test_the_investigation_message_carries_no_previous_turns_trace(
 @pytest.mark.parametrize("mode", [None, "deep_research", "", "DEEP_INVESTIGATION"])
 async def test_any_other_mode_takes_the_ordinary_turn(
     monkeypatch,
-    ws_env,
-    mode,  # noqa: F811
+    ws_env,  # noqa: F811
+    mode,
 ):
     """An unrecognised mode degrades to the normal turn: it never refuses the
     message, and it never routes to the orchestrator by accident."""
@@ -275,9 +275,9 @@ async def test_a_stop_does_not_survive_into_the_next_investigation(
 )
 async def test_what_the_client_confirmed_reaches_the_turn_unchanged(
     monkeypatch,
-    ws_env,
+    ws_env,  # noqa: F811
     payload,
-    expected,  # noqa: F811
+    expected,
 ):
     """`[]` collapsing to `None` meant an explicit "none of these" was widened
     to every recommended pack — the opposite of the request, on the feature

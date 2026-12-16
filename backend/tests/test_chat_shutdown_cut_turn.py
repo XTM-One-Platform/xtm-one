@@ -228,8 +228,12 @@ def queued(monkeypatch) -> list[dict]:
 
 @pytest.mark.parametrize("reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"])
 async def test_an_sse_turn_cut_by_a_platform_stop_is_queued_for_its_resume(
-    monkeypatch, ws_env, replies, queued, reason
-):  # noqa: F811
+    monkeypatch,
+    ws_env,  # noqa: F811
+    replies,
+    queued,
+    reason,
+):
     """No click: the next process resumes the same user message."""
     started = asyncio.Event()
     _patch_general_chat(monkeypatch, _working_general_chat(started))

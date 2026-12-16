@@ -860,7 +860,7 @@ def test_the_openaev_starter_dashboard_is_read_whole_and_written_back_unchanged(
 
 
 def test_an_openaev_export_writes_its_entity_inputs_as_parameters_and_leaves_out_what_reads_another():
-    series = lambda token: [
+    series = lambda token: [  # noqa: E731
         {
             "name": "x",
             "filter": {
@@ -868,7 +868,7 @@ def test_an_openaev_export_writes_its_entity_inputs_as_parameters_and_leaves_out
                 "filters": [{"key": "base_scenario_side", "values": [token], "operator": "eq", "mode": "or"}],
             },
         }
-    ]  # noqa: E731
+    ]
     widget = lambda wid, token: {  # noqa: E731
         "kind": "platform", "id": wid, "source": "openaev", "integration_id": INTEGRATION,
         "native": {"widget_type": "number", "widget_config": {"widget_configuration_type": "flat", "series": series(token)}},

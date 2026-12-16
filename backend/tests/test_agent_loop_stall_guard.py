@@ -402,9 +402,9 @@ def test_dropped_files_remove_the_tools_own_attachment_claim_sentence():
     are untouched, and a body without such a claim is unchanged."""
     messages = [ChatMessage(role="user", content="q")]
     messages += _image_batch(1, 1)
-    messages[-1].content = (
-        "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result. [[FILE:file-1-0]]"
-    )
+    messages[
+        -1
+    ].content = "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result. [[FILE:file-1-0]]"
     messages += [
         ChatMessage(
             role="assistant",

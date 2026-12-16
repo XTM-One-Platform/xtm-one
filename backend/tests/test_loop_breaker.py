@@ -974,8 +974,12 @@ async def test_a_write_in_between_makes_the_re_read_legitimate(_quiet_langfuse, 
     ],
 )
 async def test_the_same_check_after_each_write_is_never_warned_or_refused(
-    _quiet_langfuse, monkeypatch, write, check, check_args
-):  # noqa: F811
+    _quiet_langfuse,  # noqa: F811
+    monkeypatch,
+    write,
+    check,
+    check_args,
+):
     """write, check, write, check ... eight times, the check with identical
     arguments every time and a verb the classifier does not know: no warning,
     no refusal - each check is a new question after the write before it."""
@@ -1294,8 +1298,10 @@ def _mixed_executor(monkeypatch, shots: list):
 
 @pytest.mark.asyncio
 async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_alike(
-    _quiet_langfuse, monkeypatch, caplog
-):  # noqa: F811
+    _quiet_langfuse,  # noqa: F811
+    monkeypatch,
+    caplog,
+):
     """The cap was enforced inside ``read_file_content``
     only, so seven screenshots sent seven images. It is now applied where every
     tool result is appended: past ``AGENT_LOOP_VISION_VIEWS_PER_TURN`` distinct
@@ -1681,8 +1687,9 @@ async def test_with_the_cache_off_an_identical_re_read_is_still_refused_because_
 
 @pytest.mark.asyncio
 async def test_with_the_cache_off_and_every_answer_cleared_the_run_ends_at_the_iteration_cap(
-    _quiet_langfuse, monkeypatch
-):  # noqa: F811
+    _quiet_langfuse,  # noqa: F811
+    monkeypatch,
+):
     """The other shape: two files read in alternation under a live budget that
     holds one, with no dedup cache to replay them. Every older answer is the
     re-fetchable stub the clearing wrote (a different body each time, so the
@@ -1864,8 +1871,8 @@ async def test_the_near_duplicate_nudge_yields_to_the_breaker(_quiet_langfuse, m
 
 @pytest.mark.asyncio
 async def test_the_step_budget_nudge_yields_to_a_wind_down_at_the_same_iteration(
-    _quiet_langfuse,
-    monkeypatch,  # noqa: F811
+    _quiet_langfuse,  # noqa: F811
+    monkeypatch,
 ):
     """On a ten-iteration run the wind-down fires at iteration 6 - the same
     one 60% lands on - so the model reads one message about its budget."""

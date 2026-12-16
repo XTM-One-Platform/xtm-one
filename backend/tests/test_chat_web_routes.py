@@ -741,10 +741,10 @@ def _authorship(messages: list[dict]) -> list[tuple]:
 
 @pytest.mark.parametrize("stand_in", [None, "Linked Assistant"])
 def test_a_restore_of_a_conversation_without_an_agent_names_who_answers_it(
-    ws_env,
+    ws_env,  # noqa: F811
     turn_state_redis,
     monkeypatch,
-    stand_in,  # noqa: F811
+    stand_in,
 ):
     """No agent of its own: the conversation is answered by the agent standing in
     for the General Assistant, else by the General Assistant, and the restore
@@ -1272,8 +1272,8 @@ async def test_a_steer_the_turn_here_no_longer_reads_is_409_and_not_stored(ws_en
 
 
 async def test_a_steer_handed_over_that_the_bridge_never_read_is_answered_by_a_follow_up(
-    ws_env,
-    monkeypatch,  # noqa: F811
+    ws_env,  # noqa: F811
+    monkeypatch,
 ):
     """Handed to the turn in-process after its bridge's last read: the leftover
     check takes it and runs a follow-up pass for it, instead of the teardown
@@ -1409,10 +1409,10 @@ async def test_a_send_refused_before_its_turn_is_an_http_error(web_env, monkeypa
     [("rate limit", 429), ("account", 401), ("continuation", 409), ("unknown conversation", 404)],
 )
 async def test_a_send_refused_after_a_slow_pre_turn_phase_is_still_an_http_error(
-    web_env,
+    web_env,  # noqa: F811
     monkeypatch,
     how,
-    status,  # noqa: F811
+    status,
 ):
     """A keep-alive owed before the send knows its outcome writes nothing: it
     would start a 200 stream (the refusal then a frame, its headers lost) and
