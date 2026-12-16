@@ -53,6 +53,7 @@ _USER_APPLIES: dict[str, frozenset[str]] = {
             "group_ids",
             "max_confidence",
             "confidence_overrides",
+            "user_service_account",
         }
     ),
     "update": frozenset(
@@ -67,6 +68,7 @@ _USER_APPLIES: dict[str, frozenset[str]] = {
             "max_confidence",
             "confidence_overrides",
             "inherit_confidence",
+            "user_service_account",
         }
     ),
     "delete": frozenset({"user_id"}),
@@ -318,6 +320,7 @@ def register(
         max_confidence: int | None = None,
         confidence_overrides: list[dict[str, Any]] | None = None,
         inherit_confidence: bool = False,
+        user_service_account: bool | None = None,
         **extra: object,
     ) -> str:
         action = (action or "").strip().lower()
@@ -341,11 +344,15 @@ def register(
                 "max_confidence": max_confidence,
                 "confidence_overrides": confidence_overrides,
                 "inherit_confidence": inherit_confidence,
+                # None means not passed; False is an explicit value (convert back to a user).
+                "user_service_account": None if user_service_account is None else True,
             },
             extra,
         )
         if refused:
             return refused
+        if user_service_account is not None and not isinstance(user_service_account, bool):
+            return "Error: user_service_account must be true or false; nothing was written."
 
         async def _read_user_confidence() -> tuple[dict[str, Any] | None, str | None]:
             query = (
@@ -373,7 +380,7 @@ def register(
                 "query Users($first: Int, $search: String) {"
                 "  users(first: $first, search: $search, orderBy: name,"
                 "    orderMode: asc) { edges { node { id name user_email"
-                "    account_status external } } } }"
+                "    account_status external user_service_account } } } }"
             )
             data, err = await _gql(
                 query, {"first": min(max(limit, 1), 200), "search": search or None}
@@ -386,9 +393,10 @@ def register(
             lines = [f"Users ({len(nodes)}):"]
             for n in nodes:
                 ext = " [external]" if n.get("external") else ""
+                svc = " [service account]" if n.get("user_service_account") else ""
                 lines.append(
                     f"- {n.get('name')} <{n.get('user_email')}> "
-                    f"[{n.get('account_status', '?')}]{ext} (id: {n.get('id')})"
+                    f"[{n.get('account_status', '?')}]{ext}{svc} (id: {n.get('id')})"
                 )
             return "\n".join(lines)
 
@@ -398,7 +406,7 @@ def register(
             query = (
                 "query User($id: String!) {"
                 "  user(id: $id) { id name user_email firstname lastname"
-                "    account_status external"
+                "    account_status external user_service_account"
                 "    roles { id name } groups { edges { node { id name } } }"
                 f"    user_confidence_level {{ {_LEVEL_FIELDS} }}"
                 f"    effective_confidence_level {{ {_EFFECTIVE_FIELDS} }}"
@@ -422,6 +430,7 @@ def register(
                     f"{u.get('name')} <{u.get('user_email')}> (id: {u.get('id')})",
                     f"  name: {u.get('firstname') or ''} {u.get('lastname') or ''}".rstrip(),
                     f"  account_status: {u.get('account_status')}",
+                    "  kind: " + ("service account" if u.get("user_service_account") else "user"),
                     f"  roles: {roles}",
                     f"  groups: {groups}",
                     f"  organizations: {orgs}",
@@ -440,7 +449,17 @@ def register(
                 inp["user_confidence_level"] = level
             if user_email:
                 inp["user_email"] = user_email
-            if password:
+            if user_service_account:
+                # A service account has no password and authenticates by token; OpenCTI
+                # makes the email optional for it (user-domain.ts addUser).
+                if password:
+                    return (
+                        "Error: a service account has no password (it authenticates by "
+                        "token); do not pass password with user_service_account=true. "
+                        "Nothing was written."
+                    )
+                inp["user_service_account"] = True
+            elif password:
                 inp["password"] = password
             if firstname:
                 inp["firstname"] = firstname
@@ -454,13 +473,15 @@ def register(
                 inp["groups"] = group_ids
             query = (
                 "mutation UserAdd($input: UserAddInput!) {"
-                "  userAdd(input: $input) { id name user_email } }"
+                "  userAdd(input: $input) { id name user_email user_service_account } }"
             )
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
             u = data.get("userAdd") or {}
-            return f"Created user '{u.get('name')}' <{u.get('user_email')}> (id: {u.get('id')})."
+            kind = "service account" if u.get("user_service_account") or user_service_account else "user"
+            email = f" <{u.get('user_email')}>" if u.get("user_email") else ""
+            return f"Created {kind} '{u.get('name')}'{email} (id: {u.get('id')})."
 
         if action == "update":
             if not user_id:
@@ -479,6 +500,9 @@ def register(
                 ("lastname", lastname or None),
                 ("description", description or None),
                 ("account_status", account_status or None),
+                # True converts to a service account (password cleared), False back to a
+                # user (OpenCTI generates a policy-compliant password): user-domain.ts.
+                ("user_service_account", user_service_account),
             ]
             edits = _edits(pairs)
             if sets_confidence:
@@ -1092,8 +1116,9 @@ def register(
                 "Manage OpenCTI users (requires SETTINGS_SETACCESSES). Actions: "
                 "'list' (search), 'get' (user_id), 'create' (name + optional "
                 "user_email/password/firstname/lastname/description/account_status/"
-                "group_ids/max_confidence/confidence_overrides), 'update' (user_id + "
-                "fields; max_confidence and/or confidence_overrides set the user's own "
+                "group_ids/max_confidence/confidence_overrides/user_service_account), "
+                "'update' (user_id + fields; user_service_account=true converts a user "
+                "to a service account, false converts it back; max_confidence and/or confidence_overrides set the user's own "
                 "confidence level, inherit_confidence=true clears it so the user "
                 "inherits from its groups; the answer reads the stored and effective "
                 "level back), 'delete' (user_id), "
@@ -1117,7 +1142,10 @@ def register(
                     "user_id": {"type": "string", "description": "User ID."},
                     "name": {"type": "string", "description": "Display name (create/update)."},
                     "user_email": {"type": "string", "description": "Email (create/update)."},
-                    "password": {"type": "string", "description": "Initial password (create)."},
+                    "password": {
+                        "type": "string",
+                        "description": "Initial password (create); not for a service account.",
+                    },
                     "firstname": {"type": "string"},
                     "lastname": {"type": "string"},
                     "description": {"type": "string"},
@@ -1137,6 +1165,14 @@ def register(
                     "inherit_confidence": {
                         "type": "boolean",
                         "description": "update: clear the user's own confidence level so it inherits from its groups.",
+                    },
+                    "user_service_account": {
+                        "type": "boolean",
+                        "description": (
+                            "create: true makes a service account (no password, email optional, "
+                            "authenticates by token). update: true converts the user to a service "
+                            "account (password cleared), false converts it back to a user."
+                        ),
                     },
                 },
                 "required": ["action"],
