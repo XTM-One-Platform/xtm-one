@@ -69,6 +69,7 @@ def _reused_chat_created_at(chat: Any, status_code: int | None, asked_at: dateti
         return raw if created < asked_at - _CHAT_CREATE_SKEW else None
     return "at an unknown date" if status_code == 200 else None
 
+
 #: Graph's ``$top`` ceiling on a chat's messages: a larger value is refused
 #: ("limit of 50 for Top exceeded").
 _CHAT_MESSAGES_PAGE = 50
