@@ -27,8 +27,10 @@ env:
   UV_HTTP_RETRIES: "5"
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   build:
     name: Publish versioned documentation
+    if: github.repository == 'XTM-One-Platform/xtm-one'
     runs-on: ubuntu-26.04
     # git-committers calls the GitHub API with no request timeout: a stalled
     # connection must not hold the deploy for the default six hours. The

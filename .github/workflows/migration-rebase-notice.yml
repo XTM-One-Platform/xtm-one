@@ -24,8 +24,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   notify:
     name: Ask open migration PRs to rebase
+    if: github.repository == 'XTM-One-Platform/xtm-one'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
