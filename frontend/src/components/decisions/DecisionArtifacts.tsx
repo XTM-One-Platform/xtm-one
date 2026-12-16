@@ -21,16 +21,17 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * context names each one in a line instead of repeating its text. Shared by the decision card
  * (Waiting for you, the work item card) and the case page.
  */
-import { useState } from "react";
 import { Icon } from "@filigran/design-system";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CodeBlock } from "@/components/ui/code-block";
 import { useFormatter } from "@/i18n";
 import { saveBlobAs } from "@/lib/utils";
 import type { DecisionArtifact } from "@/types";
 
-const COPY_FEEDBACK_MS = 2000;
+/** Longest file name stem; the title part is cut, never the language. */
+const MAX_STEM = 80;
 
 /** The file extension of a rule language; `txt` for one not known. Pure. */
 function artifactExtension(language: string | null | undefined): string {
@@ -39,55 +40,37 @@ function artifactExtension(language: string | null | undefined): string {
   return known[lang] ?? "txt";
 }
 
+function slug(text: string): string {
+  return text.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
 /** The download name: the title (else the technique) and the language, as a safe file name. Pure: tests read it. */
 export function artifactFileName(artifact: DecisionArtifact): string {
-  const base = [artifact.title || artifact.technique || "drafted-rule", artifact.language ?? ""]
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join("-")
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  const language = slug(artifact.language ?? "");
+  const room = MAX_STEM - (language ? language.length + 1 : 0);
+  const title = slug(artifact.title || artifact.technique || "drafted-rule").slice(0, Math.max(room, 1)).replace(/-+$/, "");
+  const base = [title, language].filter(Boolean).join("-");
   return `${base || "drafted-rule"}.${artifactExtension(artifact.language)}`;
 }
 
 function ArtifactCard({ artifact, testId }: { artifact: DecisionArtifact; testId: string }) {
   const { t_i18n } = useFormatter();
-  const [copied, setCopied] = useState(false);
   const fileName = artifactFileName(artifact);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(artifact.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   return (
-    <div data-testid={testId} className="overflow-hidden rounded-sm border border-elevation-subtle-soft bg-elevation-hover">
-      <div className="flex flex-wrap items-center gap-2 border-b border-elevation-subtle-soft px-4 py-2">
-        <Icon name="file-text" size={16} aria-hidden className="shrink-0 text-default-secondary" />
-        <span className="content-compact min-w-0 flex-1 break-words font-medium text-default-primary" data-testid={`${testId}-title`}>
-          {artifact.title || t_i18n("Drafted rule")}
-        </span>
-        {artifact.technique && (
-          <Badge variant="secondary" className="content-caption shrink-0" data-testid={`${testId}-technique`}>
+    <CodeBlock
+      code={artifact.code}
+      language={artifact.language}
+      title={artifact.title || t_i18n("Drafted rule")}
+      bounded
+      testId={testId}
+      badges={
+        artifact.technique ? (
+          <Badge variant="outline" className="content-caption shrink-0" data-testid={`${testId}-technique`}>
             {artifact.technique}
           </Badge>
-        )}
-        {artifact.language && (
-          <Badge variant="outline" className="content-caption shrink-0 font-mono-plex" data-testid={`${testId}-language`}>
-            {artifact.language}
-          </Badge>
-        )}
-        <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={copy} data-testid={`${testId}-copy`}>
-          <Icon name={copied ? "check" : "copy"} size={16} aria-hidden />
-          {copied ? t_i18n("Copied") : t_i18n("Copy")}
-        </Button>
+        ) : null
+      }
+      actions={
         <Button
           type="button"
           variant="ghost"
@@ -100,15 +83,8 @@ function ArtifactCard({ artifact, testId }: { artifact: DecisionArtifact; testId
           <Icon name="download" size={16} aria-hidden />
           {t_i18n("Download")}
         </Button>
-      </div>
-      <div className="max-h-96 overflow-auto p-4">
-        <pre className="m-0">
-          <code className="block whitespace-pre font-mono-plex text-[13px] leading-[1.7] text-default-secondary" data-testid={`${testId}-code`}>
-            {artifact.code}
-          </code>
-        </pre>
-      </div>
-    </div>
+      }
+    />
   );
 }
 

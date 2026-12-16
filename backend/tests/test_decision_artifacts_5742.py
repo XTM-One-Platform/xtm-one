@@ -13,11 +13,51 @@ from types import SimpleNamespace
 
 from app.services import decision_artifacts as artifacts
 from app.services import work_item_case_decision_fold as fold
-from app.services.decision_ask import FULL_CONTEXT_FIELD
+from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_CONTEXT_CHARS, normalize_ask
 from app.services.work_item import _decision_artifacts
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
 KQL = 'DeviceProcessEvents\n| where FileName =~ "nmap.exe"\n|   project Timestamp, DeviceName'
+
+
+MARKDOWN_CONTEXT = (
+    "The change touches two hosts:\n"
+    "- the DMZ web server\n"
+    "  - including the backup copy\n"
+    "- the jump host\n"
+    "\n"
+    "The query the analyst used:\n"
+    "```kql\n"
+    "DeviceNetworkEvents\n"
+    "| summarize count()\n"
+    "    by DeviceId, RemotePort\n"
+    "```"
+)
+
+
+def test_an_ask_context_with_a_fence_and_a_nested_list_round_trips_byte_for_byte() -> None:
+    ask = normalize_ask({"question": "Apply the rule?", "context": MARKDOWN_CONTEXT, "options": []})
+    assert ask is not None
+    assert ask["context"] == MARKDOWN_CONTEXT
+    assert FULL_CONTEXT_FIELD not in ask
+    # A stored ask read again keeps it as is.
+    assert normalize_ask(ask)["context"] == MARKDOWN_CONTEXT
+
+
+def test_a_long_markdown_context_keeps_its_markdown_in_the_full_context() -> None:
+    long = MARKDOWN_CONTEXT + "\n\n" + "\n".join(f"- evidence line {n}\n  - detail {n}" for n in range(60))
+    ask = normalize_ask({"question": "Apply the rule?", "context": long, "options": []})
+    assert ask is not None
+    assert len(ask["context"]) <= MAX_CONTEXT_CHARS
+    assert ask["context"].startswith(MARKDOWN_CONTEXT)
+    assert ask[FULL_CONTEXT_FIELD] == long
+    assert normalize_ask(ask)[FULL_CONTEXT_FIELD] == long
+
+
+def test_trailing_spaces_go_and_blank_line_runs_collapse_to_one() -> None:
+    ask = normalize_ask({"question": "Apply?", "context": "\n\nFirst.   \n\n\n\n  - kept indent  \n\n", "options": []})
+    assert ask is not None
+    assert ask["context"] == "First.\n\n  - kept indent"
 
 
 def test_a_production_change_shows_its_own_rule_as_one_artifact() -> None:

@@ -50,11 +50,29 @@ describe("decision context as one Markdown document", () => {
   });
 });
 
+describe("a stored ask context with Markdown", () => {
+  it("renders the nested list nested and the fence line with its indentation", () => {
+    // The context as the backend stores it since #5742 (decision_ask._context_text keeps it as written).
+    const stored = "Two hosts:\n- the DMZ web server\n  - including the backup copy\n- the jump host\n\nThe query:\n```kql\nDeviceNetworkEvents\n    by DeviceId, RemotePort\n```";
+    const item = { id: "w4", title: "T", ask: { question: "Apply?", options: [], context: stored } } as unknown as WorkItem;
+    renderWithProviders(<DecisionCard view={workItemDecisionView(item, t)} canAnswer onAnswer={vi.fn()} testId="st" />);
+    const context = screen.getByTestId("st-context");
+    expect(context.querySelectorAll("ul ul li")).toHaveLength(1);
+    expect(context.querySelectorAll("[data-testid='chat-code-block']")).toHaveLength(1);
+    expect(screen.getByTestId("chat-code-block-code").textContent).toContain("    by DeviceId, RemotePort");
+    expect(screen.getByText("The query:").closest("li")).toBeNull();
+  });
+});
+
 describe("drafted rules as artifacts", () => {
   it("names the file after the rule and its language", () => {
     expect(artifactFileName(RULE)).toBe("production-change-t1046-kql.kql");
     expect(artifactFileName({ key: "k", title: "", technique: "T1059", language: "sigma", code: "x" })).toBe("t1059-sigma.yml");
     expect(artifactFileName({ key: "k", title: "", code: "x" })).toBe("drafted-rule.txt");
+    // A long title is cut, never the language.
+    const long = artifactFileName({ key: "k", title: "Network service discovery on the DMZ segment with a deliberately long rule title", language: "kql", code: "x" });
+    expect(long.endsWith("-kql.kql")).toBe(true);
+    expect(long.length).toBeLessThanOrEqual(80 + ".kql".length);
   });
 
   it("shows one artifact per draft with title, technique, language, code, copy and download", async () => {
