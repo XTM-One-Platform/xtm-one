@@ -303,6 +303,8 @@ async def apply_recompute(
             and known_fix
             and running is not None
             and ctem_case_versions.all_on_fixed(running)
+            # #5928: a patch case also needs every member row checked and every named product compared.
+            and (c.remediation_kind != "patch" or await ctem_case_versions.patch_fixed_in_inventory(db, c, running))
         ):
             fixed_in_inventory.add(c.id)
     # A resolved case closed by a decision holds while its issues stay as they were (#1646).

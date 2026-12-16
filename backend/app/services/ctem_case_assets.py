@@ -89,6 +89,30 @@ def asset_key(value: object) -> str:
 #: The most inventory ids an ambiguous name keeps (#4417): the count is whole, the ids are a sample.
 AMBIGUOUS_IDS_CAP = 10
 
+#: #5928: the characters a loose name match drops: apostrophes (straight and curly), hyphens, spaces.
+_LOOSE_DROPPED: tuple[str, ...] = (" ", "'", "\u2019", "\u2018", "`", "-", "\u2010", "\u2011")
+
+
+def loose_key(value: object) -> str:
+    """*value* folded as :func:`asset_key`, without apostrophes, hyphens or spaces (pure, #5928).
+
+    ``X\u2019s Laptop`` and ``Xs-Laptop`` are one host written two ways (a free-text display name
+    against a hostname): both fold to ``xslaptop``. Used only when the exact name matches nothing.
+    """
+    folded = asset_key(value)
+    for char in _LOOSE_DROPPED:
+        folded = folded.replace(char, "")
+    return folded
+
+
+def _loose_column(column: Any) -> Any:
+    """The SQL of :func:`loose_key` over a stored ``name_key`` (already folded)."""
+    from sqlalchemy import func
+
+    for char in _LOOSE_DROPPED:
+        column = func.replace(column, char, "")
+    return column
+
 
 async def lookup_names(
     db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
@@ -99,6 +123,10 @@ async def lookup_names(
     :func:`resolve_names` answers it; *ambiguous* maps a name that matches several assets to
     ``{count, asset_ids}`` (``asset_ids`` capped at :data:`AMBIGUOUS_IDS_CAP`), never one guessed
     match. A name no asset carries is in neither. ``None`` when the store cannot be read.
+
+    #5928: a name no asset carries exactly is matched again without apostrophes, hyphens and
+    spaces (:func:`loose_key`), so ``X\u2019s Laptop`` resolves to ``Xs-Laptop``; the answer stays
+    keyed by the name as asked, and several loose matches are ambiguous, never guessed.
     """
     from app.models.organization_asset import OrganizationAsset
 
@@ -118,6 +146,7 @@ async def lookup_names(
             by_key: dict[str, list[Any]] = {}
             for row in rows:
                 by_key.setdefault(str(row[2]), []).append(row)
+            await _loose_matches(db, organization_id, [k for k in keys if k not in by_key], by_key)
             single = {k: v[0] for k, v in by_key.items() if len(v) == 1}
             ids = await _source_ids(db, [r[0] for r in single.values()]) if single else {}
     except Exception:  # the store never breaks a validation write
@@ -138,6 +167,34 @@ async def lookup_names(
         if len(v) > 1
     }
     return resolved, ambiguous
+
+
+async def _loose_matches(
+    db: AsyncSession, organization_id: uuid.UUID, missing: list[str], by_key: dict[str, list[Any]]
+) -> None:
+    """Add to *by_key*, under each *missing* name key, the assets its :func:`loose_key` matches (#5928)."""
+    from app.models.organization_asset import OrganizationAsset
+
+    wanted: dict[str, list[str]] = {}
+    for key in missing:
+        if loose := loose_key(key):
+            wanted.setdefault(loose, []).append(key)
+    if not wanted:
+        return
+    rows = (
+        await db.execute(
+            select(OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.name_key).where(
+                OrganizationAsset.organization_id == organization_id,
+                _loose_column(OrganizationAsset.name_key).in_(list(wanted)),
+            )
+        )
+    ).all()
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        for key in wanted.get(loose_key(row[2]), ()):
+            if (key, str(row[0])) not in seen:
+                seen.add((key, str(row[0])))
+                by_key.setdefault(key, []).append(row)
 
 
 async def resolve_names(
