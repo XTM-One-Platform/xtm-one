@@ -9,6 +9,7 @@
  * reconcile"; a decided record whose code this version does not know keeps
  * its chip and says so, never an empty cell.
  */
+import { knownSourceName } from "@/components/ui/source-badge";
 import { type HotTone, ToneBadge } from "@/components/ui/tone-badge";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -80,9 +81,9 @@ const REASON_SENTENCE = {
   // #5238: every asset running the product reports a version at or above the CVE's fix.
   version_not_affected:
     "Not affected: {assets, plural, one {# asset runs} other {# assets run}} the product at a version at or above its fix",
-  // #5777: a host no inventory source has seen past the stale threshold.
+  // #5777: a host no inventory source has seen past the stale threshold; the source is drawn by its product name (UX r1 B1).
   asset_not_seen:
-    "Not relevant: {asset} not seen by {source} for {days, plural, one {# day} other {# days}} (threshold {stale_after_days})",
+    "Not relevant: {asset} not seen by {source} for {days, plural, one {# day} other {# days}} (threshold {stale_after_days, plural, one {# day} other {# days}})",
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
@@ -96,6 +97,27 @@ const REASON_SENTENCE = {
   resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
+
+/**
+ * The asset_not_seen sentence when the stored source names no known integration, or none at all
+ * (#5777 UX r1 B1): a generic word, never the stored key. @i18n-keys
+ */
+const ASSET_NOT_SEEN_WITHOUT_NAME = {
+  unnamed:
+    "Not relevant: {asset} not seen by its inventory source for {days, plural, one {# day} other {# days}} (threshold {stale_after_days, plural, one {# day} other {# days}})",
+  empty:
+    "Not relevant: {asset} not seen by any inventory source for {days, plural, one {# day} other {# days}} (threshold {stale_after_days, plural, one {# day} other {# days}})",
+} as const;
+
+/** The sentence of a record, the asset_not_seen variants chosen by what its source names. */
+function reasonSentence(decision: CtemDecisionRecord): string | undefined {
+  const code = decision.reason_code;
+  if (!code) return undefined;
+  if (code !== "asset_not_seen") return REASON_SENTENCES[code];
+  const source = String(decision.reason_params?.source ?? "").trim();
+  if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
+  return knownSourceName(source) ? REASON_SENTENCE.asset_not_seen : ASSET_NOT_SEEN_WITHOUT_NAME.unnamed;
+}
 
 /**
  * What would make a stopped signal a case, per `reason_code` (#874, Sam: "even
@@ -312,7 +334,7 @@ export function decisionSentence(
   const lookup = lookupRetry(decision);
   if (lookup === "scheduled") return t_i18n("OpenCTI software not read, will retry");
   if (lookup === "exhausted") return t_i18n("OpenCTI software not read, retries stopped");
-  const sentence = decision.reason_code ? REASON_SENTENCES[decision.reason_code] : undefined;
+  const sentence = reasonSentence(decision);
   if (!sentence) return t_i18n("Reason not available in this version");
   return t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay));
 }
@@ -331,6 +353,7 @@ function sentenceParams(
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
     else if (key === "type" && decision.reason_code === "finding_note") params[key] = findingTypeLabel(value, t_i18n);
+    else if (key === "source" && decision.reason_code === "asset_not_seen") params[key] = knownSourceName(String(value ?? "")) ?? "";
     else params[key] = value;
   }
   return params;
