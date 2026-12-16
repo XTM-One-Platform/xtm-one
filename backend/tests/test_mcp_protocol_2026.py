@@ -40,6 +40,7 @@ from starlette.requests import Request
 from app.api.v1 import mcp_auth, mcp_endpoint, mcp_oauth, mcp_platform, mcp_xtm
 from app.api.v1.mcp_oauth import MCP_OAUTH_TOKEN_TYPE, ClientRegistrationRequest
 from app.api.v1.mcp_transport import (
+    LATEST_LEGACY_PROTOCOL_VERSION,
     META_CLIENT_CAPABILITIES,
     META_PROTOCOL_VERSION,
     META_SERVER_INFO,
@@ -157,8 +158,12 @@ def test_a_name_in_the_base64_sentinel_form_is_decoded(client):
     assert response.status_code == 200
 
 
-def test_server_discover_is_answered(client):
-    response = _post(client, _modern("server/discover"), _headers("server/discover"))
+@pytest.mark.parametrize("discover_body", ["modern", "legacy"])
+def test_server_discover_is_answered_in_both_eras(client, discover_body):
+    if discover_body == "modern":
+        response = _post(client, _modern("server/discover"), _headers("server/discover"))
+    else:
+        response = _post(client, {"jsonrpc": "2.0", "id": 1, "method": "server/discover"})
     assert response.status_code == 200
     result = response.json()["result"]
     assert result["supportedVersions"] == list(SUPPORTED_PROTOCOL_VERSIONS)
@@ -244,28 +249,29 @@ def test_an_unknown_or_handshake_era_method_is_a_404(client, method):
     assert _error(response)["code"] == -32601
 
 
-# ── Former handshake clients are refused ──
+# ── Legacy clients are served as before ──────────────────────────────────────
 
 
-@pytest.mark.parametrize("version", ["2025-03-26", "2025-06-18", "2025-11-25"])
-def test_a_former_initialize_is_refused(client, version):
-    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": version}}
-    response = _post(client, body, {"MCP-Protocol-Version": version})
-    assert response.status_code == 400
-    assert _error(response)["code"] == -32022
-
-
-def test_an_initialize_without_a_version_is_refused(client):
-    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": MODERN}}
+def test_a_legacy_client_still_opens_with_initialize(client):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
     response = _post(client, body)
-    assert response.status_code == 400
-    assert _error(response)["code"] == -32022
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["protocolVersion"] == "2025-06-18"
+    assert "resultType" not in result
 
 
-def test_a_former_tools_list_is_refused(client):
+def test_an_initialize_asking_for_the_modern_revision_negotiates_a_legacy_one(client):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": MODERN}}
+    response = _post(client, body, {"MCP-Protocol-Version": MODERN})
+    assert response.json()["result"]["protocolVersion"] == LATEST_LEGACY_PROTOCOL_VERSION
+
+
+def test_a_legacy_tools_list_is_unchanged(client):
     response = _post(client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {"MCP-Protocol-Version": "2025-11-25"})
-    assert response.status_code == 400
-    assert _error(response)["code"] == -32022
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert "resultType" not in result and "ttlMs" not in result
 
 
 # ── 2026-07-28 bodies that are not one request ───────────────────────────────
