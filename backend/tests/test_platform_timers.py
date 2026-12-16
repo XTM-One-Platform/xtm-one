@@ -561,6 +561,152 @@ async def test_cancel_ends_the_armed_timer(monkeypatch):
     assert out["state"] == "cancelled" and timer.state == "cancelled" and session.commits == 1
 
 
+# -- One scope for the three tools (#5995) ------------------------------------------
+
+
+class _RecordingSession(_ArmSession):
+    """Records every statement; answers *previous* to the first, the count after."""
+
+    def __init__(self, previous=None):
+        super().__init__(previous=previous)
+        self.statements = []
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        return await super().execute(statement)
+
+
+def _where(statement) -> str:
+    return _sql(statement).split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+
+
+@pytest.mark.asyncio
+async def test_the_replace_lookup_reads_the_key_by_agent_whatever_person_armed_it(monkeypatch):
+    from app.core import database
+
+    previous = _timer(due_at=_NOW + timedelta(days=1))  # armed for P1
+    session = _RecordingSession(previous=previous)
+    monkeypatch.setattr(database, "async_session", lambda: session)
+
+    _timer_out, replaced = await platform_timers.arm_timer(
+        user_id=str(uuid.uuid4()),  # P2
+        agent_id=str(previous.agent_id),
+        correlation_key=previous.correlation_key,
+        due_at="2026-11-09T09:00:00+00:00",
+        now=_NOW,
+    )
+
+    where = _where(session.statements[0])
+    assert "platform_timers.agent_id" in where and "platform_timers.user_id" not in where
+    assert replaced["id"] == str(previous.id)
+
+
+@pytest.mark.asyncio
+async def test_cancel_reads_the_key_by_agent_whatever_person_armed_it(monkeypatch):
+    from app.core import database
+
+    timer = _timer(due_at=_NOW + timedelta(hours=2))  # armed for P1
+    session = _RecordingSession(previous=timer)
+    monkeypatch.setattr(database, "async_session", lambda: session)
+
+    out = await platform_timers.cancel_timer(
+        user_id=str(uuid.uuid4()), agent_id=str(timer.agent_id), correlation_key=timer.correlation_key
+    )
+
+    where = _where(session.statements[0])
+    assert "platform_timers.agent_id" in where and "platform_timers.user_id" not in where
+    assert out["state"] == "cancelled" and timer.state == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["armed", "all"])
+async def test_list_reads_an_agents_timers_whatever_person_armed_them(monkeypatch, state):
+    from app.core import database
+
+    armed_for_p1 = _timer(due_at=_NOW + timedelta(hours=1))
+    listing = _ListSession([armed_for_p1])
+    monkeypatch.setattr(database, "async_session", lambda: listing)
+
+    out = await platform_timers.list_timers(
+        user_id=str(uuid.uuid4()),  # P2
+        agent_id=str(armed_for_p1.agent_id),
+        state=state,
+        key_prefix="schedule:thread",
+    )
+
+    where = _where(listing.statements[0])
+    assert "platform_timers.agent_id" in where and "platform_timers.user_id" not in where
+    assert [t["id"] for t in out] == [str(armed_for_p1.id)]
+
+
+@pytest.mark.asyncio
+async def test_list_without_an_agent_reads_the_persons_timers(monkeypatch):
+    from app.core import database
+
+    listing = _ListSession()
+    monkeypatch.setattr(database, "async_session", lambda: listing)
+    await platform_timers.list_timers(user_id=str(uuid.uuid4()))
+    where = _where(listing.statements[0])
+    assert "platform_timers.user_id" in where and "platform_timers.agent_id" not in where
+
+
+@pytest.mark.asyncio
+async def test_if_absent_refuses_and_shows_the_armed_timer(monkeypatch):
+    from app.core import database
+
+    previous = _timer(due_at=_NOW + timedelta(days=1), payload={"step": "a"})
+    session = _ArmSession(previous=previous)
+    monkeypatch.setattr(database, "async_session", lambda: session)
+
+    with pytest.raises(platform_timers.TimerExistsError) as refused:
+        await platform_timers.arm_timer(
+            user_id=str(uuid.uuid4()),
+            agent_id=str(previous.agent_id),
+            correlation_key=previous.correlation_key,
+            due_at="2026-11-09T09:00:00+00:00",
+            payload={"step": "b"},
+            if_absent=True,
+            now=_NOW,
+        )
+
+    assert previous.state == TIMER_ARMED and session.added == [] and session.commits == 0
+    message = str(refused.value)
+    assert previous.due_at.isoformat() in message and '"step": "a"' in message and str(previous.run_id) in message
+    assert refused.value.existing["payload"] == {"step": "a"}
+
+
+@pytest.mark.asyncio
+async def test_arm_tool_shows_the_replaced_payload_and_the_if_absent_refusal(monkeypatch):
+    from app.tools.base import ToolCall
+
+    old = _timer(due_at=_NOW + timedelta(days=1), payload={"step": "a"})
+    new = _timer(due_at=_NOW + timedelta(days=2), payload={"step": "b"}, agent_id=old.agent_id)
+    calls = []
+
+    async def _arm(**kwargs):
+        calls.append(kwargs)
+        if kwargs["if_absent"]:
+            raise platform_timers.TimerExistsError(platform_timers.serialize_timer(old))
+        return platform_timers.serialize_timer(new), platform_timers.serialize_timer(old)
+
+    async def _no_warning(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(platform_timers, "arm_timer", _arm)
+    monkeypatch.setattr(platform_timers, "unheard_warning", _no_warning)
+    _defs, executor = build_timer_tools(str(uuid.uuid4()), str(old.agent_id))
+    args = {"correlation_key": old.correlation_key, "due_at": "2026-11-07T12:00:00Z", "payload": {"step": "b"}}
+
+    replaced = str((await executor.execute_tool(ToolCall(id="1", name="arm_timer", arguments=args))).content)
+    kept = str(
+        (await executor.execute_tool(ToolCall(id="2", name="arm_timer", arguments={**args, "if_absent": True}))).content
+    )
+
+    assert replaced.startswith("Re-armed") and '"step": "a"' in replaced and str(old.run_id) in replaced
+    assert kept.startswith("Not armed:") and '"step": "a"' in kept and old.due_at.isoformat() in kept
+    assert [c["if_absent"] for c in calls] == [False, True]
+
+
 # -- List ------------------------------------------------------------------------
 
 
