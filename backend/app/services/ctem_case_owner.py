@@ -95,7 +95,9 @@ FROM_KEPT = "fallback: kept, no owner found"
 # 6: the assets the gate decision matched are the case's own, never the product's installs (#5145);
 # 7: the owner is the majority effective owner of the case's assets, users and groups by reference, primary assets
 #    never count (#5148)
-ROUTE_VERSION = 7
+# 8: the ratio counts distinct affected hosts on both sides, a host under two names or on two unreconciled
+#    inventory assets once (#5924)
+ROUTE_VERSION = 8
 #: An asset criticality, ranked: the tie between owners holding as many assets goes to the most critical one.
 CRITICALITY_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 #: The routing mark of a case routed to an asset or asset group owner: never routed again by this version.
@@ -142,6 +144,8 @@ class Route:
     reason: str | None = None
     contributors: tuple[Contributor, ...] = field(default_factory=tuple)
     team: Team | None = None
+    #: The affected names that match several canonical inventory assets (#5924): each counts once.
+    unreconciled: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         if self.owner is not None and self.team is not None:
@@ -152,6 +156,8 @@ class Route:
         basis = basis_of(self.reason)
         if basis is not None and self.team is not None:
             basis = {**basis, "team": {"id": str(self.team.id), "name": self.team.name}}
+        if basis is not None and self.unreconciled and basis.get("kind") in ("asset", "asset_group"):
+            basis = {**basis, "unreconciled": list(self.unreconciled)}
         return json.dumps(
             {
                 "route": ROUTE_VERSION,
@@ -315,6 +321,53 @@ class Holding:
 
 
 @dataclass(frozen=True)
+class AffectedHosts:
+    """The distinct hosts a case affects (#5924): the unit of both sides of the owner ratio.
+
+    *count* is how many hosts the affected names name: names that share a canonical inventory
+    asset are one host, a name matching no asset is one host of its own. *host_of* maps each
+    canonical asset to its host, so one host on two unreconciled assets counts once.
+    *unreconciled* are the names that match several canonical assets.
+    """
+
+    count: int
+    host_of: dict[Any, int] = field(default_factory=dict)
+    unreconciled: tuple[str, ...] = field(default_factory=tuple)
+
+
+def affected_hosts(names: Sequence[str], assets_of_name: Mapping[str, Iterable[Any]]) -> AffectedHosts:
+    """The distinct hosts of the affected *names* (pure, #5924).
+
+    *assets_of_name* maps a name to the canonical inventory assets it names (its records by name,
+    its identifier match). Two names joined by a shared asset are one host (``host-a`` and
+    ``host-a.corp.example``; two spellings of one reconciled device); one name on two assets is
+    one host and is listed as unreconciled; a name that names no asset counts once.
+    """
+    ordered = list(dict.fromkeys(n for n in names if n))
+    parent = {n: n for n in ordered}
+
+    def root(n: str) -> str:
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    first: dict[Any, str] = {}
+    unreconciled: list[str] = []
+    for name in ordered:
+        assets = list(dict.fromkeys(assets_of_name.get(name, ())))
+        if len(assets) > 1:
+            unreconciled.append(name)
+        for asset in assets:
+            seen = first.setdefault(asset, name)
+            a, b = root(seen), root(name)
+            if a != b:
+                parent[b] = a
+    hosts = {r: i for i, r in enumerate(dict.fromkeys(root(n) for n in ordered))}
+    return AffectedHosts(len(hosts), {asset: hosts[root(name)] for asset, name in first.items()}, tuple(unreconciled))
+
+
+@dataclass(frozen=True)
 class CaseOwner:
     """The owner a case goes to (:func:`pick_case_owner`) and the other owners of its assets (contributors)."""
 
@@ -326,17 +379,28 @@ class CaseOwner:
 _ORIGIN_ORDER = (ASSET_FROM_GROUP, ASSET_FROM_ASSET, ASSET_FROM_DEFAULT)
 
 
-def _holding(owner: OwnerRef, assets: Sequence[Any], owners: Mapping[Any, EffectiveOwner]) -> Holding:
+def _held(assets: Sequence[Any], host_of: Mapping[Any, Any] | None) -> int:
+    """How many of the case's hosts *assets* are (#5924): one host on two assets counts once."""
+    if host_of is None:
+        return len(assets)
+    return len({host_of.get(a, ("asset", a)) for a in assets})
+
+
+def _holding(
+    owner: OwnerRef, assets: Sequence[Any], owners: Mapping[Any, EffectiveOwner], held: int | None = None
+) -> Holding:
     origins = [owners[a].origin or ASSET_FROM_DEFAULT for a in assets]
     origin = min(set(origins), key=lambda o: (-origins.count(o), _ORIGIN_ORDER.index(o) if o in _ORIGIN_ORDER else 9))
     via = ""
     if origin == ASSET_FROM_GROUP:
         names = [g.name for a in assets if (g := owners[a].via_group) is not None]
         via = min(set(names), key=lambda n: (-names.count(n), _key(n))) if names else ""
-    return Holding(owner, len(assets), origin, via)
+    return Holding(owner, len(assets) if held is None else held, origin, via)
 
 
-def pick_case_owner(owners: Mapping[Any, EffectiveOwner], rank: Mapping[Any, int]) -> CaseOwner | None:
+def pick_case_owner(
+    owners: Mapping[Any, EffectiveOwner], rank: Mapping[Any, int], host_of: Mapping[Any, Any] | None = None
+) -> CaseOwner | None:
     """The owner of a case over the effective owners of its assets (pure, #5148; Sam, 12 Dec 2026).
 
     *owners* maps each affected asset to its :class:`EffectiveOwner` (asset > smallest owned asset
@@ -344,6 +408,8 @@ def pick_case_owner(owners: Mapping[Any, EffectiveOwner], rank: Mapping[Any, int
     :func:`criticality_rank`. The owner holding the most assets wins; a tie goes to the owner of
     the most critical asset; a tie left after that answers ``None``, so the case falls to the
     instance default owner. The other owners are the contributors, most assets first.
+    *host_of* (:class:`AffectedHosts`, #5924) counts hosts instead of assets: a host on two
+    unreconciled canonical assets counts once for its owner.
     """
     held: dict[OwnerRef, list[Any]] = {}
     for asset, effective in owners.items():
@@ -351,8 +417,9 @@ def pick_case_owner(owners: Mapping[Any, EffectiveOwner], rank: Mapping[Any, int
             held.setdefault(effective.owner, []).append(asset)
     if not held:
         return None
-    top = max(len(assets) for assets in held.values())
-    tied = [o for o, assets in held.items() if len(assets) == top]
+    count = {o: _held(assets, host_of) for o, assets in held.items()}
+    top = max(count.values())
+    tied = [o for o in held if count[o] == top]
     if len(tied) > 1:
         best = {o: max((rank.get(a, 0) for a in held[o]), default=0) for o in tied}
         highest = max(best.values())
@@ -360,18 +427,21 @@ def pick_case_owner(owners: Mapping[Any, EffectiveOwner], rank: Mapping[Any, int
     if len(tied) != 1:
         return None
     winner = tied[0]
-    others = sorted(
-        (o for o in held if o != winner), key=lambda o: (-len(held[o]), o.kind, str(o.group_id or o.user_id))
+    others = sorted((o for o in held if o != winner), key=lambda o: (-count[o], o.kind, str(o.group_id or o.user_id)))
+    return CaseOwner(
+        _holding(winner, held[winner], owners, count[winner]),
+        tuple(_holding(o, held[o], owners, count[o]) for o in others),
     )
-    return CaseOwner(_holding(winner, held[winner], owners), tuple(_holding(o, held[o], owners) for o in others))
 
 
 def _reason(holding: Holding, affected: int) -> str:
+    # #5924: the numerator is a part of the denominator, never above it.
+    assets = min(holding.assets, affected) if affected else holding.assets
     of = f" of {affected}" if affected else ""
     if holding.origin == ASSET_FROM_GROUP and holding.via:
-        return f"{FROM_GROUP}: {holding.via} ({holding.assets}{of} affected assets)"
+        return f"{FROM_GROUP}: {holding.via} ({assets}{of} affected assets)"
     if holding.origin == ASSET_FROM_ASSET:
-        return f"{FROM_ASSET} ({holding.assets}{of} affected assets)"
+        return f"{FROM_ASSET} ({assets}{of} affected assets)"
     return FROM_DEFAULT
 
 
@@ -382,12 +452,20 @@ def _ref(owner: OwnerRef, teams: Mapping[uuid.UUID, Team]) -> tuple[str, uuid.UU
     return ("user", owner.user_id) if owner.user_id is not None else None
 
 
-def route_of(choice: CaseOwner | None, teams: Mapping[uuid.UUID, Team], *, affected: int) -> Route:
+def route_of(
+    choice: CaseOwner | None,
+    teams: Mapping[uuid.UUID, Team],
+    *,
+    affected: int,
+    unreconciled: Sequence[str] = (),
+) -> Route:
     """The :class:`Route` of a :func:`pick_case_owner` choice (pure); an empty one when nobody can take it.
 
     A group owner gives a team-only route (*teams*, by group id, holds the groups with an active
     manager or member); a group with no active member takes nothing, so the case falls back. A
     person owner gives a person-only route. The contributors follow the same rule (#5271).
+    *affected* is the count of distinct hosts and *unreconciled* the names on several canonical
+    assets, named in the basis (#5924).
     """
     if choice is None:
         return Route()
@@ -402,9 +480,10 @@ def route_of(choice: CaseOwner | None, teams: Mapping[uuid.UUID, Team], *, affec
             contributors[ref] = via
     found = tuple((kind, ref, via) for (kind, ref), via in contributors.items())
     reason = _reason(choice.owner, affected)
+    flagged = tuple(unreconciled)
     if winner[0] == "group":
-        return Route(None, reason, found, teams[winner[1]])
-    return Route(winner[1], reason, found)
+        return Route(None, reason, found, teams[winner[1]], unreconciled=flagged)
+    return Route(winner[1], reason, found, unreconciled=flagged)
 
 
 def pick_decider(
@@ -528,12 +607,18 @@ async def route_case(
     try:
         async with db.begin_nested():
             if organization_id is not None and names:
-                assets, rank, exclude = await _case_assets(db, organization_id, names)
+                assets, rank, exclude, by_name = await _case_assets(db, organization_id, names)
                 owners = await effective_owners(db, organization_id, assets, exclude=exclude) if assets else {}
-                choice = pick_case_owner(owners, rank)
+                hosts = (await _affected_hosts(db, organization_id, names, by_name))[0] if owners else None
+                choice = pick_case_owner(owners, rank, hosts.host_of if hosts else None)
                 groups = {h.owner.group_id for h in ((choice.owner, *choice.contributors) if choice else ())}
                 teams = await teams_by_id(db, [g for g in groups if g is not None])
-                route = route_of(choice, teams, affected=len(names))
+                route = route_of(
+                    choice,
+                    teams,
+                    affected=hosts.count if hosts else len(names),
+                    unreconciled=hosts.unreconciled if hosts else (),
+                )
             if route.empty and _key(default):
                 route = await _default_route(db, default)
     except Exception:  # the inventory never breaks a case opening or a sweep
@@ -651,10 +736,15 @@ async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]
     }
 
 
+#: The canonical assets each affected name names, by the name as given (#5924).
+AssetsByName = dict[str, set[uuid.UUID]]
+
+
 async def _case_assets(
     db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
-) -> tuple[list[uuid.UUID], dict[uuid.UUID, int], dict[uuid.UUID, set[uuid.UUID]]]:
-    """The canonical assets of the affected *names*, their criticality rank, and the groups each never inherits from.
+) -> tuple[list[uuid.UUID], dict[uuid.UUID, int], dict[uuid.UUID, set[uuid.UUID]], AssetsByName]:
+    """The canonical assets of the affected *names*, their criticality rank, the groups each never inherits from,
+    and the assets each name's records belong to (#5924).
 
     A record of a kind the group's other members are not (a web application in a dynamic endpoints
     group) never takes that group's owner (#5114, :func:`foreign_member`): an asset all of whose
@@ -663,13 +753,17 @@ async def _case_assets(
     from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
 
     record, member = OrganizationAssetRecord, OrganizationAssetGroupMember
-    keys = [n[:200] for n in names]
+    named: dict[str, list[str]] = {}
+    for n in names:
+        named.setdefault(_key(n)[:200], []).append(n)
+    keys = list(named)
     asset_of: dict[uuid.UUID, uuid.UUID] = {}
     category_of: dict[uuid.UUID, str] = {}
     rank: dict[uuid.UUID, int] = {}
-    for record_id, asset_id, category, criticality in (
+    by_name: AssetsByName = {}
+    for record_id, asset_id, category, criticality, *name_key in (
         await db.execute(
-            select(record.id, record.asset_id, record.category, record.criticality).where(
+            select(record.id, record.asset_id, record.category, record.criticality, record.name_key).where(
                 record.organization_id == organization_id, record.name_key.in_(keys), record.asset_id.is_not(None)
             )
         )
@@ -677,9 +771,11 @@ async def _case_assets(
         asset_of[record_id] = asset_id
         category_of[record_id] = str(category or "")
         rank[asset_id] = max(rank.get(asset_id, 0), criticality_rank(criticality))
+        for name in named.get(str(name_key[0]) if name_key else "", ()):
+            by_name.setdefault(name, set()).add(asset_id)
     exclude: dict[uuid.UUID, set[uuid.UUID]] = {}
     if not asset_of:
-        return [], rank, exclude
+        return [], rank, exclude, by_name
     members: dict[uuid.UUID, set[uuid.UUID]] = {}
     for group_id, record_id in (
         await db.execute(select(member.group_id, member.record_id).where(member.record_id.in_(list(asset_of))))
@@ -709,7 +805,71 @@ async def _case_assets(
             for asset_id, keep in kept.items():
                 if not keep:
                     exclude.setdefault(asset_id, set()).add(g)
-    return list(dict.fromkeys(asset_of.values())), rank, exclude
+    return list(dict.fromkeys(asset_of.values())), rank, exclude, by_name
+
+
+async def _identifier_assets(
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+) -> dict[str, tuple[str, str]]:
+    """Per name, ``(inventory id, inventory name)`` of the one asset the identifier matcher answers (#5924).
+
+    ``host-a.corp.example`` names the asset of ``host-a``; an ambiguous or unknown name is left out.
+    """
+    from app.services.ctem_case_assets import inventory_names
+
+    return await inventory_names(db, organization_id, names) if names else {}
+
+
+async def _affected_hosts(
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], by_name: AssetsByName
+) -> tuple[AffectedHosts, dict[str, set[Any]]]:
+    """The distinct hosts of *names* (:func:`affected_hosts`) and the canonical assets of each name.
+
+    A name its records do not name is looked up by identifier (FQDN, hostname, IP...), so one host
+    reached under two names counts once (#5924).
+    """
+    unnamed = [n for n in names if not by_name.get(n)]
+    found = await _identifier_assets(db, organization_id, unnamed)
+    assets: dict[str, set[Any]] = {n: set(by_name.get(n) or ()) for n in names}
+    for name, (asset_id, _label) in found.items():
+        try:
+            assets.setdefault(name, set()).add(uuid.UUID(asset_id))
+        except ValueError:
+            continue
+    return affected_hosts(names, assets), assets
+
+
+def host_names(names: Sequence[str], hosts: AffectedHosts, assets: Mapping[str, Iterable[Any]]) -> list[str]:
+    """One name per distinct host of *names*, the first name given for each host (pure, #5924)."""
+    out: list[str] = []
+    seen: set[Any] = set()
+    for name in dict.fromkeys(n for n in names if n):
+        host = next((hosts.host_of[a] for a in assets.get(name, ()) if a in hosts.host_of), ("name", _key(name)))
+        if host not in seen:
+            seen.add(host)
+            out.append(name)
+    return out
+
+
+async def case_hosts(db: AsyncSession, organization_id: uuid.UUID | None, names: Sequence[str]) -> list[str]:
+    """One name per distinct host of the affected *names* (#5924), for a title's device count and name.
+
+    Names that share a canonical inventory asset (``host-a`` and ``host-a.corp.example``) are one
+    host, named as first given; names no asset answers stay one host each. The names as given
+    when the inventory cannot be read.
+    """
+    listed = list(dict.fromkeys(n for n in names if n))
+    if organization_id is None or len(listed) < 2:
+        return listed
+    try:
+        async with db.begin_nested():
+            _assets, _rank, _exclude, by_name = await _case_assets(db, organization_id, listed)
+        hosts, assets = await _affected_hosts(db, organization_id, listed, by_name)
+    except Exception:  # the inventory never breaks a title
+        logger.info("CTEM case hosts unavailable", exc_info=True)
+        return listed
+    return host_names(listed, hosts, assets)
+
 
 def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: str | None = None) -> Any:
     """The ``owner`` case event a routing writes: the reason, and the routing version and contributors as evidence.
@@ -990,6 +1150,11 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
             defaults_by_org[org] = await default_owner(db, org)
         route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org])
         mark = marks.get(org)
+        if getattr(case, "remediation_kind", None) == "patch":
+            # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
+            from app.services.ctem_patch_case_title import retitle_patch_case
+
+            await retitle_patch_case(db, case)
         if route.empty:  # nobody to route to: the current owner stays (none included).
             case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
             continue

@@ -162,6 +162,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "version reads only; reached past the depth since a case close records its side findings first "
         "(#4994); the PATCH and bulk case routes commit after update_case before answering"
     ),
+    r"depth limit at (find_assets_by_identifier|identifier_index) in app\.services\.ctem_case_assets\.inventory_names"
+    r"|depth limit at inventory_names in app\.services\.ctem_case_owner\._identifier_assets": (
+        "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
+        "title counts distinct hosts (#5924); the case routes commit after the merge before answering"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"
