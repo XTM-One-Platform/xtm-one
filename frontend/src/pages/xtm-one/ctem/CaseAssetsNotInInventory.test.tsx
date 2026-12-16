@@ -6,7 +6,7 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import { CaseAssetsNotInInventory, isRawDeviceId, notInInventoryRows } from "./CaseAssetsNotInInventory";
+import { CaseAssetsNotInInventory, isRawDeviceId, notInInventoryRows, rawIdSignals } from "./CaseAssetsNotInInventory";
 
 function draw(names: string[] | undefined, more?: number) {
   return renderWithProviders(
@@ -50,18 +50,35 @@ describe("CaseAssetsNotInInventory", () => {
     expect(isRawDeviceId("deadbeef")).toBe(false);
   });
 
-  it("shows a raw device id as a device with no name, the id in the product tooltip, with the blind-spot line (#5614)", () => {
+  it("a Defender signal with no device name is no row: the card goes, one muted line counts it (#5869)", () => {
     const guid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     renderWithProviders(
       <MemoryRouter>
-        <CaseAssetsNotInInventory names={[guid]} issues={[{ assets_not_in_inventory: [guid], source_provider: "manual" }]} />
+        <CaseAssetsNotInInventory names={[guid]} issues={[{ assets_not_in_inventory: [guid], source_provider: "defender" }]} />
       </MemoryRouter>,
     );
-    const cell = screen.getByText("Device with no name");
-    // The id is in the design-system tooltip, reachable on focus, never a native title (UX r1 B3 on #5635).
-    expect(cell).not.toHaveAttribute("title");
-    expect(cell).toHaveAttribute("data-cut-text");
+    expect(screen.queryByText("Device with no name")).toBeNull();
     expect(screen.queryByText(guid)).toBeNull();
+    expect(screen.queryByTestId("ctem-case-assets-not-in-inventory")).toBeNull();
+    expect(screen.getByTestId("ctem-case-assets-unnamed-signals")).toHaveTextContent("1 signal from Microsoft Defender XDR names a device by its ID only");
+  });
+
+  it("keeps the named hosts as rows and counts the id-only signals under the table (#5869)", () => {
+    const guid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+    const issues = [
+      { assets_not_in_inventory: [guid], source_provider: "defender" },
+      { assets_not_in_inventory: ["a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"] },
+      { assets_not_in_inventory: ["ghost-1"], source_provider: "opencti" },
+    ];
+    expect(rawIdSignals(issues)).toEqual({ count: 2, sources: ["defender"] });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsNotInInventory names={["ghost-1", guid, "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"]} issues={issues} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByTestId("ctem-case-asset-not-in-inventory-row")).toHaveLength(1);
+    expect(screen.getByText("ghost-1")).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-assets-unnamed-signals")).toHaveTextContent("2 signals from Microsoft Defender XDR name devices by their IDs only");
     expect(screen.getByText(/they are blind spots until an inventory source reports them/)).toBeInTheDocument();
   });
 
