@@ -131,7 +131,7 @@ dependencies = [
   "tabulate==0.10.0",
   # Wheel tags, requirements and versions of the sandbox workspace's package
   # installs (services/sandbox_workspace/packages.py), depended on by name.
-  "packaging==26.3",
+  "packaging==26.4",
 
   # OpenSandbox — container-based custom tool / code interpreter sandbox
   "opensandbox==0.1.12",
