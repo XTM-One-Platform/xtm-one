@@ -511,7 +511,11 @@ async def provision_one(db: Any, assignment: Any, agent: Any, *, now: datetime |
     api, integration_id, secret = conn
     if spec is None:
         error = await remove(api, state or {})
-        new_state = None if error is None else {**(state or {}), "status": "error", "error": error, "checked_at": now.isoformat()}
+        new_state = (
+            None
+            if error is None
+            else {**(state or {}), "status": "error", "error": error, "checked_at": now.isoformat()}
+        )
         assignment.trigger_config = _with_state(config, new_state)
         return new_state
     url = receiver_url(settings.base_url, integration_id, str(assignment.id))

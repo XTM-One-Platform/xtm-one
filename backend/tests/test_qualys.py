@@ -130,9 +130,7 @@ _ERROR_XML = """<?xml version="1.0" encoding="UTF-8" ?>
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "list_qualys_host_detections" in names
     assert "get_qualys_vulnerability" in names
@@ -179,14 +177,8 @@ def test_headers_and_base_url_helpers():
     # base URL default + trailing-slash normalisation + whitespace stripping
     assert qualys_api_base("") == "https://qualysapi.qualys.com"
     assert qualys_api_base("   \n") == "https://qualysapi.qualys.com"
-    assert (
-        qualys_api_base("https://qualysapi.qg2.apps.qualys.com/")
-        == "https://qualysapi.qg2.apps.qualys.com"
-    )
-    assert (
-        qualys_api_base("  https://qualysapi.qg2.apps.qualys.com/ \n")
-        == "https://qualysapi.qg2.apps.qualys.com"
-    )
+    assert qualys_api_base("https://qualysapi.qg2.apps.qualys.com/") == "https://qualysapi.qg2.apps.qualys.com"
+    assert qualys_api_base("  https://qualysapi.qg2.apps.qualys.com/ \n") == "https://qualysapi.qg2.apps.qualys.com"
 
 
 # ---------------------------------------------------------------------------
@@ -243,9 +235,7 @@ async def test_api_error_envelope_surfaced(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_vulnerability_extracts_cves_and_cvss(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: _KB_XML)
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="get_qualys_vulnerability", arguments={"qid": 86002})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="get_qualys_vulnerability", arguments={"qid": 86002}))
     assert not result.is_error
     assert "Apache HTTP RCE" in result.content
     assert "CVE-2021-1234" in result.content
@@ -324,13 +314,9 @@ async def test_launch_scan_parses_reference(monkeypatch):
 @pytest.mark.asyncio
 async def test_launch_scan_requires_option_and_target(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: _LAUNCH_XML)
-    no_option = await executor.execute_tool(
-        ToolCall(id="c6", name="launch_qualys_scan", arguments={"ip": "10.0.0.5"})
-    )
+    no_option = await executor.execute_tool(ToolCall(id="c6", name="launch_qualys_scan", arguments={"ip": "10.0.0.5"}))
     assert "option" in no_option.content.lower()
-    no_target = await executor.execute_tool(
-        ToolCall(id="c7", name="launch_qualys_scan", arguments={"option_id": 12})
-    )
+    no_target = await executor.execute_tool(ToolCall(id="c7", name="launch_qualys_scan", arguments={"option_id": 12}))
     assert "target" in no_target.content.lower()
     # Neither invalid call should reach the API.
     assert recorder.calls == []
@@ -369,10 +355,7 @@ async def test_manage_scan_handles_null_action(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_scan_valid_action(monkeypatch):
-    sr = (
-        '<?xml version="1.0" ?><SIMPLE_RETURN><RESPONSE>'
-        "<TEXT>Scan paused</TEXT></RESPONSE></SIMPLE_RETURN>"
-    )
+    sr = '<?xml version="1.0" ?><SIMPLE_RETURN><RESPONSE><TEXT>Scan paused</TEXT></RESPONSE></SIMPLE_RETURN>'
     executor, recorder = _build(monkeypatch, lambda m, u: sr)
     result = await executor.execute_tool(
         ToolCall(

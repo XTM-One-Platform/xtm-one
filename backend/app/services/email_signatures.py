@@ -223,7 +223,11 @@ class SignaturePlan:
 
     def source(self) -> str:
         """Where the signature comes from, as the tools say it."""
-        return f"the signature integration '{self.integration_name}'" if self.integration_name else "the signature integration"
+        return (
+            f"the signature integration '{self.integration_name}'"
+            if self.integration_name
+            else "the signature integration"
+        )
 
     def off_reason(self) -> str:
         """Why nothing is signed, and where to turn it on."""
@@ -373,7 +377,7 @@ def append_to_body(html: str, block: str) -> str:
         return html
     end = re.search(r"</body\s*>", html, re.IGNORECASE)
     if end:
-        return html[: end.start()] + "\r\n" + block + "\r\n" + html[end.start():]
+        return html[: end.start()] + "\r\n" + block + "\r\n" + html[end.start() :]
     return html + "\r\n" + block
 
 

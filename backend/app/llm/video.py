@@ -106,6 +106,7 @@ def retired_since(record: Any) -> str | None:
         return None
     return day.isoformat() if day <= datetime.now(UTC).date() else None
 
+
 ASPECT_RATIOS: tuple[str, ...] = ("16:9", "9:16")
 RESOLUTIONS: tuple[str, ...] = ("720p", "1080p")
 
@@ -196,7 +197,9 @@ class VideoAPIError(Exception):
     (``None``: no answer at all), the provider's reason, the wait it asked for, and the
     JSON it answered with (``payload``, what its own adapter reads a refusal's structure off)."""
 
-    def __init__(self, code: int | None, message: str, *, retry_after: float | None = None, payload: Any = None) -> None:
+    def __init__(
+        self, code: int | None, message: str, *, retry_after: float | None = None, payload: Any = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
@@ -335,7 +338,11 @@ class ReferenceImageLimits:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "aspect_ratio": {"min": round(self.min_ratio, 4), "max": round(self.max_ratio, 4), "range": self.ratio_words()},
+            "aspect_ratio": {
+                "min": round(self.min_ratio, 4),
+                "max": round(self.max_ratio, 4),
+                "range": self.ratio_words(),
+            },
             "min_side_px": self.min_side,
             "max_side_px": self.max_side,
             "formats": list(self.formats),
@@ -494,7 +501,9 @@ async def fetch_signed_media(url: str, *, max_bytes: int) -> bytes:
     try:
         fetched = await fetch_url_bytes(url, max_bytes=max_bytes, timeout=_DOWNLOAD_TIMEOUT_SECONDS)
     except httpx.HTTPStatusError as exc:
-        raise VideoAPIError(exc.response.status_code, f"the media URL answered HTTP {exc.response.status_code}") from None
+        raise VideoAPIError(
+            exc.response.status_code, f"the media URL answered HTTP {exc.response.status_code}"
+        ) from None
     except httpx.HTTPError as exc:
         raise VideoAPIError(None, f"the media host could not be reached ({type(exc).__name__})") from None
     except ValueError as exc:
@@ -728,7 +737,9 @@ class OpenAIVideosMixin:
             except openai.APIStatusError as exc:
                 raise status_error(exc.status_code, exc, request.model, about_job=True) from None
             except (openai.APIConnectionError, openai.APITimeoutError) as exc:
-                raise VideoProviderBusyError(f"The video provider could not be reached: {api_error_message(exc)}") from exc
+                raise VideoProviderBusyError(
+                    f"The video provider could not be reached: {api_error_message(exc)}"
+                ) from exc
             data = await self._await_job(client, job, headers, request.model, report, tell)
             return VideoResult(data=data, job_id=str(resume_job), notes=notes)
         seconds = snap_duration(request.duration_seconds, self.video_durations, notes)

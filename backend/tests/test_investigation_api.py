@@ -454,9 +454,7 @@ async def test_the_migration_and_the_model_agree_on_the_schema():
     import app.models  # noqa: F401 — registers every mapper
     from app.core.database import Base
 
-    base = os.environ.get(
-        "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-    )
+    base = os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
     parsed = urllib.parse.urlparse(base)
     admin_url = parsed._replace(path="/postgres").geturl()
     migrated = f"invparity_m_{uuid.uuid4().hex[:8]}"
@@ -489,8 +487,11 @@ async def test_the_migration_and_the_model_agree_on_the_schema():
 
         proc = subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "alembic/alembic.ini", "upgrade", "head"],
-            env={**os.environ, "DATABASE_URL": _url(migrated),
-                 "SECRET_KEY": os.environ.get("SECRET_KEY", "test-secret")},
+            env={
+                **os.environ,
+                "DATABASE_URL": _url(migrated),
+                "SECRET_KEY": os.environ.get("SECRET_KEY", "test-secret"),
+            },
             capture_output=True,
             text=True,
         )
@@ -521,10 +522,7 @@ async def test_the_migration_and_the_model_agree_on_the_schema():
                     r[0]: r[1].split(" ON ", 1)[1]
                     for r in (
                         await conn.execute(
-                            text(
-                                "SELECT indexname, indexdef FROM pg_indexes "
-                                "WHERE tablename = ANY(:tables)"
-                            ),
+                            text("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = ANY(:tables)"),
                             {"tables": list(PARITY_TABLES)},
                         )
                     ).all()
@@ -591,9 +589,7 @@ class _NoRowsSession:
     async def execute(self, _stmt):
         from types import SimpleNamespace
 
-        empty = SimpleNamespace(
-            all=lambda: [], first=lambda: None, one_or_none=lambda: None
-        )
+        empty = SimpleNamespace(all=lambda: [], first=lambda: None, one_or_none=lambda: None)
         return SimpleNamespace(
             scalars=lambda: empty,
             all=lambda: [],
@@ -769,6 +765,7 @@ def test_the_pickers_strings_exist_in_every_locale():
         missing = sorted(k for k in keys if k not in catalog)
         assert not missing, f"{lang}.json is missing {missing}"
 
+
 def test_the_ws_branch_only_owns_the_listener_lifecycle():
     """The turn's own responsibilities moved into the service so they could be
     tested; the branch must not grow them back.
@@ -779,16 +776,12 @@ def test_the_ws_branch_only_owns_the_listener_lifecycle():
     """
     from pathlib import Path
 
-    source = (
-        Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "chat.py"
-    ).read_text()
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "chat.py").read_text()
     start = source.index("if _turn_deep_investigation:")
     branch = source[start : source.index("if conv_agent_id:", start)]
 
     assert "run_deep_investigation_turn(" in branch, "the branch must delegate"
-    assert "_listen_during_processing()" in branch, (
-        "the listener reads frames off THIS socket, so it cannot move"
-    )
+    assert "_listen_during_processing()" in branch, "the listener reads frames off THIS socket, so it cannot move"
     for reimplemented in (
         "record_agentic_execution",
         "check_agentic_quota",
@@ -796,9 +789,7 @@ def test_the_ws_branch_only_owns_the_listener_lifecycle():
         "QuotaExceededError",
         "EmptySubjectError",
     ):
-        assert reimplemented not in branch, (
-            f"{reimplemented} belongs to the service, not the handler"
-        )
+        assert reimplemented not in branch, f"{reimplemented} belongs to the service, not the handler"
 
 
 def test_the_deep_investigation_source_is_a_known_metering_source():
@@ -831,12 +822,7 @@ def _detail_messages_source() -> str:
     from pathlib import Path
 
     return (
-        Path(__file__).resolve().parents[2]
-        / "frontend"
-        / "src"
-        / "components"
-        / "investigation"
-        / "detail-messages.ts"
+        Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "investigation" / "detail-messages.ts"
     ).read_text()
 
 
@@ -915,14 +901,12 @@ def test_a_codes_placeholders_match_the_params_the_backend_sends():
     messages = _block_detail_messages()
     expected_coded = set(DETAIL_CODE_PARAMS) - set(UNTRANSLATABLE_DETAIL_CODES)
     assert set(messages) == expected_coded, (
-        "a code gained or lost its message: "
-        f"{sorted(expected_coded ^ set(messages))}"
+        f"a code gained or lost its message: {sorted(expected_coded ^ set(messages))}"
     )
     for code, message in messages.items():
         placeholders = frozenset(re.findall(r"\{(\w+)\}", message))
         assert placeholders == DETAIL_CODE_PARAMS[code], (
-            f"{code}: message wants {sorted(placeholders)}, "
-            f"the backend declares {sorted(DETAIL_CODE_PARAMS[code])}"
+            f"{code}: message wants {sorted(placeholders)}, the backend declares {sorted(DETAIL_CODE_PARAMS[code])}"
         )
 
 
@@ -978,8 +962,7 @@ def test_the_untranslatable_failures_carry_no_code():
     source = Path(queriers.__file__).read_text()
     raw = re.findall(r"SourceOutcome\([^)]*detail=str\(exc\)[^)]*\)", source)
     assert len(raw) == 3, (
-        f"expected the 3 known untranslatable paths, found {len(raw)} — "
-        "a new one needs a decision, not a default"
+        f"expected the 3 known untranslatable paths, found {len(raw)} — a new one needs a decision, not a default"
     )
     for call in raw:
         assert "detail_code" not in call, call
@@ -1065,14 +1048,9 @@ def _steps(n: int, *, last_status: str = "completed"):
     from app.models.investigation import InvestigationStep
 
     out = [
-        InvestigationStep(position=i, source_name=f"s{i}", status="completed",
-                          findings_count=1)
-        for i in range(n - 1)
+        InvestigationStep(position=i, source_name=f"s{i}", status="completed", findings_count=1) for i in range(n - 1)
     ]
-    out.append(
-        InvestigationStep(position=n - 1, source_name=f"s{n - 1}",
-                          status=last_status, findings_count=1)
-    )
+    out.append(InvestigationStep(position=n - 1, source_name=f"s{n - 1}", status=last_status, findings_count=1))
     return out
 
 
@@ -1086,12 +1064,8 @@ def test_a_truncated_read_never_reports_all_succeeded():
     payload = serialize_investigation(_run_row(), visible, total_steps=MAX_STEPS + 1)
 
     assert payload["steps_truncated"] is True
-    assert payload["summary"]["all_succeeded"] is False, (
-        "a sample cannot prove every step succeeded"
-    )
-    assert payload["summary"]["total"] == MAX_STEPS + 1, (
-        "the total must be the run's, not the page's"
-    )
+    assert payload["summary"]["all_succeeded"] is False, "a sample cannot prove every step succeeded"
+    assert payload["summary"]["total"] == MAX_STEPS + 1, "the total must be the run's, not the page's"
 
 
 def test_an_untruncated_read_is_unaffected():
@@ -1112,12 +1086,8 @@ def test_a_short_read_that_raced_a_running_run_is_not_called_truncated():
     from app.api.v1.investigations import MAX_STEPS
     from app.services.investigations import serialize_investigation
 
-    payload = serialize_investigation(
-        _run_row(), _steps(3), total_steps=4, page_limit=MAX_STEPS
-    )
-    assert payload["steps_truncated"] is False, (
-        "a three-step page cannot have been cut by a 500-step cap"
-    )
+    payload = serialize_investigation(_run_row(), _steps(3), total_steps=4, page_limit=MAX_STEPS)
+    assert payload["steps_truncated"] is False, "a three-step page cannot have been cut by a 500-step cap"
     # The total still tells the truth about the run.
     assert payload["summary"]["total"] == 4
 
@@ -1127,9 +1097,7 @@ def test_a_page_that_filled_the_cap_is_still_called_truncated():
     from app.api.v1.investigations import MAX_STEPS
     from app.services.investigations import serialize_investigation
 
-    payload = serialize_investigation(
-        _run_row(), _steps(MAX_STEPS), total_steps=MAX_STEPS + 1, page_limit=MAX_STEPS
-    )
+    payload = serialize_investigation(_run_row(), _steps(MAX_STEPS), total_steps=MAX_STEPS + 1, page_limit=MAX_STEPS)
     assert payload["steps_truncated"] is True
 
 
@@ -1138,9 +1106,7 @@ def test_a_truncated_read_still_reports_a_failure_it_can_see():
     from app.api.v1.investigations import MAX_STEPS
     from app.services.investigations import serialize_investigation
 
-    payload = serialize_investigation(
-        _run_row(), _steps(MAX_STEPS, last_status="error"), total_steps=MAX_STEPS + 5
-    )
+    payload = serialize_investigation(_run_row(), _steps(MAX_STEPS, last_status="error"), total_steps=MAX_STEPS + 5)
     assert payload["summary"]["all_succeeded"] is False
     assert payload["summary"]["failed"] >= 1
 

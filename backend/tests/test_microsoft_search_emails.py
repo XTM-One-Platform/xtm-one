@@ -24,9 +24,7 @@ class _RequestRecorder:
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(self, _client, method, url, provider, op, **kwargs):
-        self.calls.append(
-            {"method": method, "url": url, "provider": provider, "op": op, **kwargs}
-        )
+        self.calls.append({"method": method, "url": url, "provider": provider, "op": op, **kwargs})
         return _StubResponse({"value": []}), None
 
 
@@ -39,20 +37,14 @@ def test_build_email_search_query_quotes_advanced_subject_filter():
     requires (with inner quotes escaped). The ``subject:`` KQL restriction
     still applies inside the quoted value."""
     query = 'subject:"Quarterly Sync & Review"'
-    assert (
-        _build_email_search_query(query)
-        == '"subject:\\"Quarterly Sync & Review\\""'
-    )
+    assert _build_email_search_query(query) == '"subject:\\"Quarterly Sync & Review\\""'
 
 
 def test_build_email_search_query_quotes_from_field_address():
     """A ``from:`` filter carrying an email address must
     be wrapped in outer quotes, otherwise Graph rejects the bare
     ``from:user@domain.com`` with HTTP 400 ("character ':' is not valid")."""
-    assert (
-        _build_email_search_query("from:user@domain.com")
-        == '"from:user@domain.com"'
-    )
+    assert _build_email_search_query("from:user@domain.com") == '"from:user@domain.com"'
 
 
 def test_build_email_search_query_is_idempotent_for_already_quoted_input():
@@ -60,24 +52,15 @@ def test_build_email_search_query_is_idempotent_for_already_quoted_input():
     wrapped in outer double quotes, e.g. ``"from:alice@example.com"``), the
     builder must not double-wrap it — nesting the quotes would make Graph treat
     the value as a literal phrase and drop the ``from:`` field restriction."""
-    assert (
-        _build_email_search_query('"from:alice@example.com"')
-        == '"from:alice@example.com"'
-    )
+    assert _build_email_search_query('"from:alice@example.com"') == '"from:alice@example.com"'
     assert _build_email_search_query('"pizza"') == '"pizza"'
     # A leading quote that does NOT fully wrap the value is still escaped +
     # wrapped (it isn't a balanced already-quoted string).
-    assert (
-        _build_email_search_query('"alpha" AND "beta"')
-        == '"\\"alpha\\" AND \\"beta\\""'
-    )
+    assert _build_email_search_query('"alpha" AND "beta"') == '"\\"alpha\\" AND \\"beta\\""'
     # A fully-quoted value carrying *escaped* interior quotes (the documented
     # Graph form for a subject filter) is recognised as already-quoted and
     # returned unchanged — not double-wrapped into a literal phrase.
-    assert (
-        _build_email_search_query('"subject:\\"plan\\""')
-        == '"subject:\\"plan\\""'
-    )
+    assert _build_email_search_query('"subject:\\"plan\\""') == '"subject:\\"plan\\""'
 
 
 def test_build_email_search_query_is_idempotent_on_its_own_output():
@@ -107,14 +90,8 @@ def test_build_email_search_query_escapes_embedded_quotes_and_backslashes():
     """Embedded ``"`` and ``\\`` must be escaped so they don't break
     out of the wrapping phrase. Both are doubled (``\\\\`` for ``\\``
     and ``\\"`` for ``"``) to match Graph's ``$search`` escaping rules."""
-    assert (
-        _build_email_search_query('quote " inside')
-        == '"quote \\" inside"'
-    )
-    assert (
-        _build_email_search_query("back\\slash")
-        == '"back\\\\slash"'
-    )
+    assert _build_email_search_query('quote " inside') == '"quote \\" inside"'
+    assert _build_email_search_query("back\\slash") == '"back\\\\slash"'
 
 
 def test_build_email_search_query_wraps_boolean_operators():
@@ -148,8 +125,7 @@ def test_build_email_search_query_quotes_non_aqs_colon_strings():
         # The escaped string is the input itself (no embedded quote/backslash
         # in these fixtures) — assert it is wrapped on both sides.
         assert result.startswith('"') and result.endswith('"'), (
-            f"non-AQS colon query {query!r} must be wrapped as a phrase; "
-            f"got {result!r}"
+            f"non-AQS colon query {query!r} must be wrapped as a phrase; got {result!r}"
         )
         assert result == f'"{query}"'
 
@@ -158,14 +134,8 @@ def test_build_email_search_query_quotes_aqs_fields_case_insensitively():
     """AQS field names are case-insensitive per Microsoft Graph; whatever the
     case, the value is wrapped in the outer quotes Graph requires (inner
     quotes escaped)."""
-    assert (
-        _build_email_search_query('Subject:"Quarterly"')
-        == '"Subject:\\"Quarterly\\""'
-    )
-    assert (
-        _build_email_search_query("FROM:alice@example.com")
-        == '"FROM:alice@example.com"'
-    )
+    assert _build_email_search_query('Subject:"Quarterly"') == '"Subject:\\"Quarterly\\""'
+    assert _build_email_search_query("FROM:alice@example.com") == '"FROM:alice@example.com"'
     assert _build_email_search_query("BODY: invoice") == '"BODY: invoice"'
 
 

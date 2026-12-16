@@ -293,7 +293,9 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             for p, k in _ATTACK_SURFACE
         ),
         # #2642: the inventory as it stands, daily and at the resync of a purge (ctem_inventory_staleness).
-        Source("xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"),
+        Source(
+            "xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
+        ),
     ),
     "surface_drift": (
         *(Source(p, k, "The attack-surface pass sees an undeclared host or a new port") for p, k in _ATTACK_SURFACE),
@@ -989,7 +991,11 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             profile.evidence_health, await evidence_health.connected_integration_ids(db)
         )
         # #2739: a run-as user who cannot read the integration is the pass's error, with its reason.
-        refusal = await evidence_health.run_as_refusal(db, profile.evidence_health, picked) if state == evidence_health.PASS_ON else None
+        refusal = (
+            await evidence_health.run_as_refusal(db, profile.evidence_health, picked)
+            if state == evidence_health.PASS_ON
+            else None
+        )
         for provider in EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
                 from app.services.ctem_platform_sources import error_detail

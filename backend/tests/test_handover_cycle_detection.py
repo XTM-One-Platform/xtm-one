@@ -127,9 +127,7 @@ def test_extract_corrupted_context_chain_falls_back_to_legacy_key():
     """A corrupted (stringified) ``visited_agents`` context value must not
     mask a valid legacy ``transfer_chain`` carried in the same context."""
     a = str(uuid.uuid4())
-    chain = extract_visited_agents(
-        {"visited_agents": "not-a-list", "transfer_chain": [a]}
-    )
+    chain = extract_visited_agents({"visited_agents": "not-a-list", "transfer_chain": [a]})
     assert chain == [a]
 
 
@@ -256,9 +254,7 @@ async def test_spawn_forwards_inherited_chain_with_parent_appended():
     inherit it."""
     ancestor = str(uuid.uuid4())
     parent = str(uuid.uuid4())
-    target, spawn = _build_spawn(
-        parent_agent_id=parent, visited_agents=[ancestor, parent]
-    )
+    target, spawn = _build_spawn(parent_agent_id=parent, visited_agents=[ancestor, parent])
 
     create_mock = AsyncMock(return_value=_make_fake_sub_task())
     with (
@@ -281,9 +277,7 @@ async def test_spawn_appends_parent_when_chain_missing_it():
     chain containing the parent (defensive append)."""
     ancestor = str(uuid.uuid4())
     parent = str(uuid.uuid4())
-    target, spawn = _build_spawn(
-        parent_agent_id=parent, visited_agents=[ancestor]
-    )
+    target, spawn = _build_spawn(parent_agent_id=parent, visited_agents=[ancestor])
 
     create_mock = AsyncMock(return_value=_make_fake_sub_task())
     with (
@@ -305,9 +299,7 @@ async def test_spawn_ignores_non_sequence_chain():
     is dropped instead of being iterated character-by-character — the
     forwarded chain contains just the parent agent."""
     parent = str(uuid.uuid4())
-    target, spawn = _build_spawn(
-        parent_agent_id=parent, visited_agents="bogus-chain"
-    )
+    target, spawn = _build_spawn(parent_agent_id=parent, visited_agents="bogus-chain")
 
     create_mock = AsyncMock(return_value=_make_fake_sub_task())
     with (

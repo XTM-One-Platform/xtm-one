@@ -118,9 +118,7 @@ def sft_row(system_prompt: str | None, family: str | None, entry: DatasetVersion
     }
 
 
-def dpo_row(
-    system_prompt: str | None, family: str | None, entry: DatasetVersionEntry, rejected: str
-) -> dict[str, Any]:
+def dpo_row(system_prompt: str | None, family: str | None, entry: DatasetVersionEntry, rejected: str) -> dict[str, Any]:
     return {
         "prompt": _prompt_messages(system_prompt, entry.input_prompt or ""),
         "chosen": [{"role": "assistant", "content": target_text(family, entry.expected_answer)}],
@@ -128,9 +126,7 @@ def dpo_row(
     }
 
 
-async def freeze_split(
-    db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int, method: str = "sft"
-) -> Split:
+async def freeze_split(db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int, method: str = "sft") -> Split:
     """Pin the dataset's current version (cutting one if it has none) and split it.
 
     An SFT job also freezes which entries hold a trajectory; a DPO job trains

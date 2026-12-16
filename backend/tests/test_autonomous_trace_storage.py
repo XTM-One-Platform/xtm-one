@@ -127,12 +127,8 @@ async def test_purge_tick_runs_both_clickhouse_retention_steps(monkeypatch):
         _fake_get_platform_settings,
     )
     monkeypatch.setattr("app.services.trace_storage.purge_expired_traces", _fake_purge)
-    monkeypatch.setattr(
-        "app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync
-    )
-    monkeypatch.setattr(
-        "app.services.trace_storage.purge_expired_clickhouse_traces", _fake_ch_purge
-    )
+    monkeypatch.setattr("app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync)
+    monkeypatch.setattr("app.services.trace_storage.purge_expired_clickhouse_traces", _fake_ch_purge)
     monkeypatch.setattr(autonomous, "_trace_purge_tick_counter", autonomous._TRACE_PURGE_INTERVAL - 1)
     monkeypatch.setattr(autonomous, "_daily_stats_tick_counter", 0)
 

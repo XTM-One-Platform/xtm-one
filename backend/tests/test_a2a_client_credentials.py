@@ -94,9 +94,7 @@ class TestOAuthClientCredentials:
             seen["body"] = request.content.decode()
             return _token_ok(request)
 
-        integration = _integration(
-            "oauth_a2a", token_url="https://partner.example/token"
-        )
+        integration = _integration("oauth_a2a", token_url="https://partner.example/token")
         # Config path rather than encrypted columns, so the test does not
         # depend on the Fernet key. ``monkeypatch``, not a reload: reloading
         # the module rebinds ``CredentialError``, and ``pytest.raises`` then
@@ -209,9 +207,7 @@ class TestTheBearerIsReused:
             mints.append(request)
             return _token_ok(request)
 
-        integration = _integration(
-            "oauth_a2a", token_url="https://partner.example/token", **integration_kw
-        )
+        integration = _integration("oauth_a2a", token_url="https://partner.example/token", **integration_kw)
         self.monkeypatch.setattr(credentials, "_config", _returns({"client_id": "cid", "client_secret": "csec"}))
         return integration, _client(handler), mints
 
@@ -259,9 +255,7 @@ class TestTheBearerIsReused:
 
 class TestTokenResponseHandling:
     def test_an_unreadable_lifetime_does_not_refuse_the_token(self):
-        minted = credentials._token_from_response(
-            httpx.Response(200, json={"access_token": "t", "expires_in": "soon"})
-        )
+        minted = credentials._token_from_response(httpx.Response(200, json={"access_token": "t", "expires_in": "soon"}))
         assert minted.value == "t"
 
     def test_a_non_json_response_is_a_credential_error(self):
@@ -273,9 +267,7 @@ class TestTokenResponseHandling:
         # would otherwise surface later as an unexplained partner 401 — much
         # further from its cause.
         with pytest.raises(CredentialError, match="no access_token"):
-            credentials._token_from_response(
-                httpx.Response(200, json={"token_type": "Bearer"})
-            )
+            credentials._token_from_response(httpx.Response(200, json={"token_type": "Bearer"}))
 
 
 class TestGoogleServiceAccount:

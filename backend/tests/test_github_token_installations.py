@@ -206,8 +206,15 @@ async def test_a_token_stored_as_a_vault_reference_is_read_from_its_vault(monkey
 
 
 def test_the_events_that_change_who_sees_an_installation():
-    for event in ("installation.created", "installation_repositories.added", "organization.member_added",
-                  "membership.added", "member.added", "team.added_to_repository", "team_add"):
+    for event in (
+        "installation.created",
+        "installation_repositories.added",
+        "organization.member_added",
+        "membership.added",
+        "member.added",
+        "team.added_to_repository",
+        "team_add",
+    ):
         assert gti.changes_installation_visibility(event), event
     for event in ("issues.opened", "pull_request.closed", "push", "installation_x.created"):
         assert not gti.changes_installation_visibility(event), event
@@ -273,7 +280,9 @@ async def test_the_page_cap_marks_the_listing_incomplete(monkeypatch):
 async def test_a_token_github_lists_no_installation_for_sees_none(monkeypatch):
     _github_answers(
         monkeypatch,
-        lambda _r: httpx.Response(403, json={"message": "You must authenticate with an access token authorized to a GitHub App"}),
+        lambda _r: httpx.Response(
+            403, json={"message": "You must authenticate with an access token authorized to a GitHub App"}
+        ),
     )
     assert await real_fetch_installations("ghp-pat") == gti.TokenListing(frozenset())
 
@@ -297,7 +306,9 @@ def _raise_transport_error(request):
 @pytest.mark.parametrize(
     "handler",
     [
-        lambda _r: httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit exceeded"}),
+        lambda _r: httpx.Response(
+            403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit exceeded"}
+        ),
         lambda _r: httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"}),
         lambda _r: httpx.Response(429, headers={"retry-after": "60"}),
         lambda _r: httpx.Response(401, json={"message": "Bad credentials"}),
@@ -308,8 +319,18 @@ def _raise_transport_error(request):
         _raise_transport_error,
         lambda r: _page(range(1, 101)) if r.url.params["page"] == "1" else httpx.Response(403),
     ],
-    ids=["rate-limit", "secondary-rate-limit", "429", "401", "502", "not-json", "no-list", "not-an-object",
-         "transport", "403-on-a-later-page"],
+    ids=[
+        "rate-limit",
+        "secondary-rate-limit",
+        "429",
+        "401",
+        "502",
+        "not-json",
+        "no-list",
+        "not-an-object",
+        "transport",
+        "403-on-a-later-page",
+    ],
 )
 async def test_every_other_answer_is_a_failed_lookup(monkeypatch, handler):
     _github_answers(monkeypatch, handler)
@@ -402,9 +423,7 @@ async def test_a_new_secret_key_invalidates_every_answer(redis, github, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("token_enc", ["", "not-a-fernet-token"], ids=["none-stored", "undecryptable"])
-async def test_an_integration_holding_no_usable_token_sees_nothing_and_is_named(
-    redis, github, caplog, token_enc
-):
+async def test_an_integration_holding_no_usable_token_sees_nothing_and_is_named(redis, github, caplog, token_enc):
     candidate = _candidate(token_enc=token_enc or None, no_token=not token_enc)
     with caplog.at_level(logging.WARNING, logger=gti.__name__):
         assert await _reach(candidate) is False

@@ -43,9 +43,7 @@ class HitlWhitelistOverride(Base):
 
     __tablename__ = "hitl_whitelist_overrides"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Canonical tool name as resolved by ``CompositeToolExecutor`` — aliases and
     # reordered variants have already collapsed to this by the time the gate
@@ -103,9 +101,7 @@ class ToolApprovalPreference(Base):
         Index("ix_tool_approval_preferences_user_active", "user_id", "revoked_at"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # CASCADE: a deleted user's preferences go with them, which is also how the
     # spec's "user is deleted" case resolves — the tool simply gates again for
@@ -150,9 +146,7 @@ class ToolApprovalPreference(Base):
     )
 
     # NULL = active.
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # "user_revoked" | "tool_changed" — distinguishes a deliberate revocation
     # from automatic invalidation by a schema change.
     revoked_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)

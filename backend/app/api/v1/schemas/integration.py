@@ -70,10 +70,7 @@ class SetupGuideOpenSource(BaseModel):
     @classmethod
     def _https_only(cls, v: str) -> str:
         if safe_link_url(v) is None:
-            raise ValueError(
-                "open_source.url must be an absolute https:// URL with a host "
-                "and no credentials"
-            )
+            raise ValueError("open_source.url must be an absolute https:// URL with a host and no credentials")
         return v
 
 
@@ -203,9 +200,7 @@ class ProviderCatalogItem(BaseModel):
     variant_selector: str | None = None
     variants: dict[str, ProviderCatalogVariant] | None = None
     extra_fields: dict[str, str] | None = None
-    extra_field_options: dict[str, list[ExtraFieldOption]] | None = (
-        None  # dropdown options for extra fields
-    )
+    extra_field_options: dict[str, list[ExtraFieldOption]] | None = None  # dropdown options for extra fields
     # Which fields belong to which choice: ``{field: {other_field: [values]}}``.
     # A field whose condition is unmet is hidden AND omitted when saving, so
     # picking one branch of a mutually exclusive pair clears the other rather
@@ -230,13 +225,9 @@ class ProviderCatalogItem(BaseModel):
     # ``available_tools`` carries the inbound surface; these carry the rest.
     a2a_inbound_agent_tools: list[ProviderTool] | None = None
     a2a_outbound_exposed: list[ProviderTool] | None = None
-    element_types: list[ProviderElementType] = (
-        []
-    )  # selectable sub-elements (channels, repos, etc.)
+    element_types: list[ProviderElementType] = []  # selectable sub-elements (channels, repos, etc.)
     webhook_path: str | None = None
-    needs_shared_webhook: bool = (
-        False  # True for providers with a single app-level webhook (GitHub, Slack)
-    )
+    needs_shared_webhook: bool = False  # True for providers with a single app-level webhook (GitHub, Slack)
     supports_assignment_webhooks: bool = (
         False  # True for providers that support per-assignment webhook URLs (e.g. OpenCTI)
     )
@@ -250,9 +241,7 @@ class ProviderCatalogItem(BaseModel):
     # where no mode is chosen yet (the catalog) or a mode has none.
     auth_setup_guides: dict[str, SetupGuide] | None = None
     has_oauth_defaults: bool = False  # True when admin pre-configured OAuth creds
-    has_oauth_extra_config: bool = (
-        False  # True when admin also pre-configured extra config (e.g. tenant_id)
-    )
+    has_oauth_extra_config: bool = False  # True when admin also pre-configured extra config (e.g. tenant_id)
     is_custom: bool = False
     #: Qualified as Certified by XTM One (integration_catalog.CERTIFIED_PROVIDERS);
     #: False for every other provider and always for a custom one.
@@ -265,12 +254,8 @@ class ProviderCatalogItem(BaseModel):
     # True when each person signs in with a code the provider's own app shows
     # (catalog ``device_sign_in``): no OAuth client, so no client id or secret.
     device_sign_in: bool = False
-    is_bot: bool = (
-        False  # True for bot-type providers with ambient channel access (security-sensitive)
-    )
-    is_disabled: bool = (
-        False  # True when admin has globally disabled this provider from the catalog
-    )
+    is_bot: bool = False  # True for bot-type providers with ambient channel access (security-sensitive)
+    is_disabled: bool = False  # True when admin has globally disabled this provider from the catalog
     is_registration_only: bool = (
         False  # True for providers only a platform registration adds (integration_catalog.REGISTRATION_ONLY_PROVIDERS)
     )
@@ -355,9 +340,7 @@ class IntegrationResponse(BaseModel):
     #: Only for an integration whose tools send email; None otherwise.
     signature: IntegrationSignatureSetting | None = None
     scopes: str | None = None
-    required_scopes: str | None = (
-        None  # Latest scopes from provider catalog (for drift detection)
-    )
+    required_scopes: str | None = None  # Latest scopes from provider catalog (for drift detection)
     #: The scopes the stored token was granted (token endpoint ``scope``);
     #: None when the provider did not say.
     granted_scopes: list[str] | None = None
@@ -406,9 +389,7 @@ class IntegrationResponse(BaseModel):
     # the provider's current OAuth default. None only when that cannot be
     # read, which the frontend answers with the provider-wide flag.
     uses_admin_oauth_credentials: bool | None = None
-    extra_config: dict[str, Any] | None = (
-        None  # Decrypted extra config values (e.g. base_url)
-    )
+    extra_config: dict[str, Any] | None = None  # Decrypted extra config values (e.g. base_url)
     #: The secret fields read from a vault, and their recent failures.
     vault_secrets: VaultSecretStatus | None = None
     scope_config: dict | None = None  # Scope disambiguation config (read-only)
@@ -443,9 +424,7 @@ class IntegrationUserCredentialItem(UserCredentialStatus):
 
 
 class CreateIntegrationRequest(BaseModel):
-    id: str | None = (
-        None  # Optional pre-generated UUID (frontend generates for webhook URLs)
-    )
+    id: str | None = None  # Optional pre-generated UUID (frontend generates for webhook URLs)
     provider: str
     name: str
     description: str | None = None
@@ -603,7 +582,6 @@ class IntegrationBundleImportResponse(BaseModel):
 class CustomIntegrationProviderStatusResponse(BaseModel):
     provider: str
     enabled: bool
-
 
 
 class PerUserProviderReadiness(BaseModel):

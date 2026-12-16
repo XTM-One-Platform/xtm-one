@@ -113,12 +113,8 @@ class BudgetLimitSpec:
 
 LIMIT_SPECS: tuple[BudgetLimitSpec, ...] = (
     BudgetLimitSpec("max_cost_usd", "agent_loop_max_cost_usd", "Cost", "float"),
-    BudgetLimitSpec(
-        "max_total_tokens", "agent_loop_max_total_tokens", "Tokens", "int"
-    ),
-    BudgetLimitSpec(
-        "max_tool_calls", "agent_loop_max_tool_calls", "Tool calls", "int"
-    ),
+    BudgetLimitSpec("max_total_tokens", "agent_loop_max_total_tokens", "Tokens", "int"),
+    BudgetLimitSpec("max_tool_calls", "agent_loop_max_tool_calls", "Tool calls", "int"),
     BudgetLimitSpec(
         "max_duration_seconds",
         "agent_loop_max_duration_seconds",
@@ -167,11 +163,7 @@ class BudgetOverrides:
 
         Round-trips through :func:`parse_overrides` unchanged.
         """
-        return {
-            f.name: getattr(self, f.name)
-            for f in fields(self)
-            if getattr(self, f.name) is not None
-        }
+        return {f.name: getattr(self, f.name) for f in fields(self) if getattr(self, f.name) is not None}
 
 
 def _as_float(value: Any) -> float | None:
@@ -249,9 +241,7 @@ def parse_overrides(raw: Any) -> BudgetOverrides:
     reserve = raw.get("final_answer_reserve")
     parsed_reserve: float | None
     try:
-        parsed_reserve = (
-            None if reserve is None or reserve == "" else float(reserve)
-        )
+        parsed_reserve = None if reserve is None or reserve == "" else float(reserve)
     except (TypeError, ValueError):
         parsed_reserve = None
     if parsed_reserve is not None:
@@ -276,11 +266,7 @@ def parse_overrides(raw: Any) -> BudgetOverrides:
     # it is the documented spelling of "no limit", so dropping it is the
     # intended reading, not a mistake worth a log line.
     dropped = [
-        key
-        for key in ALL_KEYS
-        if key in raw
-        and raw[key] not in (None, "", 0, False)
-        and getattr(parsed, key) is None
+        key for key in ALL_KEYS if key in raw and raw[key] not in (None, "", 0, False) and getattr(parsed, key) is None
     ]
     if dropped:
         logger.warning(
@@ -322,9 +308,7 @@ def platform_ceilings() -> BudgetOverrides:
     # the specs already declare which setting bounds which dimension, and a
     # second copy of that mapping is exactly what drifts.
     limits = {
-        spec.key: (_as_int if spec.kind == "int" else _as_float)(
-            getattr(settings, spec.settings_attr)
-        )
+        spec.key: (_as_int if spec.kind == "int" else _as_float)(getattr(settings, spec.settings_attr))
         for spec in LIMIT_SPECS
     }
     return BudgetOverrides(
@@ -368,8 +352,7 @@ class CeilingViolation:
                 "needs an administrator."
             )
         return (
-            f"{self.label}: {spec.format(self.requested)} exceeds the platform "
-            f"budget of {spec.format(self.ceiling)}."
+            f"{self.label}: {spec.format(self.requested)} exceeds the platform budget of {spec.format(self.ceiling)}."
         )
 
 
@@ -459,9 +442,7 @@ def clamp_to_ceilings(overrides: BudgetOverrides) -> BudgetOverrides:
     return replace(overrides, **updates) if updates else overrides
 
 
-def bound_by(
-    overrides: BudgetOverrides, bound: BudgetOverrides
-) -> BudgetOverrides:
+def bound_by(overrides: BudgetOverrides, bound: BudgetOverrides) -> BudgetOverrides:
     """Compose two layers so ``overrides`` can only TIGHTEN ``bound``.
 
     The fix for the hole that "nearest-wins everywhere" left open. Authority is

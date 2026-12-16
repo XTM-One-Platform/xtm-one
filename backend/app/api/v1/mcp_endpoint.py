@@ -104,9 +104,7 @@ PERSONA_TRUNCATE = 500
 GLOBAL_KEY_CALLER = "mcp-global"
 
 
-async def _authenticate_global_endpoint(
-    request: Request, db: AsyncSession
-) -> tuple[PlatformSettings, str]:
+async def _authenticate_global_endpoint(request: Request, db: AsyncSession) -> tuple[PlatformSettings, str]:
     """Authenticate a request to ``/mcp/global``.
 
     Tries OAuth 2.1 JWT first, then falls back to ``mcp-`` API key auth.
@@ -135,9 +133,7 @@ async def _authenticate_global_endpoint(
     #    user endpoint's identity here would both refuse tokens legitimately
     #    minted for /mcp/global and accept /mcp/user tokens on it, which is the
     #    cross-resource replay the audience check exists to stop.
-    user = await try_oauth_token(
-        raw_token, db, "mcp/global", require_audience=is_modern_request(request)
-    )
+    user = await try_oauth_token(raw_token, db, "mcp/global", require_audience=is_modern_request(request))
     if user:
         bind_acting_user(user.id)  # as on /mcp/user
         return ps, str(user.id)
@@ -149,9 +145,7 @@ async def _authenticate_global_endpoint(
     if not ps.mcp_global_api_key_hash:
         raise_unauthorized("mcp/global", "Global MCP endpoint not configured")
 
-    if not await bcrypt_checkpw_async(
-        raw_token.encode("utf-8"), ps.mcp_global_api_key_hash.encode("utf-8")
-    ):
+    if not await bcrypt_checkpw_async(raw_token.encode("utf-8"), ps.mcp_global_api_key_hash.encode("utf-8")):
         raise_unauthorized("mcp/global", "Invalid MCP API key")
 
     return ps, GLOBAL_KEY_CALLER
@@ -471,14 +465,11 @@ async def mcp_global_endpoint(
 
     agents = await _get_global_agents(db, config)
     # The platform key has no account; its callers keep main's tier.
-    scope = (
-        keeping_company_managed_tier(MCP_GLOBAL_KEY)
-        if user_id == GLOBAL_KEY_CALLER
-        else contextlib.nullcontext()
-    )
+    scope = keeping_company_managed_tier(MCP_GLOBAL_KEY) if user_id == GLOBAL_KEY_CALLER else contextlib.nullcontext()
     with scope:
         answers = await dispatch_all(
-            incoming, lambda body: _dispatch_mcp(body, agents, db, user_id),
+            incoming,
+            lambda body: _dispatch_mcp(body, agents, db, user_id),
             identity=_identity(),
         )
     # Commit before answering: the get_db teardown only commits after the response is sent.

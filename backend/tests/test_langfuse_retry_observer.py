@@ -75,9 +75,7 @@ def test_make_retry_attempt_observer_uses_1_based_naming():
     observer(1, _RetryableError("b"), 0.2)
     observer(2, _RetryableError("c"), 0.3)
 
-    names = [
-        call.kwargs["name"] for call in parent_span.create_event.call_args_list
-    ]
+    names = [call.kwargs["name"] for call in parent_span.create_event.call_args_list]
     assert names == ["attempt:retry:1", "attempt:retry:2", "attempt:retry:3"]
 
 

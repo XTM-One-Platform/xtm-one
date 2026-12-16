@@ -44,18 +44,11 @@ def test_openai_compat_flattens_file_only_message_without_leading_blank():
         filename="report.txt",
         content_type="text/plain",
     )
-    expected = (
-        f"{file_label(file_ref)}\n\n"
-        "Threat actor uses phishing emails and command-and-control infrastructure."
-    )
+    expected = f"{file_label(file_ref)}\n\nThreat actor uses phishing emails and command-and-control infrastructure."
 
     for empty in ("", None):
-        messages = [
-            ChatMessage(role="user", content=empty, files=[file_ref])
-        ]
-        converted = anyio.run(
-            build_openai_messages_async, messages, "openai_compat"
-        )
+        messages = [ChatMessage(role="user", content=empty, files=[file_ref])]
+        converted = anyio.run(build_openai_messages_async, messages, "openai_compat")
         assert converted[0]["content"] == expected, empty
         assert not converted[0]["content"].startswith("\n"), empty
 
@@ -91,6 +84,4 @@ def test_openai_compat_keeps_multimodal_content_when_file_is_image():
         "text": "Describe the attached image.",
     }
     assert converted[0]["content"][1]["type"] == "image_url"
-    assert converted[0]["content"][1]["image_url"]["url"].startswith(
-        "data:image/png;base64,"
-    )
+    assert converted[0]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")

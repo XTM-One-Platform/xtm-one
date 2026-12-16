@@ -609,7 +609,9 @@ def test_is_rate_limited_per_client(fake_redis, violation_log):
 
 
 @pytest.mark.parametrize(("fail_mode", "status_code"), [("open", 204), ("closed", 503)])
-def test_a_redis_outage_writes_no_rate_limit_line_per_report(violation_log, monkeypatch, caplog, fail_mode, status_code):
+def test_a_redis_outage_writes_no_rate_limit_line_per_report(
+    violation_log, monkeypatch, caplog, fail_mode, status_code
+):
     """Browsers send reports on their own, from every page: while Redis is down
     the rate limit cannot count them, and one warning with a traceback per
     report would flood the log. The outage is said once, by the counters."""

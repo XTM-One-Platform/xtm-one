@@ -54,9 +54,7 @@ def _kb(count: int = 2) -> SimpleNamespace:
 async def test_a_text_document_is_stored_pending_counted_and_logged(activity, revision):
     db, kb = _Db(), _kb()
 
-    doc = await kb_documents.add_text_document(
-        db, kb, filename="notes.md", content="# Notes", source_type="markdown"
-    )
+    doc = await kb_documents.add_text_document(db, kb, filename="notes.md", content="# Notes", source_type="markdown")
 
     assert db.added == [doc]
     assert (doc.knowledge_base_id, doc.filename, doc.source_type, doc.content, doc.status) == (
@@ -84,9 +82,7 @@ async def test_text_with_a_nul_byte_is_refused_before_anything_is_stored(activit
     db, kb = _Db(), _kb()
 
     with pytest.raises(kb_documents.DocumentRefusedError) as exc:
-        await kb_documents.add_text_document(
-            db, kb, filename="x.txt", content="a\x00b", source_type="text"
-        )
+        await kb_documents.add_text_document(db, kb, filename="x.txt", content="a\x00b", source_type="text")
 
     assert exc.value.detail == kb_documents.BINARY_TEXT_REFUSED
     assert db.added == []

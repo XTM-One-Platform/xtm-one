@@ -314,11 +314,7 @@ async def test_the_filing_suite_is_offered_in_an_unfiled_conversation_only(monke
     monkeypatch.setattr(workspace_filing, "build_workspace_filing_tools", _spy)
     async with scratch_database("wsturn", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
-        kwargs = (
-            {"session_workspace_id": world["workspace"].id}
-            if case == "consult"
-            else {"conversation": world[case]}
-        )
+        kwargs = {"session_workspace_id": world["workspace"].id} if case == "consult" else {"conversation": world[case]}
         await _turn(monkeypatch, session, world, user=world["owner"], **kwargs)
 
     if offered:
@@ -348,7 +344,9 @@ async def test_a_turn_asks_the_person_before_filing_into_a_shared_workspace(monk
     monkeypatch.setattr("app.services.builtin_tools.load_custom_and_mcp_tools", AsyncMock(return_value=None))
     monkeypatch.setattr("app.services.hitl_whitelist.resolve_approve_tool_calls", AsyncMock(return_value=False))
     loop = AsyncMock(side_effect=_StopTurnError)
-    monkeypatch.setattr(f"app.services.{'general_chat' if surface == 'general_chat' else 'agent_chat'}.run_agent_loop", loop)
+    monkeypatch.setattr(
+        f"app.services.{'general_chat' if surface == 'general_chat' else 'agent_chat'}.run_agent_loop", loop
+    )
     async with scratch_database("wsturn", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
         session.add(Workspace(id=uuid.uuid4(), user_id=world["owner"].id, name="Solo", slug="solo"))
@@ -416,7 +414,14 @@ async def test_a_resumed_turn_files_the_conversation_the_person_approved(monkeyp
         with contextlib.suppress(_StopTurnError):
             if surface == "agent_chat":
                 await run_agent_chat(
-                    session, str(world["owner"].id), world["agent"], [], "", meter_quota=False, approvals_out=[], **common
+                    session,
+                    str(world["owner"].id),
+                    world["agent"],
+                    [],
+                    "",
+                    meter_quota=False,
+                    approvals_out=[],
+                    **common,
                 )
             else:
                 await run_general_chat(session, str(world["owner"].id), [], "", **common)

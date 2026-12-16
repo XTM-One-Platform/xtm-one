@@ -95,8 +95,7 @@ def build_workspace_conversation_search_tool(
             conversation_id, title = match
             link = markdown_link(title, conversation_link(conversation_id), fallback="Untitled conversation")
             blocks.append(
-                f"[{number}] {link}\n"
-                + wrap_untrusted(hit.content or "", f"workspace conversation {conversation_id}")
+                f"[{number}] {link}\n" + wrap_untrusted(hit.content or "", f"workspace conversation {conversation_id}")
             )
         if not blocks:
             return "No conversation of this workspace matches."

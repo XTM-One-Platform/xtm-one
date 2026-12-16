@@ -101,8 +101,7 @@ def test_worker_settings_has_shutdown_grace_period():
         "job is immediately cancelled on SIGTERM"
     )
     assert isinstance(grace, int) and grace >= 0, (
-        f"shutdown_grace_period_s must be a non-negative integer "
-        f"(0 = documented explicit opt-out), got {grace!r}"
+        f"shutdown_grace_period_s must be a non-negative integer (0 = documented explicit opt-out), got {grace!r}"
     )
     # Pin the WIRING, not just the presence: the SAQ value must come from the
     # config setting so operators tuning WORKER_SHUTDOWN_GRACE_PERIOD actually

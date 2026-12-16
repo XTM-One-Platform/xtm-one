@@ -116,9 +116,7 @@ def _start(llm, conversation_id: str = CONV):
 
 
 @pytest.mark.asyncio
-async def test_the_next_turns_compaction_is_computed_and_persisted_after_the_turn(
-    persisted, stored
-):
+async def test_the_next_turns_compaction_is_computed_and_persisted_after_the_turn(persisted, stored):
     history = _history(cm.SUMMARIZE_THRESHOLD + 2)
     stored["history"] = history
     llm = _Compactor()
@@ -133,9 +131,7 @@ async def test_the_next_turns_compaction_is_computed_and_persisted_after_the_tur
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_loaded_its_history_first_catches_up_without_a_second_call(
-    persisted, stored
-):
+async def test_a_turn_that_loaded_its_history_first_catches_up_without_a_second_call(persisted, stored):
     history = _history(cm.SUMMARIZE_THRESHOLD + 2)
     stored["history"] = history
     llm = _Compactor()
@@ -143,9 +139,7 @@ async def test_a_turn_that_loaded_its_history_first_catches_up_without_a_second_
     task = _start(llm)
     await asyncio.sleep(0)
 
-    turn = asyncio.create_task(
-        cm.manage_conversation_memory(llm, list(history), conversation_id=CONV)
-    )
+    turn = asyncio.create_task(cm.manage_conversation_memory(llm, list(history), conversation_id=CONV))
     await asyncio.sleep(0)
     assert not turn.done()
     llm.release.set()
@@ -159,9 +153,7 @@ async def test_a_turn_that_loaded_its_history_first_catches_up_without_a_second_
 
 
 @pytest.mark.asyncio
-async def test_a_history_loaded_after_the_persist_keeps_its_own_newer_compaction(
-    persisted, stored
-):
+async def test_a_history_loaded_after_the_persist_keeps_its_own_newer_compaction(persisted, stored):
     stored["history"] = _history(cm.SUMMARIZE_THRESHOLD + 2)
     llm = _Compactor(directives="old directive")
     await _start(llm)
@@ -182,9 +174,7 @@ async def test_a_history_loaded_after_the_persist_keeps_its_own_newer_compaction
 
 
 @pytest.mark.asyncio
-async def test_a_precompute_with_nothing_to_compact_leaves_the_turn_to_compact(
-    persisted, stored
-):
+async def test_a_precompute_with_nothing_to_compact_leaves_the_turn_to_compact(persisted, stored):
     stored["history"] = _history(cm.SUMMARIZE_THRESHOLD - 2)
     llm = _Compactor()
     assert await _start(llm) is None
@@ -206,9 +196,7 @@ async def test_a_turn_cancelled_while_waiting_leaves_the_precompute_running(pers
     task = _start(llm)
     await asyncio.sleep(0)
 
-    turn = asyncio.create_task(
-        cm.manage_conversation_memory(llm, list(history), conversation_id=CONV)
-    )
+    turn = asyncio.create_task(cm.manage_conversation_memory(llm, list(history), conversation_id=CONV))
     await asyncio.sleep(0)
     turn.cancel()
     with pytest.raises(asyncio.CancelledError):

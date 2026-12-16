@@ -109,8 +109,7 @@ def jsonb_field(value: object, key: str) -> object:
 def _jsonb_cast_indexed(column: Column) -> bool:
     wanted = f"({column.name}::jsonb)"
     return any(
-        len(index.expressions) == 1
-        and "".join(str(index.expressions[0]).split()).lower() == wanted
+        len(index.expressions) == 1 and "".join(str(index.expressions[0]).split()).lower() == wanted
         for index in column.table.indexes
     )
 

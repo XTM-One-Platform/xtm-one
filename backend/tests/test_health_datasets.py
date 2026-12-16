@@ -155,7 +155,9 @@ async def test_rated_answers_and_failed_runs_become_entries_within_consent():
     recorded = sources[fix.id].recorded_calls
     assert [(c["tool"], c["arguments"]) for c in recorded] == [("search_cases", {"q": "phishing"})]
     # What a sandbox run of the entry replays: level 2's RecordedCall, as recorded.
-    assert [(c.tool, c.arguments, c.output) for c in replayed[fix.id]] == [("search_cases", {"q": "phishing"}, '{"hits": 3}')]
+    assert [(c.tool, c.arguments, c.output) for c in replayed[fix.id]] == [
+        ("search_cases", {"q": "phishing"}, '{"hits": 3}')
+    ]
     assert sources[fix.id].source_user_id == users["alice"].id
     assert audits == 3
     assert (again.added, again.skipped) == ({CASE_TO_FIX: 0, CASE_NON_REGRESSION: 0}, {"already_in_dataset": 3})
@@ -199,9 +201,7 @@ async def test_a_revocation_removes_the_entries_their_copies_and_their_results(k
         users, agent, _other = await _world(s)
         built = await build_dataset_from_traces(s, target_type="agent", target_id=agent.id)
         entries = (
-            (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == built.dataset_id)))
-            .scalars()
-            .all()
+            (await s.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == built.dataset_id))).scalars().all()
         )
         version = DatasetVersion(dataset_id=built.dataset_id, version_number=1, content_hash="h", entry_count=3)
         evaluation = Evaluation(name="E", concierge_built=True)

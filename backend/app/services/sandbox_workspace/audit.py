@@ -62,7 +62,9 @@ async def record(
             )
             await db.commit()
     except Exception as exc:
-        logger.warning("Could not audit sandbox workspace %s %s: %s", workspace_id, action, format_exception_message(exc))
+        logger.warning(
+            "Could not audit sandbox workspace %s %s: %s", workspace_id, action, format_exception_message(exc)
+        )
 
 
 async def record_system(
@@ -94,4 +96,6 @@ async def record_system(
             )
             await db.commit()
     except Exception as exc:
-        logger.warning("Could not audit the sweep of sandbox workspace %s: %s", workspace_id, format_exception_message(exc))
+        logger.warning(
+            "Could not audit the sweep of sandbox workspace %s: %s", workspace_id, format_exception_message(exc)
+        )

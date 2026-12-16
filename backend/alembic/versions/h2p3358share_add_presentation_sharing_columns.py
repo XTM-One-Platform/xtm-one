@@ -80,10 +80,7 @@ def _column_state(conn, table: str, column: str):
 def _index_exists(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes "
-                "WHERE schemaname = current_schema() AND indexname = :name"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :name"),
             {"name": name},
         ).scalar()
     )
@@ -101,9 +98,7 @@ def upgrade() -> None:
     if _TABLE not in set(inspector.get_table_names()):
         return
 
-    needs_json = [
-        col for col in _JSON_COLUMNS if _column_state(conn, _TABLE, col) is None
-    ]
+    needs_json = [col for col in _JSON_COLUMNS if _column_state(conn, _TABLE, col) is None]
     bool_states = {col: _column_state(conn, _TABLE, col) for col in _BOOL_COLUMNS}
     bools_converged = all(_bool_converged(state) for state in bool_states.values())
     needs_index = not _index_exists(conn, _INDEX)
@@ -119,10 +114,7 @@ def upgrade() -> None:
 
     for col, state in bool_states.items():
         if state is None:
-            op.execute(
-                f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {col} "
-                "BOOLEAN NOT NULL DEFAULT FALSE"
-            )
+            op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {col} BOOLEAN NOT NULL DEFAULT FALSE")
         elif not _bool_converged(state):
             # Created bare-nullable by the ``_ensure_model_columns`` safety net.
             # Backfill before SET NOT NULL - Postgres refuses the constraint
@@ -134,9 +126,7 @@ def upgrade() -> None:
     if needs_index:
         # Plain (non-CONCURRENTLY) build is fine: the table is small and the
         # lock is already held for the column changes above.
-        op.execute(
-            f"CREATE INDEX IF NOT EXISTS {_INDEX} ON {_TABLE} (is_company_managed)"
-        )
+        op.execute(f"CREATE INDEX IF NOT EXISTS {_INDEX} ON {_TABLE} (is_company_managed)")
 
 
 def downgrade() -> None:
@@ -147,11 +137,7 @@ def downgrade() -> None:
     # Probe before the lock recipe, mirroring ``upgrade``: a retry after a
     # complete or partial downgrade must not terminate lock holders to run
     # DROP COLUMN IF EXISTS over columns that are already gone.
-    present = [
-        col
-        for col in (*_JSON_COLUMNS, *_BOOL_COLUMNS)
-        if _column_state(conn, _TABLE, col) is not None
-    ]
+    present = [col for col in (*_JSON_COLUMNS, *_BOOL_COLUMNS) if _column_state(conn, _TABLE, col) is not None]
     has_index = _index_exists(conn, _INDEX)
     if not present and not has_index:
         return

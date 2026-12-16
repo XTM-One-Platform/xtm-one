@@ -698,4 +698,3 @@ def test_the_agents_api_refuses_a_non_admin_binding():
     _admin_bound_or_403(SimpleNamespace(is_admin=True), ["user_admin"])
     _admin_bound_or_403(SimpleNamespace(is_admin=False), ["web_search", "inventory"])
     _admin_bound_or_403(SimpleNamespace(is_admin=False), ["user_admin"], before=["user_admin"])
-

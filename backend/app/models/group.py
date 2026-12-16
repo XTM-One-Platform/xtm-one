@@ -29,9 +29,7 @@ class Group(Base):
 
     __tablename__ = "groups"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -49,9 +47,7 @@ class Group(Base):
     # AI switched off for the group's members: a member of such a group gets no
     # model, whatever other groups they are in (``services/group_ai_access.py``).
     # Nothing set = AI follows the platform.
-    ai_disabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=expression.false()
-    )
+    ai_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=expression.false())
 
     # CTEM rights are role capabilities since #5157 (``models/role.py``,
     # ``services/ctem_access.py``): the group carries roles, never a CTEM field.
@@ -64,9 +60,7 @@ class Group(Base):
     # What the group IS for the analytics: ``org_unit``, ``access``,
     # ``distribution``, or ``auto`` (not classified: every group starts there,
     # a SAML-created one included) - ``GROUP_KINDS``.
-    kind: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="auto", server_default="auto"
-    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="auto", server_default="auto")
 
     # The stable key of a group the platform seeds (``services/ctem_groups.py``,
     # #2441: ``ctem_viewers``, ``ctem_operators``); NULL for any other group.
@@ -78,9 +72,7 @@ class Group(Base):
     # (``externalId``, ``api/v1/scim.py``); NULL for a group SCIM never saw.
     scim_external_id: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -96,13 +88,9 @@ class GroupMember(Base):
     """Membership join table linking users to groups."""
 
     __tablename__ = "group_members"
-    __table_args__ = (
-        UniqueConstraint("group_id", "user_id", name="uq_group_members_group_user"),
-    )
+    __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_group_members_group_user"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -127,13 +115,9 @@ class GroupMember(Base):
     # with ``auto_join`` on). SAML sync and SCIM each manage only their own
     # memberships, preserving the others; nothing removes an auto-join one but
     # an administrator.
-    source: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default="manual", default="manual"
-    )
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="manual", default="manual")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class GroupManager(Base):
@@ -145,13 +129,9 @@ class GroupManager(Base):
     """
 
     __tablename__ = "group_managers"
-    __table_args__ = (
-        UniqueConstraint("group_id", "user_id", name="uq_group_managers_group_user"),
-    )
+    __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_group_managers_group_user"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("groups.id", ondelete="CASCADE"),
@@ -167,6 +147,4 @@ class GroupManager(Base):
     assigned_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

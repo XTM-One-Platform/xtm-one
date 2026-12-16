@@ -459,8 +459,16 @@ def build_package(
         safe = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", "_", filename)[-180:] or "file"
         path = f"files/{fid}_{safe}"
         members[path] = data
-        files.append({"id": fid, "filename": safe, "content_type": content_type, "size": len(data),
-                      "sha256": _sha256(data), "path": path})
+        files.append(
+            {
+                "id": fid,
+                "filename": safe,
+                "content_type": content_type,
+                "size": len(data),
+                "sha256": _sha256(data),
+                "path": path,
+            }
+        )
         file_ids[key] = fid
         return fid
 
@@ -486,22 +494,34 @@ def build_package(
                 path = ref.strip("/")
                 if path not in sources:
                     raise GitHubImportError(f"{where} attaches {ref!r}, a file the conversion did not read.", 422)
-                attached.append(add_file(("source", path), path.rsplit("/", 1)[-1], sources[path],
-                                         _content_type(path)))
-            elif isinstance(ref, Mapping) and isinstance(ref.get("filename"), str) and isinstance(ref.get("content"), str):
+                attached.append(add_file(("source", path), path.rsplit("/", 1)[-1], sources[path], _content_type(path)))
+            elif (
+                isinstance(ref, Mapping)
+                and isinstance(ref.get("filename"), str)
+                and isinstance(ref.get("content"), str)
+            ):
                 data = ref["content"].encode("utf-8")
-                attached.append(add_file(("made", index, len(attached)), ref["filename"], data,
-                                         str(ref.get("content_type") or _content_type(ref["filename"]))))
-            else:
-                raise GitHubImportError(
-                    f"{where}: a file is a repository path or {{\"filename\", \"content\"}}.", 422
+                attached.append(
+                    add_file(
+                        ("made", index, len(attached)),
+                        ref["filename"],
+                        data,
+                        str(ref.get("content_type") or _content_type(ref["filename"])),
+                    )
                 )
+            else:
+                raise GitHubImportError(f'{where}: a file is a repository path or {{"filename", "content"}}.', 422)
         if attached:
             item["files"] = attached
         manifest_entries.append(item)
 
-    manifest = {"format": "filigran-dataset-v1", "version": 2, "dataset": meta, "entries": manifest_entries,
-                "files": files}
+    manifest = {
+        "format": "filigran-dataset-v1",
+        "version": 2,
+        "dataset": meta,
+        "entries": manifest_entries,
+        "files": files,
+    }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
@@ -519,7 +539,9 @@ def _sha256(data: bytes) -> str:
 def _content_type(name: str) -> str:
     import mimetypes
 
-    return mimetypes.guess_type(name)[0] or ("text/plain" if "." not in name.rsplit("/", 1)[-1] else "application/octet-stream")
+    return mimetypes.guess_type(name)[0] or (
+        "text/plain" if "." not in name.rsplit("/", 1)[-1] else "application/octet-stream"
+    )
 
 
 def import_source(

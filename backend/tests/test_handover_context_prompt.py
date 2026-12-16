@@ -148,9 +148,7 @@ def test_source_response_verb_matches_consult_mode():
 
 
 def test_no_source_response_yields_single_fragment():
-    fragments = format_handover_context_prompt(
-        {"type": "transfer", "source_agent": "Agent A"}
-    )
+    fragments = format_handover_context_prompt({"type": "transfer", "source_agent": "Agent A"})
     assert len(fragments) == 1
 
 

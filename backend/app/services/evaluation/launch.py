@@ -88,8 +88,7 @@ def check_family(evaluation: object) -> None:
     family = getattr(evaluation, "family", None)
     if not family:
         raise LaunchRefusedError(
-            "This evaluation has no output family set. Select an evaluation "
-            "family before running it."
+            "This evaluation has no output family set. Select an evaluation family before running it."
         )
     error = family_gate_error(family)
     if error is not None:
@@ -105,8 +104,7 @@ def check_callback_secret(evaluation: object) -> None:
     """
     if callback_unreachable(getattr(evaluation, "trigger_config", None)):
         raise LaunchRefusedError(
-            "Callback mode needs a resume secret: set trigger_config.resume_secret "
-            "before running this evaluation."
+            "Callback mode needs a resume secret: set trigger_config.resume_secret before running this evaluation."
         )
 
 
@@ -144,8 +142,7 @@ async def check_no_training_datasets(db: AsyncSession, evaluation: Evaluation) -
 
 #: Why an evaluation whose owner lost the right to run it does not launch.
 OWNER_CANNOT_RUN = (
-    "This evaluation's owner is no longer an active administrator, so it does not run. "
-    "Copy it to run it as yourself."
+    "This evaluation's owner is no longer an active administrator, so it does not run. Copy it to run it as yourself."
 )
 
 
@@ -215,7 +212,9 @@ async def hidden_subjects(
                 await db.execute(
                     select(model.id).where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         hidden_ids = ids - visible
         if not hidden_ids:
@@ -330,9 +329,7 @@ async def check_runs_served(
     engine does not when the run starts.
     """
     pending = [
-        (agent_id, model_id)
-        for agent_id, model_id, is_default in runs
-        if not is_default and agent_id is not None
+        (agent_id, model_id) for agent_id, model_id, is_default in runs if not is_default and agent_id is not None
     ]
     if not pending:
         return
@@ -390,9 +387,9 @@ async def plan_launch(
     """
     links = (
         await db.execute(
-            select(
-                EvaluationAgent.agent_id, EvaluationAgent.flow_id, EvaluationAgent.external_subject_id
-            ).where(EvaluationAgent.evaluation_id == evaluation.id)
+            select(EvaluationAgent.agent_id, EvaluationAgent.flow_id, EvaluationAgent.external_subject_id).where(
+                EvaluationAgent.evaluation_id == evaluation.id
+            )
         )
     ).all()
     agent_ids = [link.agent_id for link in links if link.agent_id is not None]
@@ -436,9 +433,7 @@ async def plan_launch(
         from app.llm.router import get_platform_default_model
 
         agent_rows = await db.execute(
-            select(Agent.id, Agent.llm_model, Agent.llm_model_source).where(
-                Agent.id.in_(agent_ids)
-            )
+            select(Agent.id, Agent.llm_model, Agent.llm_model_source).where(Agent.id.in_(agent_ids))
         )
         platform_default = await get_platform_default_model(db)
         for row in agent_rows.all():
@@ -452,11 +447,7 @@ async def plan_launch(
 
     # A model-independent agent collapses to one run on no model.
     skip_llm_agent_ids = set(
-        (
-            await db.execute(
-                select(Agent.id).where(Agent.id.in_(agent_ids), Agent.skip_llm.is_(True))
-            )
-        ).scalars()
+        (await db.execute(select(Agent.id).where(Agent.id.in_(agent_ids), Agent.skip_llm.is_(True)))).scalars()
     )
     if agent_ids and not evaluation_has_runs(agent_ids, skip_llm_agent_ids, agent_model_map):
         raise LaunchRefusedError("No models could be resolved")

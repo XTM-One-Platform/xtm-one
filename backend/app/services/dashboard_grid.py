@@ -183,7 +183,9 @@ def legacy_rows(y: int, h: int) -> tuple[int, int]:
 
 def legacy_layout(layout: object) -> object:
     """A stored ``{x, y, w, h}`` in rows of 36 px, in today's rows; anything else as it is."""
-    if not isinstance(layout, dict) or not all(isinstance(layout.get(k), int) and not isinstance(layout.get(k), bool) for k in ("y", "h")):
+    if not isinstance(layout, dict) or not all(
+        isinstance(layout.get(k), int) and not isinstance(layout.get(k), bool) for k in ("y", "h")
+    ):
         return layout
     y, h = legacy_rows(layout["y"], layout["h"])
     return {**layout, "y": y, "h": h}

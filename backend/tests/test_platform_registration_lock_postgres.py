@@ -67,9 +67,7 @@ def published_default(monkeypatch):
     monkeypatch.setattr(helpers_api, "resolve_company_managed_owner_id", _nothing)
 
 
-async def test_a_heartbeat_never_writes_back_a_registration_it_read_before_a_renewal(
-    published_default, monkeypatch
-):
+async def test_a_heartbeat_never_writes_back_a_registration_it_read_before_a_renewal(published_default, monkeypatch):
     renewal_read = asyncio.Event()
     stale_read = asyncio.Event()
     release_renewal = asyncio.Event()

@@ -72,9 +72,7 @@ def _held_for(seconds: float, *, count: int = 3) -> dict:
 
 
 def _lock(monkeypatch, execution) -> None:
-    monkeypatch.setattr(
-        orchestration_engine, "_locked_get", AsyncMock(return_value=execution)
-    )
+    monkeypatch.setattr(orchestration_engine, "_locked_get", AsyncMock(return_value=execution))
 
 
 # ── The engine's defer step ─────────────────────────────────────────────────
@@ -164,9 +162,7 @@ async def test_the_claim_that_runs_ends_the_hold(monkeypatch, outcome):
     execution = _execution(payload=_held_for(90))
     _lock(monkeypatch, execution)
     if outcome == "complete":
-        await orchestration_engine.complete(
-            _Session(), execution_id=execution.id, worker_id="w1"
-        )
+        await orchestration_engine.complete(_Session(), execution_id=execution.id, worker_id="w1")
     elif outcome == "await":
         await orchestration_engine.await_event(
             _Session(),
@@ -234,9 +230,7 @@ async def test_a_held_task_is_listed_with_its_code_on_the_background_tasks_scree
 
     held = _task("pending", ai_hold.with_hold_marker({"assignment_run_id": "x"}, "ai_disabled"))
     plain = _task("pending", {"assignment_run_id": "y"})
-    listed = await sub_agent.list_background_tasks(
-        _Session([[held, plain], []]), requester_id=str(uuid.uuid4())
-    )
+    listed = await sub_agent.list_background_tasks(_Session([[held, plain], []]), requester_id=str(uuid.uuid4()))
     assert listed[0]["held_reason"] == "ai_disabled"
     assert "held_reason" not in listed[1]
     assert ai_hold.held_code_of(None) is None
@@ -248,9 +242,7 @@ async def test_an_execution_never_held_keeps_its_payload_untouched(monkeypatch):
     execution = _execution()
     payload = execution.payload
     _lock(monkeypatch, execution)
-    await orchestration_engine.complete(
-        _Session(), execution_id=execution.id, worker_id="w1"
-    )
+    await orchestration_engine.complete(_Session(), execution_id=execution.id, worker_id="w1")
     assert execution.payload is payload
 
 
@@ -386,9 +378,7 @@ async def test_a_queued_run_is_held_uncharged_and_untouched(monkeypatch, edition
     # Asked again while still held: nothing is written.
     session = _Session([run, assignment, agent])
     monkeypatch.setattr(assignment_engine, "async_session", lambda: session)
-    assert await assignment_engine.execute_assignment_run(str(run.id), hold=True) == (
-        assignment_engine.RunHeld(code)
-    )
+    assert await assignment_engine.execute_assignment_run(str(run.id), hold=True) == (assignment_engine.RunHeld(code))
     assert session.commits == 0
 
 
@@ -485,9 +475,7 @@ async def test_a_body_handed_the_verdict_never_reads_the_gate_again(monkeypatch)
     refused = AgenticVerdict("ai_disabled")
 
     run, assignment, agent = _run_stubs()
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
     _quota_and_telemetry(monkeypatch)
     assert await assignment_engine.execute_assignment_run(
         str(run.id), hold=True, verdict=refused
@@ -516,12 +504,8 @@ async def test_a_held_run_goes_ahead_once_ai_is_back(monkeypatch):
     _pin(monkeypatch, **ENTERPRISE)
     run, assignment, agent = _run_stubs()
     run.trigger_context = ai_hold.with_hold_marker({}, "license_required")
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=_QuotaReached)
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=_QuotaReached))
     with pytest.raises(_QuotaReached):
         await assignment_engine.execute_assignment_run(str(run.id), hold=True)
     assert run.status == "pending"
@@ -606,9 +590,7 @@ def test_a_held_or_bound_expired_run_never_counts_toward_a_stale_reference_pause
     assert engine._stale_reference_streak([_row(bound, 1), _row(stale, 2)], since=None) == 0
     assert '("completed", "failed")' in inspect.getsource(engine._load_streak_runs)
     source = inspect.getsource(engine.execute_assignment_run)
-    assert source.index("return RunHeld(refusal)") < source.index(
-        "_track_stale_reference_failure("
-    )
+    assert source.index("return RunHeld(refusal)") < source.index("_track_stale_reference_failure(")
 
 
 # ── Kind 2: the resume of a paused run a person answered meanwhile ──────────
@@ -628,9 +610,7 @@ async def test_an_answered_paused_run_is_held_with_its_answer_kept(monkeypatch):
     run, assignment, agent = _run_stubs()
     run.status = "awaiting_human"
     run.human_input_response = "Approved, go ahead"
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
     quota, executions, _publish = _quota_and_telemetry(monkeypatch)
 
     outcome = await assignment_engine.execute_assignment_run(str(run.id), hold=True)
@@ -673,9 +653,7 @@ async def test_a_queued_delegation_is_held_pending_and_its_parent_not_woken(monk
     assert outcome.held and outcome.refusal == "license_required"
     assert task.status == "pending"
     assert task.error is None and task.started_at is None and task.completed_at is None
-    assert ai_hold.held_reason_of(task.metadata_json) == ai_hold.held_message(
-        "license_required"
-    )
+    assert ai_hold.held_reason_of(task.metadata_json) == ai_hold.held_message("license_required")
     mark_run.assert_awaited_once()
     assert mark_run.await_args.args[1:] == (run_id, "license_required")
     assert session.commits == 1
@@ -692,11 +670,7 @@ async def test_the_sub_agent_adapter_holds_the_execution(monkeypatch):
     from app.services.orchestration_adapters.base import AdapterContext
     from app.services.sub_agent import SubAgentTaskOutcome
 
-    task_body = AsyncMock(
-        return_value=SubAgentTaskOutcome(
-            status="held", error="Held", refusal="ai_disabled"
-        )
-    )
+    task_body = AsyncMock(return_value=SubAgentTaskOutcome(status="held", error="Held", refusal="ai_disabled"))
     monkeypatch.setattr("app.services.sub_agent._execute_sub_agent_task", task_body)
     execution = _execution(
         payload={
@@ -724,9 +698,7 @@ async def test_a_held_delegation_goes_ahead_once_ai_is_back(monkeypatch):
     _pin(monkeypatch, **ENTERPRISE)
     task = _task_row()
     task.metadata_json = ai_hold.with_hold_marker({"assignment_run_id": "x"}, "ai_disabled")
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _TaskSession([task, None])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _TaskSession([task, None]))
     _patch_task_collaborators(monkeypatch)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[]))
 
@@ -891,9 +863,7 @@ async def test_an_evaluation_held_the_maximum_fails_its_pending_runs(monkeypatch
     assert result.kind == "failed" and result.retryable is False
     assert "held for 1 hour(s)" in result.error
     # The sweep is scoped to the runs THIS execution owns, so it names it.
-    failed_runs.assert_awaited_once_with(
-        evaluation_id, execution.id, result.error, statuses=("pending",)
-    )
+    failed_runs.assert_awaited_once_with(evaluation_id, execution.id, result.error, statuses=("pending",))
 
 
 @pytest.mark.asyncio
@@ -921,9 +891,7 @@ async def test_a_held_evaluation_is_read_off_its_execution():
     ``held_reason`` is the refusal code read off the held execution."""
     evaluation_id = uuid.uuid4()
     session = _Session([[(str(evaluation_id), "held:ai_disabled"), ("not-a-uuid", "held:x")]])
-    assert await ai_hold.held_evaluations(session, [evaluation_id]) == {
-        evaluation_id: "ai_disabled"
-    }
+    assert await ai_hold.held_evaluations(session, [evaluation_id]) == {evaluation_id: "ai_disabled"}
     assert await ai_hold.held_evaluations(_Session(strict=True), []) == {}
 
 
@@ -940,18 +908,13 @@ def _evaluation_run(evaluation_id, status):
         ([], 0),
     ],
 )
-async def test_the_runs_list_reads_the_held_state_in_one_query(
-    monkeypatch, statuses, expected_queries
-):
+async def test_the_runs_list_reads_the_held_state_in_one_query(monkeypatch, statuses, expected_queries):
     """A page of evaluation runs costs ONE held-state query whatever its size,
     and none when no run is pending - what ``main`` pays on Enterprise."""
     from app.api.v1 import evaluations as evaluations_api
 
     first, second = uuid.uuid4(), uuid.uuid4()
-    runs = [
-        _evaluation_run(first if i % 2 else second, status)
-        for i, status in enumerate(statuses)
-    ]
+    runs = [_evaluation_run(first if i % 2 else second, status) for i, status in enumerate(statuses)]
     held_query = AsyncMock(return_value={first: "license_required"})
     monkeypatch.setattr(ai_hold, "held_evaluations", held_query)
     monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
@@ -999,9 +962,7 @@ async def test_a_run_built_from_a_page_answer_asks_nothing_itself(monkeypatch):
         AsyncMock(side_effect=AssertionError("asked again")),
     )
     # The reuse and judge-failure tallies come back alongside the averages.
-    monkeypatch.setattr(
-        evaluations_api, "_get_avg_sub_scores", AsyncMock(return_value=({}, 0, 0, 0))
-    )
+    monkeypatch.setattr(evaluations_api, "_get_avg_sub_scores", AsyncMock(return_value=({}, 0, 0, 0)))
 
     class _Rows:
         def one_or_none(self):
@@ -1126,9 +1087,7 @@ async def test_the_deadline_sweep_rebases_held_work_instead_of_dead_lettering_it
     expired.payload[orchestration_engine.HOLD_PAYLOAD_KEY]["budget_seconds"] = 720.0
     expired.deadline_at = now - timedelta(minutes=30)
 
-    dead = await orchestration_engine.sweep_deadlines(
-        _Session([[held, plain, expired]]), limit=10
-    )
+    dead = await orchestration_engine.sweep_deadlines(_Session([[held, plain, expired]]), limit=10)
 
     assert dead == [plain, expired]
     assert plain.state == "dead_letter" and expired.state == "dead_letter"

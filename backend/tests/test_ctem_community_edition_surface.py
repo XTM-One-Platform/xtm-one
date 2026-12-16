@@ -66,11 +66,7 @@ _AI_CALL_HINTS = (
 
 def _handlers() -> dict[str, ast.AsyncFunctionDef | ast.FunctionDef]:
     tree = ast.parse(CTEM_ROUTER.read_text(encoding="utf-8"))
-    return {
-        node.name: node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
-    }
+    return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)}
 
 
 def _depends_on(node: ast.AsyncFunctionDef | ast.FunctionDef) -> set[str]:
@@ -136,17 +132,12 @@ def test_the_posture_surface_reaches_no_model_and_starts_no_run():
             hits = [h for h in _AI_CALL_HINTS if h in source]
             if hits:
                 offenders.setdefault(name, []).append(f"{fn}: {hits}")
-    assert not offenders, (
-        "a Community Edition path must not call a model or start an agentic "
-        f"run: {offenders}"
-    )
+    assert not offenders, f"a Community Edition path must not call a model or start an agentic run: {offenders}"
 
 
 def test_the_collector_reaches_no_model():
     """The posture build lives in the collector; it must stay model-free."""
-    source = (BACKEND / "app" / "services" / "ctem_metrics_collector.py").read_text(
-        encoding="utf-8"
-    )
+    source = (BACKEND / "app" / "services" / "ctem_metrics_collector.py").read_text(encoding="utf-8")
     hits = [h for h in _AI_CALL_HINTS if h in source]
     assert not hits, f"ctem_metrics_collector must stay deterministic: {hits}"
 
@@ -154,10 +145,7 @@ def test_the_collector_reaches_no_model():
 def test_the_ai_refreshes_stay_gated():
     """S-EE must not regress: the briefing and assessment refreshes start a run."""
     handlers = _handlers()
-    ungated = sorted(
-        name for name in _GATED_HANDLERS
-        if not (_depends_on(handlers[name]) & _AI_OR_LICENCE_GATES)
-    )
+    ungated = sorted(name for name in _GATED_HANDLERS if not (_depends_on(handlers[name]) & _AI_OR_LICENCE_GATES))
     assert not ungated, f"these refreshes start an agent run and must stay gated: {ungated}"
 
 
@@ -165,10 +153,7 @@ def test_the_artifact_reads_answer_why_they_cannot_generate():
     """B1/B2 (#9207): the UI auto-generates on ``pending``; with AI off or no
     model the reads must answer ``ai_disabled`` / ``no_model`` instead."""
     handlers = _handlers()
-    missing = sorted(
-        name for name in _AI_ARTIFACT_READS
-        if "_ai_lock_status" not in _called_names(handlers[name])
-    )
+    missing = sorted(name for name in _AI_ARTIFACT_READS if "_ai_lock_status" not in _called_names(handlers[name]))
     assert not missing, f"these reads must resolve the AI lock before 'pending': {missing}"
 
 
@@ -202,6 +187,4 @@ def _lock(monkeypatch, *, ai_on: bool, agent_model: str | None, default_model: s
     ],
 )
 def test_ai_lock_status(monkeypatch, ai_on, agent_model, default_model, expected):
-    assert _lock(
-        monkeypatch, ai_on=ai_on, agent_model=agent_model, default_model=default_model
-    ) == expected
+    assert _lock(monkeypatch, ai_on=ai_on, agent_model=agent_model, default_model=default_model) == expected

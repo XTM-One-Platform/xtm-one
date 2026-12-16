@@ -90,6 +90,7 @@ def per_user_binding_error(providers: list[str] | None) -> str | None:
         "each one is a different API. Bind the specific integration instead."
     )
 
+
 #: Serialised ceiling of one integration's stored tool definitions.
 MAX_TOOL_DEFINITIONS_BYTES = 24 * 1024 * 1024
 
@@ -127,13 +128,13 @@ def resolve_selection(analysis: SpecAnalysis, requested: list[str] | None) -> li
     unknown = [k for k in requested if k not in by_key]
     if unknown:
         raise OpenAPIImportError(
-            "These operations are not in the spec: " + ", ".join(unknown[:10])
-            + (" …" if len(unknown) > 10 else "")
+            "These operations are not in the spec: " + ", ".join(unknown[:10]) + (" …" if len(unknown) > 10 else "")
         )
     unsupported = [k for k in requested if not by_key[k].supported]
     if unsupported:
         raise OpenAPIImportError(
-            "These operations cannot become tools: " + ", ".join(unsupported[:10])
+            "These operations cannot become tools: "
+            + ", ".join(unsupported[:10])
             + (" …" if len(unsupported) > 10 else "")
         )
     wanted = set(requested)
@@ -174,14 +175,10 @@ def clean_tool_overrides(raw: Any, definitions: dict[str, Any]) -> dict[str, dic
     return cleaned
 
 
-def carry_tool_overrides(
-    overrides: dict[str, Any] | None, definitions: dict[str, Any]
-) -> dict[str, dict[str, str]]:
+def carry_tool_overrides(overrides: dict[str, Any] | None, definitions: dict[str, Any]) -> dict[str, dict[str, str]]:
     """The overrides of operations that still exist in a new version of the document."""
     return {
-        key: dict(value)
-        for key, value in (overrides or {}).items()
-        if key in definitions and isinstance(value, dict)
+        key: dict(value) for key, value in (overrides or {}).items() if key in definitions and isinstance(value, dict)
     }
 
 
@@ -192,9 +189,7 @@ def resolve_auth_option(analysis: SpecAnalysis, option_id: str | None) -> AuthOp
         valid = ", ".join(o.id for o in analysis.auth_options if o.supported) or "none"
         raise OpenAPIImportError(f"Unknown authentication option '{option_id}'. Valid options: {valid}.")
     if not option.supported:
-        raise OpenAPIImportError(
-            f"Authentication '{option.label}' is not supported: {option.unsupported_reason}."
-        )
+        raise OpenAPIImportError(f"Authentication '{option.label}' is not supported: {option.unsupported_reason}.")
     return option
 
 
@@ -386,9 +381,7 @@ async def get_spec(
     ``runtime_only`` loads just what tools are built from — never the
     catalogue or every operation's definition, which can weigh megabytes.
     """
-    stmt = select(IntegrationOpenAPISpec).where(
-        IntegrationOpenAPISpec.integration_id == integration_id
-    )
+    stmt = select(IntegrationOpenAPISpec).where(IntegrationOpenAPISpec.integration_id == integration_id)
     if runtime_only:
         stmt = stmt.options(
             load_only(
@@ -452,11 +445,7 @@ async def per_integration_tool_scopes(
             for tool in (row.active_tools if row else None) or []
             if isinstance(tool, dict) and tool.get("name")
         }
-        named = sorted(
-            name
-            for name in tool_names
-            if name in names or any(n.startswith(f"{name}__") for n in names)
-        )
+        named = sorted(name for name in tool_names if name in names or any(n.startswith(f"{name}__") for n in names))
         if listed and not named:
             continue
         key = f"{OPENAPI_PROVIDER}@{integration_id}"
@@ -505,9 +494,7 @@ def effective_tools(active_tools: list[Any] | None, auth_option: Any) -> list[di
             mapping = execution.get(mapping_key)
             if isinstance(mapping, dict):
                 matches = [
-                    key
-                    for key in mapping
-                    if (key.lower() == name.lower() if location == "header" else key == name)
+                    key for key in mapping if (key.lower() == name.lower() if location == "header" else key == name)
                 ]
                 removed_args = {field_source(key, mapping.pop(key)) for key in matches}
                 if not mapping:
@@ -607,9 +594,7 @@ def pick_probe_tool(tools: list[dict[str, Any]]) -> dict[str, Any] | None:
         for t in tools
         if (t.get("execution") or {}).get("method") == "GET"
         and not (t.get("input_schema") or {}).get("required")
-        and not _PROBE_UNSAFE_WORDS.search(
-            f"{t['execution'].get('path') or ''} {t.get('name') or ''}"
-        )
+        and not _PROBE_UNSAFE_WORDS.search(f"{t['execution'].get('path') or ''} {t.get('name') or ''}")
     ]
     if not candidates:
         return None
@@ -621,9 +606,7 @@ def pick_probe_tool(tools: list[dict[str, Any]]) -> dict[str, Any] | None:
         # An operation on its own server is called without the credential.
         sends_credential = auth_type not in (None, "none") and not tool["execution"].get("server_url")
         takes_arguments = bool((tool.get("input_schema") or {}).get("properties"))
-        preferred = any(
-            w in lowered for w in ("health", "status", "ping", "version", "capabilit", "/me")
-        )
+        preferred = any(w in lowered for w in ("health", "status", "ping", "version", "capabilit", "/me"))
         return (
             0 if sends_credential else 1,
             1 if takes_arguments else 0,

@@ -98,9 +98,7 @@ def test_update_request_modern_partial_untouched():
 async def test_store_knowledge_rejects_ambiguous_name():
     """Two writable KBs share the name "Docs"; resolving by that name must be
     rejected (with both ids offered) rather than silently writing to one."""
-    result = build_kb_store_tool(
-        None, "user-1", [("id-A", "Docs"), ("id-B", "Docs")]
-    )
+    result = build_kb_store_tool(None, "user-1", [("id-A", "Docs"), ("id-B", "Docs")])
     assert result is not None
     _, executor = result
     out = await executor.execute_tool(
@@ -117,9 +115,7 @@ async def test_store_knowledge_rejects_ambiguous_name():
 def test_store_knowledge_multi_description_lists_ids():
     """KB names are not unique, so the multi-KB store_knowledge description must
     surface each KB's id alongside its name to let the agent target by id."""
-    result = build_kb_store_tool(
-        None, "user-1", [("id-A", "Docs"), ("id-B", "Docs")]
-    )
+    result = build_kb_store_tool(None, "user-1", [("id-A", "Docs"), ("id-B", "Docs")])
     assert result is not None
     definitions, _ = result
     description = definitions[0].description
@@ -130,9 +126,7 @@ def test_store_knowledge_multi_description_lists_ids():
 
 
 def test_create_agent_accepts_read_and_write_permissions():
-    req = CreateAgentRequest(
-        name="A", knowledge_base_permissions={"kb-1": "read", "kb-2": "write"}
-    )
+    req = CreateAgentRequest(name="A", knowledge_base_permissions={"kb-1": "read", "kb-2": "write"})
     assert req.knowledge_base_permissions == {"kb-1": "read", "kb-2": "write"}
 
 
@@ -140,17 +134,13 @@ def test_create_agent_normalizes_permission_case():
     """A client sending 'Write'/'READ' round-trips to the canonical lowercase
     union the rest of the code keys off (Agent.writable_knowledge_base_ids
     checks == 'write')."""
-    req = CreateAgentRequest(
-        name="A", knowledge_base_permissions={"kb-1": "Write", "kb-2": "READ"}
-    )
+    req = CreateAgentRequest(name="A", knowledge_base_permissions={"kb-1": "Write", "kb-2": "READ"})
     assert req.knowledge_base_permissions == {"kb-1": "write", "kb-2": "read"}
 
 
 def test_create_agent_rejects_unknown_permission():
     with pytest.raises(ValidationError) as exc:
-        CreateAgentRequest(
-            name="A", knowledge_base_permissions={"kb-1": "admin"}
-        )
+        CreateAgentRequest(name="A", knowledge_base_permissions={"kb-1": "admin"})
     assert "must be 'read' or 'write'" in str(exc.value)
 
 

@@ -76,10 +76,7 @@ def test_a_metrics_family_is_the_sub_package_that_declares_it(monkeypatch, fresh
     assert prose == {"shared.metric"}, "a metric declared in two family modules is offered by both"
     # Outside every family sub-package: oriented, but offered by no family.
     assert directions.metric_direction("primitive.only") == "higher_is_better"
-    assert all(
-        "primitive.only" not in {m["key"] for m in catalog.quality_catalog(f)}
-        for f in registry.FAMILY_MODULES
-    )
+    assert all("primitive.only" not in {m["key"] for m in catalog.quality_catalog(f)} for f in registry.FAMILY_MODULES)
 
 
 def test_every_view_comes_from_one_walk_per_root(monkeypatch, fresh_registry) -> None:
@@ -155,8 +152,13 @@ def test_a_key_declared_in_both_halves_keeps_both_definitions(monkeypatch, fresh
 
     shared_key = "performance.both_halves"
     performance = PerformanceMetadata(
-        key=shared_key, label="perf", kind="count", primary_measure="value",
-        unit=MetricUnit.count, direction=MetricDirection.lower_is_better, rollup="mean",
+        key=shared_key,
+        label="perf",
+        kind="count",
+        primary_measure="value",
+        unit=MetricUnit.count,
+        direction=MetricDirection.lower_is_better,
+        rollup="mean",
     )
 
     def walk(root, metadata_type):
@@ -235,8 +237,12 @@ def test_declarations_that_disagree_on_a_rollup_compose_no_headline(monkeypatch,
 
     def declared(rollup: MetricRollup) -> MetricMetadata:
         return MetricMetadata(
-            key="fake.split_rollup", label="x", kind="quality", primary_measure="v",
-            direction="higher_is_better", rollup=rollup,
+            key="fake.split_rollup",
+            label="x",
+            kind="quality",
+            primary_measure="v",
+            direction="higher_is_better",
+            rollup=rollup,
         )
 
     module = f"{_FAMILIES}stix_bundle.metrics"
@@ -269,7 +275,8 @@ def _meta(key: str) -> MetricMetadata:
         label=key,
         kind="quality",
         primary_measure="score",
-        direction="higher_is_better", rollup="mean",
+        direction="higher_is_better",
+        rollup="mean",
     )
 
 
@@ -366,10 +373,9 @@ def test_an_unimportable_module_is_skipped_and_traced(
         ]
 
     assert found == ["fake.present"], "a broken sub-module must not abort the walk"
-    assert any(
-        "fake_pkg.broken" in record.message and record.levelname == "INFO"
-        for record in caplog.records
-    ), f"the skipped module was not traced at INFO: {[r.message for r in caplog.records]}"
+    assert any("fake_pkg.broken" in record.message and record.levelname == "INFO" for record in caplog.records), (
+        f"the skipped module was not traced at INFO: {[r.message for r in caplog.records]}"
+    )
 
 
 def test_metadata_nested_past_the_bound_fails_loudly_rather_than_vanishing() -> None:

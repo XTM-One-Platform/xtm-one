@@ -124,7 +124,10 @@ def test_the_trigger_context_carries_ids_not_text():
 
 def test_filter_uses_the_integration_event_semantics():
     payload = pe.work_item_data(_item())
-    assert pe.mismatch_reason(_sub(filter={"correlation_key": ["dev:y", "dev:x"]}), "work_item.note_added", payload) is None
+    assert (
+        pe.mismatch_reason(_sub(filter={"correlation_key": ["dev:y", "dev:x"]}), "work_item.note_added", payload)
+        is None
+    )
     assert pe.mismatch_reason(_sub(filter={"priority": "low"}), "work_item.note_added", payload) is not None
     assert pe.mismatch_reason(_sub(), "work_item.completed", payload) == "not subscribed to this event"
 
@@ -422,7 +425,11 @@ def test_needs_human_raised_once_when_the_flag_turns_true():
     assert raised[0]["needs_human"] is True and raised[0]["blocked_reason"] == "waits for your go"
     # The same write again (the flag already true, same reason): no second event.
     again = wi.update_events(
-        item, previous_status="blocked", note="still", previous_needs_human=True, previous_blocked_reason="waits for your go"
+        item,
+        previous_status="blocked",
+        note="still",
+        previous_needs_human=True,
+        previous_blocked_reason="waits for your go",
     )
     assert "work_item.needs_human" not in [n for n, _ in again]
 
@@ -434,9 +441,12 @@ def test_needs_human_on_a_new_reason_of_a_person_owned_item_only():
     )
     assert [n for n, _ in events] == ["work_item.needs_human"]
     agent = _item(status="blocked", needs_human=None, blocked_reason="waits for PR #1")
-    assert wi.update_events(
-        agent, previous_status="blocked", note=None, previous_needs_human=None, previous_blocked_reason="old"
-    ) == []
+    assert (
+        wi.update_events(
+            agent, previous_status="blocked", note=None, previous_needs_human=None, previous_blocked_reason="old"
+        )
+        == []
+    )
 
 
 def test_needs_human_never_on_a_terminal_item_nor_without_the_previous_values():
@@ -450,7 +460,9 @@ def test_needs_human_never_on_a_terminal_item_nor_without_the_previous_values():
 
 
 def test_needs_human_at_creation():
-    item = _item(status="blocked", needs_human=True, blocked_reason="decide", created_at=datetime(2026, 11, 5, tzinfo=UTC))
+    item = _item(
+        status="blocked", needs_human=True, blocked_reason="decide", created_at=datetime(2026, 11, 5, tzinfo=UTC)
+    )
     events = wi.created_events(item)
     assert [n for n, _ in events] == ["work_item.needs_human"]
     assert events[0][1]["waiting_since"] == "2026-11-05T00:00:00+00:00"

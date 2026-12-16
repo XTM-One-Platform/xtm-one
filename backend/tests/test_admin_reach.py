@@ -162,9 +162,7 @@ def _client(monkeypatch, router, prefix, user):
     ],
     ids=["admin-all", "admin-default", "admin-visible", "member-all"],
 )
-def test_the_agents_list_reads_the_whole_platform_for_an_admin_asking_for_it(
-    monkeypatch, admin, query, whole_platform
-):
+def test_the_agents_list_reads_the_whole_platform_for_an_admin_asking_for_it(monkeypatch, admin, query, whole_platform):
     client, db = _client(monkeypatch, agents_api.router, "/api/v1/agents", _user(admin=admin))
     resp = client.get(f"/api/v1/agents{query}")
     assert resp.status_code == 200, resp.text
@@ -258,9 +256,7 @@ def test_the_agent_ids_parameter_reads_repeated_and_comma_separated_ids():
 def test_the_run_feed_and_its_count_take_the_agent_ids_filter(monkeypatch, path):
     ids = [str(uuid.uuid4()), str(uuid.uuid4())]
     for admin, scope, scoped in ((True, "all", False), (False, "all", True), (True, "visible", True)):
-        client, db = _client(
-            monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin)
-        )
+        client, db = _client(monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin))
         resp = client.get(f"{path}?agent_ids={','.join(ids)}&scope={scope}")
         assert resp.status_code == 200, resp.text
         where = str(db.statements[0].compile(dialect=postgresql.dialect())).lower()
@@ -308,9 +304,7 @@ def test_the_assignment_activity_tab_counts_the_runs_it_lists(monkeypatch, admin
 
 
 def test_the_frontend_mirrors_the_agent_ids_cap():
-    source = (_APP.parent.parent / "frontend" / "src" / "lib" / "run-agent-filter.ts").read_text(
-        encoding="utf-8"
-    )
+    source = (_APP.parent.parent / "frontend" / "src" / "lib" / "run-agent-filter.ts").read_text(encoding="utf-8")
     assert f"MAX_RUN_FILTER_AGENT_IDS = {assignments_api.MAX_RUN_FILTER_AGENT_IDS};" in source
 
 
@@ -333,9 +327,7 @@ def test_an_admin_acts_on_every_run():
 
 def test_an_admin_sees_the_live_status_of_every_agent(monkeypatch):
     for admin, scoped in ((True, False), (False, True)):
-        client, db = _client(
-            monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin)
-        )
+        client, db = _client(monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin))
         resp = client.get("/api/v1/assignments/runs/active-agents")
         assert resp.status_code == 200, resp.text
         assert ("assignment_runs.user_id =" in _where(db.statements[0])) is scoped
@@ -343,12 +335,8 @@ def test_an_admin_sees_the_live_status_of_every_agent(monkeypatch):
 
 def test_an_admin_bulk_deletes_the_runs_they_selected(monkeypatch):
     for admin, scoped in ((True, False), (False, True)):
-        client, db = _client(
-            monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin)
-        )
-        resp = client.post(
-            "/api/v1/assignments/runs/bulk-delete", json={"run_ids": [str(uuid.uuid4())]}
-        )
+        client, db = _client(monkeypatch, assignments_api.router, "/api/v1/assignments", _user(admin=admin))
+        resp = client.post("/api/v1/assignments/runs/bulk-delete", json={"run_ids": [str(uuid.uuid4())]})
         assert resp.status_code == 200, resp.text
         assert ("assignment_runs.user_id =" in _where(db.statements[0])) is scoped
 

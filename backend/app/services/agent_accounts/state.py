@@ -506,7 +506,10 @@ async def follow_thread(account_id: str, conversation_id: str, thread_id: str, r
         pipe = redis.pipeline()
         pipe.set(cursor, str(now), nx=True, ex=THREAD_ACTIVE_TTL_SECONDS)
         pipe.expire(cursor, THREAD_ACTIVE_TTL_SECONDS)
-        pipe.zadd(FOLLOWED_THREADS_KEY, {_followed_member(account_id, conversation_id, thread_id, route): now + FOLLOW_EVERY_SECONDS})
+        pipe.zadd(
+            FOLLOWED_THREADS_KEY,
+            {_followed_member(account_id, conversation_id, thread_id, route): now + FOLLOW_EVERY_SECONDS},
+        )
         await pipe.execute()
     except Exception:
         logger.debug("Could not follow an agent account thread", exc_info=True)
@@ -775,4 +778,3 @@ async def due_reaction_checks(limit: int) -> list[str]:
         except Exception:
             logger.debug("Could not claim an agent account reaction check", exc_info=True)
     return claimed
-

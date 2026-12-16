@@ -104,7 +104,9 @@ _FALLBACK = {"system_actor": NOVA_GUARD_AUDIT_ACTOR}
 async def test_a_deleted_users_event_is_recorded_under_the_system_actor_on_the_agents_owner():
     async with scratch_database("novadel", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         w = await _seed(session)
-        entry = await _security_event(session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=w.shared.id, **_FALLBACK)
+        entry = await _security_event(
+            session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=w.shared.id, **_FALLBACK
+        )
         await session.commit()
 
         (row,) = await _audit_rows(session)
@@ -124,7 +126,9 @@ async def test_a_deleted_users_event_is_recorded_under_the_system_actor_on_the_a
 async def test_an_agent_id_given_as_text_anchors_the_same_way():
     async with scratch_database("novadel", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         w = await _seed(session)
-        await _security_event(session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=str(w.shared.id), **_FALLBACK)
+        await _security_event(
+            session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=str(w.shared.id), **_FALLBACK
+        )
         await session.commit()
         assert [r.user_id for r in await _audit_rows(session)] == [w.owner]
 
@@ -135,7 +139,9 @@ async def test_with_no_owner_to_anchor_on_a_warning_names_the_ids_and_nothing_el
         w = await _seed(session)
         anchor = w.company.id if which == "company-managed" else uuid.uuid4()
         with caplog.at_level(logging.WARNING, logger="app.services.audit"):
-            entry = await _security_event(session, user_id=str(w.gone), agent=w.company, anchor_agent_id=anchor, **_FALLBACK)
+            entry = await _security_event(
+                session, user_id=str(w.gone), agent=w.company, anchor_agent_id=anchor, **_FALLBACK
+            )
         await session.commit()
 
         assert entry is None and await _audit_rows(session) == []
@@ -161,7 +167,9 @@ async def test_without_a_system_actor_a_deleted_user_is_dropped_as_before(caplog
         w = await _seed(session)
         with caplog.at_level(logging.WARNING, logger="app.services.audit"):
             assert await _security_event(session, user_id=str(w.gone), agent=w.shared) is None
-            assert await _security_event(session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=w.shared.id) is None
+            assert (
+                await _security_event(session, user_id=str(w.gone), agent=w.shared, anchor_agent_id=w.shared.id) is None
+            )
         await session.commit()
 
         assert await _audit_rows(session) == []
@@ -173,7 +181,12 @@ async def test_without_a_system_actor_a_deleted_user_is_dropped_as_before(caplog
 async def test_an_anonymous_user_is_unchanged_with_or_without_a_system_actor():
     async with scratch_database("novadel", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         w = await _seed(session)
-        assert await _security_event(session, user_id="anonymous", agent=w.shared, anchor_agent_id=w.shared.id, **_FALLBACK) is None
+        assert (
+            await _security_event(
+                session, user_id="anonymous", agent=w.shared, anchor_agent_id=w.shared.id, **_FALLBACK
+            )
+            is None
+        )
         await session.commit()
         assert await _audit_rows(session) == []
 
@@ -239,12 +252,20 @@ async def test_the_chat_check_audits_a_match_of_a_deleted_user_and_refuses_as_be
         session.add_all(
             [
                 Integration(
-                    name="Nova Prompt Safety", provider="nova", auth_type="none", status="connected",
+                    name="Nova Prompt Safety",
+                    provider="nova",
+                    auth_type="none",
+                    status="connected",
                     is_company_managed=True,
                 ),
                 NovaRule(
-                    id=uuid.uuid4(), name="Elephant", category="Jailbreak", action="block",
-                    rule_text=_rule("Elephant", "purple elephant"), enabled=True, is_company_managed=True,
+                    id=uuid.uuid4(),
+                    name="Elephant",
+                    category="Jailbreak",
+                    action="block",
+                    rule_text=_rule("Elephant", "purple elephant"),
+                    enabled=True,
+                    is_company_managed=True,
                 ),
             ]
         )

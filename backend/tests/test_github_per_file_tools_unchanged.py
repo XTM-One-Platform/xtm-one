@@ -154,7 +154,9 @@ async def test_a_missing_file_is_created_and_a_blank_message_is_conventional() -
 async def test_the_default_branch_is_looked_up_when_none_is_given() -> None:
     fake = FakeGitHub(default_branch="trunk")
     with patch(_SAFE_REQUEST, new=fake):
-        result = await _tool("create_or_update_github_file")(repo="acme/app", path="a.txt", content="x", message="add a")
+        result = await _tool("create_or_update_github_file")(
+            repo="acme/app", path="a.txt", content="x", message="add a"
+        )
 
     assert fake.urls("get")[0] == API
     assert _graphql_input(fake)["branch"]["branchName"] == "trunk"
@@ -337,5 +339,7 @@ async def test_a_missing_base_branch_names_the_default_one() -> None:
     with patch(_SAFE_REQUEST, new=fake):
         result = await _tool("create_github_branch")(repo="acme/app", branch="feat/x", from_branch="main")
 
-    assert result == "Branch 'main' not found in acme/app. The default branch is 'trunk'. Retry with from_branch='trunk'."
+    assert (
+        result == "Branch 'main' not found in acme/app. The default branch is 'trunk'. Retry with from_branch='trunk'."
+    )
     assert fake.sent() == [("get", API), ("get", f"{API}/git/ref/heads/main")]

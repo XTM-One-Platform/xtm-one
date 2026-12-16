@@ -268,9 +268,7 @@ async def test_copilot_platform_wide_limit_sums_global_sandbox_usage(monkeypatch
             return {"platform_limit": 10, "period": "monthly"}
         return None
 
-    monkeypatch.setattr(
-        quota_module, "_load_platform_wide_config", fake_load_platform_wide_config
-    )
+    monkeypatch.setattr(quota_module, "_load_platform_wide_config", fake_load_platform_wide_config)
 
     with pytest.raises(QuotaExceededError) as exc:
         await quota_module._check_platform_wide_limit(object(), redis, "agentic")

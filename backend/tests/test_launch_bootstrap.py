@@ -146,25 +146,17 @@ class _Recorder:
         monkeypatch.setattr("app.core.ann_index_builder.build_ann_indexes", _noop)
         monkeypatch.setattr("app.services.tracing.dispatcher.init_tracing_dispatcher", _noop)
         monkeypatch.setattr("app.services.file_storage.file_storage", _Storage())
-        monkeypatch.setattr(
-            "app.services.custom_tool_executor.warn_sandbox_mode_at_startup", _noop
-        )
+        monkeypatch.setattr("app.services.custom_tool_executor.warn_sandbox_mode_at_startup", _noop)
         monkeypatch.setattr(main_module, "_autonomous_loop", _noop)
         monkeypatch.setattr(main_module, "_a2a_reaper_loop", _noop)
         monkeypatch.setattr(main_module, "_a2a_client_sweep_loop", _noop)
         monkeypatch.setattr(main_module, "_a2a_owed_cancel_loop", _noop)
         monkeypatch.setattr(main_module, "_branding_refresh_loop", _noop)
         monkeypatch.setattr(main_module, "refresh_registered_platform_origins", _noop)
-        monkeypatch.setattr(
-            "app.services.security_options.refresh_security_options_cache", _noop
-        )
-        monkeypatch.setattr(
-            "app.services.security_options.run_security_options_refresh_loop", _noop
-        )
+        monkeypatch.setattr("app.services.security_options.refresh_security_options_cache", _noop)
+        monkeypatch.setattr("app.services.security_options.run_security_options_refresh_loop", _noop)
         monkeypatch.setattr("app.channels.discord.start_discord_gateway", _noop)
-        monkeypatch.setattr(
-            "app.api.v1.platform_settings_helpers.get_platform_settings", _noop
-        )
+        monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _noop)
         monkeypatch.setattr("app.services.branding.refresh_branding_cache", _noop)
         monkeypatch.setattr("app.services.telemetry.init_telemetry", _noop)
         monkeypatch.setattr("app.core.database.async_session", _session)

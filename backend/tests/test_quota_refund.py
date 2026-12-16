@@ -63,9 +63,7 @@ async def test_refund_reverses_increment(monkeypatch):
     period_key = _current_period_key("monthly")
     assert redis.store[_usage_key(user_id, "agentic", None, period_key)] == 0
     assert redis.store[_global_usage_key("agentic", period_key)] == 0
-    assert (
-        redis.store[_usage_key(user_id, "agentic", None, period_key, agent_id)] == 0
-    )
+    assert redis.store[_usage_key(user_id, "agentic", None, period_key, agent_id)] == 0
 
 
 async def test_refund_floors_at_zero(monkeypatch):

@@ -114,7 +114,9 @@ async def test_an_install_with_profiles_upgrades_reruns_and_downgrades():
         async with engine.begin() as conn:
             primary = (await conn.execute(text("SELECT id, name FROM organizations WHERE role = 'primary'"))).one()
             assert primary.name == "Acme Energy"
-            owners = (await conn.execute(text("SELECT DISTINCT organization_id FROM organization_context_versions"))).all()
+            owners = (
+                await conn.execute(text("SELECT DISTINCT organization_id FROM organization_context_versions"))
+            ).all()
             assert [o[0] for o in owners] == [primary.id]
             tracked = (
                 await conn.execute(

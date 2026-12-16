@@ -455,7 +455,9 @@ def _label(scene: dict) -> str:
     elif kind == "statement":
         text = " / ".join(_plain(line) for line in scene.get("lines") or [])
     elif kind == "motion":
-        text = next((_plain((e.get("text") or {}).get("text")) for e in scene.get("elements") or [] if e.get("text")), "")
+        text = next(
+            (_plain((e.get("text") or {}).get("text")) for e in scene.get("elements") or [] if e.get("text")), ""
+        )
     else:
         text = ""
     return text if len(text) <= 60 else text[:57] + "..."
@@ -710,7 +712,9 @@ def card_leasts(audit: dict, document: dict, authored: dict | None) -> list[Card
             continue
         least = math.ceil((_readable_length(observed, planned) - READING_TOLERANCE_SECONDS) * 10 - 1e-6) / 10
         lasts = float(observed.get("end") or 0) - float(observed.get("start") or 0)
-        found.append(CardLeast(card_name(planned.get("type")), str(planned.get("id") or ""), max(1.0, least), lasts, words))
+        found.append(
+            CardLeast(card_name(planned.get("type")), str(planned.get("id") or ""), max(1.0, least), lasts, words)
+        )
     return found
 
 
@@ -1049,7 +1053,9 @@ _SHOT_MAKING = ("pending", "running")
 _SHOT_REGENERATING = "regenerating"
 
 
-def footage_window(footage: tuple[int, int] | None, frame: tuple[int, int], fit: str) -> tuple[float, float, float, float]:
+def footage_window(
+    footage: tuple[int, int] | None, frame: tuple[int, int], fit: str
+) -> tuple[float, float, float, float]:
     """``(x0, y0, x1, y1)``: the part of a scene's footage the frame shows, 0-1 across and down the footage.
 
     ``cover`` (a clip's default, a statement's backdrop) cuts what overflows
@@ -1578,7 +1584,14 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         if scene_id in planned_at and not dismissed.hides(scene_id, kind, severity):
             findings.append(
                 scenes.finding(
-                    planned_at[scene_id], kind, severity, message, content=True, clip_id=clip_id, insert=insert, data=data
+                    planned_at[scene_id],
+                    kind,
+                    severity,
+                    message,
+                    content=True,
+                    clip_id=clip_id,
+                    insert=insert,
+                    data=data,
                 )
             )
 
@@ -1813,7 +1826,12 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             # said before any render is paid for - its footage's length known (a ready shot or recording).
             frozen = frozen_hold_seconds({**document, "scenes": scenes.planned}, planned_at[sid])
             if frozen > FROZEN_SECONDS and _footage_known(scene, facts):
-                add(sid, "frozen_hold", "dense", _frozen_hold(scene, planned, facts, frozen, narration_speed(scene, spec)))
+                add(
+                    sid,
+                    "frozen_hold",
+                    "dense",
+                    _frozen_hold(scene, planned, facts, frozen, narration_speed(scene, spec)),
+                )
         elif held >= HELD_FRAME_SECONDS and (words := _held_frame(scene, planned, facts, held)):
             add(sid, "held_frame", "advisory", words)
         for index, overlay in enumerate(scene.overlays):
@@ -2257,7 +2275,9 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             else "upload a longer track or start it earlier (music.start)"
         )
         # A track a few seconds short is held to the video with no model call, before any paid refit.
-        if (music.source or ("", ""))[0] == "music" and duration - facts.music_seconds < music_tracks.PAD_PROPOSED_SECONDS:
+        if (music.source or ("", ""))[
+            0
+        ] == "music" and duration - facts.music_seconds < music_tracks.PAD_PROPOSED_SECONDS:
             remedy = f"{music_tracks.pad_offer(facts.music_seconds, duration)}, or {remedy}"
         findings.append(
             scenes.finding(
@@ -2270,7 +2290,12 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             )
         )
     # The video outgrew its looping AI track: said at the edit, never first heard after an ultra render.
-    if music is not None and music.enabled and scenes.planned and music_tracks.outgrows(music, facts.music_seconds, duration):
+    if (
+        music is not None
+        and music.enabled
+        and scenes.planned
+        and music_tracks.outgrows(music, facts.music_seconds, duration)
+    ):
         findings.append(
             scenes.finding(
                 scenes.at(facts.music_seconds),
@@ -2282,10 +2307,14 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         )
     # A beat_sync that lands nothing on a beat: a warning of the save naming its two fixes, never a note alone.
     if facts.beat_unsynced and scenes.planned:
-        findings.append(scenes.finding(scenes.at(0.0), "beat_sync_unsynced", "advisory", facts.beat_unsynced, content=True))
+        findings.append(
+            scenes.finding(scenes.at(0.0), "beat_sync_unsynced", "advisory", facts.beat_unsynced, content=True)
+        )
     if facts.music_level is not None and scenes.planned:
         for problem in facts.music_level.problems():
-            findings.append(scenes.finding(scenes.at(problem.at), "music_level", "advisory", problem.message, content=True))
+            findings.append(
+                scenes.finding(scenes.at(problem.at), "music_level", "advisory", problem.message, content=True)
+            )
 
     narrated = [scene for scene in spec.scenes if scene.narration]
     if narrated and (not spec.voiceover.enabled or facts.voice_unavailable):
@@ -2372,7 +2401,9 @@ def _brand_repeated(scene, spec, template, *, added: bool) -> str | None:
     from app.services.video_studio.templates import brand_repeats, card_name
 
     repeats = brand_repeats(
-        scene.model_dump(mode="json", exclude_none=True), template, spec.theme.model_dump(mode="json", exclude_none=True)
+        scene.model_dump(mode="json", exclude_none=True),
+        template,
+        spec.theme.model_dump(mode="json", exclude_none=True),
     )
     if not repeats:
         return None
@@ -2382,7 +2413,9 @@ def _brand_repeated(scene, spec, template, *, added: bool) -> str | None:
     drawn = "logo" if first.mark == "show_logo" else f"logo overlay ({first.mark})"
     card = card_name(scene.type)
     if not added:
-        hide = "hide its logo (show_logo: false)" if first.mark == "show_logo" else f"drop the logo overlay ({first.mark})"
+        hide = (
+            "hide its logo (show_logo: false)" if first.mark == "show_logo" else f"drop the logo overlay ({first.mark})"
+        )
         fix = f"take the name out of the words, or {hide}"
     elif all(repeat.field == "kicker" for repeat in same):
         fix = f"drop the kicker (template_scenes.{card}.kicker: null) or set another one there"
@@ -2390,7 +2423,9 @@ def _brand_repeated(scene, spec, template, *, added: bool) -> str | None:
         fix = "retitle the video without the name (the card shows its title), or open on a title card of its own"
     else:
         fix = f"give the video its own {'opening' if card == 'intro' else 'closing'} card without the name"
-    return f'its {drawn} already spells "{first.name}" and {written} writes it again - the audience reads it twice: {fix}'
+    return (
+        f'its {drawn} already spells "{first.name}" and {written} writes it again - the audience reads it twice: {fix}'
+    )
 
 
 async def content_facts(db, spec, user) -> ContentFacts:
@@ -2403,7 +2438,8 @@ async def content_facts(db, spec, user) -> ContentFacts:
     from app.services.video_studio.spec import DEFAULT_QUALITY, QUALITY_PRESETS, output_size
 
     facts = ContentFacts(
-        output=output_size(spec.format.aspect_ratio, QUALITY_PRESETS[DEFAULT_QUALITY].short_side), quality=DEFAULT_QUALITY
+        output=output_size(spec.format.aspect_ratio, QUALITY_PRESETS[DEFAULT_QUALITY].short_side),
+        quality=DEFAULT_QUALITY,
     )
     clip_ids: set[str] = set()
     for scene in spec.scenes:
@@ -2417,7 +2453,11 @@ async def content_facts(db, spec, user) -> ContentFacts:
             clip_ids.add(scene.animate.clip_id)
         if scene.type == "image":
             row = await db.get(FileAttachment, uuid.UUID(scene.file_id))
-            if row is not None and (row.content_type or "").startswith("image/") and "svg" not in (row.content_type or ""):
+            if (
+                row is not None
+                and (row.content_type or "").startswith("image/")
+                and "svg" not in (row.content_type or "")
+            ):
                 size = await overlay_picture_size(db, row.id)
                 if size is not None:
                     facts.images[scene.file_id] = size
@@ -2437,7 +2477,9 @@ async def content_facts(db, spec, user) -> ContentFacts:
         # The take that plays is judged by the tolerance it passed its own checks under: one a later
         # call stored on the shot - a regeneration that failed beside it, say - never applied to it.
         checked = frame_qc.checked_with(played.get(frame_qc.QC_KEY))
-        tolerance = checked.get(frame_qc.MAX_CAMERA_MOTION) if checked is not None else played.get(frame_qc.MAX_CAMERA_MOTION)
+        tolerance = (
+            checked.get(frame_qc.MAX_CAMERA_MOTION) if checked is not None else played.get(frame_qc.MAX_CAMERA_MOTION)
+        )
         facts.shots[clip_id] = ShotFacts(
             name=(row.name or row.prompt or "")[:60],
             status=status,
@@ -2746,7 +2788,9 @@ def fallback_note(takes: Sequence) -> str:
     take (facts, nothing refused):`` then a line a scene, with the fix that would let it pass at its speed."""
     if not takes:
         return ""
-    return "Narrations playing a fallback take (facts, nothing refused):" + "".join(f"\n- {take.fact()}." for take in takes)
+    return "Narrations playing a fallback take (facts, nothing refused):" + "".join(
+        f"\n- {take.fact()}." for take in takes
+    )
 
 
 async def _cleared_shots(db, project, spec, effective: dict) -> dict[str, dict]:
@@ -2758,9 +2802,13 @@ async def _cleared_shots(db, project, spec, effective: dict) -> dict[str, dict]:
         lexicon = await lexicon_store.for_voiceover(db, spec.voiceover)
         marks = await render_checks.digest_scenes(db, effective, lexicon)
         # Read as the digests are hashed now: an earlier release's drawing of a scene as it is now clears too.
-        return render_checks.cleared_by(spec, render_checks.adopted(project.scene_previews, marks), marks.whole, marks.content)
+        return render_checks.cleared_by(
+            spec, render_checks.adopted(project.scene_previews, marks), marks.whole, marks.content
+        )
     except Exception as exc:  # what cleared a finding is said when it can be read; the render gate clears it anyway
-        logger.debug("Cleared shots of video %s not read: %s", getattr(project, "id", "?"), format_exception_message(exc))
+        logger.debug(
+            "Cleared shots of video %s not read: %s", getattr(project, "id", "?"), format_exception_message(exc)
+        )
         return {}
 
 
@@ -3159,7 +3207,9 @@ async def _layout_report(
     if key is not None and (cached := await _cached_report(key)) is not None:
         return cached
     if not measure:
-        return QualityReport(scene_count=0, skipped="not measured since the video was last saved", revision=expected_revision)
+        return QualityReport(
+            scene_count=0, skipped="not measured since the video was last saved", revision=expected_revision
+        )
     from app.core.database import async_session
     from app.models.user import User
     from app.models.video_studio import VideoProject
@@ -3236,7 +3286,9 @@ def format_quality_report(report: QualityReport) -> str:
         return ""
     text = _findings_text(report)
     if report.unchecked:
-        text += "\nNot judged, as the video declares (no finding):" + "".join(f"\n- {item}" for item in report.unchecked)
+        text += "\nNot judged, as the video declares (no finding):" + "".join(
+            f"\n- {item}" for item in report.unchecked
+        )
     if report.notes:
         text += "".join(f"\n{note}" for note in report.notes)
     return text
@@ -3250,7 +3302,10 @@ def _findings_text(report: QualityReport) -> str:
             f"Quality check: the layout was not measured ({report.skipped}); {len(report.findings)} issue(s) in the "
             "pictures and the sound. Fix them and save again:"
         ]
-        lines.extend(f"- {_where(finding)} ({finding.severity}): {finding.message}" for finding in report.findings[:MAX_REPORTED_FINDINGS])
+        lines.extend(
+            f"- {_where(finding)} ({finding.severity}): {finding.message}"
+            for finding in report.findings[:MAX_REPORTED_FINDINGS]
+        )
         return "\n".join(lines)
     if not report.findings:
         scenes = "scene" if report.scene_count == 1 else "scenes"

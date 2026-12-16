@@ -48,9 +48,7 @@ def _normalize_event_status(event_status: str | None) -> str:
     return (event_status or "").strip().lower()
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -108,13 +106,9 @@ def register(
         def _with_dates() -> dict | None:
             date_filters: list[dict] = []
             if start_date:
-                date_filters.append(
-                    {"key": "timestamp", "values": [start_date], "operator": "gte"}
-                )
+                date_filters.append({"key": "timestamp", "values": [start_date], "operator": "gte"})
             if end_date:
-                date_filters.append(
-                    {"key": "timestamp", "values": [end_date], "operator": "lte"}
-                )
+                date_filters.append({"key": "timestamp", "values": [end_date], "operator": "lte"})
 
             # base_filters is already a normalized FilterGroup (see parse step).
             caller_group: dict | None = base_filters
@@ -157,10 +151,7 @@ def register(
             if err:
                 return err
             num = data.get("auditsNumber") or {}
-            return (
-                f"{stream} audit count: {num.get('count')} in period "
-                f"(total {num.get('total')})."
-            )
+            return f"{stream} audit count: {num.get('count')} in period (total {num.get('total')})."
 
         query = (
             "query Audits($first: Int, $types: [String!], $filters: FilterGroup,"
@@ -244,7 +235,11 @@ def register(
                     "filters": {"type": "string", "description": "JSON string of a FilterGroup (advanced filtering)."},
                     "start_date": {"type": "string", "description": "ISO 8601 start of period (optional)."},
                     "end_date": {"type": "string", "description": "ISO 8601 end of period (optional)."},
-                    "limit": {"type": "integer", "description": "Max entries for 'list' (default 50, max 200).", "default": 50},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max entries for 'list' (default 50, max 200).",
+                        "default": 50,
+                    },
                     "event_status": {
                         "type": "string",
                         "enum": list(EVENT_STATUSES),

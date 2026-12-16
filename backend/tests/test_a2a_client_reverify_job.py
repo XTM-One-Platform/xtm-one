@@ -60,10 +60,7 @@ async def _seed(session, direction, count=1, cards_each=1):
             await sync_targets(
                 session,
                 integration.id,
-                [
-                    f"https://partner.example/{integration.id}/{n}/agent-card.json"
-                    for n in range(cards_each)
-                ],
+                [f"https://partner.example/{integration.id}/{n}/agent-card.json" for n in range(cards_each)],
             )
         ids.append(integration.id)
     return ids
@@ -88,9 +85,7 @@ class TestDueSelection:
         from app.a2a.client.sweep import due_targets
 
         async with _temp_database() as sm, sm() as session:
-            (integration_id,) = await _seed(
-                session, DIRECTION_OUTBOUND, cards_each=3
-            )
+            (integration_id,) = await _seed(session, DIRECTION_OUTBOUND, cards_each=3)
             due = await due_targets(session, limit=10)
             assert [d.integration_id for d in due] == [integration_id] * 3
             assert len({d.card_url for d in due}) == 3
@@ -200,9 +195,7 @@ class TestOneRowPerTransaction:
             async with sm() as seed:
                 await _seed(seed, DIRECTION_OUTBOUND, count=2)
                 await seed.commit()
-                all_ids = set(
-                    (await seed.execute(select(A2AClientTarget.id))).scalars().all()
-                )
+                all_ids = set((await seed.execute(select(A2AClientTarget.id))).scalars().all())
 
             seen: list = []
 
@@ -228,9 +221,7 @@ class TestOneRowPerTransaction:
                     # And the row verified before this one has been released.
                     for done in seen[:-1]:
                         await other.execute(
-                            select(A2AClientTarget.id)
-                            .where(A2AClientTarget.id == done)
-                            .with_for_update(nowait=True)
+                            select(A2AClientTarget.id).where(A2AClientTarget.id == done).with_for_update(nowait=True)
                         )
                     await other.rollback()
                 row.last_verified_at = datetime.now(UTC)

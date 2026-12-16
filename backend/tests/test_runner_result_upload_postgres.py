@@ -41,9 +41,7 @@ async def sessions(monkeypatch):
 
 async def _dispatched_command(sessions, **columns) -> tuple[Runner, uuid.UUID]:
     async with sessions() as db:
-        runner = Runner(
-            name="desk", platform="linux", key_prefix="run-test", key_hash="hash", is_active=True
-        )
+        runner = Runner(name="desk", platform="linux", key_prefix="run-test", key_hash="hash", is_active=True)
         db.add(runner)
         await db.flush()
         command = RunnerCommand(
@@ -59,10 +57,7 @@ async def _dispatched_command(sessions, **columns) -> tuple[Runner, uuid.UUID]:
 
 
 def _upload_body(meta: str) -> bytes:
-    return (
-        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n{meta}\r\n'
-        f"--{BOUNDARY}--\r\n"
-    ).encode()
+    return (f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n{meta}\r\n--{BOUNDARY}--\r\n').encode()
 
 
 async def _post(runner: Runner, command_id: uuid.UUID, meta: str) -> httpx.Response:
@@ -104,9 +99,7 @@ async def test_a_refused_result_fails_the_command_once(sessions, monkeypatch):
 
 
 async def test_the_history_is_read_without_its_results(sessions, monkeypatch):
-    runner, command_id = await _dispatched_command(
-        sessions, result={"stdout": "x" * 65536}, status="completed"
-    )
+    runner, command_id = await _dispatched_command(sessions, result={"stdout": "x" * 65536}, status="completed")
 
     async def visible(*_args, **_kwargs):
         return runner, []
@@ -124,8 +117,6 @@ async def test_the_history_is_read_without_its_results(sessions, monkeypatch):
             )
 
     without = await read(False)
-    assert [(row["id"], row["status"], row["result"]) for row in without] == [
-        (str(command_id), "completed", None)
-    ]
+    assert [(row["id"], row["status"], row["result"]) for row in without] == [(str(command_id), "completed", None)]
     [served] = await read(True)
     assert served["result"] == {"stdout": "x" * 65536}

@@ -33,7 +33,9 @@ def _wordmark() -> Image.Image:
     pen = ImageDraw.Draw(logo)
     for index in range(7):
         x = 150 + index * 64
-        pen.rectangle((x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255))
+        pen.rectangle(
+            (x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255)
+        )
     return logo
 
 
@@ -96,7 +98,8 @@ def test_the_logo_in_the_picture_under_the_watermark_is_a_duplicate_logo_naming_
     assert logos.scene_watermarked(document, scene)
     frame = _frame(watermark=True)
     places = logos.with_watermark(
-        logos.brand_marks_on(frame, _marks()), logos.watermark_on(frame, _mark(), "bottom-right", design_height=DESIGN_H)
+        logos.brand_marks_on(frame, _marks()),
+        logos.watermark_on(frame, _mark(), "bottom-right", design_height=DESIGN_H),
     )
     finding = logos.duplicate_logo_finding(scene, places, at=2.0, watermarked=True)
     assert finding is not None and finding.kind == render_checks.DUPLICATE_LOGO

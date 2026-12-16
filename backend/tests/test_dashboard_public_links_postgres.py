@@ -104,7 +104,10 @@ def _definition(agent_id: uuid.UUID) -> dict:
         "title": "Ops",
         "dataSources": {
             "open": {"type": "static", "name": "Open findings", "options": {"shape": "number", "data": {"value": 37}}},
-            "q": {"type": "ask", "options": {"agent_id": str(agent_id), "question": "Which hosts are at risk?", "shape": "text"}},
+            "q": {
+                "type": "ask",
+                "options": {"agent_id": str(agent_id), "question": "Which hosts are at risk?", "shape": "text"},
+            },
             "q_top": {"type": "derived", "options": {"extends": "q", "steps": [{"op": "head", "count": 3}]}},
         },
         "visualizations": {
@@ -112,11 +115,21 @@ def _definition(agent_id: uuid.UUID) -> dict:
                 "type": "xtm.singlevalue",
                 "title": "Open",
                 "dataSources": {"primary": "open"},
-                "eventHandlers": [{"type": "drilldown.setToken", "options": {"tokens": [{"token": "picked", "key": "value"}]}}],
+                "eventHandlers": [
+                    {"type": "drilldown.setToken", "options": {"tokens": [{"token": "picked", "key": "value"}]}}
+                ],
             },
             "answer": {"type": "xtm.answer", "title": "Risk", "dataSources": {"primary": "q"}},
         },
-        "inputs": {"sev": {"type": "input.dropdown", "title": "Severity", "token": "sev", "defaultValue": "High", "options": {"items": [{"label": "High", "value": "High"}]}}},
+        "inputs": {
+            "sev": {
+                "type": "input.dropdown",
+                "title": "Severity",
+                "token": "sev",
+                "defaultValue": "High",
+                "options": {"items": [{"label": "High", "value": "High"}]},
+            }
+        },
         "layout": {
             "tabs": {"items": [{"layoutId": "main", "label": "Main"}]},
             "layoutDefinitions": {
@@ -226,7 +239,11 @@ async def test_a_manager_publishes_and_a_visitor_sees_the_snapshot_and_nothing_o
     assert snapshot["widgets"]["kpi"]["open_url"] is None
     # A question, and what derives from it, are never read for a snapshot.
     no_result = {"status": "error", "code": "no_result", "open_url": None}
-    assert (snapshot["sources"]["q"], snapshot["sources"]["q_top"], snapshot["widgets"]["answer"]) == (no_result, no_result, no_result)
+    assert (snapshot["sources"]["q"], snapshot["sources"]["q_top"], snapshot["widgets"]["answer"]) == (
+        no_result,
+        no_result,
+        no_result,
+    )
     assert "Which hosts" not in page.text
 
 
@@ -264,7 +281,13 @@ async def test_a_regenerated_or_turned_off_link_answers_nothing() -> None:
             gone = await visitor.get(f"/api/v1/public/dashboards/{second}")
             malformed = await visitor.get("/api/v1/public/dashboards/not-a-token")
     assert first != second
-    assert (old.status_code, new.status_code, off.status_code, gone.status_code, malformed.status_code) == (404, 200, 204, 404, 404)
+    assert (old.status_code, new.status_code, off.status_code, gone.status_code, malformed.status_code) == (
+        404,
+        200,
+        204,
+        404,
+        404,
+    )
     assert old.json() == gone.json() == malformed.json() == {"detail": "This dashboard is not available"}
     assert after.json() == {"enabled_on_platform": True, "url": None, "path": None, "created_at": None, "publisher_name": None, "refresh_minutes": None, "snapshot_at": None, "marking_ceiling": []}  # fmt: skip
 
@@ -388,7 +411,12 @@ async def test_administrators_review_every_published_link_and_no_one_else() -> N
     assert refused.status_code == 403
     assert listed.status_code == 200, listed.text
     [item] = listed.json()
-    assert (item["dashboard_id"], item["dashboard_title"], item["publisher_name"], item["refresh_minutes"]) == (str(ids.dashboard), "Ops", "Editor", 240)
+    assert (item["dashboard_id"], item["dashboard_title"], item["publisher_name"], item["refresh_minutes"]) == (
+        str(ids.dashboard),
+        "Ops",
+        "Editor",
+        240,
+    )
     # The link itself is not shown: a manager copies it from its dashboard.
     assert "public/dashboards" not in listed.text
     assert (as_manager.status_code, turned_off.status_code, not_admin.status_code) == (403, 204, 403)
@@ -447,8 +475,16 @@ async def test_publishing_again_applies_the_settings_asked_for_to_the_link_kept(
     # One address throughout: publishing again regenerates nothing.
     assert {r.json()["url"] for r in (first, same, again, refresh_only)} == {first.json()["url"]}
     # Nothing asked, nothing changed.
-    assert (same.json()["refresh_minutes"], same.json()["marking_ceiling"], same.json()["publisher_name"]) == (240, [], "Owner")
-    assert (again.json()["refresh_minutes"], again.json()["marking_ceiling"], again.json()["publisher_name"]) == (15, ["TLP:GREEN"], "Editor")
+    assert (same.json()["refresh_minutes"], same.json()["marking_ceiling"], same.json()["publisher_name"]) == (
+        240,
+        [],
+        "Owner",
+    )
+    assert (again.json()["refresh_minutes"], again.json()["marking_ceiling"], again.json()["publisher_name"]) == (
+        15,
+        ["TLP:GREEN"],
+        "Editor",
+    )
     assert (refresh_only.json()["refresh_minutes"], refresh_only.json()["marking_ceiling"]) == (60, ["TLP:GREEN"])
     # The first snapshot is the owner's; the ceiling is read at once with the editor's access, the refresh reads nothing.
     assert reads == [(ids.owner, ()), (ids.editor, ("TLP:GREEN",))]
@@ -469,11 +505,22 @@ async def test_whoever_changes_what_the_link_reads_becomes_its_publisher(monkeyp
             token = _token((await owner.post(_manage(ids), json={})).json()["url"])
         async with _client(scratch.sessions, ids.editor) as editor:
             # Moving a widget reads nothing new: the owner still publishes.
-            moved = await editor.patch(url(ids), json={"revision": 1, "operations": [{"op": "layout", "layoutId": "main", "items": [{"id": "kpi", "x": 0, "y": 6, "w": 6, "h": 6}]}]})
+            moved = await editor.patch(
+                url(ids),
+                json={
+                    "revision": 1,
+                    "operations": [
+                        {"op": "layout", "layoutId": "main", "items": [{"id": "kpi", "x": 0, "y": 6, "w": 6, "h": 6}]}
+                    ],
+                },
+            )
             async with _client(scratch.sessions, None) as visitor:
                 after_move = await visitor.get(f"/api/v1/public/dashboards/{token}")
             source = {"type": "static", "name": "Open findings", "options": {"shape": "number", "data": {"value": 41}}}
-            edited = await editor.patch(url(ids), json={"revision": 2, "operations": [{"op": "set", "path": "dataSources.open", "value": source}]})
+            edited = await editor.patch(
+                url(ids),
+                json={"revision": 2, "operations": [{"op": "set", "path": "dataSources.open", "value": source}]},
+            )
             state = await editor.get(_manage(ids))
         async with _client(scratch.sessions, None) as visitor:
             after_edit = await visitor.get(f"/api/v1/public/dashboards/{token}")
@@ -498,4 +545,3 @@ async def test_a_publisher_who_can_no_longer_edit_serves_nothing() -> None:
             page = await visitor.get(f"/api/v1/public/dashboards/{token}")
     assert downgraded.status_code == 200, downgraded.text
     assert page.status_code == 404
-

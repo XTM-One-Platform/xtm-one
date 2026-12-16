@@ -354,7 +354,11 @@ async def test_a_page_of_conversations_reads_the_link_once_and_asks_no_owner(mon
         return SimpleNamespace(id=uuid.uuid4(), channel=channel, user_id=user_id, agent_id=agent_id)
 
     owners = [uuid.uuid4() for _ in range(3)]
-    slack, teams, web = conv("slack", user_id=owners[0]), conv("teams", user_id=owners[1]), conv("web", user_id=owners[2])
+    slack, teams, web = (
+        conv("slack", user_id=owners[0]),
+        conv("teams", user_id=owners[1]),
+        conv("web", user_id=owners[2]),
+    )
     bound = conv("slack", user_id=owners[2], agent_id=uuid.uuid4())
     anonymous = conv("slack")
 

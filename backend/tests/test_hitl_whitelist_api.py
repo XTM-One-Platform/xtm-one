@@ -172,9 +172,7 @@ async def test_adding_an_empty_tool_key_is_rejected():
 # --- removing -----------------------------------------------------------
 
 
-async def test_removing_a_shipped_default_records_a_durable_override(
-    monkeypatch, _stub_audit
-):
+async def test_removing_a_shipped_default_records_a_durable_override(monkeypatch, _stub_audit):
     """The rule that makes a re-gating decision survive an upgrade."""
     shipped = next(iter(SHIPPED_DEFAULT_WHITELIST))
     recorded = {}
@@ -189,9 +187,7 @@ async def test_removing_a_shipped_default_records_a_durable_override(
     monkeypatch.setattr(whitelist_api, "load_overrides", _overrides)
     monkeypatch.setattr(whitelist_api, "set_override", _set)
 
-    await whitelist_api.remove_from_whitelist(
-        tool_key=shipped, request=_REQUEST, user=_ADMIN, db=_FakeDB()
-    )
+    await whitelist_api.remove_from_whitelist(tool_key=shipped, request=_REQUEST, user=_ADMIN, db=_FakeDB())
 
     assert recorded["action"] == "remove"
     assert _stub_audit[0]["details"]["outcome"] == "removed_from_shipped_default"
@@ -211,9 +207,7 @@ async def test_removing_an_admin_addition_clears_it(monkeypatch, _stub_audit):
     monkeypatch.setattr(whitelist_api, "load_overrides", _overrides)
     monkeypatch.setattr(whitelist_api, "clear_override", _clear)
 
-    await whitelist_api.remove_from_whitelist(
-        tool_key="delete_agent", request=_REQUEST, user=_ADMIN, db=_FakeDB()
-    )
+    await whitelist_api.remove_from_whitelist(tool_key="delete_agent", request=_REQUEST, user=_ADMIN, db=_FakeDB())
 
     assert cleared == ["delete_agent"]
     assert _stub_audit[0]["details"]["outcome"] == "cleared_admin_addition"
@@ -296,9 +290,7 @@ async def test_malformed_preference_id_is_404_not_500():
     assert exc.value.status_code == 404
 
 
-async def test_revocation_is_audited_with_the_impersonating_admin(
-    monkeypatch, _stub_audit
-):
+async def test_revocation_is_audited_with_the_impersonating_admin(monkeypatch, _stub_audit):
     admin_id = uuid.uuid4()
     user = SimpleNamespace(id=uuid.uuid4(), impersonated_by=admin_id)
 
@@ -308,9 +300,7 @@ async def test_revocation_is_audited_with_the_impersonating_admin(
     monkeypatch.setattr(approvals_api, "revoke_exception", _revoke)
     db = _FakeDB()
 
-    await approvals_api.revoke_my_tool_approval(
-        preference_id=str(uuid.uuid4()), request=_REQUEST, user=user, db=db
-    )
+    await approvals_api.revoke_my_tool_approval(preference_id=str(uuid.uuid4()), request=_REQUEST, user=user, db=db)
 
     assert _stub_audit[0]["details"]["impersonated_by"] == admin_id
     assert db.committed
@@ -345,9 +335,7 @@ def test_suggest_similar_never_suggests_the_input_itself():
     assert suggest_similar("delete_agent", {"delete_agent"}) is None
 
 
-async def test_adding_an_unrecognised_tool_is_accepted_but_flagged(
-    monkeypatch, _stub_audit
-):
+async def test_adding_an_unrecognised_tool_is_accepted_but_flagged(monkeypatch, _stub_audit):
     """Refusing would break whitelisting ahead of connecting an integration.
 
     So it is accepted — but silently accepting a typo is what made the entry
@@ -459,19 +447,15 @@ def _stub_platform_reads(monkeypatch):
     async def _known(_db):
         return set(SHIPPED_DEFAULT_WHITELIST) | reads
 
-    monkeypatch.setattr(
-        whitelist_api, "platform_read_default", _platform_read_default
-    )
+    monkeypatch.setattr(whitelist_api, "platform_read_default", _platform_read_default)
     monkeypatch.setattr(whitelist_api, "default_membership", _default_membership)
     monkeypatch.setattr(whitelist_api, "known_tool_names", _known)
     monkeypatch.setattr(whitelist_api, "provider_of", providers.get)
     return reads
 
 
-async def test_listing_attributes_platform_reads_to_their_platform(
-    monkeypatch, _stub_platform_reads
-):
-    """"Why is this exempt?" has a different answer here — a classifier, not us."""
+async def test_listing_attributes_platform_reads_to_their_platform(monkeypatch, _stub_platform_reads):
+    """ "Why is this exempt?" has a different answer here — a classifier, not us."""
     payload = await whitelist_api.list_whitelist(user=_ADMIN, db=_FakeDB())
 
     entries = {e["tool_key"]: e for e in payload["entries"]}
@@ -485,9 +469,7 @@ async def test_listing_attributes_platform_reads_to_their_platform(
     assert payload["platform_reads"]["openaev"]["exempt"] == ["get_openaev_asset"]
 
 
-async def test_listing_reports_re_gated_platform_reads_per_platform(
-    monkeypatch, _stub_platform_reads
-):
+async def test_listing_reports_re_gated_platform_reads_per_platform(monkeypatch, _stub_platform_reads):
     """The state in which the operator most needs the button that undoes it."""
 
     async def _overrides(_db):
@@ -505,9 +487,7 @@ async def test_listing_reports_re_gated_platform_reads_per_platform(
     }
 
 
-async def test_removing_a_platform_read_records_a_durable_override(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_removing_a_platform_read_records_a_durable_override(monkeypatch, _stub_audit, _stub_platform_reads):
     """The bug this closes: without it the removal was a silent no-op.
 
     Membership was tested against the shipped list alone, so re-gating a
@@ -522,17 +502,13 @@ async def test_removing_a_platform_read_records_a_durable_override(
 
     monkeypatch.setattr(whitelist_api, "set_override", _set)
 
-    await whitelist_api.remove_from_whitelist(
-        tool_key="search_opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB()
-    )
+    await whitelist_api.remove_from_whitelist(tool_key="search_opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB())
 
     assert recorded == {"tool_key": "search_opencti", "action": "remove"}
     assert _stub_audit[0]["details"]["outcome"] == "removed_from_platform_read"
 
 
-async def test_re_exempting_a_platform_read_clears_rather_than_pins(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_re_exempting_a_platform_read_clears_rather_than_pins(monkeypatch, _stub_audit, _stub_platform_reads):
     """Undoing a removal must not freeze the tool exempt.
 
     Pinning an ``add`` would keep it running unattended after a release that
@@ -563,9 +539,7 @@ async def test_re_exempting_a_platform_read_clears_rather_than_pins(
     assert _stub_audit[0]["details"]["outcome"] == "restored_platform_read"
 
 
-async def test_bulk_regate_covers_one_platform_only(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_bulk_regate_covers_one_platform_only(monkeypatch, _stub_audit, _stub_platform_reads):
     """Scoped per platform: rejecting OpenCTI reads says nothing about OpenAEV."""
     recorded = []
 
@@ -586,9 +560,7 @@ async def test_bulk_regate_covers_one_platform_only(
     assert _stub_audit[0]["details"]["outcome"] == "removed_from_platform_read_bulk"
 
 
-async def test_bulk_regate_skips_tools_already_re_gated(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_bulk_regate_skips_tools_already_re_gated(monkeypatch, _stub_audit, _stub_platform_reads):
     """Idempotent, and honest about it: the count reflects what changed."""
     recorded = []
 
@@ -610,9 +582,7 @@ async def test_bulk_regate_skips_tools_already_re_gated(
     assert result.changed == 1
 
 
-async def test_bulk_restore_clears_the_removals(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_bulk_restore_clears_the_removals(monkeypatch, _stub_audit, _stub_platform_reads):
     """Without this, a bulk re-gate is a one-way door 107 clicks wide."""
     cleared = []
 
@@ -626,9 +596,7 @@ async def test_bulk_restore_clears_the_removals(
     monkeypatch.setattr(whitelist_api, "load_overrides", _overrides)
     monkeypatch.setattr(whitelist_api, "clear_override", _clear)
 
-    result = await whitelist_api.restore_platform_reads(
-        provider="opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB()
-    )
+    result = await whitelist_api.restore_platform_reads(provider="opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB())
 
     assert sorted(cleared) == ["list_opencti_entities", "search_opencti"]
     assert result.changed == 2
@@ -642,14 +610,10 @@ async def test_bulk_restore_clears_the_removals(
         whitelist_api.restore_platform_reads,
     ],
 )
-async def test_bulk_actions_reject_a_provider_that_is_not_a_platform(
-    endpoint, _stub_platform_reads
-):
+async def test_bulk_actions_reject_a_provider_that_is_not_a_platform(endpoint, _stub_platform_reads):
     """``slack`` has read tools too; they are not governed by this control."""
     with pytest.raises(HTTPException) as exc:
-        await endpoint(
-            provider="slack", request=_REQUEST, user=_ADMIN, db=_FakeDB()
-        )
+        await endpoint(provider="slack", request=_REQUEST, user=_ADMIN, db=_FakeDB())
     assert exc.value.status_code == 404
 
 
@@ -699,9 +663,7 @@ async def test_removing_refuses_when_the_derived_layer_is_unknown(
     assert not _stub_audit, "and nothing may be recorded as though it had been"
 
 
-async def test_adding_refuses_when_the_derived_layer_is_unknown(
-    _stub_audit, _platform_reads_unavailable
-):
+async def test_adding_refuses_when_the_derived_layer_is_unknown(_stub_audit, _platform_reads_unavailable):
     """Same on the way in: restore-or-pin cannot be decided without the default."""
     with pytest.raises(HTTPException) as exc:
         await whitelist_api.add_to_whitelist(
@@ -726,9 +688,7 @@ async def test_bulk_actions_refuse_when_the_derived_layer_is_unknown(
 ):
     """A bulk action reporting `changed: 0` would read as "already done"."""
     with pytest.raises(HTTPException) as exc:
-        await endpoint(
-            provider="opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB()
-        )
+        await endpoint(provider="opencti", request=_REQUEST, user=_ADMIN, db=_FakeDB())
     assert exc.value.status_code == 503
     assert not _stub_audit
 
@@ -761,9 +721,7 @@ async def test_listing_reports_the_derived_layer_as_available_normally(
 # --- regressions found in review ----------------------------------------
 
 
-async def test_regated_platform_reads_are_not_listed_as_shipped_defaults(
-    monkeypatch, _stub_platform_reads
-):
+async def test_regated_platform_reads_are_not_listed_as_shipped_defaults(monkeypatch, _stub_platform_reads):
     """``removed_from_default`` carries the curated half only.
 
     The screen renders that list under "Shipped exempt, but re-gated here" with
@@ -783,9 +741,7 @@ async def test_regated_platform_reads_are_not_listed_as_shipped_defaults(
     assert payload["platform_reads"]["opencti"]["regated"] == ["search_opencti"]
 
 
-async def test_adding_an_already_exempt_tool_does_not_pin_it(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_adding_an_already_exempt_tool_does_not_pin_it(monkeypatch, _stub_audit, _stub_platform_reads):
     """Pinning an ``add`` on something already exempt outlives the reason for it.
 
     A frozen ``add`` keeps the tool running unattended after a release that
@@ -813,9 +769,7 @@ async def test_adding_an_already_exempt_tool_does_not_pin_it(
     assert _stub_audit[0]["details"]["outcome"] == "already_exempt"
 
 
-async def test_adding_an_already_exempt_shipped_tool_reports_that_layer(
-    monkeypatch, _stub_audit, _stub_platform_reads
-):
+async def test_adding_an_already_exempt_shipped_tool_reports_that_layer(monkeypatch, _stub_audit, _stub_platform_reads):
     """Same for the curated half — and it must not claim an admin added it."""
     shipped = next(iter(SHIPPED_DEFAULT_WHITELIST))
 

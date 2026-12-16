@@ -142,6 +142,6 @@ def test_the_docs_name_the_page():
 def test_the_quota_params_give_the_panel_the_route_xtm_one_leaves_off():
     # dev:lab-chatbot-quota-param: the package's quota indicator renders in the lab with no page-side script.
     host = (HOST / "lab-chatbot-host.tsx").read_text(encoding="utf-8")
-    assert '{ ...CHAT_PANEL_ENDPOINTS, quota: QUOTA_PATH }' in host
+    assert "{ ...CHAT_PANEL_ENDPOINTS, quota: QUOTA_PATH }" in host
     assert 'const QUOTA_PATH = "/web/chat/quota";' in host
     assert "quotaPayload(state)" in host

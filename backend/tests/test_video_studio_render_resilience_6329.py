@@ -76,7 +76,11 @@ async def test_a_worker_whose_chromium_gives_no_begun_frame_in_2_s_takes_screens
     monkeypatch.setattr(compositor, "_probe_begun_frame", hangs)
     found = await compositor.worker_capture()
     # Tried twice: 2 s, then 5 s for a Chromium starting cold.
-    assert (found.asked, found.mode, found.reason) == ("begin_frame", "screenshot", "no begun frame within 2 s, then 5 s")
+    assert (found.asked, found.mode, found.reason) == (
+        "begin_frame",
+        "screenshot",
+        "no begun frame within 2 s, then 5 s",
+    )
     # Probed once per worker: every render of it draws with what the probe settled.
     assert (await compositor.worker_capture()) is found and probes == [2.0, 5.0]
     assert await compositor.render_capture() == "screenshot"
@@ -94,7 +98,10 @@ async def test_a_worker_that_begins_a_frame_draws_begun_frames_until_they_fail_a
     compositor.start_capture_probe()
     found = await compositor.worker_capture()
     assert (found.mode, found.reason) == ("begin_frame", "a begun frame in 0.21 s")
-    assert found.words() == "Frames are begun one by one on the render worker (its probe at start: a begun frame in 0.21 s)."
+    assert (
+        found.words()
+        == "Frames are begun one by one on the render worker (its probe at start: a begun frame in 0.21 s)."
+    )
     # A render process takes what its worker handed it, never probes.
     monkeypatch.setenv(compositor.FRAME_CAPTURE_ENV, "screenshot")
     assert await compositor.render_capture() == "screenshot"
@@ -151,7 +158,9 @@ def test_the_worker_publishes_its_capture_once_probed(monkeypatch):
     asyncio.run(render_preflight.publish_worker())
     assert asyncio.run(render_preflight.worker_capacity())["capture"] is None
     # Probed meanwhile: published at once, never five minutes later.
-    monkeypatch.setattr(compositor, "_CAPTURE", [compositor.FrameCapture("begin_frame", "begin_frame", "a begun frame in 0.30 s")])
+    monkeypatch.setattr(
+        compositor, "_CAPTURE", [compositor.FrameCapture("begin_frame", "begin_frame", "a begun frame in 0.30 s")]
+    )
     asyncio.run(render_preflight.publish_worker())
     assert asyncio.run(render_preflight.worker_capacity())["capture"]["mode"] == "begin_frame"
 
@@ -223,7 +232,9 @@ def _exit(kind: str, **fields) -> render_process.RenderExit:
 
 @pytest.mark.parametrize("kind", ["memory", "stalled"])
 async def test_the_memory_ceiling_or_a_stall_runs_the_render_again_once_on_its_revision(row, kind):
-    outcome = await render_process.settle("r", _exit(kind), last_attempt=False, ceiling=4 << 30, stall_seconds=120, again=True)
+    outcome = await render_process.settle(
+        "r", _exit(kind), last_attempt=False, ceiling=4 << 30, stall_seconds=120, again=True
+    )
     assert outcome.kind == "again" and outcome.again["revision"] == 4
     assert outcome.again["cause"] == render_retry.cause_of_exit(kind)
     assert row.status == JOB_PENDING and row.marks[0]["stage"].startswith("Running again once on revision 4: ")
@@ -238,7 +249,9 @@ async def test_the_memory_ceiling_or_a_stall_runs_the_render_again_once_on_its_r
 
 async def test_a_video_changed_meanwhile_is_never_run_again(row):
     row.revision_kept = False
-    outcome = await render_process.settle("r", _exit("memory"), last_attempt=False, ceiling=4 << 30, stall_seconds=120, again=True)
+    outcome = await render_process.settle(
+        "r", _exit("memory"), last_attempt=False, ceiling=4 << 30, stall_seconds=120, again=True
+    )
     assert outcome.kind == "failed" and row.marks[0]["failure"] == render_retry.failure_record("memory", retried=None)
 
 
@@ -247,7 +260,9 @@ async def test_chromium_failing_the_last_attempt_runs_it_again_and_an_earlier_on
     failed = _exit("retry", error=said, cause=render_retry.CHROMIUM)
     earlier = await render_process.settle("r", failed, last_attempt=False, ceiling=None, stall_seconds=120, again=True)
     assert (earlier.kind, earlier.cause, row.marks) == ("retry", render_retry.CHROMIUM, [])
-    last = await render_process.settle("r", failed, last_attempt=True, ceiling=None, stall_seconds=120, again=True, attempt=(3, 3))
+    last = await render_process.settle(
+        "r", failed, last_attempt=True, ceiling=None, stall_seconds=120, again=True, attempt=(3, 3)
+    )
     assert last.kind == "again" and row.status == JOB_PENDING and "at 12% (Drawing frames (0%))" in last.error
     row.status, row.marks = JOB_RUNNING, []
     final = await render_process.settle(
@@ -257,7 +272,9 @@ async def test_chromium_failing_the_last_attempt_runs_it_again_and_an_earlier_on
     assert row.marks[0]["error"].endswith("This was its last attempt (3 of 3).")
     assert row.marks[0]["failure"]["cause"] == render_retry.CHROMIUM
     # A failure the video caused is no platform's: the engine's retry, as before.
-    plain = await render_process.settle("r", _exit("retry", error="KeyError"), last_attempt=True, ceiling=None, stall_seconds=120, again=True)
+    plain = await render_process.settle(
+        "r", _exit("retry", error="KeyError"), last_attempt=True, ceiling=None, stall_seconds=120, again=True
+    )
     assert plain.kind == "retry"
 
 
@@ -266,7 +283,9 @@ async def test_a_render_run_again_is_deferred_first_in_the_queue_with_no_attempt
 
     async def run_isolated(_render_id, **options):
         seen.update(options)
-        return runners.JobOutcome("again", "The render used 17 GiB.", cause="memory", again={"cause": "memory", "revision": 4})
+        return runners.JobOutcome(
+            "again", "The render used 17 GiB.", cause="memory", again={"cause": "memory", "revision": 4}
+        )
 
     async def no_wait(_render_id):
         return None
@@ -393,10 +412,14 @@ def test_a_walls_panes_are_said_once_together_never_one_more_on_each_save(monkey
 
     def pane(index: int, wall: int = 0) -> quality.QualityFinding:
         insert = f"insert/s1.{wall}.{index}|take:{TAKE}-{index}"
-        return quality.QualityFinding(0, "s1", "clip", "Wall", "insert_legibility", "advisory", "words", "content", insert=insert)
+        return quality.QualityFinding(
+            0, "s1", "clip", "Wall", "insert_legibility", "advisory", "words", "content", insert=insert
+        )
 
     # Two walls of four panes: the answer lists three of the first wall's.
-    report = quality.QualityReport(scene_count=1, findings=tuple(pane(n) for n in range(4)) + tuple(pane(n, 1) for n in range(4)))
+    report = quality.QualityReport(
+        scene_count=1, findings=tuple(pane(n) for n in range(4)) + tuple(pane(n, 1) for n in range(4))
+    )
     first = asyncio.run(insert_legibility.said_once("video", report, shown=3))
     assert len(first.findings) == 8
     # The first wall is remembered whole; the second, which the answer listed nothing of, is said by the next save.

@@ -196,15 +196,11 @@ async def test_a_task_past_its_deadline_times_out_before_it_starts():
     spawned = datetime.now(UTC) - timedelta(seconds=1800 + 30)
     deadline = spawned + timedelta(seconds=1800 + GRACE)
 
-    outcome, task = await _run_task(
-        timeout_seconds=1800, deadline_at=deadline, run_chat=chat
-    )
+    outcome, task = await _run_task(timeout_seconds=1800, deadline_at=deadline, run_chat=chat)
 
     chat.assert_not_awaited()
     assert outcome.status == "failed"
-    assert outcome.error == orchestration_engine.deadline_spent_message(
-        "Task", deadline
-    )
+    assert outcome.error == orchestration_engine.deadline_spent_message("Task", deadline)
     assert task.status == "failed"
 
 
@@ -219,18 +215,14 @@ async def test_a_setup_that_used_what_was_left_never_starts_the_turn(monkeypatch
         await asyncio.sleep(0.6)
         return 1800
 
-    monkeypatch.setattr(
-        "app.services.sub_agent.resolve_chat_sub_agent_timeout", _slow_budget
-    )
+    monkeypatch.setattr("app.services.sub_agent.resolve_chat_sub_agent_timeout", _slow_budget)
     deadline = datetime.now(UTC) + timedelta(seconds=GRACE + 0.3)
 
     outcome, task = await _run_task(timeout_seconds=None, deadline_at=deadline, run_chat=chat)
 
     chat.assert_not_awaited()
     assert outcome.status == "failed"
-    assert outcome.error == orchestration_engine.deadline_spent_message(
-        "Task", deadline
-    )
+    assert outcome.error == orchestration_engine.deadline_spent_message("Task", deadline)
     assert task.status == "failed"
 
 
@@ -256,9 +248,7 @@ async def test_a_timeout_on_a_bound_the_deadline_cut_is_credited_back_free(monke
     )
     monkeypatch.setattr(
         "app.services.sub_agent.bound_by_deadline",
-        lambda budget, deadline_at, **_kw: orchestration_engine.bound_by_deadline(
-            budget, deadline_at, now=frozen
-        ),
+        lambda budget, deadline_at, **_kw: orchestration_engine.bound_by_deadline(budget, deadline_at, now=frozen),
     )
     spawned = frozen - timedelta(seconds=1800 - 1.5)
     outcome, task = await _run_task(
@@ -535,9 +525,7 @@ def test_the_deadline_cut_the_budget_only_past_the_grace(budget, bound, cut):
 
 def test_a_deadline_is_spent_once_the_grace_is_all_that_is_left():
     assert not orchestration_engine.deadline_spent(None, now=NOW)
-    assert not orchestration_engine.deadline_spent(
-        NOW + timedelta(seconds=GRACE + 1), now=NOW
-    )
+    assert not orchestration_engine.deadline_spent(NOW + timedelta(seconds=GRACE + 1), now=NOW)
     assert orchestration_engine.deadline_spent(NOW + timedelta(seconds=GRACE), now=NOW)
     assert orchestration_engine.deadline_spent(NOW + timedelta(seconds=GRACE - 90), now=NOW)
 
@@ -552,21 +540,16 @@ def test_a_deadline_is_spent_once_the_grace_is_all_that_is_left():
     ],
     ids=["the-cut-bound-fired", "a-setup-call-timed-out", "the-budget-fired"],
 )
-def test_the_loop_timeout_is_the_deadlines_only_when_its_cut_bound_fired(
-    elapsed, cut, expected
-):
+def test_the_loop_timeout_is_the_deadlines_only_when_its_cut_bound_fired(elapsed, cut, expected):
     from app.services import assignment_engine
 
-    error = assignment_engine._loop_timeout_error(
-        600.0 if cut else 1800.0, 1800.0, elapsed, 50, deadline_cut=cut
-    )
+    error = assignment_engine._loop_timeout_error(600.0 if cut else 1800.0, 1800.0, elapsed, 50, deadline_cut=cut)
 
     assert type(error).__name__ == expected
     assert isinstance(error, TimeoutError)
     if expected == "DeadlineCutTimeoutError":
         assert str(error) == (
-            "Assignment timed out after 600s (max_iterations=50): what its "
-            "deadline left of its 1800s budget"
+            "Assignment timed out after 600s (max_iterations=50): what its deadline left of its 1800s budget"
         )
     else:
         assert "what its deadline left" not in str(error)
@@ -588,11 +571,7 @@ def test_an_assignment_timeout_the_deadline_cut_is_credited_free_and_classified(
     released_at = source.index("await release_db_connection_before_loop(db)", spent_at)
     last_bound_at = source.rindex("run_timeout = bound_by_deadline(timeout, deadline_at)")
     assert released_at < last_bound_at < loop_at
-    assert (
-        released_at
-        < source.rindex("deadline_cut = deadline_cut_budget(timeout, run_timeout)")
-        < loop_at
-    )
+    assert released_at < source.rindex("deadline_cut = deadline_cut_budget(timeout, run_timeout)") < loop_at
     assert "raise _loop_timeout_error(" in source
     assert "if isinstance(e, DeadlineCutTimeoutError)" in source
     assert "_free_credit = isinstance(e, DeadlineCutTimeoutError) or (" in source
@@ -632,9 +611,7 @@ async def test_an_assignment_run_past_its_deadline_times_out_before_it_starts(mo
     assert await engine.execute_assignment_run(str(run.id), deadline_at=deadline) is None
 
     assert run.status == "failed"
-    assert run.error == orchestration_engine.deadline_spent_message(
-        "Assignment run", deadline
-    )
+    assert run.error == orchestration_engine.deadline_spent_message("Assignment run", deadline)
     assert run.failure_cause == FailureCause.ENGINE_DEADLINE_EXCEEDED.value
     assert run.completed_at is not None
     spies.increment.assert_not_awaited()
@@ -656,9 +633,7 @@ async def test_a_re_run_past_its_deadline_charges_nothing_more(monkeypatch):
     run.trigger_context = _charged(run.user_id)
     engine, spies = _assignment_engine(monkeypatch, run)
 
-    await engine.execute_assignment_run(
-        str(run.id), deadline_at=datetime.now(UTC) + timedelta(seconds=GRACE - 30)
-    )
+    await engine.execute_assignment_run(str(run.id), deadline_at=datetime.now(UTC) + timedelta(seconds=GRACE - 30))
 
     assert run.status == "failed"
     spies.increment.assert_not_awaited()
@@ -671,9 +646,7 @@ async def test_a_re_run_past_its_deadline_charges_nothing_more(monkeypatch):
     ids=["agentic-ai-unavailable", "quota-store-unreachable"],
 )
 @pytest.mark.asyncio
-async def test_a_reclaimed_run_held_waits_as_it_was_before_its_lost_attempt(
-    monkeypatch, held_for
-):
+async def test_a_reclaimed_run_held_waits_as_it_was_before_its_lost_attempt(monkeypatch, held_for):
     """Held when the engine re-runs it, a run a lost attempt left ``running``
     waits in ``pending``, not shown running for the whole hold."""
     from app.services import ai_hold
@@ -705,9 +678,7 @@ async def test_a_first_attempt_held_keeps_its_status(monkeypatch):
     engine, _ = _assignment_engine(monkeypatch, run)
     stub_agentic_gate(monkeypatch, "ai_disabled")
 
-    assert await engine.execute_assignment_run(str(run.id), hold=True) == (
-        engine.RunHeld("ai_disabled")
-    )
+    assert await engine.execute_assignment_run(str(run.id), hold=True) == (engine.RunHeld("ai_disabled"))
     assert run.status == "delayed"
 
 

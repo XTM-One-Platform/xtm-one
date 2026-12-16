@@ -130,9 +130,7 @@ class TestMintFailure:
     async def test_an_inbound_or_foreign_row_is_left_alone(self, _fresh):
         # The settings UPDATE filters on the outbound direction: 0 rows.
         db = _DB([0])
-        assert not await credential_state.record_mint_failure(
-            _integration(), "x", session_factory=_factory(db)
-        )
+        assert not await credential_state.record_mint_failure(_integration(), "x", session_factory=_factory(db))
         assert len(db.statements) == 1
         assert db.rolled_back and not db.committed
         assert _fresh == []
@@ -156,9 +154,7 @@ class TestMintSuccess:
     @pytest.mark.asyncio
     async def test_a_mint_restores_connected_and_clears_the_error(self):
         db = _DB([1, 1])
-        assert await credential_state.record_mint_success(
-            _integration(status="error"), session_factory=_factory(db)
-        )
+        assert await credential_state.record_mint_success(_integration(status="error"), session_factory=_factory(db))
         stamp = _values(db.statements[0])
         assert isinstance(stamp["last_token_minted_at"], datetime)
         assert stamp["credential_error_code"] is None

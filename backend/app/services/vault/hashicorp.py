@@ -181,9 +181,7 @@ class HashiCorpVaultProvider(VaultProvider):
             return token
         async with self._login_lock:
             now = time.monotonic()
-            if self._token and now < self._token_expires_at and (
-                self._token != rejected or now < self._relogin_after
-            ):
+            if self._token and now < self._token_expires_at and (self._token != rejected or now < self._relogin_after):
                 return self._token
             self._login_backoff.check()
             self._token = None

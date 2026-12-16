@@ -116,12 +116,8 @@ async def paginate_graph_collection(
                 )
                 # Rebuild as a fresh dict (the original first-page params
                 # were already sent) so the retry omits $top.
-                first_page_params = {
-                    k: v for k, v in first_page_params.items() if k != "$top"
-                }
-                resp = await client.get(
-                    next_link, headers=headers, params=first_page_params
-                )
+                first_page_params = {k: v for k, v in first_page_params.items() if k != "$top"}
+                resp = await client.get(next_link, headers=headers, params=first_page_params)
                 if resp.status_code >= 400:
                     detail = _extract_error_detail(resp)
                     logger.warning(
@@ -132,9 +128,7 @@ async def paginate_graph_collection(
                     )
                     return []
             else:
-                logger.warning(
-                    "%s (HTTP %s): %s", error_prefix, resp.status_code, detail
-                )
+                logger.warning("%s (HTTP %s): %s", error_prefix, resp.status_code, detail)
                 return []
         data = resp.json()
         items.extend(data.get("value", []))

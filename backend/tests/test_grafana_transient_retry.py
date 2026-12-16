@@ -81,9 +81,7 @@ class _FakeResponse:
 
 
 def _build_executor(monkeypatch: pytest.MonkeyPatch, fake_safe_request):
-    monkeypatch.setattr(
-        "app.integrations.providers.grafana.safe_request", fake_safe_request
-    )
+    monkeypatch.setattr("app.integrations.providers.grafana.safe_request", fake_safe_request)
     executor = CallableToolExecutor()
     build_tools(token=build_dummy_token("grafana"), executor=executor)
     return executor
@@ -115,9 +113,7 @@ async def test_read_tools_opt_into_transient_retry(monkeypatch, tool_name, kwarg
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("tool_name", "kwargs"), _MUTATION_TOOLS)
-async def test_mutation_tools_do_not_retry_transient_statuses(
-    monkeypatch, tool_name, kwargs
-):
+async def test_mutation_tools_do_not_retry_transient_statuses(monkeypatch, tool_name, kwargs):
     """Mutations must not opt into the transient retry — a duplicate silence
     or annotation could be created if the first attempt actually succeeded
     behind a failing proxy."""
@@ -148,9 +144,7 @@ async def test_read_tool_recovers_from_transient_502(monkeypatch):
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx.Response(502, text="Bad Gateway")
-        return httpx.Response(
-            200, json={"commit": "abc123", "version": "10.4.2", "created": "now"}
-        )
+        return httpx.Response(200, json={"commit": "abc123", "version": "10.4.2", "created": "now"})
 
     async def fake_sleep(_secs):
         return None

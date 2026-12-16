@@ -85,7 +85,9 @@ def _integration_tool_names() -> set[str]:
     opencti = PROVIDER_TOOLS["opencti"]
     names.update(
         d.name
-        for d in opencti(build_dummy_token("opencti"), CallableToolExecutor(), refresh_fn=lambda: None, live_writes=True)
+        for d in opencti(
+            build_dummy_token("opencti"), CallableToolExecutor(), refresh_fn=lambda: None, live_writes=True
+        )
         if d.name
     )
     return names

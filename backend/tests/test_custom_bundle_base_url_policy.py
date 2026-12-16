@@ -193,7 +193,9 @@ async def test_a_slow_resolver_is_left_to_the_connection(monkeypatch):
     assert await assert_base_url_allowed("https://slow.acme.test", routed=False) is None
 
 
-@pytest.mark.parametrize("url", ["ftp://files.acme.test", "file:///etc/passwd", "https://", "not a url", "http://h:99999"])
+@pytest.mark.parametrize(
+    "url", ["ftp://files.acme.test", "file:///etc/passwd", "https://", "not a url", "http://h:99999"]
+)
 async def test_a_url_that_is_not_http_with_a_host_is_refused(save_dns, url):
     with pytest.raises(BaseURLRefusedError) as refused:
         await assert_base_url_allowed(url, routed=False)
@@ -220,9 +222,7 @@ def test_base_url_keys_are_the_default_and_every_key_a_tool_names():
     assert base_url_keys(_metadata()) == ["base_url", "upload_url"]
     assert base_url_keys({"available_tools": [{"execution": {"base_url_key": "api"}}]}) == ["api", "base_url"]
     assert base_url_keys(None) == ["base_url"]
-    assert base_url_keys({"tools": ["junk", {"execution": "junk"}, {"execution": {"base_url_key": 3}}]}) == [
-        "base_url"
-    ]
+    assert base_url_keys({"tools": ["junk", {"execution": "junk"}, {"execution": {"base_url_key": 3}}]}) == ["base_url"]
 
 
 # ── On save: the real routes ─────────────────────────────────────────────────

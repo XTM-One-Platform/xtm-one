@@ -58,7 +58,9 @@ async def training_datasets(db: AsyncSession, dataset_ids: Iterable[uuid.UUID]) 
     if not ids:
         return []
     rows = await db.execute(
-        select(Dataset.id, Dataset.name).where(Dataset.id.in_(ids), for_training_clause(Dataset.id)).order_by(Dataset.name)
+        select(Dataset.id, Dataset.name)
+        .where(Dataset.id.in_(ids), for_training_clause(Dataset.id))
+        .order_by(Dataset.name)
     )
     return [(row.id, row.name) for row in rows]
 

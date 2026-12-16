@@ -71,18 +71,14 @@ async def provision_builtin_content(
 
     # Seed pre-packaged agents, each in the modes its platform_targets name
     async with async_session() as db:
-        seeded_agents = await seed_builtin_agents(
-            db, platform_mode=seed_mode
-        )
+        seeded_agents = await seed_builtin_agents(db, platform_mode=seed_mode)
         if seeded_agents:
             logger.info("Provisioned %d pre-packaged agent(s)", seeded_agents)
 
     # Seed pre-packaged assignments on built-in agents (XTM One only) — e.g. the
     # weekly Exposure Briefing that powers the dashboard widget.
     async with async_session() as db:
-        seeded_asgmts = await seed_builtin_assignments(
-            db, platform_mode=seed_mode
-        )
+        seeded_asgmts = await seed_builtin_assignments(db, platform_mode=seed_mode)
         if seeded_asgmts:
             logger.info("Provisioned %d pre-packaged assignment(s)", seeded_asgmts)
 
@@ -96,9 +92,7 @@ async def provision_builtin_content(
 
     # Seed pre-packaged skills (XTM One only)
     async with async_session() as db:
-        seeded_skills = await seed_builtin_skills(
-            db, platform_mode=seed_mode
-        )
+        seeded_skills = await seed_builtin_skills(db, platform_mode=seed_mode)
         if seeded_skills:
             logger.info("Provisioned %d pre-packaged skill(s)", seeded_skills)
 
@@ -158,17 +152,13 @@ async def provision_builtin_content(
 
     # Seed pre-packaged integrations (XTM One only)
     async with async_session() as db:
-        seeded_ints = await seed_builtin_integrations(
-            db, platform_mode=seed_mode
-        )
+        seeded_ints = await seed_builtin_integrations(db, platform_mode=seed_mode)
         if seeded_ints:
             logger.info("Provisioned %d pre-packaged integration(s)", seeded_ints)
 
     # Seed pre-packaged knowledge bases (XTM One only)
     async with async_session() as db:
-        seeded_kbs = await seed_builtin_knowledge_bases(
-            db, platform_mode=seed_mode
-        )
+        seeded_kbs = await seed_builtin_knowledge_bases(db, platform_mode=seed_mode)
         if seeded_kbs:
             logger.info("Provisioned %d pre-packaged knowledge base(s)", seeded_kbs)
 
@@ -180,13 +170,9 @@ async def provision_builtin_content(
             seed_builtin_template_containers,
         )
 
-        seeded_containers = await seed_builtin_template_containers(
-            db, platform_mode=seed_mode
-        )
+        seeded_containers = await seed_builtin_template_containers(db, platform_mode=seed_mode)
         if seeded_containers:
-            logger.info(
-                "Provisioned %d built-in template container(s)", seeded_containers
-            )
+            logger.info("Provisioned %d built-in template container(s)", seeded_containers)
 
     # Then the brand ASSETS (logos, product marks) those containers reference by
     # role, with the packs of the brand asset source when one is set (Settings >
@@ -203,13 +189,9 @@ async def provision_builtin_content(
 
     # Seed pre-packaged intent bindings (XTM One only)
     async with async_session() as db:
-        seeded_bindings = await seed_builtin_intent_bindings(
-            db, platform_mode=seed_mode
-        )
+        seeded_bindings = await seed_builtin_intent_bindings(db, platform_mode=seed_mode)
         if seeded_bindings:
-            logger.info(
-                "Provisioned %d pre-packaged intent binding(s)", seeded_bindings
-            )
+            logger.info("Provisioned %d pre-packaged intent binding(s)", seeded_bindings)
 
     # Built-in benchmark datasets, then the evaluations that link them and the
     # built-in agents seeded above.
@@ -278,9 +260,7 @@ async def wire_default_agents() -> None:
     from app.models.user import User as _User
 
     async with async_session() as db:
-        ctem_r = await db.execute(
-            _sel(_Agent.id).where(_Agent.slug == "ctem-assistant").limit(1)
-        )
+        ctem_r = await db.execute(_sel(_Agent.id).where(_Agent.slug == "ctem-assistant").limit(1))
         ctem_id = ctem_r.scalar_one_or_none()
         if not ctem_id:
             return
@@ -352,10 +332,6 @@ async def provision_env_providers() -> None:
     # model is now yours" emails, from both callers alike.
     async with model_catalog_watch():
         active = await _seed_llm_providers_from_env()
-        active.update(
-            await _seed_xtm_one_embedding_server_from_env(
-                fill_embedding_default=not install_configured
-            )
-        )
+        active.update(await _seed_xtm_one_embedding_server_from_env(fill_embedding_default=not install_configured))
         await _prune_orphaned_env_providers(active)
     await _seed_langfuse_from_env()

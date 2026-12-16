@@ -121,7 +121,9 @@ async def _subjects(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
     }
     flows = {
         f.id: f
-        for f in (await db.execute(select(Flow).where(Flow.id.in_([lk.flow_id for lk in links if lk.flow_id])))).scalars()
+        for f in (
+            await db.execute(select(Flow).where(Flow.id.in_([lk.flow_id for lk in links if lk.flow_id])))
+        ).scalars()
     }
     externals = {
         x.id: x
@@ -143,28 +145,55 @@ async def _subjects(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
     for link in links:
         if link.agent_id and link.agent_id in agents:
             a = agents[link.agent_id]
-            out[link.evaluation_id].append({
-                "id": str(a.id), "kind": "agent", "name": a.name, "is_baseline": bool(link.is_baseline),
-                "builtin_tools": list(a.builtin_tool_ids or []),
-                "custom_tool_count": len(a.custom_tool_ids or []),
-                "mcp_server_count": len(a.mcp_server_ids or []),
-                "skills": [skill_names.get(str(s), str(s)) for s in (a.skill_ids or [])],
-                "max_iterations": a.max_iterations, "temperature": a.temperature, "model": a.llm_model,
-            })
+            out[link.evaluation_id].append(
+                {
+                    "id": str(a.id),
+                    "kind": "agent",
+                    "name": a.name,
+                    "is_baseline": bool(link.is_baseline),
+                    "builtin_tools": list(a.builtin_tool_ids or []),
+                    "custom_tool_count": len(a.custom_tool_ids or []),
+                    "mcp_server_count": len(a.mcp_server_ids or []),
+                    "skills": [skill_names.get(str(s), str(s)) for s in (a.skill_ids or [])],
+                    "max_iterations": a.max_iterations,
+                    "temperature": a.temperature,
+                    "model": a.llm_model,
+                }
+            )
         elif link.flow_id and link.flow_id in flows:
             f = flows[link.flow_id]
-            out[link.evaluation_id].append({
-                "id": str(f.id), "kind": "flow", "name": f.name, "is_baseline": bool(link.is_baseline),
-                "builtin_tools": [], "custom_tool_count": 0, "mcp_server_count": 0, "skills": [],
-                "max_iterations": None, "temperature": None, "model": None,
-            })
+            out[link.evaluation_id].append(
+                {
+                    "id": str(f.id),
+                    "kind": "flow",
+                    "name": f.name,
+                    "is_baseline": bool(link.is_baseline),
+                    "builtin_tools": [],
+                    "custom_tool_count": 0,
+                    "mcp_server_count": 0,
+                    "skills": [],
+                    "max_iterations": None,
+                    "temperature": None,
+                    "model": None,
+                }
+            )
         elif link.external_subject_id and link.external_subject_id in externals:
             x = externals[link.external_subject_id]
-            out[link.evaluation_id].append({
-                "id": str(x.id), "kind": x.kind, "name": x.name, "is_baseline": bool(link.is_baseline),
-                "builtin_tools": [], "custom_tool_count": 0, "mcp_server_count": 0, "skills": [],
-                "max_iterations": None, "temperature": x.temperature, "model": None,
-            })
+            out[link.evaluation_id].append(
+                {
+                    "id": str(x.id),
+                    "kind": x.kind,
+                    "name": x.name,
+                    "is_baseline": bool(link.is_baseline),
+                    "builtin_tools": [],
+                    "custom_tool_count": 0,
+                    "mcp_server_count": 0,
+                    "skills": [],
+                    "max_iterations": None,
+                    "temperature": x.temperature,
+                    "model": None,
+                }
+            )
     return out
 
 
@@ -179,7 +208,13 @@ def _is_uuid(value: str) -> bool:
 async def _datasets(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict[uuid.UUID, list[dict[str, Any]]]:
     ids = [e.id for e in evaluations]
     rows = await db.execute(
-        select(EvaluationDataset.evaluation_id, Dataset.id, Dataset.name, Dataset.evaluation_instructions, Dataset.description)
+        select(
+            EvaluationDataset.evaluation_id,
+            Dataset.id,
+            Dataset.name,
+            Dataset.evaluation_instructions,
+            Dataset.description,
+        )
         .join(Dataset, Dataset.id == EvaluationDataset.dataset_id)
         .where(EvaluationDataset.evaluation_id.in_(ids))
         .order_by(EvaluationDataset.position)
@@ -193,10 +228,15 @@ async def _datasets(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
     counts: dict[uuid.UUID, int] = {dataset_id: int(n) for dataset_id, n in count_rows.all()}
     out: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
     for evaluation_id, dataset_id, name, instructions, description in linked:
-        out[evaluation_id].append({
-            "id": str(dataset_id), "name": name, "entry_count": int(counts.get(dataset_id, 0)),
-            "instructions_digest": _digest(instructions), "description": description,
-        })
+        out[evaluation_id].append(
+            {
+                "id": str(dataset_id),
+                "name": name,
+                "entry_count": int(counts.get(dataset_id, 0)),
+                "instructions_digest": _digest(instructions),
+                "description": description,
+            }
+        )
     return out
 
 
@@ -204,9 +244,7 @@ def _subject_id(run: EvaluationRun) -> uuid.UUID | None:
     return subject_id(run)
 
 
-def _pick_runs(
-    runs: Sequence[EvaluationRun], wanted: set[uuid.UUID]
-) -> list[EvaluationRun]:
+def _pick_runs(runs: Sequence[EvaluationRun], wanted: set[uuid.UUID]) -> list[EvaluationRun]:
     """The runs an evaluation is compared with: the caller's when it named some of this
     evaluation's runs, else the newest completed run per subject and model (*runs* is
     newest first)."""
@@ -245,16 +283,20 @@ async def compare_evaluations(
     ids = [e.id for e in evaluations]
 
     completed = (
-        await db.execute(
-            select(EvaluationRun)
-            .where(
-                EvaluationRun.evaluation_id.in_(ids),
-                EvaluationRun.status == "completed",
-                EvaluationRun.arm == "real",
+        (
+            await db.execute(
+                select(EvaluationRun)
+                .where(
+                    EvaluationRun.evaluation_id.in_(ids),
+                    EvaluationRun.status == "completed",
+                    EvaluationRun.arm == "real",
+                )
+                .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
             )
-            .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_eval: dict[uuid.UUID, list[EvaluationRun]] = defaultdict(list)
     for run in completed:
         by_eval[run.evaluation_id].append(run)
@@ -267,15 +309,26 @@ async def compare_evaluations(
     results = (
         await db.execute(
             select(
-                EvaluationResult.id, EvaluationResult.run_id, EvaluationResult.entry_id,
-                EvaluationResult.execution_anomaly_kind, EvaluationResult.is_judge_failure,
-                EvaluationResult.duration_seconds, EvaluationResult.score,
+                EvaluationResult.id,
+                EvaluationResult.run_id,
+                EvaluationResult.entry_id,
+                EvaluationResult.execution_anomaly_kind,
+                EvaluationResult.is_judge_failure,
+                EvaluationResult.duration_seconds,
+                EvaluationResult.score,
                 EvaluationResult.execution_details["metric_results"],
                 EvaluationResult.execution_details[REFUSED_CALLS_KEY],
-                DatasetVersionEntry.entry_id, DatasetVersionEntry.position, DatasetVersionEntry.description,
-                DatasetVersionEntry.input_prompt, DatasetVersionEntry.expected_answer, DatasetVersionEntry.file_ids,
-                DatasetEntry.position, DatasetEntry.description, DatasetEntry.input_prompt,
-                DatasetEntry.expected_answer, DatasetEntry.file_ids,
+                DatasetVersionEntry.entry_id,
+                DatasetVersionEntry.position,
+                DatasetVersionEntry.description,
+                DatasetVersionEntry.input_prompt,
+                DatasetVersionEntry.expected_answer,
+                DatasetVersionEntry.file_ids,
+                DatasetEntry.position,
+                DatasetEntry.description,
+                DatasetEntry.input_prompt,
+                DatasetEntry.expected_answer,
+                DatasetEntry.file_ids,
             )
             .outerjoin(DatasetVersionEntry, DatasetVersionEntry.id == EvaluationResult.version_entry_id)
             .outerjoin(DatasetEntry, DatasetEntry.id == EvaluationResult.entry_id)
@@ -290,9 +343,28 @@ async def compare_evaluations(
     cells: list[dict[str, Any]] = []
     result_ids: list[uuid.UUID] = []
     for row in results:
-        (rid, run_id, live_id, anomaly, judge_failed, seconds, score, metric_results, refused,
-         v_entry, v_pos, v_desc, v_prompt, v_expected, v_files,
-         l_pos, l_desc, l_prompt, l_expected, l_files) = row
+        (
+            rid,
+            run_id,
+            live_id,
+            anomaly,
+            judge_failed,
+            seconds,
+            score,
+            metric_results,
+            refused,
+            v_entry,
+            v_pos,
+            v_desc,
+            v_prompt,
+            v_expected,
+            v_files,
+            l_pos,
+            l_desc,
+            l_prompt,
+            l_expected,
+            l_files,
+        ) = row
         snapshot = v_expected is not None
         expected = v_expected if snapshot else l_expected
         if expected is None:
@@ -313,39 +385,64 @@ async def compare_evaluations(
         occupied[slot] = entry_id
         key = slot[1]
         entry = entries.setdefault(key, {"key": key, "label": None, "members": {}})
-        member = entry["members"].setdefault(str(evaluation_id), {
-            "evaluation_id": str(evaluation_id), "entry_id": str(entry_id) if entry_id else None,
-            "position": position, "has_file": bool(v_files if snapshot else l_files),
-        })
+        member = entry["members"].setdefault(
+            str(evaluation_id),
+            {
+                "evaluation_id": str(evaluation_id),
+                "entry_id": str(entry_id) if entry_id else None,
+                "position": position,
+                "has_file": bool(v_files if snapshot else l_files),
+            },
+        )
         if entry["label"] is None:
-            entry["label"] = _label(v_desc if snapshot else l_desc, v_prompt if snapshot else l_prompt, member["position"])
+            entry["label"] = _label(
+                v_desc if snapshot else l_desc, v_prompt if snapshot else l_prompt, member["position"]
+            )
         result_ids.append(rid)
         counted = counts_in_headlines(_Counted(anomaly, bool(judge_failed)))
-        cells.append({
-            "run_id": str(run_id), "entry_key": key, "result_id": str(rid),
-            "counted": counted,
-            "anomaly": anomaly, "metrics": {}, "cost": None, "seconds": seconds,  # agent time
-            # tp / fp / fn of the metrics that report them, for precision and recall.
-            "counts": metric_counts(metric_results, prf_keys) if counted else {},
-            "unreadable": is_unreadable(metric_results),
-            "judge_score": judge_score(
-                score, scorer_selection=run_by_id[run_id].scorer_selection,
-                is_judge_failure=bool(judge_failed), anomaly=anomaly,
-            ),
-            "for_info": _for_info(
-                refused, counted, metric_results, prf_keys, score,
-                scorer_selection=run_by_id[run_id].scorer_selection, judge_failed=bool(judge_failed),
-            ),
-        })
+        cells.append(
+            {
+                "run_id": str(run_id),
+                "entry_key": key,
+                "result_id": str(rid),
+                "counted": counted,
+                "anomaly": anomaly,
+                "metrics": {},
+                "cost": None,
+                "seconds": seconds,  # agent time
+                # tp / fp / fn of the metrics that report them, for precision and recall.
+                "counts": metric_counts(metric_results, prf_keys) if counted else {},
+                "unreadable": is_unreadable(metric_results),
+                "judge_score": judge_score(
+                    score,
+                    scorer_selection=run_by_id[run_id].scorer_selection,
+                    is_judge_failure=bool(judge_failed),
+                    anomaly=anomaly,
+                ),
+                "for_info": _for_info(
+                    refused,
+                    counted,
+                    metric_results,
+                    prf_keys,
+                    score,
+                    scorer_selection=run_by_id[run_id].scorer_selection,
+                    judge_failed=bool(judge_failed),
+                ),
+            }
+        )
 
     metrics = pooled_quality_keys(family)
     wanted_keys = [m["key"] for m in metrics] + [COST_KEY]
     by_result: dict[str, dict[str, Any]] = {c["result_id"]: c for c in cells}
     if result_ids:
         rows = await db.execute(
-            select(EvaluationMetric.result_id, EvaluationMetric.key, EvaluationMetric.value,
-                   EvaluationMetric.numerator, EvaluationMetric.denominator)
-            .where(EvaluationMetric.result_id.in_(result_ids), EvaluationMetric.key.in_(wanted_keys))
+            select(
+                EvaluationMetric.result_id,
+                EvaluationMetric.key,
+                EvaluationMetric.value,
+                EvaluationMetric.numerator,
+                EvaluationMetric.denominator,
+            ).where(EvaluationMetric.result_id.in_(result_ids), EvaluationMetric.key.in_(wanted_keys))
         )
         for rid, key, value, numerator, denominator in rows.all():
             cell = by_result[str(rid)]
@@ -365,15 +462,20 @@ async def compare_evaluations(
     def run_view(run: EvaluationRun) -> dict[str, Any]:
         sid = _subject_id(run)
         return {
-            "id": str(run.id), "evaluation_id": str(run.evaluation_id),
-            "subject_id": str(sid) if sid else None, "subject_name": subject_names.get(str(sid)) if sid else None,
-            "model_id": run.model_id, "is_default_model": bool(run.is_default_model),
+            "id": str(run.id),
+            "evaluation_id": str(run.evaluation_id),
+            "subject_id": str(sid) if sid else None,
+            "subject_name": subject_names.get(str(sid)) if sid else None,
+            "model_id": run.model_id,
+            "is_default_model": bool(run.is_default_model),
             "created_at": run.created_at.isoformat() if run.created_at else None,
             "trigger_reason": run.trigger_reason,
             "launch_id": str(run.launch_id) if run.launch_id else None,
             "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
-            "metric_suite_version": run.metric_suite_version, "execution_mode": run.execution_mode,
-            "quality_score": run.quality_score, "completed_entries": run.completed_entries,
+            "metric_suite_version": run.metric_suite_version,
+            "execution_mode": run.execution_mode,
+            "quality_score": run.quality_score,
+            "completed_entries": run.completed_entries,
             "total_entries": run.total_entries,
             "completed_at": run.completed_at.isoformat() if run.completed_at else None,
             # The judge's run score, None when its judge was off.
@@ -392,11 +494,15 @@ async def compare_evaluations(
         "metrics": metrics,
         "evaluations": [
             {
-                "id": str(e.id), "name": e.name, "family": e.family,
+                "id": str(e.id),
+                "name": e.name,
+                "family": e.family,
                 "created_at": e.created_at.isoformat() if e.created_at else None,
-                "execution_mode": e.execution_mode, "timeout_seconds": e.timeout_seconds,
+                "execution_mode": e.execution_mode,
+                "timeout_seconds": e.timeout_seconds,
                 "judge_on": e.scorer_selection is None or "judge" in (e.scorer_selection or []),
-                "evaluator_model": e.evaluator_model, "judge_weights": e.sub_score_weights,
+                "evaluator_model": e.evaluator_model,
+                "judge_weights": e.sub_score_weights,
                 "judge_instructions_digest": _digest(
                     "\n".join(filter(None, [e.evaluation_instructions, e.evaluator_prompt]))
                 ),
@@ -408,8 +514,7 @@ async def compare_evaluations(
             for e in evaluations
         ],
         "entries": [
-            {"key": v["key"], "label": v["label"], "members": list(v["members"].values())}
-            for v in entries.values()
+            {"key": v["key"], "label": v["label"], "members": list(v["members"].values())} for v in entries.values()
         ],
         "cells": cells,
     }
@@ -439,7 +544,10 @@ def _for_info(
         "metrics": {},
         "counts": metric_counts(metric_results, prf_keys),
         "judge_score": judge_score(
-            score, scorer_selection=scorer_selection, is_judge_failure=judge_failed, anomaly=None,
+            score,
+            scorer_selection=scorer_selection,
+            is_judge_failure=judge_failed,
+            anomaly=None,
         ),
         "cause": cause,
     }

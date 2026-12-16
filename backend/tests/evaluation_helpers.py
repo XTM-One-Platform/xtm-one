@@ -158,9 +158,7 @@ def _check_headlines_signature() -> None:
 
 
 async def _start_episode(_db, *, run_id, entry_id, correlation_id=None):
-    return SimpleNamespace(
-        run_id=run_id, entry_id=entry_id, correlation_id=correlation_id, status="running", steps=[]
-    )
+    return SimpleNamespace(run_id=run_id, entry_id=entry_id, correlation_id=correlation_id, status="running", steps=[])
 
 
 async def _append_step(_db, *, episode, step):
@@ -407,9 +405,7 @@ async def run_on_postgres(
                     e.expected_answer = "the live answer, edited later"
                 pinned_versions = {str(dataset.id): 1}
             if tool_spans:
-                trace = LLMTrace(
-                    source="evaluation", name="agent turn", started_at=datetime.now(UTC), duration_ms=1500
-                )
+                trace = LLMTrace(source="evaluation", name="agent turn", started_at=datetime.now(UTC), duration_ms=1500)
                 s.add(trace)
                 await s.flush()
                 s.add_all(

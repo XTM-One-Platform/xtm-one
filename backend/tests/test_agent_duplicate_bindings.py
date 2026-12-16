@@ -18,9 +18,7 @@ def _ids(n: int) -> list[str]:
 
 
 def test_dropped_bindings_are_reported_as_counts_only():
-    warnings = agents_api._copy_warnings(
-        {"mcp_server_ids": 2, "integration_bindings": 1, "prompt_ids": 0}
-    )
+    warnings = agents_api._copy_warnings({"mcp_server_ids": 2, "integration_bindings": 1, "prompt_ids": 0})
 
     assert warnings == [
         "2 MCP servers of the original agent were not copied: you cannot use them.",

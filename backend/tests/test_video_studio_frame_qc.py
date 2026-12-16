@@ -110,7 +110,12 @@ def shot(monkeypatch):
         provider="gemini",
         model="veo-3.1-generate-preview",
         prompt="A slow push in on the booth",
-        params={"provider_id": str(uuid.uuid4()), "duration_seconds": 8, "reference_file_id": START, "content_check": False},
+        params={
+            "provider_id": str(uuid.uuid4()),
+            "duration_seconds": 8,
+            "reference_file_id": START,
+            "content_check": False,
+        },
         status=JOB_PENDING,
     )
     world = SimpleNamespace(
@@ -189,7 +194,11 @@ def shot(monkeypatch):
 
 
 def test_a_made_shot_keeps_its_three_frames_and_measures_them(shot):
-    shot.texts = {"start_picture": "Live threat intelligence", "first_frame": "Live threat intellgence", "last_frame": ""}
+    shot.texts = {
+        "start_picture": "Live threat intelligence",
+        "first_frame": "Live threat intellgence",
+        "last_frame": "",
+    }
     asyncio.run(runners.run_clip(str(shot.row.id)))
     row = shot.row
     assert row.status == JOB_READY
@@ -251,7 +260,10 @@ def test_each_kept_frame_says_what_it_is(shot):
     assert by_name["first.jpg"].startswith('The first frame (0.0 s) of the AI shot "A slow push in on the booth", ')
     assert f"keeps {kept['reference_ssim']:.2f} of its start frame's structure" in by_name["first.jpg"]
     assert by_name["mid.jpg"].startswith("The middle frame (4.0 s) of the AI shot")
-    assert by_name["last.jpg"].startswith("The last frame (8.0 s)") and f"{kept['motion_ssim']:.2f} of the first" in by_name["last.jpg"]
+    assert (
+        by_name["last.jpg"].startswith("The last frame (8.0 s)")
+        and f"{kept['motion_ssim']:.2f} of the first" in by_name["last.jpg"]
+    )
     assert by_name["poster.jpg"].startswith('The poster of the AI shot "A slow push in on the booth"')
 
 
@@ -270,8 +282,10 @@ def test_a_drifted_take_generated_again_replaces_its_frames_with_its_take(shot, 
     old = frame_qc.frame_file_ids(shot.row.params)
 
     async def resolve(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
-        return SimpleNamespace(max_reference_images=lambda m: 0, reference_images_with_start_frame=lambda m: True), model, SimpleNamespace(
-            id=uuid.uuid4(), provider="gemini"
+        return (
+            SimpleNamespace(max_reference_images=lambda m: 0, reference_images_with_start_frame=lambda m: True),
+            model,
+            SimpleNamespace(id=uuid.uuid4(), provider="gemini"),
         )
 
     async def enqueue(*_args, **_kwargs):
@@ -303,7 +317,11 @@ def test_frames_that_cannot_be_cut_leave_the_shot_ready_and_say_the_threshold_wa
     assert shot.row.status == JOB_READY and frame_qc.cut_file_ids(shot.row.params) == []
     # No frame, no measure: only the text check's record, which reads its own frames, stays with the take.
     summary = frame_qc.summary(shot.row.params)
-    assert summary["frame_qc"] is None and summary["first_frame_file_id"] is None and summary["text_check"]["status"] == "passed"
+    assert (
+        summary["frame_qc"] is None
+        and summary["first_frame_file_id"] is None
+        and summary["text_check"]["status"] == "passed"
+    )
     assert any("min_reference_similarity was not applied" in note for note in shot.row.params["notes"])
 
 
@@ -315,12 +333,25 @@ def test_a_shot_without_a_start_frame_measures_only_its_motion(shot):
 
 
 def test_the_frames_of_a_shot_go_with_it():
-    params = {frame_qc.QC_KEY: {"first_frame_file_id": "a", "mid_frame_file_id": "b", "last_frame_file_id": "c", "motion_ssim": 0.9}}
+    params = {
+        frame_qc.QC_KEY: {
+            "first_frame_file_id": "a",
+            "mid_frame_file_id": "b",
+            "last_frame_file_id": "c",
+            "motion_ssim": 0.9,
+        }
+    }
     assert frame_qc.frame_file_ids(params) == ["a", "b", "c"]
     assert frame_qc.frame_file_ids({}) == [] and frame_qc.summary({})["frame_qc"] is None
     from app.services.video_studio.jobs import serialize_clip
 
     served = serialize_clip(
-        VideoClip(id=uuid.uuid4(), provider="gemini", model="veo", prompt="x", params=params, status=JOB_READY, keep=False)
+        VideoClip(
+            id=uuid.uuid4(), provider="gemini", model="veo", prompt="x", params=params, status=JOB_READY, keep=False
+        )
     )
-    assert (served["first_frame_file_id"], served["last_frame_file_id"], served["frame_qc"]) == ("a", "c", {"motion_ssim": 0.9})
+    assert (served["first_frame_file_id"], served["last_frame_file_id"], served["frame_qc"]) == (
+        "a",
+        "c",
+        {"motion_ssim": 0.9},
+    )

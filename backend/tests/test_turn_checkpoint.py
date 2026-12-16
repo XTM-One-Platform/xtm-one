@@ -211,9 +211,7 @@ async def test_a_malformed_checkpoint_resumes_what_is_sound_in_it():
     ]
     resumed = await load_resumable(_ReadDb((stored, None, now)), CONV, now=now)
     assert resumed.entries == sound
-    assert (await load_resumable(_ReadDb(({"x": 1}, None, now)), CONV, now=now)) == (
-        ResumedWork(found=True)
-    )
+    assert (await load_resumable(_ReadDb(({"x": 1}, None, now)), CONV, now=now)) == (ResumedWork(found=True))
 
 
 async def test_an_unreadable_checkpoint_costs_the_resume_only():

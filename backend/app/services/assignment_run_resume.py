@@ -195,8 +195,7 @@ class RunCheckpoint(TaskCheckpoint):
             return
         if not await _set_if_not_later(client, key, payload, self.place):
             logger.info(
-                "Assignment run checkpoint %s not written by attempt %s: a later attempt owns it, "
-                "or the run ended",
+                "Assignment run checkpoint %s not written by attempt %s: a later attempt owns it, or the run ended",
                 self.task_id,
                 self.place,
             )

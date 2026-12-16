@@ -38,7 +38,6 @@ ADMIN_CLIENT_ID = "admin-app-client-id-4299"
 OWN_CLIENT_ID = "users-own-app-client-id"
 
 
-
 @pytest.fixture(autouse=True)
 def _strict_admin_app_scoping(monkeypatch):
     """These tests pin the admin-app narrowing, which INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION turns on.
@@ -131,9 +130,7 @@ class _Session:
         return None
 
 
-async def _load(
-    agents, assignment_rows, integration_rows, *, oauth_default="admin", visibility=None
-):
+async def _load(agents, assignment_rows, integration_rows, *, oauth_default="admin", visibility=None):
     """``visibility`` scripts the two queries ``_foreign_visible_by_owner``
     issues for a foreign candidate: ``(memberships, visible (id, owner) rows)``."""
     od = _admin_default() if oauth_default == "admin" else oauth_default
@@ -291,9 +288,7 @@ async def test_foreign_visibility_uses_the_owners_groups_and_no_admin_bypass(mon
     monkeypatch.setattr(helpers, "user_visible_filter", _filter)
     rows = {
         own_integ: webhooks._IntegrationRow(*_row(own_integ, owner)),
-        foreign_integ: webhooks._IntegrationRow(
-            *_row(foreign_integ, uuid.uuid4(), share_acknowledged=True)
-        ),
+        foreign_integ: webhooks._IntegrationRow(*_row(foreign_integ, uuid.uuid4(), share_acknowledged=True)),
     }
     session = _Session(
         [
@@ -301,9 +296,7 @@ async def test_foreign_visibility_uses_the_owners_groups_and_no_admin_bypass(mon
             _Result(rows=[(foreign_integ, str(owner))]),
         ]
     )
-    visible = await webhooks._foreign_visible_by_owner(
-        session, {owner: (str(own_integ), str(foreign_integ))}, rows
-    )
+    visible = await webhooks._foreign_visible_by_owner(session, {owner: (str(own_integ), str(foreign_integ))}, rows)
     assert visible == {owner: {foreign_integ}}
     assert calls["filter"][1:3] == (owner, ["group-1"])
     assert "is_admin" not in calls["filter"][3]
@@ -479,9 +472,7 @@ async def test_the_loader_carries_the_recorded_installations():
 
 def _patch_dedup():
     return (
-        patch.object(
-            webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))
-        ),
+        patch.object(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))),
         patch.object(webhooks, "_finalize_dedup", AsyncMock(side_effect=lambda _k, r: r)),
         patch.object(webhooks, "_release_webhook_dedup_slot", AsyncMock()),
     )
@@ -513,9 +504,7 @@ async def _deliver(
     reads after the integrations (the ``_foreign_visible_by_owner`` queries)."""
     owner, agent_id, wf_id, integ = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     bindings = {"github": [str(integ)]} if fresh_bindings == "same" else fresh_bindings
-    agent = SimpleNamespace(
-        id=agent_id, name="Repo Agent", enabled=True, user_id=owner, integration_bindings=bindings
-    )
+    agent = SimpleNamespace(id=agent_id, name="Repo Agent", enabled=True, user_id=owner, integration_bindings=bindings)
     config = {"provider": "github", "event": "issues"}
     if fresh_pin is not None:
         config["integration_id"] = fresh_pin
@@ -552,9 +541,7 @@ async def _deliver(
         patch.object(webhooks, "async_session", new=lambda: session),
         patch.object(webhooks, "trigger_assignment", new=trigger),
     ):
-        response = await webhooks.receive_provider_webhook(
-            "github", _request(json.dumps(payload).encode())
-        )
+        response = await webhooks.receive_provider_webhook("github", _request(json.dumps(payload).encode()))
     return response, trigger
 
 
@@ -580,9 +567,7 @@ def _routing_with_ids(agent_id, wf_id, integ):
 
 @pytest.mark.asyncio
 async def test_a_client_id_replaced_since_the_snapshot_stops_the_delivery_now():
-    response, trigger = await _deliver(
-        [lambda i, o: _row(i, o, client_id=OWN_CLIENT_ID)]
-    )
+    response, trigger = await _deliver([lambda i, o: _row(i, o, client_id=OWN_CLIENT_ID)])
     assert response["count"] == 0
     trigger.assert_not_awaited()
 
@@ -606,9 +591,7 @@ async def test_a_binding_removed_since_the_snapshot_stops_the_delivery_now():
 
 @pytest.mark.asyncio
 async def test_a_pin_moved_to_another_integration_since_the_snapshot_stops_the_delivery_now():
-    response, trigger = await _deliver(
-        [lambda i, o: _row(i, o)], fresh_pin=str(uuid.uuid4())
-    )
+    response, trigger = await _deliver([lambda i, o: _row(i, o)], fresh_pin=str(uuid.uuid4()))
     assert response["count"] == 0
     trigger.assert_not_awaited()
 
@@ -750,9 +733,7 @@ async def test_an_admin_client_id_unreadable_on_the_fresh_row_refuses_and_frees_
     release = AsyncMock()
     trigger = AsyncMock(return_value="run-1")
     with (
-        patch.object(
-            webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "k"))
-        ),
+        patch.object(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "k"))),
         patch.object(webhooks, "_release_webhook_dedup_slot", release),
         patch.object(webhooks, "async_session", new=lambda: session),
         patch.object(webhooks, "trigger_assignment", new=trigger),
@@ -770,9 +751,7 @@ async def test_an_integration_with_an_unreadable_client_id_is_named_once(caplog)
     row = (integ, "github", owner, "oauth", False, "not-a-fernet-token", None)
     with caplog.at_level(logging.WARNING, logger=webhooks.__name__):
         for _ in range(2):
-            routing = await _load(
-                [(agent, owner, {"github": [str(integ)]})], [_issue_assignment(agent)], [row]
-            )
+            routing = await _load([(agent, owner, {"github": [str(integ)]})], [_issue_assignment(agent)], [row])
             assert _reachable(routing) == []
     warnings = [r for r in caplog.records if str(integ) in r.getMessage()]
     assert len(warnings) == 1
@@ -786,9 +765,7 @@ async def test_an_integration_with_an_unreadable_config_is_named_once(caplog):
     row = (integ, "github", owner, "oauth", False, encrypt_value(ADMIN_CLIENT_ID), "garbled")
     with caplog.at_level(logging.WARNING, logger=webhooks.__name__):
         for _ in range(2):
-            routing = await _load(
-                [(agent, owner, {"github": [str(integ)]})], [_issue_assignment(agent)], [row]
-            )
+            routing = await _load([(agent, owner, {"github": [str(integ)]})], [_issue_assignment(agent)], [row])
             # Still reached by a delivery naming no installation.
             assert routing.matchers[0].integrations == ((str(integ), frozenset()),)
     warnings = [r for r in caplog.records if str(integ) in r.getMessage()]

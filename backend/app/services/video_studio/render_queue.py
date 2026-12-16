@@ -164,7 +164,9 @@ def wait_of(running: Sequence[Any], ahead: Sequence[Any], *, now: datetime | Non
     )
 
 
-async def read(session: Any, being_made: Any, queued_ahead: Sequence[Any], *, now: datetime | None = None) -> RenderWait:
+async def read(
+    session: Any, being_made: Any, queued_ahead: Sequence[Any], *, now: datetime | None = None
+) -> RenderWait:
     """:func:`wait_of` read on *session* at *now*: the whole renders whose execution on the render lane is
     *being_made*, and those whose execution matches *queued_ahead* (``jobs.queue_place``'s conditions), in queue
     order."""

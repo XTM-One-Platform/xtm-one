@@ -91,7 +91,9 @@ def test_the_arr_bridge_example_validates_adds_up_and_is_taught():
     description = guidance.build_generate_presentation_description()
     assert json.dumps(example, ensure_ascii=False, separators=(",", ":")) in description
     charts = next(part for part in description.split("\n\n") if part.startswith("CHARTS:"))
-    assert "/ waterfall / butterfly / map)" in charts and "`totals`" in charts and "refused with the gap named" in charts
+    assert (
+        "/ waterfall / butterfly / map)" in charts and "`totals`" in charts and "refused with the gap named" in charts
+    )
 
 
 def test_the_butterfly_example_is_the_issue_s_pyramid_and_validates_where_a_deck_puts_it():
@@ -159,7 +161,10 @@ def test_the_map_example_validates_and_the_tool_says_the_pptx_carries_a_picture(
     assert guidance._compact(example) in charts
     assert "ISO 3166-1 alpha-2 codes" in charts and "region europe / americas / apac" in charts
     assert "refused with its index named" in charts
-    assert "the PPTX carries the map as a picture with its title, caption and legend as text - not an editable chart" in charts
+    assert (
+        "the PPTX carries the map as a picture with its title, caption and legend as text - not an editable chart"
+        in charts
+    )
     # The stepped legend and the markers switch, one sentence.
     assert "legend_style classes trades the ramp for at most five flat classes listed beside the map" in charts
     assert "(classes 2-7 forces the count)" in charts and "markers false drops the dot" in charts
@@ -176,7 +181,11 @@ def test_the_frontend_chart_catalog_draws_every_chart_example_the_tool_teaches()
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     taught = {"chart": guidance.BLOCK_EXAMPLES["chart"]}
     taught.update(
-        {name.removesuffix("_EXAMPLE").lower(): value for name, value in vars(guidance).items() if name.endswith("_CHART_EXAMPLE")}
+        {
+            name.removesuffix("_EXAMPLE").lower(): value
+            for name, value in vars(guidance).items()
+            if name.endswith("_CHART_EXAMPLE")
+        }
     )
     assert {"waterfall_chart", "dual_axis_chart", "butterfly_chart", "map_chart"} <= taught.keys()
     assert catalog == taught
@@ -303,7 +312,7 @@ def test_the_description_is_built_from_the_reference_plus_every_section():
     # layout and block and how to read their fields, and no longer carries them.
     assert spec_reference() not in description
     assert guidance.format_block_examples() not in description
-    assert 'get_presentation(reference=' in description
+    assert "get_presentation(reference=" in description
     for name in (*SLIDE_LAYOUTS, *BLOCK_TYPES):
         assert name in description, name
     assert guidance.format_layout_examples() in description

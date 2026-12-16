@@ -93,9 +93,7 @@ async def ee_platform_status(
 _MODULE_PLATFORM_TYPES = frozenset({"opencti", "openaev", "opencrq"})
 
 
-def xtm_sublicensed_ids(
-    xtm_info: XTMLicenseInfo, platform_identifier: str
-) -> list[str]:
+def xtm_sublicensed_ids(xtm_info: XTMLicenseInfo, platform_identifier: str) -> list[str]:
     """Sub-licensed platform ids of the Filigran license for a platform type.
 
     Single source of truth for the platform-type → ids mapping shared by the platform API's

@@ -86,7 +86,17 @@ def test_a_card_carrying_the_brand_has_no_watermark_over_it():
 
 def test_duplicate_logo_refuses_the_next_render():
     assert render_checks.DUPLICATE_LOGO in render_checks.PICTURE_KINDS
-    checks = {"findings": [{"kind": render_checks.DUPLICATE_LOGO, "severity": render_checks.FAIL, "at": 1.0, "scene_id": "s1", "message": "m"}]}
+    checks = {
+        "findings": [
+            {
+                "kind": render_checks.DUPLICATE_LOGO,
+                "severity": render_checks.FAIL,
+                "at": 1.0,
+                "scene_id": "s1",
+                "message": "m",
+            }
+        ]
+    }
     assert render_checks.open_findings(checks, same_quality=False)
 
 

@@ -60,9 +60,7 @@ class WhitelistUnavailableError(RuntimeError):
     """
 
 
-async def resolve_whitelist(
-    db: AsyncSession, *, reach: dict[str, set[str]] | None = None
-) -> frozenset[str]:
+async def resolve_whitelist(db: AsyncSession, *, reach: dict[str, set[str]] | None = None) -> frozenset[str]:
     """Return the effective set of tool names exempt from human approval.
 
     Resolve this ONCE per run and reuse it. Membership is consulted on every
@@ -79,9 +77,7 @@ async def resolve_whitelist(
             treat this as "gate everything" — never as "nothing is whitelisted".
     """
     try:
-        result = await db.execute(
-            select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action)
-        )
+        result = await db.execute(select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action))
         overrides = result.all()
     except Exception as exc:  # deliberately broad — see the docstring below
         # Any failure here is a failure to know the answer. Converting it into
@@ -89,9 +85,7 @@ async def resolve_whitelist(
         # worse, a partial read would under-gate. Fail loudly and let the caller
         # apply the fail-closed policy.
         logger.error("hitl_whitelist_resolution_failed", exc_info=exc)
-        raise WhitelistUnavailableError(
-            "Could not resolve the HITL whitelist"
-        ) from exc
+        raise WhitelistUnavailableError("Could not resolve the HITL whitelist") from exc
 
     additions = {key for key, action in overrides if action == ACTION_ADD}
     removals = {key for key, action in overrides if action == ACTION_REMOVE}
@@ -105,9 +99,7 @@ async def resolve_whitelist(
     try:
         default = await default_membership(db, reach=reach)
     except PlatformReadsUnavailableError:
-        logger.error(
-            "Platform reads unavailable — gating every platform tool call"
-        )
+        logger.error("Platform reads unavailable — gating every platform tool call")
         default = SHIPPED_DEFAULT_WHITELIST
         if reach is not None:
             from app.tools.approval import REACH_PRODUCT
@@ -155,16 +147,12 @@ async def resolve_vetoed(db: AsyncSession) -> frozenset[str]:
     """
     try:
         result = await db.execute(
-            select(HitlWhitelistOverride.tool_key).where(
-                HitlWhitelistOverride.action == ACTION_REMOVE
-            )
+            select(HitlWhitelistOverride.tool_key).where(HitlWhitelistOverride.action == ACTION_REMOVE)
         )
         return frozenset(key for (key,) in result.all() if key)
     except Exception as exc:
         logger.error("hitl_veto_resolution_failed", exc_info=exc)
-        raise WhitelistUnavailableError(
-            "Could not resolve the HITL re-gates"
-        ) from exc
+        raise WhitelistUnavailableError("Could not resolve the HITL re-gates") from exc
 
 
 class PlatformReadsUnavailableError(RuntimeError):
@@ -218,15 +206,11 @@ async def platform_read_default(db: AsyncSession) -> frozenset[str]:
         with contextlib.suppress(Exception):
             await db.rollback()
         logger.error("hitl_platform_reads_unavailable", exc_info=exc)
-        raise PlatformReadsUnavailableError(
-            "Could not resolve which platforms are registered"
-        ) from exc
+        raise PlatformReadsUnavailableError("Could not resolve which platforms are registered") from exc
     return read_tools_for(governed)
 
 
-async def default_membership(
-    db: AsyncSession, *, reach: dict[str, set[str]] | None = None
-) -> frozenset[str]:
+async def default_membership(db: AsyncSession, *, reach: dict[str, set[str]] | None = None) -> frozenset[str]:
     """Everything exempt before this deployment's overrides are applied.
 
     Three layers, all owned by the product rather than the operator: the curated
@@ -261,9 +245,7 @@ async def default_membership(
 
 async def load_overrides(db: AsyncSession) -> dict[str, str]:
     """Return ``{tool_key: action}`` for every administrator override."""
-    result = await db.execute(
-        select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action)
-    )
+    result = await db.execute(select(HitlWhitelistOverride.tool_key, HitlWhitelistOverride.action))
     return {key: action for key, action in result.all()}
 
 
@@ -328,11 +310,7 @@ async def set_override(
 
 async def clear_override(db: AsyncSession, tool_key: str) -> bool:
     """Drop an administrator override, returning the tool to its shipped state."""
-    existing = await db.scalar(
-        select(HitlWhitelistOverride).where(
-            HitlWhitelistOverride.tool_key == tool_key
-        )
-    )
+    existing = await db.scalar(select(HitlWhitelistOverride).where(HitlWhitelistOverride.tool_key == tool_key))
     if existing is None:
         return False
     await db.delete(existing)
@@ -428,9 +406,7 @@ async def _platform_approvals_off(db: AsyncSession) -> bool | None:
     except Exception:
         with contextlib.suppress(Exception):
             await db.rollback()
-        logger.exception(
-            "Could not read the platform approval switch — gating normally"
-        )
+        logger.exception("Could not read the platform approval switch — gating normally")
         return None
     # No row yet (fresh install, settings never saved) means the default:
     # approvals are on.
@@ -452,9 +428,7 @@ async def resolve_platform_kill_switch(db: AsyncSession) -> str | None:
     return None
 
 
-async def resolve_gate_suppression(
-    db: AsyncSession, user_id, *, is_company_managed: bool = False
-) -> str | None:
+async def resolve_gate_suppression(db: AsyncSession, user_id, *, is_company_managed: bool = False) -> str | None:
     """Whether the approval gate is switched off wholesale, and by whom.
 
     Two switches sit ABOVE the per-tool decision table and this is their single
@@ -510,9 +484,7 @@ async def resolve_gate_suppression(
     try:
         from app.models.user import User
 
-        allows_all = await db.scalar(
-            select(User.approve_all_tools).where(User.id == user_id)
-        )
+        allows_all = await db.scalar(select(User.approve_all_tools).where(User.id == user_id))
         if allows_all:
             from app.tools.approval import OUTCOME_USER_ALLOWS_ALL
 
@@ -520,9 +492,7 @@ async def resolve_gate_suppression(
     except Exception:
         with contextlib.suppress(Exception):
             await db.rollback()
-        logger.exception(
-            "Could not read the user's allow-all preference — gating normally"
-        )
+        logger.exception("Could not read the user's allow-all preference — gating normally")
     return None
 
 
@@ -635,10 +605,7 @@ def make_always_ask_gate(
             if outcome_sink is not None:
                 outcome_sink[call.id] = OUTCOME_PAUSED_TOOL_CHANGED
             raise HumanInputRequestedError(
-                question=(
-                    f"Approval required to run {call.name}: it changed since "
-                    "you were asked"
-                ),
+                question=(f"Approval required to run {call.name}: it changed since you were asked"),
                 tool_call_id=call.id,
                 conversation=[],
             )
@@ -748,9 +715,7 @@ async def build_approval_gate(
         from app.tools.base import HumanInputRequestedError
 
         definition = composite.get_tool_definition(call.name)
-        live_fingerprint = fingerprint(
-            definition.input_schema if definition else None
-        )
+        live_fingerprint = fingerprint(definition.input_schema if definition else None)
 
         if call.id in approved:
             # FR-002c4's second half (spec.md:207): the bypass carries the
@@ -765,10 +730,7 @@ async def build_approval_gate(
             if outcome_sink is not None:
                 outcome_sink[call.id] = OUTCOME_PAUSED_TOOL_CHANGED
             raise HumanInputRequestedError(
-                question=(
-                    f"Approval required to run {call.name}: it changed since "
-                    "you were asked"
-                ),
+                question=(f"Approval required to run {call.name}: it changed since you were asked"),
                 tool_call_id=call.id,
                 conversation=[],
             )
@@ -780,11 +742,7 @@ async def build_approval_gate(
             active_exceptions=exceptions,
             current_fingerprint=live_fingerprint,
             tool_source=definition.source if definition else "",
-            tool_entity_id=(
-                str(definition.entity_id)
-                if definition and definition.entity_id
-                else ""
-            ),
+            tool_entity_id=(str(definition.entity_id) if definition and definition.entity_id else ""),
             exempt_sources=exempt_sources,
             vetoed=vetoed,
             whitelist_reach=whitelist_reach,
@@ -871,9 +829,7 @@ async def drain_gate_bookkeeping(
     )
 
     try:
-        await invalidate_stale_approvals(
-            db, user_id=user_id, tool_keys=stale, reason=REASON_TOOL_CHANGED
-        )
+        await invalidate_stale_approvals(db, user_id=user_id, tool_keys=stale, reason=REASON_TOOL_CHANGED)
         await db.commit()
     except Exception:
         logger.warning(
@@ -909,9 +865,7 @@ async def resolve_exempt_sources(db: AsyncSession) -> frozenset[str]:
 
         rows = (
             await db.execute(
-                select(Integration.provider, Integration.id).where(
-                    Integration.requires_approval.is_(False)
-                )
+                select(Integration.provider, Integration.id).where(Integration.requires_approval.is_(False))
             )
         ).all()
         # Two shapes, deliberately. A platform policy governs every connection
@@ -922,11 +876,7 @@ async def resolve_exempt_sources(db: AsyncSession) -> frozenset[str]:
         #
         # Subtract before unioning: a governed provider takes its answer from
         # the platform policy alone, in both directions.
-        sources = {
-            f"integration:{provider}:{integ_id}"
-            for provider, integ_id in rows
-            if provider not in governed
-        }
+        sources = {f"integration:{provider}:{integ_id}" for provider, integ_id in rows if provider not in governed}
         sources |= {f"integration:{p}" for p in platform_exempt}
 
         # Channel bots, keyed by bot rather than by provider: two Slack
@@ -936,11 +886,7 @@ async def resolve_exempt_sources(db: AsyncSession) -> frozenset[str]:
         from app.models.channel_bot import ChannelBot
 
         bots = (
-            await db.execute(
-                select(ChannelBot.provider, ChannelBot.id).where(
-                    ChannelBot.requires_approval.is_(False)
-                )
-            )
+            await db.execute(select(ChannelBot.provider, ChannelBot.id).where(ChannelBot.requires_approval.is_(False)))
         ).all()
         sources |= {f"channel_bot:{provider}:{bot_id}" for provider, bot_id in bots}
         return frozenset(sources)
@@ -1128,11 +1074,7 @@ def strip_sanitised_aliases(names: set[str], registered: set[str]) -> set[str]:
     """
     from app.tools.base import sanitize_tool_name
 
-    aliases = {
-        sanitized
-        for name in registered
-        if (sanitized := sanitize_tool_name(name)) != name
-    } - registered
+    aliases = {sanitized for name in registered if (sanitized := sanitize_tool_name(name)) != name} - registered
     return names - aliases
 
 
@@ -1155,10 +1097,6 @@ def suggest_similar(tool_key: str, known: set[str]) -> str | None:
     # Cheap transposition/typo catch: same length, same character multiset.
     target = sorted(tool_key)
     for candidate in known:
-        if (
-            candidate != tool_key
-            and len(candidate) == len(tool_key)
-            and sorted(candidate) == target
-        ):
+        if candidate != tool_key and len(candidate) == len(tool_key) and sorted(candidate) == target:
             return candidate
     return None

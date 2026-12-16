@@ -42,8 +42,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -127,13 +126,8 @@ def upgrade() -> None:
                 server_default=sa.text("now()"),
             ),
         )
-        op.create_index(
-            "ix_memory_lane_checkpoints_agent_id", "memory_lane_checkpoints", ["agent_id"]
-        )
-        op.create_index(
-            "ix_memory_lane_checkpoints_user_id", "memory_lane_checkpoints", ["user_id"]
-        )
-
+        op.create_index("ix_memory_lane_checkpoints_agent_id", "memory_lane_checkpoints", ["agent_id"])
+        op.create_index("ix_memory_lane_checkpoints_user_id", "memory_lane_checkpoints", ["user_id"])
 
     if not _has_table(conn, "memory_consolidation_tombstones"):
         set_lock_timeout(conn)

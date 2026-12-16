@@ -90,7 +90,9 @@ def test_the_marker_shape_matches_the_channel_and_frontend_regexes():
 
     # The web app reads markers with the chat panel's grammar, tested on the
     # same samples (frontend/src/pages/chat/answer-markers.contract.json).
-    contract = json.loads((FRONTEND_ROOT / "src" / "pages" / "chat" / "answer-markers.contract.json").read_text())["markers"]
+    contract = json.loads((FRONTEND_ROOT / "src" / "pages" / "chat" / "answer-markers.contract.json").read_text())[
+        "markers"
+    ]
     samples = [m for m in contract if m["kind"] == "INVESTIGATION"]
     assert samples
     for sample in samples:

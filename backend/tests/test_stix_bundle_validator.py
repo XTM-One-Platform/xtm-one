@@ -380,9 +380,7 @@ async def test_stix_bundle_validator_normalizes_opencti_tlp_clear():
     payload = await _validate(bundle)
 
     assert payload["valid"] is True, payload["errors"]
-    marking = next(
-        obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition"
-    )
+    marking = next(obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition")
     assert marking["id"] == spec_id
     assert marking["definition"] == {"tlp": "white"}
     assert marking["created"] == TLP_SPEC_CREATED
@@ -409,9 +407,7 @@ async def test_stix_bundle_validator_normalizes_uppercase_opencti_tlp_spelling()
     payload = await _validate(bundle)
 
     assert payload["valid"] is True, payload["errors"]
-    marking = next(
-        obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition"
-    )
+    marking = next(obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition")
     assert marking["id"] == TLP_SPEC_IDS["amber"]
     assert marking["definition_type"] == "tlp"
     assert marking["definition"] == {"tlp": "amber"}
@@ -475,9 +471,7 @@ async def test_stix_bundle_validator_collapses_tlp_clear_and_white_duplicates():
     payload = await _validate(bundle)
 
     assert payload["valid"] is True, payload["errors"]
-    markings = [
-        obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition"
-    ]
+    markings = [obj for obj in payload["bundle"]["objects"] if obj["type"] == "marking-definition"]
     assert len(markings) == 1
     assert markings[0]["id"] == spec_id
 

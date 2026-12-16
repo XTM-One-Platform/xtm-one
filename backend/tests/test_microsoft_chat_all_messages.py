@@ -134,9 +134,7 @@ async def test_list_all_microsoft_chat_messages_returns_all_chats(monkeypatch):
     # The chat listing must pin Graph to most-recent-message-first ordering —
     # the endpoint's default "last user action" order could otherwise drop the
     # most recently active chats for accounts with more chats than $top.
-    assert chat_list_params[0].get("$orderby") == (
-        "lastMessagePreview/createdDateTime desc"
-    )
+    assert chat_list_params[0].get("$orderby") == ("lastMessagePreview/createdDateTime desc")
     # Graph /me/chats rejects a nested select inside $expand
     # ("members($select=displayName)" -> 400 Unsupported query parameters)
     # and does not support $select at all on this endpoint — the
@@ -145,9 +143,7 @@ async def test_list_all_microsoft_chat_messages_returns_all_chats(monkeypatch):
         "Chat listing must use the plain $expand=members form — a nested "
         "$select inside $expand is rejected by Graph with 400 BadRequest."
     )
-    assert "$select" not in chat_list_params[0], (
-        "$select is not a supported OData parameter on GET /me/chats."
-    )
+    assert "$select" not in chat_list_params[0], "$select is not a supported OData parameter on GET /me/chats."
 
 
 @pytest.mark.asyncio
@@ -165,14 +161,7 @@ async def test_list_all_microsoft_chat_messages_single_tool_call_o1_iterations(
     async def fake_safe_request(_client, _method, url, _provider, _op, **_kwargs):
         if url.endswith("/me/chats"):
             return (
-                _StubResponse(
-                    {
-                        "value": [
-                            _make_chat(f"chat-{i}", f"Chat {i}")
-                            for i in range(num_chats)
-                        ]
-                    }
-                ),
+                _StubResponse({"value": [_make_chat(f"chat-{i}", f"Chat {i}") for i in range(num_chats)]}),
                 None,
             )
         if "/messages" in url and "chats/" in url:
@@ -283,9 +272,7 @@ async def test_list_all_microsoft_chat_messages_tolerates_per_chat_error(monkeyp
             )
         if "chat-ok/messages" in url:
             return (
-                _StubResponse(
-                    {"value": [_make_message("msg-1", "Alice", "This works")]}
-                ),
+                _StubResponse({"value": [_make_message("msg-1", "Alice", "This works")]}),
                 None,
             )
         if "chat-fail/messages" in url:
@@ -341,9 +328,7 @@ async def test_list_all_microsoft_chat_messages_surfaces_task_exception(monkeypa
             )
         if "chat-ok/messages" in url:
             return (
-                _StubResponse(
-                    {"value": [_make_message("msg-1", "Alice", "This works")]}
-                ),
+                _StubResponse({"value": [_make_message("msg-1", "Alice", "This works")]}),
                 None,
             )
         if "chat-boom/messages" in url:
@@ -452,9 +437,7 @@ async def test_list_all_microsoft_chat_messages_hours_filter_graph_timestamp_var
                 _StubResponse(
                     {
                         "value": [
-                            _make_message(
-                                "msg-7dig", "Alice", "Seven digit message", seven_digit_ts
-                            ),
+                            _make_message("msg-7dig", "Alice", "Seven digit message", seven_digit_ts),
                             _make_message("msg-naive", "Bob", "Naive ts message", naive_ts),
                         ]
                     }
@@ -551,22 +534,13 @@ async def test_list_all_microsoft_chat_messages_follows_chat_paging(monkeypatch)
             page_urls.append(url)
             if url == next_link:
                 return (
-                    _StubResponse(
-                        {
-                            "value": [
-                                _make_chat(f"chat-{i}", f"Chat {i}")
-                                for i in range(25, 30)
-                            ]
-                        }
-                    ),
+                    _StubResponse({"value": [_make_chat(f"chat-{i}", f"Chat {i}") for i in range(25, 30)]}),
                     None,
                 )
             return (
                 _StubResponse(
                     {
-                        "value": [
-                            _make_chat(f"chat-{i}", f"Chat {i}") for i in range(25)
-                        ],
+                        "value": [_make_chat(f"chat-{i}", f"Chat {i}") for i in range(25)],
                         "@odata.nextLink": next_link,
                     }
                 ),
@@ -612,16 +586,11 @@ async def test_list_all_microsoft_chat_messages_falls_back_without_expand(
             params = kwargs.get("params") or {}
             chat_list_params.append(params)
             if "$expand" in params:
-                return None, (
-                    "Error: Microsoft rejected the request to list chats "
-                    "(all messages) - bad request."
-                )
+                return None, ("Error: Microsoft rejected the request to list chats (all messages) - bad request.")
             return _StubResponse({"value": [_make_chat("chat-1", "Deal Chat")]}), None
         if "chat-1/messages" in url:
             return (
-                _StubResponse(
-                    {"value": [_make_message("msg-1", "Alice", "Still works")]}
-                ),
+                _StubResponse({"value": [_make_message("msg-1", "Alice", "Still works")]}),
                 None,
             )
         return _StubResponse({"value": []}), None

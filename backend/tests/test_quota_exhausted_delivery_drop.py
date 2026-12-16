@@ -22,9 +22,7 @@ pytestmark = pytest.mark.asyncio
 
 
 def _assignment():
-    return SimpleNamespace(
-        id=uuid.uuid4(), name="PR review", run_as_user_id=None, user_id=uuid.uuid4()
-    )
+    return SimpleNamespace(id=uuid.uuid4(), name="PR review", run_as_user_id=None, user_id=uuid.uuid4())
 
 
 def _agent(*, builtin: bool = False):

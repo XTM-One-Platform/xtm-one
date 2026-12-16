@@ -187,7 +187,9 @@ async def plan_placebo_launch(
     return placebo
 
 
-def new_comparison(evaluation: Evaluation, placebo: PlaceboLaunch, *, created_by: uuid.UUID | None) -> EvaluationPlaceboComparison:
+def new_comparison(
+    evaluation: Evaluation, placebo: PlaceboLaunch, *, created_by: uuid.UUID | None
+) -> EvaluationPlaceboComparison:
     """The comparison row of a launch, with its frozen configuration and warnings. Not added.
 
     Every warning is one object with a ``code``: ``sequential_run_mode``, or

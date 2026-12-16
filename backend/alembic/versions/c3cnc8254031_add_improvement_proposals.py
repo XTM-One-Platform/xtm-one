@@ -66,8 +66,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -153,6 +152,7 @@ _INDEXES: tuple[tuple[str, list[str], bool, str | None], ...] = (
     ),
     ("uq_improvement_proposals_open_dedup", ["dedup_key"], True, _OPEN),
 )
+
 
 def upgrade() -> None:
     conn = op.get_bind()

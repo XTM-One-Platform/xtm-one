@@ -190,9 +190,7 @@ _RUN_STATUS_TO_STATE: Final[dict[str, A2AState]] = {
     "skipped": A2AState.FAILED,
 }
 
-TERMINAL_STATES: Final = frozenset(
-    {A2AState.COMPLETED, A2AState.FAILED, A2AState.CANCELED, A2AState.REJECTED}
-)
+TERMINAL_STATES: Final = frozenset({A2AState.COMPLETED, A2AState.FAILED, A2AState.CANCELED, A2AState.REJECTED})
 
 _SDK_STATE_BY_A2A: Final[dict[A2AState, int]] = {
     A2AState.SUBMITTED: _SdkTaskState.TASK_STATE_SUBMITTED,
@@ -227,8 +225,7 @@ def negotiate_version(declared: str | None) -> str:
     if short in SUPPORTED_VERSIONS:
         return short
     raise UnsupportedVersionError(
-        f"Unsupported A2A protocol version {declared!r}. "
-        f"Supported: {', '.join(SUPPORTED_VERSIONS)}"
+        f"Unsupported A2A protocol version {declared!r}. Supported: {', '.join(SUPPORTED_VERSIONS)}"
     )
 
 
@@ -261,9 +258,7 @@ _PUSH_OPS_BY_METHOD: Final[dict[str, tuple[str, str]]] = {
 
 #: The push operations, for a caller that needs to know it is on that surface
 #: without re-listing the method names.
-PUSH_OPERATIONS: Final = frozenset(
-    {"push_set", "push_get", "push_list", "push_delete"}
-)
+PUSH_OPERATIONS: Final = frozenset({"push_set", "push_get", "push_list", "push_delete"})
 
 
 def resolve_method(method: Any) -> tuple[str, str] | None:
@@ -305,16 +300,12 @@ def method_for(operation: str, version: str) -> str:
     declared = major_minor(version)
     vocabulary = _METHODS_BY_VERSION.get(declared)
     if vocabulary is None:
-        raise ValueError(
-            f"No A2A method vocabulary for version {version!r}. "
-            f"Known: {', '.join(_METHODS_BY_VERSION)}"
-        )
+        raise ValueError(f"No A2A method vocabulary for version {version!r}. Known: {', '.join(_METHODS_BY_VERSION)}")
     try:
         return vocabulary[operation]
     except KeyError:
         raise ValueError(
-            f"No A2A {declared} method for operation {operation!r}. "
-            f"Known: {', '.join(sorted(vocabulary))}"
+            f"No A2A {declared} method for operation {operation!r}. Known: {', '.join(sorted(vocabulary))}"
         ) from None
 
 
@@ -667,11 +658,7 @@ def read_state(value: Any) -> A2AState | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    return (
-        _STATE_BY_WIRE.get(text)
-        or _STATE_BY_WIRE.get(text.lower())
-        or _STATE_BY_WIRE.get(text.upper())
-    )
+    return _STATE_BY_WIRE.get(text) or _STATE_BY_WIRE.get(text.lower()) or _STATE_BY_WIRE.get(text.upper())
 
 
 # --- Part shaping ------------------------------------------------------------
@@ -879,9 +866,7 @@ def jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def jsonrpc_error(
-    req_id: Any, code: int, message: str, details: list[dict] | None = None
-) -> dict[str, Any]:
+def jsonrpc_error(req_id: Any, code: int, message: str, details: list[dict] | None = None) -> dict[str, Any]:
     error: dict[str, Any] = {"code": code, "message": message}
     name = _ERROR_NAMES.get(code)
     if name:

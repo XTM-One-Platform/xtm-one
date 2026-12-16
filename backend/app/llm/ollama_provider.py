@@ -78,11 +78,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         """
         root = self.base_url.removesuffix("/v1")
         tags = await self.client.get(f"{root}/api/tags", cast_to=object)
-        return sorted(
-            m["name"]
-            for m in (tags or {}).get("models", [])
-            if "decision" in (m.get("capabilities") or [])
-        )
+        return sorted(m["name"] for m in (tags or {}).get("models", []) if "decision" in (m.get("capabilities") or []))
 
     async def decision_context_window(self, model: str) -> int | None:
         """The administrator's window, else the ``num_ctx`` Ollama runs *model* with.

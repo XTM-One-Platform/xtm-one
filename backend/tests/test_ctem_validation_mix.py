@@ -25,8 +25,12 @@ def _node(node_id: str, code: str, *phases: tuple[str, int]) -> dict:
 
 async def test_tcode_walk_collects_each_tactics_technique_ids(monkeypatch):
     pages = [
-        {"stixCoreObjects": {"pageInfo": {"endCursor": "c1", "hasNextPage": True},
-                             "edges": [_node("a", "T1", ("execution", 4)), _node("b", "T2", ("execution", 4), ("persistence", 5))]}},
+        {
+            "stixCoreObjects": {
+                "pageInfo": {"endCursor": "c1", "hasNextPage": True},
+                "edges": [_node("a", "T1", ("execution", 4)), _node("b", "T2", ("execution", 4), ("persistence", 5))],
+            }
+        },
         # The same technique on the next page: collected once.
         {"stixCoreObjects": {"pageInfo": {"hasNextPage": False}, "edges": [_node("a", "T1", ("execution", 4))]}},
     ]

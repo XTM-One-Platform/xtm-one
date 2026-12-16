@@ -63,9 +63,7 @@ class _LLM(BaseLLMProvider):
         return ChatResponse(
             content="",
             model="stub",
-            tool_calls=[
-                ToolCall(id=f"tc-{self.calls}", name="read_page", arguments={"n": self.tool_rounds})
-            ],
+            tool_calls=[ToolCall(id=f"tc-{self.calls}", name="read_page", arguments={"n": self.tool_rounds})],
         )
 
     async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
@@ -217,15 +215,11 @@ def _agentic_ai_available(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_agentic_ai_available")
-@pytest.mark.parametrize(
-    "stop_reason", [ITERATION_LIMIT_STOP_REASON, DEADLINE_STOP_REASON, "timeout"]
-)
+@pytest.mark.parametrize("stop_reason", [ITERATION_LIMIT_STOP_REASON, DEADLINE_STOP_REASON, "timeout"])
 async def test_a_run_that_stopped_on_a_limit_completes_flagged(monkeypatch, stop_reason):
     from tests.test_assignment_stale_reference import SUMMARY, _drive_run
 
-    run, _session, _mocks = await _drive_run(
-        monkeypatch, report_integration_id=None, loop_stop_reason=stop_reason
-    )
+    run, _session, _mocks = await _drive_run(monkeypatch, report_integration_id=None, loop_stop_reason=stop_reason)
 
     # The answer is kept and the run is not a failure...
     assert run.status == "completed", run.error

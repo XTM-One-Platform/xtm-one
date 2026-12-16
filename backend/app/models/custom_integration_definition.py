@@ -19,17 +19,13 @@ from app.core.database import Base
 class CustomIntegrationDefinition(Base):
     __tablename__ = "custom_integration_definitions"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Canonical provider key exposed to the integration catalog, always
     # namespaced as "custom:<slug>". unique+index yields a UNIQUE INDEX named
     # ix_... so create_all (fresh installs) and the Alembic migration
     # (existing installs) converge on the exact same schema objects.
-    provider_key: Mapped[str] = mapped_column(
-        String(255), unique=True, index=True, nullable=False
-    )
+    provider_key: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
 
     # Bundle slug without namespace.
     slug: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -50,16 +46,10 @@ class CustomIntegrationDefinition(Base):
     logo_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
-    supports_polling: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
-    supports_webhook: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
+    supports_polling: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    supports_webhook: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
-    enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -68,9 +58,7 @@ class CustomIntegrationDefinition(Base):
         index=True,
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

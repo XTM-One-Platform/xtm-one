@@ -163,7 +163,9 @@ def test_veo_is_sent_the_ingredients_as_asset_reference_images():
     veo.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_videos=generate_videos)))
     logo, product = _png((250, 80, 0)), _png((0, 90, 200))
     request = VideoRequest(
-        model="veo-3.1-generate-preview", prompt="A booth at dusk", reference_images=[(logo, "image/png"), (product, "image/png")]
+        model="veo-3.1-generate-preview",
+        prompt="A booth at dusk",
+        reference_images=[(logo, "image/png"), (product, "image/png")],
     )
     asyncio.run(veo.generate_video(request))
     sent = asked["config"].reference_images
@@ -262,7 +264,11 @@ def test_a_runway_model_without_references_refuses_them():
     with pytest.raises(VideoGenerationError, match=r"gen4\.5 takes no reference images: seedance2 does"):
         RunwayProvider._video_body(asked, [])
     both = VideoRequest(
-        model="seedance2", prompt="x", reference_image=_png(), reference_mime="image/png", reference_images=[(_png(), "image/png")]
+        model="seedance2",
+        prompt="x",
+        reference_image=_png(),
+        reference_mime="image/png",
+        reference_images=[(_png(), "image/png")],
     )
     with pytest.raises(VideoGenerationError, match="reference images or a start frame, not both"):
         RunwayProvider._video_body(both, [])
@@ -336,7 +342,9 @@ def test_a_model_without_references_names_them_in_the_prompt_or_refuses_without_
     assert clip.params[clips.INGREDIENTS_PATH] == clips.PATH_COMPOSITED
     assert clips.REFERENCE_IMAGES not in clip.params
     assert clip.prompt == "A booth at dusk"
-    assert clips.reference_note(clip.params).startswith("Ingredients (the Filigran logo) named in the prompt, the logo drawn back")
+    assert clips.reference_note(clip.params).startswith(
+        "Ingredients (the Filigran logo) named in the prompt, the logo drawn back"
+    )
     # Without a logo, the ingredients are only named.
     product = [{"file_id": PRODUCT, "role": "product"}]
     clip, _label = asyncio.run(clips.start_clip(_Files(), USER, prompt="A booth at dusk", ingredients=product))
@@ -354,7 +362,9 @@ def test_a_model_without_references_names_them_in_the_prompt_or_refuses_without_
 
 def test_a_shot_generated_again_keeps_its_ingredients_and_re_decides_the_path(monkeypatch, readable):
     _resolving(monkeypatch, _adapter("kling"), start_frame=True)
-    clip, _label = asyncio.run(clips.start_clip(_Files(), USER, model="kling-3.0-omni", prompt="x", ingredients=LOGO_ONLY))
+    clip, _label = asyncio.run(
+        clips.start_clip(_Files(), USER, model="kling-3.0-omni", prompt="x", ingredients=LOGO_ONLY)
+    )
     clip.status = JOB_READY
     # Generated again with a model that takes none: the same ingredients, now named in the prompt (a logo drawn back).
     asyncio.run(clips.restart_clip(_Files(), USER, clip, model="kling-v3"))
@@ -477,7 +487,9 @@ def test_the_prompt_path_tells_the_model_and_the_native_path_sends_the_pictures(
     assert made.asked.reference_images == []
     # The shot keeps the prompt as asked: the sentence is the request's.
     assert made.row.prompt == "A booth at dusk"
-    assert any(note.startswith("Ingredients (the Filigran logo) named in the prompt") for note in made.row.params["notes"])
+    assert any(
+        note.startswith("Ingredients (the Filigran logo) named in the prompt") for note in made.row.params["notes"]
+    )
 
     made.row.status, made.row.file_id, made.row.provider_job_id = JOB_PENDING, None, None
     made.row.params = {

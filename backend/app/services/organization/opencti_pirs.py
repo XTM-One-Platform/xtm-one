@@ -35,9 +35,7 @@ query XtmOrganizationPirs($first: Int, $after: ID) {
 MAX_PIR_PAGES = 50
 
 
-async def read_all_pirs(
-    client: Any, base_url: str, headers: dict[str, str]
-) -> tuple[dict[str, Any], str | None]:
+async def read_all_pirs(client: Any, base_url: str, headers: dict[str, str]) -> tuple[dict[str, Any], str | None]:
     """Every PIR of OpenCTI, page after page (#11589: the first 100 only left the rest unnamed).
 
     Answers ``({"pirs": {"edges": [...]}}, None)``, or ``({}, error)`` when a page fails.

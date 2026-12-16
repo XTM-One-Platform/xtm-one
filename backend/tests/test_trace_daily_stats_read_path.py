@@ -43,7 +43,9 @@ def _render(query) -> str:
                 dialect=postgresql.dialect(),
                 compile_kwargs={"literal_binds": True},
             )
-        ).lower().split()
+        )
+        .lower()
+        .split()
     )
 
 
@@ -192,9 +194,7 @@ def test_the_day_series_is_clamped_to_the_traced_days():
         "coalesce(cast(cast(timezone('utc', least("
     ) in rendered
     assert "cast('2026-09-27' as timestamp without time zone) + interval '1 day'))" in rendered
-    assert (
-        "least(cast('2026-09-27' as timestamp without time zone), cast(cast(timezone('utc', greatest("
-    ) in rendered
+    assert ("least(cast('2026-09-27' as timestamp without time zone), cast(cast(timezone('utc', greatest(") in rendered
     for source in LLM_TRACE_SOURCES:
         for direction in ("asc", "desc"):
             assert (

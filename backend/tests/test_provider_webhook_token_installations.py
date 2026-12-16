@@ -170,8 +170,12 @@ class World:
 
     def seed(self, redis: FakeRedis, ids, *, at: float | None = None) -> None:
         redis.values[f"github:token_installations:{self.integ}"] = json.dumps(
-            {"fp": self.candidate().fingerprint, "at": time.time() if at is None else at,
-             "ids": sorted(ids), "complete": True}
+            {
+                "fp": self.candidate().fingerprint,
+                "at": time.time() if at is None else at,
+                "ids": sorted(ids),
+                "complete": True,
+            }
         )
 
 
@@ -191,19 +195,27 @@ def _request(event: str, payload: dict):
     )
 
 
-async def _deliver(world: World, installation_id=None, *, reads_credentials: bool, event="issues",
-                   routing=None):
+async def _deliver(world: World, installation_id=None, *, reads_credentials: bool, event="issues", routing=None):
     """One delivery through the match path; *reads_credentials* scripts the token check's query."""
     agent = SimpleNamespace(
-        id=world.agent_id, name="Repo Agent", enabled=True, user_id=world.owner,
+        id=world.agent_id,
+        name="Repo Agent",
+        enabled=True,
+        user_id=world.owner,
         integration_bindings={"github": [str(world.integ)]},
     )
     wf = SimpleNamespace(
-        id=world.wf_id, agent_id=world.agent_id, name="On issue", enabled=True,
-        trigger_type="integration_event", trigger_config={"provider": "github", "event": "issues"},
+        id=world.wf_id,
+        agent_id=world.agent_id,
+        name="On issue",
+        enabled=True,
+        trigger_type="integration_event",
+        trigger_config={"provider": "github", "event": "issues"},
     )
     webhooks._provider_routing_cache["github"] = (time.monotonic(), routing or world.routing())
-    od = SimpleNamespace(id=uuid.uuid4(), client_id_enc=world.client_id_enc, client_secret_enc=None, extra_config_enc=None)
+    od = SimpleNamespace(
+        id=uuid.uuid4(), client_id_enc=world.client_id_enc, client_secret_enc=None, extra_config_enc=None
+    )
     session = _Session(
         [
             _Result(scalar_one=od),
@@ -232,8 +244,11 @@ async def _deliver(world: World, installation_id=None, *, reads_credentials: boo
 async def _post_unmatched(event: str, payload: dict) -> dict:
     """A delivery on the no-agents fast path: no database session at all."""
     no_agents = _ProviderRouting(
-        oauth_default_exists=True, extra_config_enc=None, client_secret_enc=None,
-        has_agents=False, matchers=(),
+        oauth_default_exists=True,
+        extra_config_enc=None,
+        client_secret_enc=None,
+        has_agents=False,
+        matchers=(),
     )
     webhooks._provider_routing_cache["github"] = (time.monotonic(), no_agents)
     with (
@@ -265,9 +280,7 @@ def _delivered(trigger: AsyncMock) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_token_that_sees_the_installation_is_delivered_exactly_as_before(
-    strict, redis, github, monkeypatch
-):
+async def test_a_token_that_sees_the_installation_is_delivered_exactly_as_before(strict, redis, github, monkeypatch):
     world = World()
     world.seed(redis, {"111", "222"})
     response, trigger = await _deliver(world, 222, reads_credentials=True)

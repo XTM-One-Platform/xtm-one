@@ -252,10 +252,7 @@ def _safe_zip_names(raw: bytes) -> list[str]:
     if len(raw) > _KB_IMPORT_MAX_PACKAGE_BYTES:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "ZIP package exceeds maximum size of "
-                f"{_KB_IMPORT_MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
-            ),
+            detail=(f"ZIP package exceeds maximum size of {_KB_IMPORT_MAX_PACKAGE_BYTES // (1024 * 1024)} MB."),
         )
 
     try:
@@ -304,9 +301,7 @@ def _combined_size_error() -> HTTPException:
     )
 
 
-def _read_zip_member(
-    zf: zipfile.ZipFile, name: str, *, error: str, budget: ArchiveBudget
-) -> bytes:
+def _read_zip_member(zf: zipfile.ZipFile, name: str, *, error: str, budget: ArchiveBudget) -> bytes:
     """A ZIP member's bytes, spent against the import's *budget*.
 
     The declared size is an early refusal only: whoever built the archive sets
@@ -323,10 +318,7 @@ def _read_zip_member(
 
     too_large = HTTPException(
         status_code=400,
-        detail=(
-            f"ZIP file '{name}' exceeds max size "
-            f"{_KB_IMPORT_MAX_FILE_BYTES // (1024 * 1024)} MB."
-        ),
+        detail=(f"ZIP file '{name}' exceeds max size {_KB_IMPORT_MAX_FILE_BYTES // (1024 * 1024)} MB."),
     )
     if info.file_size > _KB_IMPORT_MAX_FILE_BYTES:
         raise too_large
@@ -340,16 +332,12 @@ def _read_zip_member(
         raise HTTPException(status_code=400, detail="Invalid ZIP file.") from err
 
 
-def _read_document_payloads(
-    zf: zipfile.ZipFile, names: list[str], *, budget: ArchiveBudget
-) -> list[str]:
+def _read_document_payloads(zf: zipfile.ZipFile, names: list[str], *, budget: ArchiveBudget) -> list[str]:
     """Each of *names* read with ``_read_zip_member`` and decoded as UTF-8, in one
     worker thread; a payload's bytes go as soon as it is decoded."""
     contents: list[str] = []
     for name in names:
-        payload = _read_zip_member(
-            zf, name, error=f"Cannot read document payload '{name}'", budget=budget
-        )
+        payload = _read_zip_member(zf, name, error=f"Cannot read document payload '{name}'", budget=budget)
         try:
             contents.append(payload.decode("utf-8"))
         except UnicodeDecodeError as exc:
@@ -589,9 +577,7 @@ async def _assert_kb_manageable(
                 detail=f"You don't have permission to {action} this knowledge base.",
             )
         return
-    require_admin_for_company_managed(
-        kb, user, f"Only admins can {action} company-managed knowledge bases"
-    )
+    require_admin_for_company_managed(kb, user, f"Only admins can {action} company-managed knowledge bases")
     if user_group_ids is None:
         user_group_ids = await get_user_group_ids(db, user.id)
     if not can_manage(user, kb, user_group_ids):
@@ -614,9 +600,7 @@ async def create_knowledge_base(
     db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed knowledge bases"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed knowledge bases")
 
     # Resolve embedding model: use platform default when not explicitly specified
     embedding_model = body.embedding_model
@@ -721,9 +705,7 @@ async def get_knowledge_base(
         raise
     owner_name = None
     if kb.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == kb.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == kb.user_id))
         owner_name = owner_row.scalar_one_or_none()
     stale_info_by_kb = await _load_kb_stale_embedding_info(db, [kb])
     return await _kb_to_response(
@@ -746,16 +728,12 @@ async def update_knowledge_base(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    kb = await get_user_knowledge_base(
-        db, user.id, kb_id, user_group_ids, is_admin=user.is_admin
-    )
+    kb = await get_user_knowledge_base(db, user.id, kb_id, user_group_ids, is_admin=user.is_admin)
     await assert_knowledge_base_not_package_origin(db, kb.id)
     await assert_knowledge_base_not_workspace_managed(db, kb)
 
     if kb.is_builtin:
-        raise HTTPException(
-            status_code=403, detail="Built-in knowledge bases cannot be modified"
-        )
+        raise HTTPException(status_code=403, detail="Built-in knowledge bases cannot be modified")
 
     await _assert_kb_manageable(db, user, kb, "edit", user_group_ids=user_group_ids)
 
@@ -836,9 +814,7 @@ async def update_knowledge_base(
 
     owner_name = None
     if kb.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == kb.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == kb.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return await _kb_to_response(
         kb,
@@ -864,9 +840,7 @@ async def crawl_url_document(
 ):
     """Crawl a URL, extract text, and add as a document to the knowledge base."""
     kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db, kb, user, action="add documents to", content_action="add documents to it"
-    )
+    await assert_writable_knowledge_base(db, kb, user, action="add documents to", content_action="add documents to it")
     try:
         doc = await kb_documents.add_url_document(db, kb, url=body.url)
     except kb_documents.DocumentRefusedError as exc:
@@ -931,9 +905,7 @@ async def delete_knowledge_base(
     # actually reference this KB are loaded (the exact checks below stay
     # authoritative) instead of materializing every agent/assignment.
     kid = str(kb.id)
-    agents_result = await db.execute(
-        select(Agent).where(sa_cast(Agent.knowledge_base_ids, SAText).contains(kid))
-    )
+    agents_result = await db.execute(select(Agent).where(sa_cast(Agent.knowledge_base_ids, SAText).contains(kid)))
     for agent in agents_result.scalars().all():
         if agent.knowledge_base_ids and kid in agent.knowledge_base_ids:
             agent.knowledge_base_ids = [v for v in agent.knowledge_base_ids if v != kid]
@@ -947,35 +919,19 @@ async def delete_knowledge_base(
         )
     )
     for assignment in assignments_result.scalars().all():
-        if (
-            assignment.read_knowledge_base_ids
-            and kid in assignment.read_knowledge_base_ids
-        ):
-            assignment.read_knowledge_base_ids = [
-                v for v in assignment.read_knowledge_base_ids if v != kid
-            ]
-        if (
-            assignment.write_knowledge_base_ids
-            and kid in assignment.write_knowledge_base_ids
-        ):
+        if assignment.read_knowledge_base_ids and kid in assignment.read_knowledge_base_ids:
+            assignment.read_knowledge_base_ids = [v for v in assignment.read_knowledge_base_ids if v != kid]
+        if assignment.write_knowledge_base_ids and kid in assignment.write_knowledge_base_ids:
             # Keep an emptied subset as [] (write "none"), never None — None
             # would silently widen write access to ALL agent-writable KBs.
-            assignment.write_knowledge_base_ids = [
-                v for v in assignment.write_knowledge_base_ids if v != kid
-            ]
+            assignment.write_knowledge_base_ids = [v for v in assignment.write_knowledge_base_ids if v != kid]
 
     # Clean up embeddings and documents first
-    doc_ids_result = await db.execute(
-        select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id == kb.id)
-    )
+    doc_ids_result = await db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id == kb.id))
     doc_ids = [str(doc_id) for doc_id in doc_ids_result.scalars().all()]
 
     await db.execute(sql_delete(Embedding).where(Embedding.knowledge_base_id == kb.id))
-    await db.execute(
-        sql_delete(KnowledgeDocument).where(
-            KnowledgeDocument.knowledge_base_id == kb.id
-        )
-    )
+    await db.execute(sql_delete(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb.id))
     cancel_document_jobs_after_commit(db, doc_ids)
     await db.delete(kb)
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -1029,9 +985,7 @@ async def download_kb_export_package(
 
     parsed_id = parse_path_id(package_id, not_found_detail="Export package not found")
 
-    result = await db.execute(
-        select(KBExportPackage).where(KBExportPackage.id == parsed_id)
-    )
+    result = await db.execute(select(KBExportPackage).where(KBExportPackage.id == parsed_id))
     package = result.scalar_one_or_none()
     if not package:
         raise HTTPException(status_code=404, detail="Export package not found")
@@ -1052,9 +1006,7 @@ async def download_kb_export_package(
     # group) must not keep downloading snapshots for the package's lifetime.
     # Mirrors download_document, which gates every download on live KB access.
     # Raises 404 when the KB is no longer visible to the caller.
-    await get_user_knowledge_base(
-        db, user.id, str(package.knowledge_base_id), is_admin=user.is_admin
-    )
+    await get_user_knowledge_base(db, user.id, str(package.knowledge_base_id), is_admin=user.is_admin)
 
     try:
         data = await file_storage.download(package.s3_object_name)
@@ -1240,8 +1192,7 @@ async def export_knowledge_base(
                 raise HTTPException(
                     status_code=413,
                     detail=(
-                        "Generated export part exceeds max size of "
-                        f"{_KB_EXPORT_PART_MAX_BYTES // (1024 * 1024)} MB."
+                        f"Generated export part exceeds max size of {_KB_EXPORT_PART_MAX_BYTES // (1024 * 1024)} MB."
                     ),
                 )
 
@@ -1277,10 +1228,7 @@ async def export_knowledge_base(
             db,
             kb.id,
             "export_generated",
-            details=(
-                f"Exported KB into {total_parts} package part(s); "
-                f"expires in {_KB_EXPORT_TTL_HOURS}h"
-            ),
+            details=(f"Exported KB into {total_parts} package part(s); expires in {_KB_EXPORT_TTL_HOURS}h"),
             document_count=len(docs),
         )
         await log_audit(
@@ -1366,11 +1314,7 @@ async def import_knowledge_base(
             # enforces the limit per ZIP, but without a running total an attacker
             # could upload many parts whose combined decompressed size blows past
             # the intended bound (memory / DB write amplification).
-            total_uncompressed += sum(
-                info.file_size
-                for info in zf.infolist()
-                if not info.filename.endswith("/")
-            )
+            total_uncompressed += sum(info.file_size for info in zf.infolist() if not info.filename.endswith("/"))
             if total_uncompressed > _KB_IMPORT_MAX_TOTAL_UNCOMPRESSED_BYTES:
                 raise _combined_size_error()
             manifest_raw = await asyncio.to_thread(
@@ -1391,18 +1335,12 @@ async def import_knowledge_base(
             if manifest.format != _KB_EXPORT_FORMAT:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        "Unsupported package format. "
-                        f"Expected '{_KB_EXPORT_FORMAT}'."
-                    ),
+                    detail=(f"Unsupported package format. Expected '{_KB_EXPORT_FORMAT}'."),
                 )
             if manifest.version != _KB_EXPORT_VERSION:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Unsupported package version '{manifest.version}'. "
-                        f"Expected '{_KB_EXPORT_VERSION}'."
-                    ),
+                    detail=(f"Unsupported package version '{manifest.version}'. Expected '{_KB_EXPORT_VERSION}'."),
                 )
 
             if expected_export_id is None:
@@ -1428,10 +1366,7 @@ async def import_knowledge_base(
             if manifest.part < 1 or manifest.part > manifest.total_parts:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Package part {manifest.part} is out of range "
-                        f"(expected 1..{manifest.total_parts})"
-                    ),
+                    detail=(f"Package part {manifest.part} is out of range (expected 1..{manifest.total_parts})"),
                 )
             if manifest.part in seen_parts:
                 raise HTTPException(
@@ -1479,18 +1414,13 @@ async def import_knowledge_base(
                 if doc.archive_path in seen_archive_paths:
                     raise HTTPException(
                         status_code=400,
-                        detail=(
-                            "Duplicate document payload "
-                            f"'{doc.archive_path}' across the provided package "
-                            "part(s)"
-                        ),
+                        detail=(f"Duplicate document payload '{doc.archive_path}' across the provided package part(s)"),
                     )
                 if doc.archive_path not in names:
                     raise HTTPException(
                         status_code=400,
                         detail=(
-                            f"ZIP '{upload.filename or 'package'}' is missing "
-                            f"document payload '{doc.archive_path}'"
+                            f"ZIP '{upload.filename or 'package'}' is missing document payload '{doc.archive_path}'"
                         ),
                     )
 
@@ -1571,18 +1501,12 @@ async def import_knowledge_base(
         if source.sync_interval not in VALID_SYNC_INTERVALS:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Invalid sync_interval in manifest: "
-                    f"'{source.sync_interval}'"
-                ),
+                detail=(f"Invalid sync_interval in manifest: '{source.sync_interval}'"),
             )
         if source.source_type not in VALID_SYNC_SOURCE_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Invalid source_type in manifest: "
-                    f"'{source.source_type}'"
-                ),
+                detail=(f"Invalid source_type in manifest: '{source.source_type}'"),
             )
 
         db.add(
@@ -1600,10 +1524,7 @@ async def import_knowledge_base(
         db,
         kb.id,
         "imported_package",
-        details=(
-            f"Imported KB package ({len(files)} ZIP file(s), "
-            f"{len(imported_doc_ids)} document(s))"
-        ),
+        details=(f"Imported KB package ({len(files)} ZIP file(s), {len(imported_doc_ids)} document(s))"),
         document_count=len(imported_doc_ids),
     )
 
@@ -1697,14 +1618,11 @@ async def reprocess_all_stale(
     # A package-installed KB refuses a re-embed (its reprocess routes do too):
     # it is skipped, and the answer says so rather than calling it
     # up to date.
-    from_packages = await package_origin_knowledge_base_ids(
-        db, [uuid.UUID(kid) for kid in stale_kb_ids]
-    )
+    from_packages = await package_origin_knowledge_base_ids(db, [uuid.UUID(kid) for kid in stale_kb_ids])
     skipped = sum(1 for kb_id in stale_kb_ids if kb_id in from_packages)
     stale_kb_ids = [kb_id for kb_id in stale_kb_ids if kb_id not in from_packages]
     skipped_note = (
-        f" {skipped} knowledge base(s) installed by a skill package skipped: "
-        "a manual re-embed does not apply to them."
+        f" {skipped} knowledge base(s) installed by a skill package skipped: a manual re-embed does not apply to them."
         if skipped
         else ""
     )
@@ -1715,18 +1633,12 @@ async def reprocess_all_stale(
             "kbs_affected": 0,
             "kbs_skipped": skipped,
             "message": (
-                f"No knowledge base to re-embed.{skipped_note}"
-                if skipped
-                else "All knowledge bases are up to date."
+                f"No knowledge base to re-embed.{skipped_note}" if skipped else "All knowledge bases are up to date."
             ),
         }
 
     # Reset all documents in stale KBs to pending
-    doc_rows = await db.execute(
-        select(KnowledgeDocument).where(
-            KnowledgeDocument.knowledge_base_id.in_(stale_kb_ids)
-        )
-    )
+    doc_rows = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id.in_(stale_kb_ids)))
     docs = doc_rows.scalars().all()
     for doc in docs:
         doc.status = "pending"
@@ -1814,9 +1726,7 @@ async def list_global_documents(
     words = (q or "").strip()
     if words:
         pattern = "%" + words.replace("%", r"\%").replace("_", r"\_") + "%"
-        where_clauses.append(
-            or_(KnowledgeDocument.filename.ilike(pattern), KnowledgeBase.name.ilike(pattern))
-        )
+        where_clauses.append(or_(KnowledgeDocument.filename.ilike(pattern), KnowledgeBase.name.ilike(pattern)))
 
     if kb_ids:
         parsed_kb_ids: list[uuid.UUID] = []
@@ -1863,9 +1773,7 @@ async def list_global_documents(
         .limit(limit)
     )
     rows = (await db.execute(docs_query)).all()
-    from_packages = await package_origin_knowledge_base_ids(
-        db, list({doc.knowledge_base_id for doc, _ in rows})
-    )
+    from_packages = await package_origin_knowledge_base_ids(db, list({doc.knowledge_base_id for doc, _ in rows}))
     items = [
         GlobalKnowledgeDocumentResponse(
             id=str(doc.id),
@@ -1926,9 +1834,7 @@ async def add_text_document(
 ):
     """Add a text or markdown document to the knowledge base."""
     kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db, kb, user, action="add documents to", content_action="add documents to it"
-    )
+    await assert_writable_knowledge_base(db, kb, user, action="add documents to", content_action="add documents to it")
     try:
         doc = await kb_documents.add_text_document(
             db,
@@ -2159,9 +2065,7 @@ async def sync_from_google_drive(
         egress_route(await sync_egress_route(db, user.id, "google")),
     ):
         try:
-            doc_ids = await sync_google_drive(
-                db, kb, user.id, folder_id=body.folder_id
-            )
+            doc_ids = await sync_google_drive(db, kb, user.id, folder_id=body.folder_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except httpx.HTTPStatusError as exc:
@@ -2230,7 +2134,9 @@ async def sync_from_github(
             if exc.response.status_code == 404:
                 detail = f"Repository '{body.repo}' not found (branch: {body.branch}). Check the repo name, branch, and that your GitHub integration has access."
             elif exc.response.status_code == 403:
-                detail = "GitHub API rate limit exceeded or insufficient permissions. Check your GitHub integration token."
+                detail = (
+                    "GitHub API rate limit exceeded or insufficient permissions. Check your GitHub integration token."
+                )
             raise HTTPException(status_code=502, detail=detail) from exc
     return SyncResponse(documents_synced=len(doc_ids), document_ids=doc_ids)
 
@@ -2395,9 +2301,7 @@ async def global_test_search(
         emb_vec = np.array(emb.embedding)
         emb_norm = np.linalg.norm(emb_vec)
         similarity = (
-            float(np.dot(query_vec, emb_vec) / (query_norm * emb_norm))
-            if query_norm > 0 and emb_norm > 0
-            else 0.0
+            float(np.dot(query_vec, emb_vec) / (query_norm * emb_norm)) if query_norm > 0 and emb_norm > 0 else 0.0
         )
         score = round(max(0.0, min(1.0, similarity)), 4)
         kb_id = str(emb.knowledge_base_id) if emb.knowledge_base_id else ""
@@ -2466,11 +2370,7 @@ async def test_search(
     for emb in embeddings:
         emb_vec = np.array(emb.embedding)
         emb_norm = np.linalg.norm(emb_vec)
-        score = (
-            float(np.dot(query_vec, emb_vec) / (query_norm * emb_norm))
-            if query_norm > 0 and emb_norm > 0
-            else 0.0
-        )
+        score = float(np.dot(query_vec, emb_vec) / (query_norm * emb_norm)) if query_norm > 0 and emb_norm > 0 else 0.0
         results.append(
             TestSearchResultItem(
                 content=emb.content,
@@ -2520,11 +2420,7 @@ async def reprocess_documents(
     if not total:
         return {
             "requeued": 0,
-            "message": (
-                "No documents to re-embed"
-                if include_ready
-                else "No documents to reprocess"
-            ),
+            "message": ("No documents to re-embed" if include_ready else "No documents to reprocess"),
         }
 
     batch_size = 500
@@ -2683,9 +2579,7 @@ async def delete_embeddings_by_dimension(
     if model is not None:
         where_clauses.append(Embedding.embedding_model == model)
 
-    affected_doc_rows = await db.execute(
-        select(Embedding.source_id).where(*where_clauses).distinct()
-    )
+    affected_doc_rows = await db.execute(select(Embedding.source_id).where(*where_clauses).distinct())
     affected_doc_ids_raw = [r[0] for r in affected_doc_rows.all()]
 
     affected_doc_ids: list[uuid.UUID] = []
@@ -2817,9 +2711,7 @@ def _reader_served_details(served: ColumnElement[str]) -> ColumnElement[str]:
         event.not_in(sorted(READER_VISIBLE_SYNC_EVENTS)),
         has_text,
     )
-    whens.append(
-        (unlisted, literal(READER_SENTENCES[UNLISTED_SYNC_EVENT_RULE.default], type_=SAText))
-    )
+    whens.append((unlisted, literal(READER_SENTENCES[UNLISTED_SYNC_EVENT_RULE.default], type_=SAText)))
     return case(*whens, else_=served)
 
 
@@ -2857,9 +2749,7 @@ def _activity_search_filter(search: str, *, can_manage: bool) -> ColumnElement[b
     valued = []
     for sql_pattern, template, integer_fields in VALUED_SENTENCES_FOR_SQL:
         groups, sentence = _served_valued_sentence(reason, sql_pattern, template, integer_fields)
-        valued.append(
-            (and_(in_processor_shape, groups.is_not(None)), func.concat(served_head, sentence, type_=SAText))
-        )
+        valued.append((and_(in_processor_shape, groups.is_not(None)), func.concat(served_head, sentence, type_=SAText)))
     searchable = case(
         (
             or_(
@@ -2878,14 +2768,10 @@ def _activity_search_filter(search: str, *, can_manage: bool) -> ColumnElement[b
     return or_(KBActivityLog.event.ilike(pattern), searchable.ilike(pattern))
 
 
-async def _visible_kb_for(
-    db: AsyncSession, user: User, kb_id: str
-) -> tuple[KnowledgeBase, bool]:
+async def _visible_kb_for(db: AsyncSession, user: User, kb_id: str) -> tuple[KnowledgeBase, bool]:
     """The knowledge base *user* may see, and whether they may manage it."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    kb = await get_user_knowledge_base(
-        db, user.id, kb_id, user_group_ids, is_admin=user.is_admin
-    )
+    kb = await get_user_knowledge_base(db, user.id, kb_id, user_group_ids, is_admin=user.is_admin)
     return kb, await can_manage_entity(db, user, kb, user_group_ids)
 
 
@@ -2945,11 +2831,7 @@ async def list_activity_logs(
     if event_type:
         query = query.where(_activity_event_type_filter(list(event_type)))
     order = KBActivityLog.created_at.asc() if direction == "asc" else KBActivityLog.created_at.desc()
-    result = await db.execute(
-        query.order_by(order, KBActivityLog.id)
-        .offset(offset)
-        .limit(min(limit, 200))
-    )
+    result = await db.execute(query.order_by(order, KBActivityLog.id).offset(offset).limit(min(limit, 200)))
     return [
         KBActivityLogResponse(
             id=str(log.id),
@@ -3100,9 +2982,7 @@ async def update_document(
     if body.filename is not None:
         new_filename = body.filename.strip()
         if not new_filename:
-            raise HTTPException(
-                status_code=400, detail="filename cannot be empty"
-            )
+            raise HTTPException(status_code=400, detail="filename cannot be empty")
 
     previous = doc.content or ""
     if body.mode == "append":
@@ -3128,9 +3008,9 @@ async def update_document(
     # except where the name decides whether a knowledge base that renders HTML
     # reads the document as a page.
     html_ingestion = getattr(kb, "html_ingestion", None)
-    reclassified = rename_requested and renders_html(
-        new_content, doc.filename, html_ingestion
-    ) != renders_html(new_content, new_filename, html_ingestion)
+    reclassified = rename_requested and renders_html(new_content, doc.filename, html_ingestion) != renders_html(
+        new_content, new_filename, html_ingestion
+    )
     needs_reembed = content_changed or doc.status != "ready" or reclassified
 
     if needs_reembed:
@@ -3145,16 +3025,11 @@ async def update_document(
         await bump_kb_revision(db, kb.id)
 
     if content_changed:
-        activity_detail = (
-            f"Updated document '{doc.filename}' "
-            f"({body.mode}, {len(new_content)} characters)"
-        )
+        activity_detail = f"Updated document '{doc.filename}' ({body.mode}, {len(new_content)} characters)"
     elif rename_requested:
         activity_detail = f"Renamed document to '{doc.filename}'"
     else:
-        activity_detail = (
-            f"Re-embedding document '{doc.filename}' (content unchanged)"
-        )
+        activity_detail = f"Re-embedding document '{doc.filename}' (content unchanged)"
     await log_kb_activity(
         db,
         kb.id,
@@ -3210,38 +3085,28 @@ async def list_sync_sources(
     """
     kb, manages_kb = await _visible_kb_for(db, user, kb_id)
     result = await db.execute(
-        select(KBSyncSource)
-        .where(KBSyncSource.knowledge_base_id == kb.id)
-        .order_by(KBSyncSource.created_at.desc())
+        select(KBSyncSource).where(KBSyncSource.knowledge_base_id == kb.id).order_by(KBSyncSource.created_at.desc())
     )
     sources = result.scalars().all()
 
     # Batch-load integration labels for sources with explicit bindings
     from app.models.integration import Integration as IntegrationModel
 
-    integration_ids = {
-        s.integration_id for s in sources if getattr(s, "integration_id", None)
-    }
+    integration_ids = {s.integration_id for s in sources if getattr(s, "integration_id", None)}
     labels: dict[str, str] = {}
     if integration_ids:
         int_result = await db.execute(
-            select(IntegrationModel.id, IntegrationModel.name).where(
-                IntegrationModel.id.in_(integration_ids)
-            )
+            select(IntegrationModel.id, IntegrationModel.name).where(IntegrationModel.id.in_(integration_ids))
         )
         labels = {str(row.id): row.name for row in int_result.all()}
 
     return [
-        _sync_source_to_response(
-            s, integration_name=labels.get(str(s.integration_id)), can_manage=manages_kb
-        )
+        _sync_source_to_response(s, integration_name=labels.get(str(s.integration_id)), can_manage=manages_kb)
         for s in sources
     ]
 
 
-async def _assert_may_bind_integration(
-    db: AsyncSession, user: User, integration: Any
-) -> None:
+async def _assert_may_bind_integration(db: AsyncSession, user: User, integration: Any) -> None:
     """Who may bind *integration* to a sync source: an admin, its owner, or
     anyone who may see it when it is company-managed.
 
@@ -3252,13 +3117,9 @@ async def _assert_may_bind_integration(
     """
     if user.role == "admin" or str(integration.user_id) == str(user.id):
         return
-    if integration.is_company_managed and await integration_visible_to_user(
-        db, integration.id, user.id
-    ):
+    if integration.is_company_managed and await integration_visible_to_user(db, integration.id, user.id):
         return
-    raise HTTPException(
-        status_code=403, detail="You don't have access to this integration"
-    )
+    raise HTTPException(status_code=403, detail="You don't have access to this integration")
 
 
 @router.post(
@@ -3295,10 +3156,7 @@ async def create_sync_source(
     if body.source_type not in VALID_SYNC_SOURCE_TYPES:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Invalid source_type. Must be one of: "
-                f"{', '.join(sorted(VALID_SYNC_SOURCE_TYPES))}"
-            ),
+            detail=(f"Invalid source_type. Must be one of: {', '.join(sorted(VALID_SYNC_SOURCE_TYPES))}"),
         )
 
     # Validate integration_id if provided
@@ -3306,9 +3164,7 @@ async def create_sync_source(
     if body.integration_id:
         from app.models.integration import Integration as IntegrationModel
 
-        int_result = await db.execute(
-            select(IntegrationModel).where(IntegrationModel.id == body.integration_id)
-        )
+        int_result = await db.execute(select(IntegrationModel).where(IntegrationModel.id == body.integration_id))
         integration = int_result.scalar_one_or_none()
         if not integration:
             raise HTTPException(status_code=400, detail="Integration not found")
@@ -3334,9 +3190,7 @@ async def create_sync_source(
         kb.sync_sources_customized = True
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
-    return _sync_source_to_response(
-        source, integration_name=integration_name, can_manage=True
-    )
+    return _sync_source_to_response(source, integration_name=integration_name, can_manage=True)
 
 
 @router.put("/{kb_id}/sync-sources/{source_id}", response_model=SyncSourceResponse)
@@ -3430,11 +3284,7 @@ async def update_sync_source(
         from app.models.integration import Integration as IntegrationModel
 
         integration_name = (
-            await db.execute(
-                select(IntegrationModel.name).where(
-                    IntegrationModel.id == source.integration_id
-                )
-            )
+            await db.execute(select(IntegrationModel.name).where(IntegrationModel.id == source.integration_id))
         ).scalar_one_or_none()
     elif body.integration_id is not None:
         if body.integration_id == "" or body.integration_id == "auto":
@@ -3442,11 +3292,7 @@ async def update_sync_source(
         else:
             from app.models.integration import Integration as IntegrationModel
 
-            int_result = await db.execute(
-                select(IntegrationModel).where(
-                    IntegrationModel.id == body.integration_id
-                )
-            )
+            int_result = await db.execute(select(IntegrationModel).where(IntegrationModel.id == body.integration_id))
             integration = int_result.scalar_one_or_none()
             if not integration:
                 raise HTTPException(status_code=400, detail="Integration not found")
@@ -3462,11 +3308,7 @@ async def update_sync_source(
         # Resolve existing label for response
         from app.models.integration import Integration as IntegrationModel
 
-        int_result = await db.execute(
-            select(IntegrationModel.name).where(
-                IntegrationModel.id == source.integration_id
-            )
-        )
+        int_result = await db.execute(select(IntegrationModel.name).where(IntegrationModel.id == source.integration_id))
         row = int_result.scalar_one_or_none()
         if row:
             integration_name = row
@@ -3477,14 +3319,10 @@ async def update_sync_source(
 
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
-    return _sync_source_to_response(
-        source, integration_name=integration_name, can_manage=True
-    )
+    return _sync_source_to_response(source, integration_name=integration_name, can_manage=True)
 
 
-@router.delete(
-    "/{kb_id}/sync-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{kb_id}/sync-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_sync_source(
     kb_id: str,
     source_id: str,
@@ -3516,9 +3354,7 @@ async def delete_sync_source(
     await db.commit()
 
 
-@router.post(
-    "/{kb_id}/sync-sources/{source_id}/trigger", status_code=status.HTTP_202_ACCEPTED
-)
+@router.post("/{kb_id}/sync-sources/{source_id}/trigger", status_code=status.HTTP_202_ACCEPTED)
 async def trigger_sync_source(
     kb_id: str,
     source_id: str,
@@ -3679,12 +3515,9 @@ async def force_resync_source(
 
     error_msg = source.last_sync_error or ""
     was_quarantined = not source.enabled and (
-        error_msg.startswith(QUARANTINE_ERROR_PREFIX)
-        or error_msg.startswith(PERM_FAIL_ERROR_PREFIX)
+        error_msg.startswith(QUARANTINE_ERROR_PREFIX) or error_msg.startswith(PERM_FAIL_ERROR_PREFIX)
     )
-    was_config_disabled = not source.enabled and error_msg.startswith(
-        CONFIG_ERROR_PREFIX
-    )
+    was_config_disabled = not source.enabled and error_msg.startswith(CONFIG_ERROR_PREFIX)
     if was_quarantined or was_config_disabled:
         source.enabled = True
     source.last_sync_status = "syncing"
@@ -3745,11 +3578,7 @@ async def force_resync_source(
         "message": (
             f"Force re-sync started. {purged_count} existing documents purged."
             + (" Quarantine cleared — source re-enabled." if was_quarantined else "")
-            + (
-                " Configuration-error disable cleared — source re-enabled."
-                if was_config_disabled
-                else ""
-            )
+            + (" Configuration-error disable cleared — source re-enabled." if was_config_disabled else "")
         ),
         "purged_documents": purged_count,
     }
@@ -3770,11 +3599,7 @@ async def _run_sync_background(source_id: str, kb_id: str, user_id: str) -> None
         try:
             async with async_session() as db:
                 try:
-                    src_result = await db.execute(
-                        select(KBSyncSource).where(
-                            KBSyncSource.id == uuid.UUID(source_id)
-                        )
-                    )
+                    src_result = await db.execute(select(KBSyncSource).where(KBSyncSource.id == uuid.UUID(source_id)))
                     source = src_result.scalar_one_or_none()
                     if not source:
                         logger.error(
@@ -3784,11 +3609,7 @@ async def _run_sync_background(source_id: str, kb_id: str, user_id: str) -> None
                         )
                         return
 
-                    kb_result = await db.execute(
-                        select(KnowledgeBase).where(
-                            KnowledgeBase.id == uuid.UUID(kb_id)
-                        )
-                    )
+                    kb_result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == uuid.UUID(kb_id)))
                     kb = kb_result.scalar_one_or_none()
                     if not kb:
                         logger.error("Background sync: KB %s not found", kb_id)
@@ -3807,15 +3628,12 @@ async def _run_sync_background(source_id: str, kb_id: str, user_id: str) -> None
                     # Enrich the context with the loaded name/type; the
                     # try/except lives INSIDE the block so the failure
                     # record also carries the full identifiers.
-                    with kb_sync_log_context(
-                        kb_name=kb_name, source_type=source_type
-                    ):
+                    with kb_sync_log_context(kb_name=kb_name, source_type=source_type):
                         try:
                             await execute_sync_source(db, source, kb, user_id)
                             await db.commit()
                             logger.info(
-                                "Background sync completed for source %s (%s) "
-                                "on KB '%s' (%s)",
+                                "Background sync completed for source %s (%s) on KB '%s' (%s)",
                                 source_id,
                                 source_type,
                                 kb_name,
@@ -3825,8 +3643,7 @@ async def _run_sync_background(source_id: str, kb_id: str, user_id: str) -> None
                             # Commit the error status set by execute_sync_source
                             await db.commit()
                             logger.error(
-                                "Background sync failed for source %s "
-                                "(kb_id=%s): %s",
+                                "Background sync failed for source %s (kb_id=%s): %s",
                                 source_id,
                                 kb_id,
                                 format_exception_message(exc),
@@ -3862,9 +3679,7 @@ async def _run_sync_background(source_id: str, kb_id: str, user_id: str) -> None
 _UNSET: object = object()
 
 
-async def _load_workspace_names(
-    db: AsyncSession, kbs: list[KnowledgeBase]
-) -> dict[str, str]:
+async def _load_workspace_names(db: AsyncSession, kbs: list[KnowledgeBase]) -> dict[str, str]:
     """``{workspace_id: name}`` for the workspaces owning *kbs* - one query."""
     ids = {wid for kb in kbs if (wid := owning_workspace_id(kb)) is not None}
     if not ids:
@@ -3900,15 +3715,9 @@ async def _kb_to_response(
 
         result = await db.execute(
             select(
-                sa_func.count()
-                .filter(KnowledgeDocument.status == "ready")
-                .label("ready"),
-                sa_func.count()
-                .filter(KnowledgeDocument.status.in_(["pending", "processing"]))
-                .label("pending"),
-                sa_func.count()
-                .filter(KnowledgeDocument.status == "error")
-                .label("error"),
+                sa_func.count().filter(KnowledgeDocument.status == "ready").label("ready"),
+                sa_func.count().filter(KnowledgeDocument.status.in_(["pending", "processing"])).label("pending"),
+                sa_func.count().filter(KnowledgeDocument.status == "error").label("error"),
                 _permanent_error_count_column(sa_func),
             ).where(KnowledgeDocument.knowledge_base_id == kb.id)
         )
@@ -3941,9 +3750,7 @@ async def _kb_to_response(
     if next_retry is _UNSET or retryable_error_count is _UNSET:
         next_retry_result = await db.execute(
             select(
-                func.min(KnowledgeDocument.embedding_next_retry_at).label(
-                    "next_retry"
-                ),
+                func.min(KnowledgeDocument.embedding_next_retry_at).label("next_retry"),
                 func.count().label("retryable_count"),
             ).where(
                 KnowledgeDocument.knowledge_base_id == kb.id,
@@ -3952,9 +3759,7 @@ async def _kb_to_response(
             )
         )
         retry_row = next_retry_result.one()
-        next_auto_retry_at = (
-            retry_row.next_retry.isoformat() if retry_row.next_retry else None
-        )
+        next_auto_retry_at = retry_row.next_retry.isoformat() if retry_row.next_retry else None
         retryable_count = int(retry_row.retryable_count or 0)
     else:
         next_auto_retry_at = cast(str | None, next_retry)
@@ -3965,9 +3770,7 @@ async def _kb_to_response(
     if workspace_id is not None:
         if workspace_names is None:
             workspace_names = await _load_workspace_names(db, [kb])
-        managed_by_workspace = ManagingWorkspace(
-            id=str(workspace_id), name=workspace_names.get(str(workspace_id), "")
-        )
+        managed_by_workspace = ManagingWorkspace(id=str(workspace_id), name=workspace_names.get(str(workspace_id), ""))
 
     return KnowledgeBaseResponse(
         id=str(kb.id),
@@ -3991,9 +3794,7 @@ async def _kb_to_response(
         # A workspace's knowledge base is managed from the workspace only.
         can_manage=can_manage and workspace_id is None,
         is_package_origin=is_package_origin,
-        content_lock=knowledge_base_content_lock(
-            kb, package_installed=is_package_origin
-        ),
+        content_lock=knowledge_base_content_lock(kb, package_installed=is_package_origin),
         managed_by_workspace=managed_by_workspace,
         tags=kb.tags or [],
         document_count=kb.document_count,
@@ -4054,9 +3855,7 @@ async def _load_kb_status_counts(
         select(
             KnowledgeDocument.knowledge_base_id,
             func.count().filter(KnowledgeDocument.status == "ready").label("ready"),
-            func.count()
-            .filter(KnowledgeDocument.status.in_(["pending", "processing"]))
-            .label("pending"),
+            func.count().filter(KnowledgeDocument.status.in_(["pending", "processing"])).label("pending"),
             func.count().filter(KnowledgeDocument.status == "error").label("error"),
             _permanent_error_count_column(func),
         )
@@ -4106,9 +3905,7 @@ async def _load_kb_latest_errors(
         )
         .distinct(KnowledgeDocument.knowledge_base_id)
     )
-    return {
-        str(row.knowledge_base_id): row.error_message for row in result.all()
-    }
+    return {str(row.knowledge_base_id): row.error_message for row in result.all()}
 
 
 async def _load_kb_next_auto_retries(
@@ -4278,9 +4075,7 @@ def _doc_to_detail_response(
     )
 
 
-async def _get_kb_document_or_404(
-    db: AsyncSession, kb_id: str, doc_id: str
-) -> KnowledgeDocument:
+async def _get_kb_document_or_404(db: AsyncSession, kb_id: str, doc_id: str) -> KnowledgeDocument:
     """Load a document scoped to its knowledge base, or raise 404.
 
     The ``knowledge_base_id`` predicate is what keeps a document id from being
@@ -4312,15 +4107,11 @@ def _sync_source_to_response(
         config=s.config or {},
         sync_interval=s.sync_interval,
         enabled=s.enabled,
-        integration_id=(
-            str(s.integration_id) if getattr(s, "integration_id", None) else None
-        ),
+        integration_id=(str(s.integration_id) if getattr(s, "integration_id", None) else None),
         integration_name=integration_name,
         last_synced_at=s.last_synced_at.isoformat() if s.last_synced_at else None,
         last_sync_status=s.last_sync_status,
-        last_sync_error=served_sync_text(
-            LAST_SYNC_ERROR, s.last_sync_error, can_manage=can_manage
-        ),
+        last_sync_error=served_sync_text(LAST_SYNC_ERROR, s.last_sync_error, can_manage=can_manage),
         last_sync_documents=s.last_sync_documents,
         created_at=s.created_at.isoformat(),
         updated_at=s.updated_at.isoformat(),

@@ -228,7 +228,9 @@ def apply_operations(
 def _held_ids(held: dict | None) -> dict[str, set[uuid.UUID]]:
     """The ids *held* (a stored spec) names, by kind, as UUIDs."""
     refs = referenced_ids(held or {})
-    return {kind: {uid for uid in (safe_uuid(str(ref)) for ref in ids) if uid is not None} for kind, ids in refs.items()}
+    return {
+        kind: {uid for uid in (safe_uuid(str(ref)) for ref in ids) if uid is not None} for kind, ids in refs.items()
+    }
 
 
 async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: dict | None = None) -> list[SpecProblem]:
@@ -756,7 +758,9 @@ async def silent_clip_scenes(db: AsyncSession, spec: Any) -> set[str]:
     ids = [uid for uid in (safe_uuid(str(clip_id)) for clip_id in wanted) if uid is not None]
     if not ids:
         return set()
-    rows = (await db.execute(select(VideoClip.id, VideoClip.file_id, VideoClip.has_audio).where(VideoClip.id.in_(ids)))).all()
+    rows = (
+        await db.execute(select(VideoClip.id, VideoClip.file_id, VideoClip.has_audio).where(VideoClip.id.in_(ids)))
+    ).all()
     mute = {str(row.id) for row in rows if row.file_id and not row.has_audio}
     return {str(scene.id) for scene in spec.scenes if scene.type == "clip" and scene.clip_id in mute}
 
@@ -831,7 +835,11 @@ async def figure_stills_of(db: AsyncSession, user: User, effective: dict, templa
         if template_id:
             # The palette the preview resolves for the same reader (``preview._theme``): the same digest.
             palette = await resolve_template_theme(
-                db, uuid.UUID(str(template_id)), user_id=user.id, deck_theme=spec.theme.mode, is_admin=user.role == "admin"
+                db,
+                uuid.UUID(str(template_id)),
+                user_id=user.id,
+                deck_theme=spec.theme.mode,
+                is_admin=user.role == "admin",
             )
     except Exception:  # the preview falls back to no palette as well
         palette = {}
@@ -970,7 +978,11 @@ async def _fit_recordings(db: AsyncSession, user: User, effective: dict) -> list
 
 
 def _scene_positions(authored: dict) -> dict[str, int]:
-    return {scene["id"]: index for index, scene in enumerate(authored.get("scenes") or []) if isinstance(scene, dict) and scene.get("id")}
+    return {
+        scene["id"]: index
+        for index, scene in enumerate(authored.get("scenes") or [])
+        if isinstance(scene, dict) and scene.get("id")
+    }
 
 
 def _scenes_words(scene_ids: tuple[str, ...]) -> str:
@@ -1003,7 +1015,9 @@ def shared_sentence_problems(authored: dict, effective: dict) -> list[SpecProble
     return problems
 
 
-async def soft_recording_problems(db: AsyncSession, project: VideoProject | None, authored: dict, effective: dict) -> list[SpecProblem]:
+async def soft_recording_problems(
+    db: AsyncSession, project: VideoProject | None, authored: dict, effective: dict
+) -> list[SpecProblem]:
     """Each recording a screen insert of *effective* draws too soft for the whole render the video is made for -
     its newest whole render's quality, ``spec.FINAL_QUALITY`` before its first
     (``render_checks.soft_recordings``) -, refused at save with the window and the pixel ratio to record it at: a
@@ -1150,7 +1164,9 @@ async def save_spec(
     notes.extend(music_notes)
     if project is not None and project.template_container_id == template_id and same_spec(project.spec, authored):
         # Nothing started above either: a shot or a track started names itself in the spec, which then differs.
-        return SavedSpec(project, authored, applied, estimated, notes=notes, unchanged=True, seconds_basis=placed.basis())
+        return SavedSpec(
+            project, authored, applied, estimated, notes=notes, unchanged=True, seconds_basis=placed.basis()
+        )
     notes.extend(unclosed_accents(authored))
     if bare := templates.watermark_note(authored, effective, template):
         notes.append(bare)
@@ -1280,7 +1296,9 @@ async def save_spec(
         restored = render_checks.restored_scenes(seen, marks.whole)
         kept = render_checks.kept_scenes(seen, marks.whole, marks.content)
         holding = render_checks.holding_scenes(seen, marks.whole, marks.content)
-        what = {scene_id: render_checks.changed_parts(seen, scene_id, marks.parts.get(scene_id)) for scene_id in changed}
+        what = {
+            scene_id: render_checks.changed_parts(seen, scene_id, marks.parts.get(scene_id)) for scene_id in changed
+        }
     if changed:
         listed = ", ".join(
             f"`{scene_id}`" + (f" ({', '.join(what[scene_id])})" if what.get(scene_id) else "") for scene_id in changed
@@ -1301,9 +1319,13 @@ async def save_spec(
             "whole render draws and checks the new look)."
         )
     try:
-        carried = await carry_renders(db, project, carrying, before=before, after=effective, from_revision=from_revision)
+        carried = await carry_renders(
+            db, project, carrying, before=before, after=effective, from_revision=from_revision
+        )
     except Exception as exc:  # a carry that cannot be judged leaves the renders to the next start, as before
-        logger.warning("Video %s: its renders in progress were not carried: %s", project.id, format_exception_message(exc))
+        logger.warning(
+            "Video %s: its renders in progress were not carried: %s", project.id, format_exception_message(exc)
+        )
         carried = []
     if carried:
         await db.flush()
@@ -1348,7 +1370,9 @@ async def preview_holds(db: AsyncSession, project: VideoProject, effective: dict
 
     lexicon = await lexicon_store.for_voiceover(db, parse_video_spec(effective).voiceover)
     marks = await render_checks.digest_scenes(db, effective, lexicon)
-    return render_checks.holding_scenes(render_checks.adopted(project.scene_previews, marks), marks.whole, marks.content)
+    return render_checks.holding_scenes(
+        render_checks.adopted(project.scene_previews, marks), marks.whole, marks.content
+    )
 
 
 async def effective_spec(
@@ -1580,7 +1604,10 @@ async def _lint(
             )
         except Exception as exc:  # a lint that cannot run never stops a preview: its own checks still run
             logger.warning(
-                "Pre-render lint of scene %s of video %s not run: %s", scene_id, project.id, format_exception_message(exc)
+                "Pre-render lint of scene %s of video %s not run: %s",
+                scene_id,
+                project.id,
+                format_exception_message(exc),
             )
     return effective, reasons, notes
 
@@ -1712,7 +1739,12 @@ class RenderReplaceAskedError(Exception):
             "message": str(self),
             "revision": self.revision,
             "renders": [
-                {"id": str(render.id), "revision": render.revision, "quality": render.quality, "progress": render.progress or 0}
+                {
+                    "id": str(render.id),
+                    "revision": render.revision,
+                    "quality": render.quality,
+                    "progress": render.progress or 0,
+                }
                 for render in self.older
             ],
         }
@@ -1822,6 +1854,7 @@ async def carry_renders(
     if before is not None and any(render.started_at is None for render in renders):
         then = await digests(before)
         queued_matches = bool(now.drawn) and then.drawn == now.drawn and render_checks.sound_sources(before) == sources
+
     def draws_the_same(render: VideoRender, drawing: dict | None) -> bool:
         if render.started_at is None:
             return queued_matches
@@ -1863,7 +1896,9 @@ def carried_line(carried: list[CarriedRender], revision: int) -> str:
     """``Kept: the high render in progress (34%) draws exactly what revision 13 draws ...``; empty for none."""
     if not carried:
         return ""
-    listed = ", ".join(f"`{item.render.id}` at {item.render.quality} ({item.render.progress or 0}%)" for item in carried)
+    listed = ", ".join(
+        f"`{item.render.id}` at {item.render.quality} ({item.render.progress or 0}%)" for item in carried
+    )
     one = len(carried) == 1
     return (
         f"Kept: the render{'' if one else 's'} in progress ({listed}) {'draws' if one else 'draw'} exactly what revision "
@@ -1987,7 +2022,13 @@ async def covering_render(
     )
     latest = found[0] if found else None
     drawing = latest.drawing if latest is not None and isinstance(latest.drawing, dict) else None
-    if latest is None or latest.quality != quality or not drawing or not drawing.get("scenes") or not drawing.get("heard"):
+    if (
+        latest is None
+        or latest.quality != quality
+        or not drawing
+        or not drawing.get("scenes")
+        or not drawing.get("heard")
+    ):
         return None
     if render_answer.of_render(latest, latest.checks).status != render_answer.GREEN:
         return None
@@ -2014,7 +2055,9 @@ async def covering_render(
         rechecks = _covered_as_before(drawing, marks)
     if rechecks is None:
         return None
-    if (why := render_checks.stale_release(drawing, latest.checks if isinstance(latest.checks, dict) else {})) is not None:
+    if (
+        why := render_checks.stale_release(drawing, latest.checks if isinstance(latest.checks, dict) else {})
+    ) is not None:
         if stale is not None:
             stale.append(
                 f"Render `{latest.id}` draws every scene of revision {project.revision} at {quality} as it is now, but "
@@ -2112,7 +2155,12 @@ async def start_render(
         if covering is not None:
             render, drawn_for = covering
             logger.info(
-                "Video render of %s not queued: render %s (revision %d) covers revision %d at %s", project.id, render.id, drawn_for, project.revision, quality
+                "Video render of %s not queued: render %s (revision %d) covers revision %d at %s",
+                project.id,
+                render.id,
+                drawn_for,
+                project.revision,
+                quality,
             )
             return StartedRender(
                 render, [], covered_from=drawn_for, unrechecked=unrechecked[0] if unrechecked else None
@@ -2138,7 +2186,10 @@ async def start_render(
         logger.warning("Video render pre-flight of %s not made: %s", project.id, format_exception_message(exc))
         estimate = None
     if estimate is not None and estimate.refuses:
-        reasons = [*reasons, *(render_checks.GateReason("preflight", problem.rstrip(".")) for problem in estimate.problems)]
+        reasons = [
+            *reasons,
+            *(render_checks.GateReason("preflight", problem.rstrip(".")) for problem in estimate.problems),
+        ]
     if reasons and not force:
         raise render_checks.RenderGateError(reasons)
     if ask_before_replacing and (older := await renders_of_older_revisions(db, project)):
@@ -2253,10 +2304,14 @@ def preview_quality(effective: dict, scene_id: str) -> tuple[str, str | None]:
     ``standard`` (1080p), so what the player scales up to the display is
     what a render shows. Any other scene is a ``draft`` (720p).
     """
-    scene = next((s for s in effective.get("scenes") or [] if isinstance(s, dict) and s.get("id") == scene_id), None) or {}
+    scene = (
+        next((s for s in effective.get("scenes") or [] if isinstance(s, dict) and s.get("id") == scene_id), None) or {}
+    )
     if scene.get("type") in ("figure", "recording"):
         return "standard", f"it shows a {scene['type']}"
-    if any(isinstance(overlay, dict) and overlay.get("type") == "screen_insert" for overlay in scene.get("overlays") or []):
+    if any(
+        isinstance(overlay, dict) and overlay.get("type") == "screen_insert" for overlay in scene.get("overlays") or []
+    ):
         return "standard", "it shows a screen insert"
     return "draft", None
 
@@ -2388,7 +2443,9 @@ async def start_scene_render(
     db.add(render)
     await db.flush()
     held = datetime.now(UTC) + timedelta(seconds=kept_previews.SERVE_GRACE_SECONDS) if source is not None else None
-    await jobs.enqueue(db, "render", render, owed_to=owed_to or inherited_conversation(superseded, user), not_before=held)
+    await jobs.enqueue(
+        db, "render", render, owed_to=owed_to or inherited_conversation(superseded, user), not_before=held
+    )
     for previous in superseded:
         await jobs.cancel(db, "render", previous, reason=superseded_reason(render.id))
         previous.superseded_by_id = render.id
@@ -2411,7 +2468,8 @@ async def start_scene_render(
         entity_type="video_project",
         entity_id=str(project.id),
         entity_name=project.title,
-        summary=f"Previewed scene {scene_id} of video {project.title} ({drawn_at})" + (" past its lint" if force and reasons else ""),
+        summary=f"Previewed scene {scene_id} of video {project.title} ({drawn_at})"
+        + (" past its lint" if force and reasons else ""),
         details=details,
     )
     return StartedRender(render, superseded, queue=queue, notes=notes, advisories=advisories, kept=source)

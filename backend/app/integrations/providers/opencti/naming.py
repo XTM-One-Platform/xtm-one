@@ -148,12 +148,14 @@ def platform_names_lookup(base_url: str, headers: Any) -> PlatformNames:
             # Each name as the text writes it and in its usual casings ("finance" is
             # the platform's "Finance", "apt28" its "APT28"), whether or not the
             # platform's ``eq`` ignores case; the answer is matched case-folded below.
-            names = list(dict.fromkeys(
-                form
-                for f in folded
-                for written in [" ".join(wanted[kind][f][0][1].split())]
-                for form in (written, written.lower(), written.title(), written.upper())
-            ))
+            names = list(
+                dict.fromkeys(
+                    form
+                    for f in folded
+                    for written in [" ".join(wanted[kind][f][0][1].split())]
+                    for form in (written, written.lower(), written.title(), written.upper())
+                )
+            )
             async with gate:
                 return kind, folded, await _query(client, entity_type, alias_key, names)
 

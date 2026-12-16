@@ -70,7 +70,9 @@ class _Files:
         self.added: list = []
 
     async def get(self, _model, key):
-        return FileAttachment(id=key, filename="subject.png", content_type=self.content_type, size=10, s3_object_name="o")
+        return FileAttachment(
+            id=key, filename="subject.png", content_type=self.content_type, size=10, s3_object_name="o"
+        )
 
     def add(self, row):
         self.added.append(row)
@@ -102,12 +104,16 @@ def readable(monkeypatch):
 def test_reference_images_are_refused_by_the_models_name_where_it_takes_none(readable):
     with pytest.raises(clips.ClipError, match="sora-2 takes no reference images") as refused:
         asyncio.run(
-            clips.resolve_reference_images(_Files(), USER, PICTURES[:1], provider=_None(), model="sora-2", start_frame=False)
+            clips.resolve_reference_images(
+                _Files(), USER, PICTURES[:1], provider=_None(), model="sora-2", start_frame=False
+            )
         )
     assert refused.value.about_model
     with pytest.raises(clips.ClipError, match="at most 3 reference images"):
         asyncio.run(
-            clips.resolve_reference_images(_Files(), USER, PICTURES[:4], provider=_Veo(), model="veo", start_frame=False)
+            clips.resolve_reference_images(
+                _Files(), USER, PICTURES[:4], provider=_Veo(), model="veo", start_frame=False
+            )
         )
 
 
@@ -120,7 +126,12 @@ def test_a_model_that_takes_them_or_a_start_frame_says_so(readable):
         )
     kept = asyncio.run(
         clips.resolve_reference_images(
-            _Files(), USER, [f"[[FILE:{PICTURES[0]}]]", PICTURES[1], PICTURES[0]], provider=_Omni(), model="omni", start_frame=True
+            _Files(),
+            USER,
+            [f"[[FILE:{PICTURES[0]}]]", PICTURES[1], PICTURES[0]],
+            provider=_Omni(),
+            model="omni",
+            start_frame=True,
         )
     )
     assert kept == PICTURES[:2]
@@ -130,7 +141,10 @@ def test_a_model_that_takes_them_or_a_start_frame_says_so(readable):
                 _Files("video/mp4"), USER, PICTURES[:1], provider=_Veo(), model="veo", start_frame=False
             )
         )
-    assert asyncio.run(clips.resolve_reference_images(_Files(), USER, None, provider=_None(), model="m", start_frame=True)) == []
+    assert (
+        asyncio.run(clips.resolve_reference_images(_Files(), USER, None, provider=_None(), model="m", start_frame=True))
+        == []
+    )
 
 
 def _resolving(monkeypatch, provider) -> None:
@@ -169,7 +183,9 @@ def test_a_shot_keeps_its_reference_images_and_sends_them_again_when_generated_a
 
 def test_a_shot_generated_again_with_a_model_that_takes_none_is_refused_by_name(monkeypatch, readable):
     _resolving(monkeypatch, _Veo())
-    clip, _label = asyncio.run(clips.start_clip(_Files(), USER, prompt="A heron", reference_image_file_ids=PICTURES[:1]))
+    clip, _label = asyncio.run(
+        clips.start_clip(_Files(), USER, prompt="A heron", reference_image_file_ids=PICTURES[:1])
+    )
     clip.status = JOB_READY
     _resolving(monkeypatch, _None())
     with pytest.raises(clips.ClipError, match="sora-2 takes no reference images"):
@@ -267,7 +283,10 @@ def _cut_from_a_recording(**source) -> dict:
 def test_a_models_limits_are_read_as_the_generation_picks_it_without_asking_the_provider(monkeypatch):
     from app.llm import router
 
-    named, platform = SimpleNamespace(id=uuid.uuid4(), provider="gemini"), SimpleNamespace(id=uuid.uuid4(), provider="gemini")
+    named, platform = (
+        SimpleNamespace(id=uuid.uuid4(), provider="gemini"),
+        SimpleNamespace(id=uuid.uuid4(), provider="gemini"),
+    )
     settings = SimpleNamespace(video_provider_id=platform.id, video_model="veo-3.1-generate-preview")
 
     class _Db:
@@ -291,7 +310,10 @@ def test_a_models_limits_are_read_as_the_generation_picks_it_without_asking_the_
         "kling-3.0-omni",
         {"reference_images": 3, "reference_images_with_start_frame": True},
     )
-    assert declared() == ("veo-3.1-generate-preview", {"reference_images": 3, "reference_images_with_start_frame": False})
+    assert declared() == (
+        "veo-3.1-generate-preview",
+        {"reference_images": 3, "reference_images_with_start_frame": False},
+    )
     assert declared(model="veo-3.1-fast-generate-preview")[0] == "veo-3.1-fast-generate-preview"
     # Only the resolution can tell: an unknown provider, nothing chosen in Settings.
     assert declared(provider_id=str(uuid.uuid4())) is None
@@ -354,7 +376,10 @@ def test_what_the_model_cannot_take_is_refused_before_a_row_is_locked_or_a_model
     looked_up = _declaring(monkeypatch, _Veo())
     db = _Locking()
     asked = {
-        "the frame kept on purpose": (_shot(reference_file_id=PICTURES[4]), {"reference_image_file_ids": PICTURES[:2], "start_frame": True}),
+        "the frame kept on purpose": (
+            _shot(reference_file_id=PICTURES[4]),
+            {"reference_image_file_ids": PICTURES[:2], "start_frame": True},
+        ),
         "a new start": (_shot(), {"reference_image_file_ids": PICTURES[:1], "reference_recording_id": TAKE}),
         "another model": (
             _shot(reference_file_id=PICTURES[4], **{clips.REFERENCE_IMAGES: PICTURES[:2]}),
@@ -386,7 +411,11 @@ def test_what_the_model_cannot_take_is_refused_before_a_row_is_locked_or_a_model
 def test_a_start_frame_dropped_and_named_at_once_or_kept_where_there_is_none_is_refused(monkeypatch, readable):
     _resolving(monkeypatch, _Veo())
     with pytest.raises(clips.ClipError, match="start_frame: false drops the shot's start frame: name no"):
-        asyncio.run(clips.restart_clip(_Files(), USER, _shot(reference_file_id=PICTURES[4]), start_frame=False, reference_clip_id=TAKE))
+        asyncio.run(
+            clips.restart_clip(
+                _Files(), USER, _shot(reference_file_id=PICTURES[4]), start_frame=False, reference_clip_id=TAKE
+            )
+        )
     with pytest.raises(clips.ClipError, match="no start frame to keep"):
         asyncio.run(clips.restart_clip(_Files(), USER, _shot(), start_frame=True))
 
@@ -399,7 +428,14 @@ def test_a_shot_generated_again_starts_anew_or_from_another_moment_of_its_video(
         asked.append(kwargs)
         if kwargs.get("file_id"):
             return {"reference_file_id": kwargs["file_id"]}
-        return {"reference_video": {"kind": "recording", "id": TAKE, "file_id": TAKE, "at_seconds": kwargs.get("at_seconds")}}
+        return {
+            "reference_video": {
+                "kind": "recording",
+                "id": TAKE,
+                "file_id": TAKE,
+                "at_seconds": kwargs.get("at_seconds"),
+            }
+        }
 
     monkeypatch.setattr(clips, "resolve_reference", resolve_reference)
     shot = _shot(reference_file_id=None, reference_video=_cut_from_a_recording(step=2, crop="center"))
@@ -557,7 +593,10 @@ def test_veo_is_asked_with_asset_references_at_its_one_length():
     provider = GeminiProvider.__new__(GeminiProvider)
     provider.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_videos=generate_videos)))
     request = VideoRequest(
-        model="veo-3.1-generate-preview", prompt="The heron lands", duration_seconds=4, reference_images=[(_png(), "image/png")]
+        model="veo-3.1-generate-preview",
+        prompt="The heron lands",
+        duration_seconds=4,
+        reference_images=[(_png(), "image/png")],
     )
     result = asyncio.run(provider.generate_video(request))
     config = asked["config"]
@@ -640,7 +679,9 @@ def test_kling_omni_failed_says_why_and_a_classic_model_refuses_references(kling
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
             return httpx.Response(200, json={"code": 0, "data": {"id": "o2"}})
-        return httpx.Response(200, json={"code": 0, "data": [{"id": "o2", "status": "failed", "message": "risk control"}]})
+        return httpx.Response(
+            200, json={"code": 0, "data": [{"id": "o2", "status": "failed", "message": "risk control"}]}
+        )
 
     kling_api(handler)
     with pytest.raises(VideoGenerationError, match="risk control"):
@@ -730,7 +771,9 @@ def test_a_detail_seen_only_up_close_is_minor_and_the_rest_stays_major():
 
 
 def test_minor_drift_is_accepted_unless_the_shot_was_asked_strict():
-    minor = content_drift.Finding("timeline", "middle_frame", "timeline markers without their dot ends", content_drift.MINOR)
+    minor = content_drift.Finding(
+        "timeline", "middle_frame", "timeline markers without their dot ends", content_drift.MINOR
+    )
     verdict = content_drift.ContentCheck(True, [minor])
     assert verdict.failing() == [] and "Minor content drift accepted" in verdict.accepted_note()
     assert verdict.failing(accept_minor=False) == [minor] and verdict.accepted_note(accept_minor=False) is None
@@ -748,7 +791,9 @@ def test_a_subject_leaving_the_frame_is_no_drift_but_one_never_shown_is():
     assert content_drift.drifted(SUBJECTS, [], out_then_back) == []
     never = {"frames": {name: _frame({"name": "cows", "present": False}) for name in content_drift.FRAMES}}
     assert [f.what for f in content_drift.drifted(SUBJECTS, [], never)] == ["cows never shows"]
-    turned = {"frames": {"last_frame": _frame({"name": "cows", "present": True, "kind_matches": False, "seen_as": "people"})}}
+    turned = {
+        "frames": {"last_frame": _frame({"name": "cows", "present": True, "kind_matches": False, "seen_as": "people"})}
+    }
     assert [f.what for f in content_drift.drifted(SUBJECTS, [], turned)] == [
         "cows shows as people, not animals: dairy cows"
     ]
@@ -791,7 +836,13 @@ def reader(monkeypatch):
 def _check(params: dict, *, prompt="Six real cows graze in a meadow", negative="human hands", tmp_path=None):
     return asyncio.run(
         content_drift.check(
-            "u", prompt=prompt, negative_prompt=negative, video_path="shot.mp4", duration=8.0, workdir=str(tmp_path), params=params
+            "u",
+            prompt=prompt,
+            negative_prompt=negative,
+            video_path="shot.mp4",
+            duration=8.0,
+            workdir=str(tmp_path),
+            params=params,
         )
     )
 
@@ -905,10 +956,14 @@ def made(monkeypatch):
 
 def test_a_shot_whose_subject_drifted_fails_and_keeps_its_video(made):
     made.row.params[clips.REFERENCE_IMAGES] = PICTURES[:1]
-    made.verdict = content_drift.ContentCheck(True, [content_drift.Finding("heron", "last_frame", "heron replaced by a crane")])
+    made.verdict = content_drift.ContentCheck(
+        True, [content_drift.Finding("heron", "last_frame", "heron replaced by a crane")]
+    )
     asyncio.run(runners.run_clip(str(made.row.id)))
     row = made.row
-    assert row.status == JOB_FAILED and row.error.startswith("content drift:") and "heron replaced by a crane" in row.error
+    assert (
+        row.status == JOB_FAILED and row.error.startswith("content drift:") and "heron replaced by a crane" in row.error
+    )
     assert row.file_id is not None and row.poster_file_id is not None
     assert made.asked.reference_images == [(b"PNG", "image/png")]
     assert made.checked["prompt"] == "A grey heron wading at dawn" and made.checked["duration"] == 8.0
@@ -967,7 +1022,9 @@ def stored(monkeypatch):
         async def get(self, model, key):
             if model is User:
                 return SimpleNamespace(id=key, role="user")
-            return FileAttachment(id=key, filename="mark.png", content_type="image/png", size=4, s3_object_name=str(key))
+            return FileAttachment(
+                id=key, filename="mark.png", content_type="image/png", size=4, s3_object_name=str(key)
+            )
 
     @asynccontextmanager
     async def session():
@@ -1015,7 +1072,12 @@ def test_openai_edits_from_the_pictures_and_the_mask():
     assert provider.image_reference_limit("gpt-image-1") == 3 and provider.image_takes_mask("gpt-image-1")
     picture = _png()
     made = asyncio.run(
-        provider.edit_image("Put the mark on the wall", [(picture, "image/png"), (picture, "image/png")], mask=(picture, "image/png"), size="1536x1024")
+        provider.edit_image(
+            "Put the mark on the wall",
+            [(picture, "image/png"), (picture, "image/png")],
+            mask=(picture, "image/png"),
+            size="1536x1024",
+        )
     )
     assert made == b"IMG" and asked["model"] == "gpt-image-1" and asked["size"] == "1536x1024"
     assert [name for name, _data, _mime in asked["image"]] == ["reference-1.png", "reference-2.png"]
@@ -1034,9 +1096,18 @@ def test_a_gemini_image_model_draws_from_pictures_given_as_parts_and_takes_no_ma
 
     provider = GeminiProvider.__new__(GeminiProvider)
     provider.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
-    assert provider.image_reference_limit("gemini-2.5-flash-image") == 3 and provider.image_reference_limit("imagen-4.0") == 0
+    assert (
+        provider.image_reference_limit("gemini-2.5-flash-image") == 3
+        and provider.image_reference_limit("imagen-4.0") == 0
+    )
     assert not provider.image_takes_mask("gemini-2.5-flash-image")
-    made = asyncio.run(provider.edit_image("The same mark, embossed", [(_png(), "image/png")], model="gemini-2.5-flash-image"))
+    made = asyncio.run(
+        provider.edit_image("The same mark, embossed", [(_png(), "image/png")], model="gemini-2.5-flash-image")
+    )
     assert made == b"IMG" and len(asked["contents"]) == 2 and asked["contents"][-1] == "The same mark, embossed"
     with pytest.raises(NotImplementedError):
-        asyncio.run(provider.edit_image("x", [(_png(), "image/png")], mask=(_png(), "image/png"), model="gemini-2.5-flash-image"))
+        asyncio.run(
+            provider.edit_image(
+                "x", [(_png(), "image/png")], mask=(_png(), "image/png"), model="gemini-2.5-flash-image"
+            )
+        )

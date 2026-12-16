@@ -95,9 +95,7 @@ class RelayGroup(Base):
         Index("ix_relay_groups_slug", "slug", unique=True),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # NULL when company-managed (shared with all users; admin-only edit).
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -118,35 +116,21 @@ class RelayGroup(Base):
     # ``*.corp.local``, ``10.0.0.0/8``, ``host:8089``). NULL = no platform-side
     # restriction: what each relay declares locally is the boundary. When set,
     # a request whose host matches no entry is refused BEFORE it is queued.
-    allowed_destinations: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    allowed_destinations: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # --- Three-tier visibility (mirror Runner / MCPServer) ---
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
     # Required, not optional: ``user_visible_filter`` references these columns
     # unconditionally for every entity carrying ``shared_group_ids``.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -166,9 +150,7 @@ class Relay(Base):
         Index("ix_relays_group_machine", "group_id", "machine_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("relay_groups.id", ondelete="CASCADE"),
@@ -202,39 +184,27 @@ class Relay(Base):
     # The relay's LOCAL allow-list as it reported it (display + audit). The
     # relay enforces it itself, after DNS resolution: this copy is never what
     # decides whether a request is sent.
-    declared_destinations: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    declared_destinations: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
     # True when the relay runs with an allow-all local policy (``*``), which
     # the Security Audit reports.
     allows_all_destinations: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false", default=False
     )
-    max_concurrent_requests: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default="32", default=32
-    )
+    max_concurrent_requests: Mapped[int] = mapped_column(Integer, nullable=False, server_default="32", default=32)
 
     # --- Liveness ---
     # ``last_seen_at`` recency is the authoritative online signal (multi
     # replica safe); ``status`` is the cache the UI and the sweep keep.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="offline")
-    last_seen_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     transport: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Instant revocation: flip to False to reject the credential immediately.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    request_count: Mapped[int] = mapped_column(
-        BigInteger, default=0, server_default="0", nullable=False
-    )
+    request_count: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
 
-    enrolled_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -248,9 +218,7 @@ class RelayEnrollmentKey(Base):
     __tablename__ = "relay_enrollment_keys"
     __table_args__ = (Index("ix_relay_enrollment_keys_key_prefix", "key_prefix"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("relay_groups.id", ondelete="CASCADE"),
@@ -271,20 +239,12 @@ class RelayEnrollmentKey(Base):
 
     # NULL = unlimited reusable key. 1 = single-use.
     max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    use_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
-    )
+    use_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_used_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class RelayRequestLog(Base):
@@ -296,9 +256,7 @@ class RelayRequestLog(Base):
         Index("ix_relay_request_logs_created_at", "created_at"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("relay_groups.id", ondelete="CASCADE"),
@@ -330,6 +288,4 @@ class RelayRequestLog(Base):
     bytes_received: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

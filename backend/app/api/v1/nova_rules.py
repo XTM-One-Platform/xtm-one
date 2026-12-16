@@ -78,18 +78,12 @@ _SYNC_TAG_PREFIX = "nova-source:"
 
 def _client_tags(tags: list[str] | None) -> list[str]:
     """Client-supplied tags with the reserved sync tags stripped out."""
-    return [
-        t
-        for t in (tags or [])
-        if isinstance(t, str) and not t.startswith(_SYNC_TAG_PREFIX)
-    ]
+    return [t for t in (tags or []) if isinstance(t, str) and not t.startswith(_SYNC_TAG_PREFIX)]
 
 
 def _owned_sync_tags(rule: NovaRule) -> list[str]:
     """The sync-ownership tags already on *rule* (preserved across edits)."""
-    return [
-        t for t in (rule.tags or []) if isinstance(t, str) and t.startswith(_SYNC_TAG_PREFIX)
-    ]
+    return [t for t in (rule.tags or []) if isinstance(t, str) and t.startswith(_SYNC_TAG_PREFIX)]
 
 
 def _to_response(rule: NovaRule, *, owner_name: str | None = None) -> NovaRuleResponse:
@@ -155,17 +149,10 @@ async def list_nova_rules(
 ):
     """List Nova rules visible to the caller (own + group-shared + company)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    result = await db.execute(
-        user_visible_query(NovaRule, user.id, user_group_ids, is_admin=user.is_admin)
-    )
+    result = await db.execute(user_visible_query(NovaRule, user.id, user_group_ids, is_admin=user.is_admin))
     rules = list(result.scalars().all())
     owner_names = await resolve_owner_names(db, rules)
-    return [
-        _to_response(
-            r, owner_name=owner_names.get(str(r.user_id)) if r.user_id else None
-        )
-        for r in rules
-    ]
+    return [_to_response(r, owner_name=owner_names.get(str(r.user_id)) if r.user_id else None) for r in rules]
 
 
 @router.post(
@@ -192,9 +179,7 @@ async def validate_nova_rule(
     )
 
 
-@router.post(
-    "", response_model=NovaRuleResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("", response_model=NovaRuleResponse, status_code=status.HTTP_201_CREATED)
 async def create_nova_rule(
     body: NovaRuleCreate,
     request: Request,
@@ -203,9 +188,7 @@ async def create_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Create a Nova rule (admins only for company-managed)."""
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed Nova rules"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed Nova rules")
     _check_action(body.action)
     parsed = _validate_rule_text(body.rule_text)
     # Default the category from the rule's meta when the caller left it blank,
@@ -480,13 +463,9 @@ async def get_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
     """Get a single Nova rule (own, group-shared, company-managed, or admin)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="view", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="view", entity_label="Nova rule")
     owner_names = await resolve_owner_names(db, [rule])
-    return _to_response(
-        rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None
-    )
+    return _to_response(rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None)
 
 
 @router.put("/{rule_id}", response_model=NovaRuleResponse)
@@ -499,9 +478,7 @@ async def update_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Update a Nova rule (creator or admin only)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="edit", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="edit", entity_label="Nova rule")
 
     if body.name is not None:
         rule.name = body.name
@@ -562,9 +539,7 @@ async def update_nova_rule(
     await db.commit()
     await db.refresh(rule)
     owner_names = await resolve_owner_names(db, [rule])
-    return _to_response(
-        rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None
-    )
+    return _to_response(rule, owner_name=owner_names.get(str(rule.user_id)) if rule.user_id else None)
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -576,9 +551,7 @@ async def delete_nova_rule(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Delete a Nova rule (creator or admin only)."""
-    rule = await get_manageable_entity(
-        db, NovaRule, user, rule_id, action="delete", entity_label="Nova rule"
-    )
+    rule = await get_manageable_entity(db, NovaRule, user, rule_id, action="delete", entity_label="Nova rule")
     await log_audit(
         db,
         user=user,
@@ -610,17 +583,13 @@ def _source_to_dict(source, *, can_manage: bool) -> dict:
 
     return {
         "id": str(source.id),
-        "integration_id": str(source.integration_id)
-        if source.integration_id
-        else None,
+        "integration_id": str(source.integration_id) if source.integration_id else None,
         "repo": source.repo,
         "branch": source.branch,
         "path": source.path,
         "sync_interval": source.sync_interval,
         "enabled": source.enabled,
-        "last_synced_at": source.last_synced_at.isoformat()
-        if source.last_synced_at
-        else None,
+        "last_synced_at": source.last_synced_at.isoformat() if source.last_synced_at else None,
         "last_sync_status": source.last_sync_status,
         "last_sync_error": served_sync_error(source.last_sync_error, can_manage=can_manage),
         "last_sync_rules": source.last_sync_rules,

@@ -803,7 +803,9 @@ def test_a_render_answer_carries_the_infra_advice_on_the_call_that_started_it_on
     assert _lists(followed.content.split("\n\n", 1)[1])["infra_once"] == []
     # A render that ended without a finding of its checks to say why blocks with that reason.
     row.status, row.error = JOB_FAILED, "The render process was killed by signal 9."
-    failed = _lists(_call(executor, "get_video_jobs", render_ids=[str(row.id)], verbose=True).content.split("\n\n", 1)[1])
+    failed = _lists(
+        _call(executor, "get_video_jobs", render_ids=[str(row.id)], verbose=True).content.split("\n\n", 1)[1]
+    )
     assert failed["status"] == "blocked" and failed["findings"][0]["kind"] == render_answer.RENDER_FAILED
     assert failed["findings"][0]["what"] == "failed: The render process was killed by signal 9."
 

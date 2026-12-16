@@ -92,18 +92,13 @@ async def register(
     again before every send: DNS moves, and a host that resolved outward at
     registration can resolve inward later.
     """
-    existing = (
-        await db.execute(
-            select(A2APushConfig).where(A2APushConfig.task_id == task.id)
-        )
-    ).scalars().all()
+    existing = (await db.execute(select(A2APushConfig).where(A2APushConfig.task_id == task.id))).scalars().all()
     if len(existing) >= settings.a2a_push_configs_per_task:
         # Refused rather than evicting: a partner that registered a callback is
         # relying on it, and silently dropping the oldest would leave it
         # waiting for a notification that will never come.
         raise PushConfigRefusedError(
-            f"At most {settings.a2a_push_configs_per_task} push notification "
-            "configurations per task"
+            f"At most {settings.a2a_push_configs_per_task} push notification configurations per task"
         )
 
     config = A2APushConfig(
@@ -114,9 +109,7 @@ async def register(
         # credential. Decrypted only at the moment of presenting it.
         token=encrypt_value(token) if token else None,
         auth_scheme=auth_scheme,
-        auth_credentials=(
-            encrypt_value(auth_credentials) if auth_credentials else None
-        ),
+        auth_credentials=(encrypt_value(auth_credentials) if auth_credentials else None),
     )
     db.add(config)
     await db.flush()
@@ -140,9 +133,7 @@ async def validate_declared(declared: Any) -> dict[str, Any]:
     not a 500 from a column bound or a subscript.
     """
     if not isinstance(declared, dict):
-        raise PushConfigRefusedError(
-            "pushNotificationConfig must be an object"
-        )
+        raise PushConfigRefusedError("pushNotificationConfig must be an object")
     auth = declared.get("authentication")
     auth = auth if isinstance(auth, dict) else {}
     schemes = auth.get("schemes")
@@ -150,18 +141,12 @@ async def validate_declared(declared: Any) -> dict[str, Any]:
     scheme = None
     if schemes:
         scheme = next(
-            (
-                str(s)
-                for s in schemes
-                if str(s).lower()
-                in {p.lower() for p in _PRESENTABLE_AUTH_SCHEMES}
-            ),
+            (str(s) for s in schemes if str(s).lower() in {p.lower() for p in _PRESENTABLE_AUTH_SCHEMES}),
             None,
         )
         if scheme is None:
             raise PushConfigRefusedError(
-                "Unsupported authentication scheme; this surface presents "
-                + " or ".join(_PRESENTABLE_AUTH_SCHEMES)
+                "Unsupported authentication scheme; this surface presents " + " or ".join(_PRESENTABLE_AUTH_SCHEMES)
             )
     credentials = auth.get("credentials")
     url = str(declared.get("url") or "")
@@ -185,14 +170,10 @@ async def register_declared(
     One reader for the two places a partner supplies one: the ``set`` method,
     and the callback declared on a submission itself.
     """
-    return await register(
-        db, task=task, client_id=client_id, **await validate_declared(declared)
-    )
+    return await register(db, task=task, client_id=client_id, **await validate_declared(declared))
 
 
-async def get(
-    db: AsyncSession, *, config_id: str, client_id: str
-) -> A2APushConfig | None:
+async def get(db: AsyncSession, *, config_id: str, client_id: str) -> A2APushConfig | None:
     """One configuration, scoped to its owning registration.
 
     ``None`` for a malformed id, one that does not exist, and one belonging to
@@ -213,9 +194,7 @@ async def get(
     ).scalar_one_or_none()
 
 
-async def list_for_task(
-    db: AsyncSession, *, task: A2ATask, client_id: str
-) -> list[A2APushConfig]:
+async def list_for_task(db: AsyncSession, *, task: A2ATask, client_id: str) -> list[A2APushConfig]:
     return list(
         (
             await db.execute(
@@ -271,13 +250,17 @@ async def notify(db: AsyncSession, task: A2ATask, state: str) -> bool:
     """
     try:
         configs = (
-            await db.execute(
-                select(A2APushConfig).where(
-                    A2APushConfig.task_id == task.id,
-                    A2APushConfig.attempts < settings.a2a_push_max_attempts,
+            (
+                await db.execute(
+                    select(A2APushConfig).where(
+                        A2APushConfig.task_id == task.id,
+                        A2APushConfig.attempts < settings.a2a_push_max_attempts,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     except Exception:
         logger.warning("Push notification lookup failed", exc_info=True)
         return False
@@ -285,10 +268,7 @@ async def notify(db: AsyncSession, task: A2ATask, state: str) -> bool:
     settled = True
     for config in configs:
         await _deliver(config, task, state)
-        if (
-            config.delivery_state == "failed"
-            and config.attempts >= settings.a2a_push_max_attempts
-        ):
+        if config.delivery_state == "failed" and config.attempts >= settings.a2a_push_max_attempts:
             # The platform has stopped trying. Recorded durably as well as
             # counted, because "why was this partner never told" is asked about
             # one task and one address, which a counter cannot answer.
@@ -410,9 +390,7 @@ async def _audit_abandoned(db: AsyncSession, task: A2ATask, config: A2APushConfi
 
     try:
         exposure = (
-            await db.execute(
-                select(A2AExposure).where(A2AExposure.id == task.exposure_id)
-            )
+            await db.execute(select(A2AExposure).where(A2AExposure.id == task.exposure_id))
         ).scalar_one_or_none()
         if exposure is None:
             return

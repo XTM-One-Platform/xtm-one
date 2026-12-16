@@ -106,12 +106,10 @@ PLATFORM_MCP_PROVIDERS: dict[str, str] = {
 #: ``GET /api/v1/platform/mcp-servers``.
 PLATFORM_MCP_DESCRIPTIONS: dict[str, str] = {
     "opencti": (
-        "Threat intelligence knowledge tools (search, entities, observables, "
-        "relationships, indicators, containers)"
+        "Threat intelligence knowledge tools (search, entities, observables, relationships, indicators, containers)"
     ),
     "openaev": (
-        "Adversarial exposure validation tools (scenarios, simulations, "
-        "payloads, injects, atomic tests, findings)"
+        "Adversarial exposure validation tools (scenarios, simulations, payloads, injects, atomic tests, findings)"
     ),
     "opencrq": (
         "Governance, risk & compliance tools (frameworks, control capabilities, "
@@ -516,9 +514,7 @@ async def _platform_mcp_enabled(db: AsyncSession) -> bool:
     return bool(getattr(ps, "platform_mcp_enabled", True))
 
 
-async def _get_active_registration(
-    db: AsyncSession, provider: str
-) -> PlatformRegistration | None:
+async def _get_active_registration(db: AsyncSession, provider: str) -> PlatformRegistration | None:
     """Return the active registration for *provider* (with linked integration)."""
     result = await db.execute(
         select(PlatformRegistration).where(
@@ -676,17 +672,13 @@ async def _dispatch_platform_mcp(
     method = body.method
 
     if method in ("tools/list", "tools/call"):
-        definitions, executor = await _build_platform_tools(
-            db, provider, registration, user
-        )
+        definitions, executor = await _build_platform_tools(db, provider, registration, user)
         if method == "tools/list":
             return _jsonrpc_response(
                 body.id,
                 {"tools": tools_to_mcp(definitions)},
             )
-        return await _handle_tools_call(
-            body.id, body.params, definitions, executor, registration
-        )
+        return await _handle_tools_call(body.id, body.params, definitions, executor, registration)
 
     return _jsonrpc_error(body.id, METHOD_NOT_FOUND, f"Method not found: {method}")
 
@@ -739,8 +731,7 @@ async def _platform_mcp_endpoint(
         raise HTTPException(
             status_code=404,
             detail=(
-                f"No {display} platform is connected. Register the platform "
-                "with XTM One to activate this MCP server."
+                f"No {display} platform is connected. Register the platform with XTM One to activate this MCP server."
             ),
         )
 

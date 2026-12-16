@@ -152,7 +152,9 @@ def _withhold_unserved_tools(
         executor,
         {name: hidden_refusal(name, INSTANCE_LABEL, gap.missing) for name, gap in assessment.hidden.items()},
     )
-    logger.info("OpenCRQ manifest: %d tool(s) withheld: %s", len(tools) - len(kept), ", ".join(sorted(assessment.hidden)))
+    logger.info(
+        "OpenCRQ manifest: %d tool(s) withheld: %s", len(tools) - len(kept), ", ".join(sorted(assessment.hidden))
+    )
     return kept
 
 
@@ -187,15 +189,12 @@ def build_tools(
 
     if not base_url:
         logger.debug(
-            "OpenCRQ base_url is empty - returning no tools. Edit the "
-            "integration and ensure the base URL is set."
+            "OpenCRQ base_url is empty - returning no tools. Edit the integration and ensure the base URL is set."
         )
         return []
 
     tools: list[ToolDefinition] = []
-    tools += register_frameworks(
-        base_url, headers, executor, registered_version_fn=registered_version_fn
-    )
+    tools += register_frameworks(base_url, headers, executor, registered_version_fn=registered_version_fn)
     tools += register_assessments(base_url, headers, executor)
     tools += register_risk(base_url, headers, executor)
     tools += register_crq(base_url, headers, executor)

@@ -119,9 +119,7 @@ def _gated_endpoints() -> frozenset[tuple[str, str]]:
             call = getattr(dep, "call", None)
             if call is not None:
                 names.add(getattr(call, "__name__", ""))
-            stack.extend(
-                (sub, depth + 1) for sub in (getattr(dep, "dependencies", []) or [])
-            )
+            stack.extend((sub, depth + 1) for sub in (getattr(dep, "dependencies", []) or []))
         if names & _GATE_DEPENDENCIES or _refuses_inline(route):
             path = re.sub(r"\{[^}]*\}", "{}", route.path.rstrip("/"))
             gated.update((m, path) for m in mutating)
@@ -161,9 +159,7 @@ def _hooks_hitting_gated_endpoints() -> frozenset[str]:
             if "useMutation" not in body:
                 continue
             # ``api.post<T>(`` — the generic is optional but common.
-            for call in re.finditer(
-                r"api\.(post|put|patch|delete)(?:<[^>(]*>)?\(\s*[`\"']([^`\"']+)", body
-            ):
+            for call in re.finditer(r"api\.(post|put|patch|delete)(?:<[^>(]*>)?\(\s*[`\"']([^`\"']+)", body):
                 endpoint = re.sub(r"\$\{[^}]*\}", "{}", call.group(2)).rstrip("/")
                 endpoint = endpoint.split("?")[0].rstrip("/")
                 # A hook may append an interpolated query string to the path
@@ -175,10 +171,7 @@ def _hooks_hitting_gated_endpoints() -> frozenset[str]:
                 candidates = {endpoint}
                 if endpoint.endswith("{}"):
                     candidates.add(endpoint[:-2].rstrip("/"))
-                if any(
-                    (method_of[call.group(1)], "/api/v1" + c) in gated
-                    for c in candidates
-                ):
+                if any((method_of[call.group(1)], "/api/v1" + c) in gated for c in candidates):
                     hooks.add(name)
     return frozenset(hooks)
 
@@ -292,9 +285,7 @@ def _ungated_controls() -> dict[str, list[int]]:
             continue
         variables: set[str] = set()
         for hook in used:
-            variables.update(
-                re.findall(rf"(?:const|let)\s+(\w+)\s*=\s*{hook}\s*\(", source)
-            )
+            variables.update(re.findall(rf"(?:const|let)\s+(\w+)\s*=\s*{hook}\s*\(", source))
         if not variables:
             continue
         handlers = _handlers_reaching(source, variables)
@@ -305,8 +296,7 @@ def _ungated_controls() -> dict[str, list[int]]:
         # 2026-08-28). One level of derivation is followed; naming the variable
         # is the author's business, gating is what this checks.
         derived = {
-            m.group(1)
-            for m in re.finditer(r"(?:const|let)\s+(\w+)\s*=\s*[^;\n]*\b(?:aiOff|aiDisabled)\b", source)
+            m.group(1) for m in re.finditer(r"(?:const|let)\s+(\w+)\s*=\s*[^;\n]*\b(?:aiOff|aiDisabled)\b", source)
         }
         gate_re = (
             re.compile(r"\b(?:aiOff|aiDisabled|" + "|".join(map(re.escape, derived)) + r")\b")
@@ -323,10 +313,7 @@ def _ungated_controls() -> dict[str, list[int]]:
             if not starts_ai or gate_re.search(tag):
                 continue
             before = source[max(0, offset - 260) : offset]
-            if any(
-                w in before
-                for w in ("AiDisabledTip", "AiActionGate", "AgenticGateDialog")
-            ):
+            if any(w in before for w in ("AiDisabledTip", "AiActionGate", "AgenticGateDialog")):
                 continue
             bad.append(source[:offset].count("\n") + 1)
         if bad:
@@ -346,14 +333,10 @@ def test_a_conditional_refusal_gives_the_ui_something_to_gate_on():
     this pins the set rather than letting one arrive unnoticed.
     """
     conditional = {"run_flow"}
-    builder = (FRONTEND / "src" / "pages" / "flow-builder" / "index.tsx").read_text(
-        encoding="utf-8"
-    )
+    builder = (FRONTEND / "src" / "pages" / "flow-builder" / "index.tsx").read_text(encoding="utf-8")
     assert "heldBackByAi" in builder, "flow builder lost its AI-dependency signal"
     source = inspect.getsource(__import__("app.api.v1.flow_runs", fromlist=["x"]))
-    assert "flow_requires_ai" in source, (
-        f"the conditional gate for {conditional} moved — re-check the UI signal"
-    )
+    assert "flow_requires_ai" in source, f"the conditional gate for {conditional} moved — re-check the UI signal"
 
 
 @pytest.mark.skipif(not FRONTEND.is_dir(), reason="frontend not checked out")
@@ -365,10 +348,7 @@ def test_no_control_starts_an_ai_action_without_a_gate():
     survived T071's sweep.
     """
     offenders = _ungated_controls()
-    assert not offenders, (
-        "these controls start an AI action but stay enabled with AI off "
-        f"(file: lines): {offenders}"
-    )
+    assert not offenders, f"these controls start an AI action but stay enabled with AI off (file: lines): {offenders}"
 
 
 @pytest.mark.skipif(not FRONTEND.is_dir(), reason="frontend not checked out")
@@ -404,6 +384,4 @@ def test_the_known_gap_list_only_shrinks():
     was already dealt with.
     """
     stale = _KNOWN_UNGATED_CALL_SITES - set(_ungated_call_sites())
-    assert not stale, (
-        f"gated since the list was written — remove from the list: {sorted(stale)}"
-    )
+    assert not stale, f"gated since the list was written — remove from the list: {sorted(stale)}"

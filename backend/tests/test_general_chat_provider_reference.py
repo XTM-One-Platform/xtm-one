@@ -109,9 +109,7 @@ async def test_ga_chat_forwards_its_stored_reference(monkeypatch):
 @pytest.mark.asyncio
 async def test_ga_chat_sends_no_reference_when_it_has_none(monkeypatch):
     """FR-006: a GA row saved before this feature resolves exactly as before."""
-    seen, run = _drive(
-        monkeypatch, _ga(llm_provider="anthropic", llm_model="claude-sonnet-4-6")
-    )
+    seen, run = _drive(monkeypatch, _ga(llm_provider="anthropic", llm_model="claude-sonnet-4-6"))
     with pytest.raises(_StopError):
         await run()
     assert seen["provider_id_override"] is None
@@ -126,9 +124,7 @@ async def test_reference_only_ga_still_resolves_rather_than_reusing(monkeypatch)
     plain user LLM and the reference would never be honoured."""
     reference = uuid.uuid4()
     prebuilt = (SimpleNamespace(provider_name="reused"), "reused-model")
-    seen, run = _drive(
-        monkeypatch, _ga(llm_provider_id=reference), prebuilt=prebuilt
-    )
+    seen, run = _drive(monkeypatch, _ga(llm_provider_id=reference), prebuilt=prebuilt)
     with pytest.raises(_StopError):  # resolution reached, not short-circuited
         await run()
     # ...but the reference itself is not forwarded — see the test below.
@@ -142,9 +138,7 @@ async def test_reference_without_its_model_is_not_forwarded(monkeypatch):
     the model can leave the reference behind; forwarding it would pin whatever
     model resolution picks next — an agent default, or the user's own preference
     — to the GA config's key and billing."""
-    seen, run = _drive(
-        monkeypatch, _ga(llm_provider_id=uuid.uuid4(), llm_model=None)
-    )
+    seen, run = _drive(monkeypatch, _ga(llm_provider_id=uuid.uuid4(), llm_model=None))
     with pytest.raises(_StopError):
         await run()
     assert seen["provider_id_override"] is None

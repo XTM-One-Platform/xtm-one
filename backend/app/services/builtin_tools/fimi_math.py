@@ -33,6 +33,7 @@ _FIMI_SOURCE = "builtin:cti"
 # Metric operations
 # ---------------------------------------------------------------------------
 
+
 def _overlap(set_a: list, set_b: list) -> dict:
     """Jaccard overlap between two sets."""
     a, b = set(set_a), set(set_b)
@@ -51,9 +52,13 @@ def _overlap(set_a: list, set_b: list) -> dict:
         "score": round(score, 6),
         "interpretation": (
             f"Jaccard overlap = {score:.4f}. "
-            + ("Identical sets." if score == 1.0
-               else "No overlap." if score == 0.0
-               else f"{score * 100:.1f}% overlap between the two sets.")
+            + (
+                "Identical sets."
+                if score == 1.0
+                else "No overlap."
+                if score == 0.0
+                else f"{score * 100:.1f}% overlap between the two sets."
+            )
         ),
     }
 
@@ -72,8 +77,7 @@ def _coverage(subset: list, superset: list) -> dict:
         },
         "score": round(score, 6),
         "interpretation": (
-            f"Coverage = {score * 100:.1f}%. "
-            f"{len(covered)} of {len(sup)} items in the superset are covered."
+            f"Coverage = {score * 100:.1f}%. {len(covered)} of {len(sup)} items in the superset are covered."
         ),
     }
 
@@ -106,9 +110,7 @@ def _growth_rate(values: list[float]) -> dict:
         "formula": _formula,
         "intermediate_values": {"first": first, "last": last, "periods": n, "ratio": round(ratio, 6)},
         "score": round(cagr, 6),
-        "interpretation": (
-            f"Compound growth rate = {cagr * 100:.2f}% per period over {n} periods."
-        ),
+        "interpretation": (f"Compound growth rate = {cagr * 100:.2f}% per period over {n} periods."),
     }
 
 
@@ -152,9 +154,13 @@ def _volatility(values: list[float]) -> dict:
         "score": round(cv, 6),
         "interpretation": (
             f"Volatility (CV) = {cv:.4f}. "
-            + ("Low volatility (CV < 0.15)." if cv < 0.15
-               else "Moderate volatility (0.15 ≤ CV < 0.5)." if cv < 0.5
-               else "High volatility (CV ≥ 0.5).")
+            + (
+                "Low volatility (CV < 0.15)."
+                if cv < 0.15
+                else "Moderate volatility (0.15 ≤ CV < 0.5)."
+                if cv < 0.5
+                else "High volatility (CV ≥ 0.5)."
+            )
         ),
     }
 
@@ -176,9 +182,13 @@ def _consistency(values: list[float]) -> dict:
         "score": round(score, 6),
         "interpretation": (
             f"Consistency = {score:.4f}. "
-            + ("Very consistent (> 0.85)." if score > 0.85
-               else "Moderate consistency." if score > 0.5
-               else "Low consistency (< 0.5).")
+            + (
+                "Very consistent (> 0.85)."
+                if score > 0.85
+                else "Moderate consistency."
+                if score > 0.5
+                else "Low consistency (< 0.5)."
+            )
         ),
     }
 
@@ -209,13 +219,15 @@ def _weighted_score(
 
     components: list[dict] = []
     for i, (v, w) in enumerate(zip(values, weights, strict=False)):
-        lbl = (labels[i] if labels and i < len(labels) else f"item_{i}")
-        components.append({
-            "label": lbl,
-            "value": v,
-            "weight": w,
-            "contribution": round(v * w / total_weight, 6),
-        })
+        lbl = labels[i] if labels and i < len(labels) else f"item_{i}"
+        components.append(
+            {
+                "label": lbl,
+                "value": v,
+                "weight": w,
+                "contribution": round(v * w / total_weight, 6),
+            }
+        )
 
     return {
         "formula": "Σ(wᵢ × vᵢ) / Σ(wᵢ)",
@@ -242,6 +254,7 @@ _OPERATIONS = {
 # ---------------------------------------------------------------------------
 # Statistical tests
 # ---------------------------------------------------------------------------
+
 
 def _chi_squared(observed: list[float], expected: list[float]) -> dict:
     """Chi-squared goodness-of-fit test."""
@@ -270,14 +283,20 @@ def _chi_squared(observed: list[float], expected: list[float]) -> dict:
         "effect_size_measure": "Cohen's w (√(χ²/n))",
         "interpretation": (
             f"χ²({k - 1}) = {stat:.4f}, p = {p_value:.4f}. "
-            + ("Statistically significant (p < 0.05)." if p_value < 0.05
-               else "Not statistically significant (p ≥ 0.05).")
+            + (
+                "Statistically significant (p < 0.05)."
+                if p_value < 0.05
+                else "Not statistically significant (p ≥ 0.05)."
+            )
         ),
     }
 
 
 def _proportion_z(
-    successes_a: int, n_a: int, successes_b: int, n_b: int,
+    successes_a: int,
+    n_a: int,
+    successes_b: int,
+    n_b: int,
 ) -> dict:
     """Two-proportion z-test."""
     if n_a <= 0 or n_b <= 0:
@@ -325,8 +344,7 @@ def _proportion_z(
         "interpretation": (
             f"z = {z:.4f}, p = {p_value:.4f}. "
             f"Proportions: {p_a:.4f} vs {p_b:.4f}. "
-            + ("Significant difference (p < 0.05)." if p_value < 0.05
-               else "No significant difference (p ≥ 0.05).")
+            + ("Significant difference (p < 0.05)." if p_value < 0.05 else "No significant difference (p ≥ 0.05).")
         ),
     }
 
@@ -339,7 +357,9 @@ def _mann_whitney(sample_a: list[float], sample_b: list[float]) -> dict:
         return {"error": "Each sample needs at least 2 observations."}
 
     stat, p_value = sp_stats.mannwhitneyu(
-        sample_a, sample_b, alternative="two-sided",
+        sample_a,
+        sample_b,
+        alternative="two-sided",
     )
     n1, n2 = len(sample_a), len(sample_b)
     # Rank-biserial correlation as effect size
@@ -355,8 +375,7 @@ def _mann_whitney(sample_a: list[float], sample_b: list[float]) -> dict:
         "effect_size_measure": "rank-biserial correlation |r|",
         "interpretation": (
             f"U = {stat:.1f}, p = {p_value:.4f}. "
-            + ("Significant difference (p < 0.05)." if p_value < 0.05
-               else "No significant difference (p ≥ 0.05).")
+            + ("Significant difference (p < 0.05)." if p_value < 0.05 else "No significant difference (p ≥ 0.05).")
         ),
     }
 
@@ -383,8 +402,11 @@ def _ks_test(sample_a: list[float], sample_b: list[float]) -> dict:
         "effect_size_measure": "D statistic (max CDF difference)",
         "interpretation": (
             f"D = {stat:.4f}, p = {p_value:.4f}. "
-            + ("Distributions differ significantly (p < 0.05)." if p_value < 0.05
-               else "No significant difference in distributions (p ≥ 0.05).")
+            + (
+                "Distributions differ significantly (p < 0.05)."
+                if p_value < 0.05
+                else "No significant difference in distributions (p ≥ 0.05)."
+            )
         ),
     }
 
@@ -419,18 +441,22 @@ def build_fimi_math_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
         labels: list[str] | None = None,
     ) -> str:
         if not operation:
-            return json.dumps({
-                "error": True,
-                "message": "Provide an 'operation' parameter.",
-                "available_operations": _OPERATIONS,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": "Provide an 'operation' parameter.",
+                    "available_operations": _OPERATIONS,
+                }
+            )
 
         if operation not in _OPERATIONS:
-            return json.dumps({
-                "error": True,
-                "message": f"Unknown operation '{operation}'.",
-                "available_operations": _OPERATIONS,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": f"Unknown operation '{operation}'.",
+                    "available_operations": _OPERATIONS,
+                }
+            )
 
         if operation == "overlap":
             result = _overlap(set_a or [], set_b or [])
@@ -463,18 +489,22 @@ def build_fimi_math_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
         n_b: int = 0,
     ) -> str:
         if not test:
-            return json.dumps({
-                "error": True,
-                "message": "Provide a 'test' parameter.",
-                "available_tests": _STATISTICAL_TESTS,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": "Provide a 'test' parameter.",
+                    "available_tests": _STATISTICAL_TESTS,
+                }
+            )
 
         if test not in _STATISTICAL_TESTS:
-            return json.dumps({
-                "error": True,
-                "message": f"Unknown test '{test}'.",
-                "available_tests": _STATISTICAL_TESTS,
-            })
+            return json.dumps(
+                {
+                    "error": True,
+                    "message": f"Unknown test '{test}'.",
+                    "available_tests": _STATISTICAL_TESTS,
+                }
+            )
 
         if test == "chi_squared":
             result = _chi_squared(observed or [], expected or [])

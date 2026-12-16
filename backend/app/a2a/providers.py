@@ -82,9 +82,7 @@ GOOGLE_A2A_PROVIDER = "google_a2a"
 #: set holds three (``google_a2a`` postdates that migration), and
 #: ``test_migration_predicate_matches_binds_a2a`` pins that the predicate
 #: never names a key this set lacks.
-A2A_PROVIDERS = frozenset(
-    {OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER}
-)
+A2A_PROVIDERS = frozenset({OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER})
 
 #: Every provider key that is A2A at all, in either direction. Equal to
 #: :data:`A2A_PROVIDERS` today, because every shipped mechanism can serve both
@@ -313,9 +311,7 @@ def binds_a2a(session, agent: Agent) -> bool:
     return bool(inbound_integration_ids(session, agent))
 
 
-async def agents_binding(
-    db, integration_id: uuid.UUID, provider: str
-) -> list[Agent]:
+async def agents_binding(db, integration_id: uuid.UUID, provider: str) -> list[Agent]:
     """Every agent that binds *integration_id* under *provider*'s key.
 
     The one spelling of that question, shared by the auth path's exposure
@@ -330,21 +326,11 @@ async def agents_binding(
     from app.models.agent import Agent
 
     candidates = (
-        (
-            await db.execute(
-                select(Agent).where(
-                    cast(Agent.integration_bindings, Text).contains(
-                        str(integration_id)
-                    )
-                )
-            )
-        )
+        (await db.execute(select(Agent).where(cast(Agent.integration_bindings, Text).contains(str(integration_id)))))
         .scalars()
         .all()
     )
-    return [
-        a for a in candidates if integration_id in bound_integration_ids(a, provider)
-    ]
+    return [a for a in candidates if integration_id in bound_integration_ids(a, provider)]
 
 
 def partner_integration_id(client_id: str | None) -> uuid.UUID | None:
@@ -394,13 +380,7 @@ async def partner_client_ids(db, integration) -> list[str]:
     from app.models.oauth_client import OAuthClient
 
     client_ids: list[str] = list(
-        (
-            await db.execute(
-                select(OAuthClient.client_id).where(
-                    OAuthClient.a2a_integration_id == integration.id
-                )
-            )
-        )
+        (await db.execute(select(OAuthClient.client_id).where(OAuthClient.a2a_integration_id == integration.id)))
         .scalars()
         .all()
     )
@@ -413,9 +393,7 @@ async def partner_client_ids(db, integration) -> list[str]:
     return client_ids
 
 
-async def resolve_submitter_providers(
-    db, contexts: dict[object, dict | None]
-) -> dict[object, str]:
+async def resolve_submitter_providers(db, contexts: dict[object, dict | None]) -> dict[object, str]:
     """Which A2A provider submitted each run, keyed as *contexts* was.
 
     Resolved ONCE, server-side, from what each registration is **owned by** —
@@ -484,9 +462,7 @@ async def resolve_submitter_providers(
     providers = dict(
         (
             await db.execute(
-                select(Integration.id, Integration.provider).where(
-                    Integration.id.in_(set(owners.values()))
-                )
+                select(Integration.id, Integration.provider).where(Integration.id.in_(set(owners.values())))
             )
         ).all()
     )
@@ -514,10 +490,7 @@ class DirectionChangeRefusedError(ValueError):
     def __init__(self, agent_names: list[str]):
         self.agent_names = agent_names
         joined = ", ".join(agent_names) if agent_names else "one or more agents"
-        super().__init__(
-            "Unbind this integration before changing its direction. "
-            f"Currently bound to: {joined}."
-        )
+        super().__init__(f"Unbind this integration before changing its direction. Currently bound to: {joined}.")
 
 
 async def create_settings(db, integration_id: uuid.UUID, direction: str):
@@ -532,9 +505,7 @@ async def create_settings(db, integration_id: uuid.UUID, direction: str):
 
     if direction not in (DIRECTION_INBOUND, DIRECTION_OUTBOUND):
         raise ValueError(f"direction must be inbound or outbound, got {direction!r}")
-    settings = A2AIntegrationSettings(
-        integration_id=integration_id, direction=direction
-    )
+    settings = A2AIntegrationSettings(integration_id=integration_id, direction=direction)
     db.add(settings)
     await db.flush()
     return settings
@@ -654,9 +625,7 @@ async def get_settings(db, integration_id: uuid.UUID):
     from app.models.a2a import A2AIntegrationSettings
 
     result = await db.execute(
-        select(A2AIntegrationSettings).where(
-            A2AIntegrationSettings.integration_id == integration_id
-        )
+        select(A2AIntegrationSettings).where(A2AIntegrationSettings.integration_id == integration_id)
     )
     return result.scalar_one_or_none()
 
@@ -724,9 +693,7 @@ async def change_direction(db, integration, new_direction: str) -> None:
 
     from app.models.oauth_client import OAuthClient
 
-    await db.execute(
-        _delete(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id)
-    )
+    await db.execute(_delete(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id))
     await db.flush()
 
 
@@ -754,15 +721,11 @@ async def get_target(db, target_id: uuid.UUID):
 
     from app.models.a2a import A2AClientTarget
 
-    result = await db.execute(
-        select(A2AClientTarget).where(A2AClientTarget.id == target_id)
-    )
+    result = await db.execute(select(A2AClientTarget).where(A2AClientTarget.id == target_id))
     return result.scalar_one_or_none()
 
 
-async def reconcile_configured_targets(
-    db, integration_id: uuid.UUID, *, previous, current
-) -> tuple[int, int]:
+async def reconcile_configured_targets(db, integration_id: uuid.UUID, *, previous, current) -> tuple[int, int]:
     """Apply an edit to the operator's card-URL list, and only that edit.
 
     :func:`sync_targets` matches the table to one list, which is right on
@@ -773,11 +736,7 @@ async def reconcile_configured_targets(
     ``previous`` and not in ``current``, adds the reverse, and leaves the rest.
     """
     removed = {str(u).strip() for u in previous} - {str(u).strip() for u in current}
-    kept = [
-        t.card_url
-        for t in await outbound_targets(db, integration_id)
-        if t.card_url not in removed
-    ]
+    kept = [t.card_url for t in await outbound_targets(db, integration_id) if t.card_url not in removed]
     return await sync_targets(db, integration_id, [*current, *kept])
 
 
@@ -811,13 +770,7 @@ async def sync_targets(db, integration_id: uuid.UUID, card_urls) -> tuple[int, i
 
     existing = {
         t.card_url: t
-        for t in (
-            await db.execute(
-                select(A2AClientTarget).where(
-                    A2AClientTarget.integration_id == integration_id
-                )
-            )
-        )
+        for t in (await db.execute(select(A2AClientTarget).where(A2AClientTarget.integration_id == integration_id)))
         .scalars()
         .all()
     }

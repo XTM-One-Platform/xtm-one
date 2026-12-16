@@ -92,8 +92,9 @@ class ReactingProvider(AccountProvider):
         self.reads.append((route, message_id))
         return None if self.reactions is None else list(self.reactions)
 
-    async def create_subscription(self, session, resource, *, notification_url, lifecycle_url, client_state,
-                                  change_type="created"):
+    async def create_subscription(
+        self, session, resource, *, notification_url, lifecycle_url, client_state, change_type="created"
+    ):
         self.created.append((resource, change_type))
         if change_type in self.refuse:
             raise self.refuse[change_type]
@@ -141,8 +142,13 @@ class MemoryChecks:
             return due
 
         for fn in (
-            claim_reaction_refresh, release_reaction_refresh, schedule_reaction_check, schedule_reaction_checks,
-            due_reaction_checks, note_reactions_refused, reactions_refused,
+            claim_reaction_refresh,
+            release_reaction_refresh,
+            schedule_reaction_check,
+            schedule_reaction_checks,
+            due_reaction_checks,
+            note_reactions_refused,
+            reactions_refused,
         ):
             monkeypatch.setattr(state, fn.__name__, fn)
         monkeypatch.setattr(reactions, "COALESCE_WAIT_SECONDS", 0)
@@ -174,7 +180,11 @@ async def _user(db, name: str, role: str = "user") -> User:
 async def _account(db, mode: str = "ai_user", owner: User | None = None, **fields) -> AgentAccount:
     owner = owner or await _user(db, "Sam")
     integration = Integration(
-        user_id=owner.id, provider="microsoft", auth_type="oauth", name="ms", status="connected",
+        user_id=owner.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="ms",
+        status="connected",
         access_token_enc=encrypt_value("t"),
     )
     agent = Agent(name="Helper", slug=f"h-{uuid.uuid4().hex[:8]}", user_id=owner.id)
@@ -182,20 +192,40 @@ async def _account(db, mode: str = "ai_user", owner: User | None = None, **field
     await db.flush()
     fields.setdefault("account_external_id", "me")
     account = AgentAccount(
-        user_id=owner.id, name="Sam's Teams", provider="fake", integration_id=integration.id, agent_id=agent.id,
-        mode=mode, **fields,
+        user_id=owner.id,
+        name="Sam's Teams",
+        provider="fake",
+        integration_id=integration.id,
+        agent_id=agent.id,
+        mode=mode,
+        **fields,
     )
     db.add(account)
     await db.commit()
     return account
 
 
-async def _reply(db, account: AgentAccount, *, message_id: str = "m1", status: str = "sent",
-                 age: timedelta = timedelta(minutes=1), route: dict | None = None) -> AgentAccountReply:
+async def _reply(
+    db,
+    account: AgentAccount,
+    *,
+    message_id: str = "m1",
+    status: str = "sent",
+    age: timedelta = timedelta(minutes=1),
+    route: dict | None = None,
+) -> AgentAccountReply:
     reply = AgentAccountReply(
-        account_id=account.id, user_id=account.user_id, agent_id=account.agent_id, status=status,
-        conversation_type="direct", conversation_id="chat-1", thread_id="chat-1", message_id="in-1",
-        inbound_text="Can you share the deck?", draft_text="Here it is.", sent_text="Here it is.",
+        account_id=account.id,
+        user_id=account.user_id,
+        agent_id=account.agent_id,
+        status=status,
+        conversation_type="direct",
+        conversation_id="chat-1",
+        thread_id="chat-1",
+        message_id="in-1",
+        inbound_text="Can you share the deck?",
+        draft_text="Here it is.",
+        sent_text="Here it is.",
         sent_message_id=message_id if status == "sent" else None,
         route=route or {"kind": "chat", "chat_id": "chat-1"},
         created_at=datetime.now(UTC) - age,
@@ -208,12 +238,16 @@ async def _reply(db, account: AgentAccount, *, message_id: str = "m1", status: s
 async def _ratings(scratch, reply: AgentAccountReply) -> list[tuple[Any, ...]]:
     async with scratch.sessions() as db:
         rows = (
-            await db.execute(
-                select(Annotation).where(
-                    Annotation.target_type == "agent_account_reply", Annotation.target_id == reply.id
+            (
+                await db.execute(
+                    select(Annotation).where(
+                        Annotation.target_type == "agent_account_reply", Annotation.target_id == reply.id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return sorted((r.rater_ref, r.user_id, r.rating, r.emoji, r.source, r.agent_id) for r in rows)
 
 
@@ -236,10 +270,12 @@ async def test_reactions_on_an_answer_become_ratings_and_follow_every_change(har
         ]
         await reactions.on_updated_message(str(account.id), updated)
         agent = account.agent_id
-        assert await _ratings(scratch, reply) == sorted([
-            (_ref("alice"), None, "positive", UP, "teams_agent_account", agent),
-            (_ref("bob"), None, "negative", DOWN, "teams_agent_account", agent),
-        ])
+        assert await _ratings(scratch, reply) == sorted(
+            [
+                (_ref("alice"), None, "positive", UP, "teams_agent_account", agent),
+                (_ref("bob"), None, "negative", DOWN, "teams_agent_account", agent),
+            ]
+        )
         assert provider.reads == [({"kind": "chat", "chat_id": "chat-1"}, "m1")]
 
         # Alice removes hers, Bob now holds both signs, Carol switches to a thumbs down.
@@ -364,8 +400,11 @@ async def test_a_subscription_whose_change_types_changed_is_recreated(harness):
             account = await _account(db)
             db.add(
                 AgentAccountSubscription(
-                    account_id=account.id, external_id="old-sub", resource="/users/me/chats/getAllMessages",
-                    client_state_enc=encrypt_value("s"), expires_at=datetime.now(UTC) + timedelta(days=2),
+                    account_id=account.id,
+                    external_id="old-sub",
+                    resource="/users/me/chats/getAllMessages",
+                    client_state_enc=encrypt_value("s"),
+                    expires_at=datetime.now(UTC) + timedelta(days=2),
                 )
             )
             await db.commit()
@@ -393,8 +432,12 @@ async def test_a_subscription_refused_with_its_changes_still_hears_the_new_messa
             account = await _account(db)
             db.add(
                 AgentAccountSubscription(
-                    account_id=account.id, external_id="old-sub", resource=resource, change_type="created",
-                    client_state_enc=encrypt_value("s"), expires_at=datetime.now(UTC) + timedelta(days=2),
+                    account_id=account.id,
+                    external_id="old-sub",
+                    resource=resource,
+                    change_type="created",
+                    client_state_enc=encrypt_value("s"),
+                    expires_at=datetime.now(UTC) + timedelta(days=2),
                 )
             )
             await db.commit()
@@ -455,8 +498,15 @@ async def test_a_throttled_subscription_is_not_retried_without_its_changes(harne
         assert provider.created == [(resource, "created,updated")] and checks.refused == {}
 
 
-def _entry(sub: str, secret: str, change_type: str | None, *, conversation: str = "chat-1", message: str = "m1",
-           lifecycle: str | None = None) -> InboundNotification:
+def _entry(
+    sub: str,
+    secret: str,
+    change_type: str | None,
+    *,
+    conversation: str = "chat-1",
+    message: str = "m1",
+    lifecycle: str | None = None,
+) -> InboundNotification:
     return InboundNotification(
         sub, secret, lifecycle, {"changeType": change_type, "conversation": conversation, "message": message}
     )
@@ -476,8 +526,12 @@ async def test_only_the_changes_to_an_answer_are_accepted(harness, monkeypatch):
             for owner, sub in ((account, "sub-a"), (other, "sub-b")):
                 db.add(
                     AgentAccountSubscription(
-                        account_id=owner.id, external_id=sub, resource=f"/{sub}", change_type="created,updated",
-                        client_state_enc=encrypt_value("secret"), expires_at=datetime.now(UTC) + timedelta(days=2),
+                        account_id=owner.id,
+                        external_id=sub,
+                        resource=f"/{sub}",
+                        change_type="created,updated",
+                        client_state_enc=encrypt_value("secret"),
+                        expires_at=datetime.now(UTC) + timedelta(days=2),
                     )
                 )
             await db.commit()
@@ -564,13 +618,17 @@ async def test_the_reaction_setting_is_stored_normalized_and_read_with_its_defau
             caller.user = owner
             path = f"/api/v1/agent-accounts/{account.id}"
             assert (await client.get(path)).json()["reaction_feedback"] == {
-                "enabled": True, "positive": [UP], "negative": [DOWN],
+                "enabled": True,
+                "positive": [UP],
+                "negative": [DOWN],
             }
             body = {"reaction_feedback": {"enabled": True, "positive": [UP + "\U0001f3fd", HEART], "negative": [DOWN]}}
             response = await client.put(path, json=body)
             assert response.status_code == 200, response.text
             assert response.json()["reaction_feedback"] == {
-                "enabled": True, "positive": [UP, "❤"], "negative": [DOWN],
+                "enabled": True,
+                "positive": [UP, "❤"],
+                "negative": [DOWN],
             }
             # Another field saved later leaves the setting as it was.
             await client.put(path, json={"name": "Renamed"})
@@ -597,17 +655,21 @@ async def test_reaction_ratings_reach_the_agents_feedback_without_the_rater(harn
 
             listed = (await client.get("/api/v1/annotations", params={"agent_id": str(account.agent_id)})).json()
             assert listed["total"] == 3
-            assert sorted((i["target_type"], i["rating"], i["emoji"], i["source"]) for i in listed["items"]) == sorted([
-                ("agent_account_reply", "positive", UP, "teams_agent_account"),
-                ("agent_account_reply", "positive", UP, "teams_agent_account"),
-                ("agent_account_reply", "negative", DOWN, "teams_agent_account"),
-            ])
+            assert sorted((i["target_type"], i["rating"], i["emoji"], i["source"]) for i in listed["items"]) == sorted(
+                [
+                    ("agent_account_reply", "positive", UP, "teams_agent_account"),
+                    ("agent_account_reply", "positive", UP, "teams_agent_account"),
+                    ("agent_account_reply", "negative", DOWN, "teams_agent_account"),
+                ]
+            )
             assert {(i["user_name"], i["user_email"], i["can_open"]) for i in listed["items"]} == {(None, None, False)}
             assert "rater_ref" not in listed["items"][0]
             refs = {_ref("alice"), _ref("bob"), _ref("eve")}
             assert not any(ref in str(listed) for ref in refs)
 
-            summary = (await client.get("/api/v1/annotations/summary", params={"agent_id": str(account.agent_id)})).json()
+            summary = (
+                await client.get("/api/v1/annotations/summary", params={"agent_id": str(account.agent_id)})
+            ).json()
             by_type = {t["target_type"]: (t["positive"], t["negative"]) for t in summary["by_target_type"]}
             assert by_type["agent_account_reply"] == (2, 1) and summary["total"] == 3
 
@@ -627,9 +689,7 @@ async def test_reaction_ratings_reach_the_agents_feedback_without_the_rater(harn
             caller.user = admin
             assert (await client.get(f"{target}/stats")).status_code == 200
         async with scratch.sessions() as db:
-            web = (
-                await db.execute(select(Annotation).where(Annotation.user_id == owner.id))
-            ).scalar_one()
+            web = (await db.execute(select(Annotation).where(Annotation.user_id == owner.id))).scalar_one()
             assert (web.source, web.rater_ref, web.emoji) == ("web", None, None)
 
             # Persona Improvement reads the users' ratings and the reactions apart.

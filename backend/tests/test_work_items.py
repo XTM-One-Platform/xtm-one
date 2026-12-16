@@ -69,9 +69,7 @@ def test_terminal_items_are_never_stale():
 
 def test_past_due_open_item_is_stale():
     now = datetime.now(UTC)
-    assert wi_service.is_work_item_stale(
-        _item(status="open", due_at=now - timedelta(hours=1), last_activity_at=now)
-    )
+    assert wi_service.is_work_item_stale(_item(status="open", due_at=now - timedelta(hours=1), last_activity_at=now))
 
 
 def test_quiet_item_is_stale_after_threshold():
@@ -97,9 +95,7 @@ def test_open_past_due_item_is_stale():
     """An explicit due date is a real, item-specific SLA - a past-due OPEN item
     IS stale (the human set a deadline and nobody picked it up)."""
     now = datetime.now(UTC)
-    assert wi_service.is_work_item_stale(
-        _item(status="open", due_at=now - timedelta(minutes=1), last_activity_at=now)
-    )
+    assert wi_service.is_work_item_stale(_item(status="open", due_at=now - timedelta(minutes=1), last_activity_at=now))
 
 
 def test_claimed_item_quiet_is_stale_but_open_is_not():
@@ -140,9 +136,7 @@ def test_live_holder_past_due_is_not_stale():
             claimed_by_run_id=run_id,
         )
         assert wi_service.is_work_item_stale(item, now, _holders(run_id, "running")) is False
-        assert wi_service.serialize_work_item(
-            item, now=now, holders=_holders(run_id, "running")
-        )["is_stale"] is False
+        assert wi_service.serialize_work_item(item, now=now, holders=_holders(run_id, "running"))["is_stale"] is False
 
 
 def test_dead_holder_past_due_is_stale():
@@ -191,9 +185,7 @@ def test_live_holder_quiet_beyond_the_window_is_stale():
 
 
 def test_the_stale_sql_clause_spares_a_past_due_item_held_by_a_live_run():
-    sql = str(
-        wi_service._stale_sql_clause(datetime.now(UTC)).compile(dialect=postgresql.dialect())
-    ).lower()
+    sql = str(wi_service._stale_sql_clause(datetime.now(UTC)).compile(dialect=postgresql.dialect())).lower()
     assert "claimed_by_run_id is not null" in sql
     assert "assignment_runs" in sql
     assert "not (" in sql
@@ -201,9 +193,7 @@ def test_the_stale_sql_clause_spares_a_past_due_item_held_by_a_live_run():
 
 def test_serialize_includes_derived_is_stale():
     now = datetime.now(UTC)
-    data = wi_service.serialize_work_item(
-        _item(status="open", due_at=now - timedelta(hours=1))
-    )
+    data = wi_service.serialize_work_item(_item(status="open", due_at=now - timedelta(hours=1)))
     assert data["is_stale"] is True
     assert data["status"] == "open"
     assert "id" in data and "title" in data
@@ -267,9 +257,7 @@ async def test_list_stale_only_filters_in_sql_not_python(monkeypatch):
     session = _CapturingSession([sentinel])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
-    out = await wi_service.list_work_items(
-        user_id=str(uuid.uuid4()), stale_only=True, limit=25
-    )
+    out = await wi_service.list_work_items(user_id=str(uuid.uuid4()), stale_only=True, limit=25)
 
     # (c) No Python post-filter: the not-stale sentinel still comes back.
     assert [row["id"] for row in out] == [str(sentinel.id)]
@@ -337,9 +325,7 @@ async def test_count_deletable_only_non_admin_excludes_company_managed(monkeypat
     session = _CountSession(3)
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
-    await wi_service.count_work_items(
-        user_id=str(uuid.uuid4()), is_admin=False, deletable_only=True
-    )
+    await wi_service.count_work_items(user_id=str(uuid.uuid4()), is_admin=False, deletable_only=True)
     sql = str(session.statements[0].compile(dialect=postgresql.dialect())).lower()
     assert "user_id =" in sql
     assert "is_company_managed is not true" in sql
@@ -462,15 +448,11 @@ def test_normalize_correlation_key_strips_bounds_and_blanks():
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 def test_work_item_tools_registered_and_defined():
-    defs, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    defs, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     names = {d.name for d in defs}
     expected = {
         "create_work_item",
@@ -504,9 +486,7 @@ async def test_create_work_item_tool_reports_owner_label(monkeypatch):
 
     agent_id = str(uuid.uuid4())
     owner_id = str(uuid.uuid4())
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), agent_id, is_company_managed=True
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), agent_id, is_company_managed=True)
     result = await _call(
         executor,
         "create_work_item",
@@ -546,9 +526,7 @@ async def test_create_work_item_tool_warns_when_unowned(monkeypatch):
         }
 
     monkeypatch.setattr(wi_service, "create_work_item", _fake_create)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     result = await _call(executor, "create_work_item", title="Follow up later")
     assert not result.is_error
     assert "UNASSIGNED" in result.content
@@ -595,14 +573,10 @@ async def test_create_work_item_tool_rejects_bad_payload_json(monkeypatch):
     monkeypatch.setattr(wi_service, "create_work_item", _must_not_create)
     _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
 
-    bad_json = await _call(
-        executor, "create_work_item", title="x", payload_json="{not valid}"
-    )
+    bad_json = await _call(executor, "create_work_item", title="x", payload_json="{not valid}")
     assert "payload_json is not valid JSON" in bad_json.content
 
-    not_object = await _call(
-        executor, "create_work_item", title="x", payload_json="[1, 2, 3]"
-    )
+    not_object = await _call(executor, "create_work_item", title="x", payload_json="[1, 2, 3]")
     assert "payload_json must be a JSON object" in not_object.content
 
 
@@ -630,9 +604,7 @@ async def test_create_work_item_tool_surfaces_value_error(monkeypatch):
         raise ValueError("a work item must belong to a user or be company-managed")
 
     monkeypatch.setattr(wi_service, "create_work_item", _raise)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     result = await _call(executor, "create_work_item", title="x")
     assert "must belong to a user or be company-managed" in result.content
     assert "failed to create" not in result.content
@@ -644,9 +616,7 @@ async def test_claim_work_item_tool_success_and_conflict(monkeypatch):
         return {"claimed": True, "work_item": {"id": work_item_id}}
 
     monkeypatch.setattr(wi_service, "claim_work_item", _claim_ok)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     ok = await _call(executor, "claim_work_item", work_item_id="wi-1")
     assert "Claimed work item" in ok.content
 
@@ -683,9 +653,7 @@ async def test_a_claim_on_a_finished_item_answers_its_stored_result_at_once(monk
         }
 
     monkeypatch.setattr(wi_service, "claim_work_item", _claim_finished)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     out = (await _call(executor, "claim_work_item", work_item_id="wi-1")).content
     assert f"is already {status}" in out
     assert "2026-10-30T19:00:00+00:00" in out and "agent-x" in out
@@ -789,12 +757,8 @@ async def test_update_work_item_tool_hides_service_errors(monkeypatch):
         raise RuntimeError("db exploded: secret connection string")
 
     monkeypatch.setattr(wi_service, "update_work_item", _boom)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
-    result = await _call(
-        executor, "update_work_item", work_item_id=str(uuid.uuid4()), status="done"
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await _call(executor, "update_work_item", work_item_id=str(uuid.uuid4()), status="done")
     assert "failed to update the work item" in result.content
     assert "secret connection string" not in result.content
 
@@ -818,9 +782,7 @@ async def test_update_work_item_saves_the_title_and_answers_with_the_items_field
         }
 
     monkeypatch.setattr(wi_service, "update_work_item", _fake_update)
-    definitions, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    definitions, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     item_id = str(uuid.uuid4())
     result = await _call(executor, "update_work_item", work_item_id=item_id, title="Migrate DB => COMPLETED")
 
@@ -851,9 +813,7 @@ async def test_list_work_items_tool_flags_stale(monkeypatch):
         ]
 
     monkeypatch.setattr(wi_service, "list_work_items", _fake_list)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     result = await _call(executor, "list_work_items", stale_only=True)
     assert "Stale follow-up" in result.content
     assert "STALE" in result.content
@@ -934,9 +894,7 @@ async def test_delegate_company_managed_blocks_anonymous(monkeypatch):
     # Anonymous branch: the assignment, then the agent the shared gate reads.
     # Per-user runs do not open it: a caller with no account has no run of
     # its own to start.
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _FakeSession([assignment, agent])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FakeSession([assignment, agent]))
 
     result = await wi_tools_mod._run_delegate_to_assignment(
         assignment_id=str(assignment.id),
@@ -965,9 +923,7 @@ async def test_delegate_anonymous_lookup_is_the_company_wide_tier(monkeypatch):
             statements.append(statement)
             return await super().execute(statement)
 
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _CapturingSession([None])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _CapturingSession([None]))
     assignment_id = str(uuid.uuid4())
 
     result = await wi_tools_mod._run_delegate_to_assignment(
@@ -1005,9 +961,7 @@ def _stub_delegate_gate(monkeypatch, assignment, *, caller, agent):
     monkeypatch.setattr("app.api.v1.helpers.find_user_assignment", _find)
     monkeypatch.setattr("app.api.v1.helpers.manual_trigger_overlap", _no_overlap)
     monkeypatch.setattr("app.services.assignment_engine.trigger_assignment", _trigger)
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _FakeSession([caller, agent])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FakeSession([caller, agent]))
     return seen
 
 
@@ -1160,9 +1114,7 @@ async def test_delegate_anonymous_hears_the_rest_refusal_first(monkeypatch):
     assignment = _cm_assignment()
     assignment.enabled = False
     agent = SimpleNamespace(id=assignment.agent_id, enabled=True, hide_runs=True)
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _FakeSession([assignment, agent])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FakeSession([assignment, agent]))
 
     result = await wi_tools_mod._run_delegate_to_assignment(
         assignment_id=str(assignment.id),
@@ -1227,9 +1179,7 @@ async def test_create_work_item_rejects_owner_outside_roster(monkeypatch):
         raise AssertionError("service must not be called for an off-roster owner")
 
     monkeypatch.setattr(wi_service, "create_work_item", _must_not_create)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS)
     result = await _call(
         executor,
         "create_work_item",
@@ -1251,12 +1201,8 @@ async def test_create_work_item_resolves_owner_by_slug_from_roster(monkeypatch):
         return {"id": "wi-1", "title": kwargs["title"], "status": "open", "priority": "medium"}
 
     monkeypatch.setattr(wi_service, "create_work_item", _create)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS
-    )
-    result = await _call(
-        executor, "create_work_item", title="x", owner_agent_id="triage-bot"
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS)
+    result = await _call(executor, "create_work_item", title="x", owner_agent_id="triage-bot")
     assert not result.is_error
     assert captured["owner_agent_id"] == _PEER_ID
 
@@ -1272,9 +1218,7 @@ async def test_create_work_item_no_roster_accepts_any_owner(monkeypatch):
         return {"id": "wi-1", "title": kwargs["title"], "status": "open", "priority": "medium"}
 
     monkeypatch.setattr(wi_service, "create_work_item", _create)
-    _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     owner = str(uuid.uuid4())
     result = await _call(executor, "create_work_item", title="x", owner_agent_id=owner)
     assert not result.is_error
@@ -1285,9 +1229,7 @@ def test_create_work_item_description_lists_roster():
     """The roster is surfaced IN the create_work_item description so the model
     is aware of its assignable peers up front (awareness), not only at error
     time."""
-    defs, _ = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS
-    )
+    defs, _ = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), peer_agents=_PEERS)
     create_def = next(d for d in defs if d.name == "create_work_item")
     assert "Triage Bot" in create_def.description
     assert "triage-bot" in create_def.description
@@ -1297,9 +1239,7 @@ def test_create_work_item_description_no_roster_is_accurate():
     """With no roster, owner_agent_id is unvalidated (back-compatible), so the
     description must NOT imply a hard "backlog only" restriction - it states the
     field is optional / not validated, matching the permissive _resolve_owner."""
-    defs, _ = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    defs, _ = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     create_def = next(d for d in defs if d.name == "create_work_item")
     assert "No peer roster" in create_def.description
     assert "not validated" in create_def.description
@@ -1322,8 +1262,6 @@ def test_coordination_prompt_gates_each_bullet_independently():
     assert "Work items:" not in ss_only
     assert "get_shared_state" in ss_only
 
-    both = wi_tools_mod.format_coordination_tools_prompt(
-        ["work_items", "shared_state", "web_fetch"]
-    )
+    both = wi_tools_mod.format_coordination_tools_prompt(["work_items", "shared_state", "web_fetch"])
     assert "Work items:" in both
     assert "Shared state:" in both

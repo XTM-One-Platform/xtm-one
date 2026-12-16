@@ -333,9 +333,7 @@ def test_no_module_writes_group_grants_outside_the_writer():
         violation
         for path in sorted(_APP.rglob("*.py"))
         if path != _WRITER_MODULE
-        for violation in _violations(
-            path.read_text(encoding="utf-8"), str(path.relative_to(_APP.parent)), models
-        )
+        for violation in _violations(path.read_text(encoding="utf-8"), str(path.relative_to(_APP.parent)), models)
     ]
 
     assert found == []

@@ -26,49 +26,38 @@ from app.services import autonomous_pentest as ap
 
 def test_caption_maps_known_tools_to_friendly_phrases():
     caption = ap._iteration_activity_caption
-    assert caption(["manage_openaev_threat_arsenal"], False) == (
-        "Authoring threat-arsenal payloads"
-    )
-    assert caption(["search_openaev_injector_contracts"], False) == (
-        "Searching the arsenal for reusable actions"
-    )
-    assert caption(["get_openaev_injector_contract"], False) == (
-        "Searching the arsenal for reusable actions"
-    )
-    assert caption(["resolve_openaev_capabilities"], False) == (
-        "Resolving installed capabilities"
-    )
-    assert caption(["author_openaev_attack_path_step"], False) == (
-        "Authoring the attack path"
-    )
-    assert caption(["evaluate_openaev_attack_path"], False) == (
-        "Evaluating the attack path"
-    )
-    assert caption(["read_openaev_attack_path_state"], False) == (
-        "Reviewing scope and current state"
-    )
+    assert caption(["manage_openaev_threat_arsenal"], False) == ("Authoring threat-arsenal payloads")
+    assert caption(["search_openaev_injector_contracts"], False) == ("Searching the arsenal for reusable actions")
+    assert caption(["get_openaev_injector_contract"], False) == ("Searching the arsenal for reusable actions")
+    assert caption(["resolve_openaev_capabilities"], False) == ("Resolving installed capabilities")
+    assert caption(["author_openaev_attack_path_step"], False) == ("Authoring the attack path")
+    assert caption(["evaluate_openaev_attack_path"], False) == ("Evaluating the attack path")
+    assert caption(["read_openaev_attack_path_state"], False) == ("Reviewing scope and current state")
     assert caption(["web_fetch"], False) == "Researching a technique"
     assert caption(["search_memory"], False) == "Recalling prior tradecraft"
     assert caption(["set_shared_state"], False) == "Updating the working plan"
-    assert caption(["consume_openaev_directives"], False) == (
-        "Checking for operator steering"
-    )
+    assert caption(["consume_openaev_directives"], False) == ("Checking for operator steering")
     assert caption(["load_tools"], False) == "Loading its toolset"
 
 
 def test_caption_picks_the_most_salient_tool_when_several_ran():
     # Authoring / evaluating beat reads + bookkeeping, whatever order they ran in.
     caption = ap._iteration_activity_caption
-    assert caption(
-        ["read_openaev_attack_path_state", "author_openaev_attack_path_step"], False
-    ) == "Authoring the attack path"
-    assert caption(
-        ["get_shared_state", "consume_openaev_directives", "evaluate_openaev_attack_path"],
-        False,
-    ) == "Evaluating the attack path"
-    assert caption(
-        ["set_shared_state", "search_openaev_injector_contracts"], False
-    ) == "Searching the arsenal for reusable actions"
+    assert (
+        caption(["read_openaev_attack_path_state", "author_openaev_attack_path_step"], False)
+        == "Authoring the attack path"
+    )
+    assert (
+        caption(
+            ["get_shared_state", "consume_openaev_directives", "evaluate_openaev_attack_path"],
+            False,
+        )
+        == "Evaluating the attack path"
+    )
+    assert (
+        caption(["set_shared_state", "search_openaev_injector_contracts"], False)
+        == "Searching the arsenal for reusable actions"
+    )
 
 
 def test_caption_skips_final_answer_and_record_event_only_iterations():
@@ -82,9 +71,7 @@ def test_caption_skips_final_answer_and_record_event_only_iterations():
 def test_caption_still_fires_when_record_event_runs_alongside_real_tool():
     # record_openaev_event is dropped from salience, but the OTHER tool still
     # drives a caption (the iteration did real work too).
-    assert ap._iteration_activity_caption(
-        ["record_openaev_event", "web_fetch"], False
-    ) == "Researching a technique"
+    assert ap._iteration_activity_caption(["record_openaev_event", "web_fetch"], False) == "Researching a technique"
 
 
 def test_caption_had_error_uses_retry_adjust_flavour():
@@ -93,12 +80,8 @@ def test_caption_had_error_uses_retry_adjust_flavour():
     # because had_error is true for ANY failed tool result, not only a rejected
     # write.
     caption = ap._iteration_activity_caption
-    assert caption(["author_openaev_attack_path_step"], True) == (
-        "Adjusting after a tool error"
-    )
-    assert caption(["manage_openaev_threat_arsenal"], True) == (
-        "Adjusting after a tool error"
-    )
+    assert caption(["author_openaev_attack_path_step"], True) == ("Adjusting after a tool error")
+    assert caption(["manage_openaev_threat_arsenal"], True) == ("Adjusting after a tool error")
     # But a record-only / empty iteration is still skipped even when flagged.
     assert caption(["record_openaev_event"], True) is None
     assert caption([], True) is None
@@ -106,9 +89,7 @@ def test_caption_had_error_uses_retry_adjust_flavour():
 
 def test_caption_falls_back_to_humanized_unknown_tool():
     # An unmapped tool is humanized, never surfaced as a raw snake_case id.
-    assert ap._iteration_activity_caption(["frobnicate_the_widget"], False) == (
-        "Frobnicate the widget"
-    )
+    assert ap._iteration_activity_caption(["frobnicate_the_widget"], False) == ("Frobnicate the widget")
     assert ap._humanize_tool_name("get_openaev_run_scope") == "Get openaev run scope"
 
 
@@ -117,40 +98,33 @@ def test_caption_maps_extended_orchestrator_tools():
     # fall back to a humanized snake_case id ("Search openaev asset groups",
     # "Consult agent", ...) now get a curated, operator-legible caption.
     caption = ap._iteration_activity_caption
-    assert caption(["promote_openaev_finding_to_asset"], False) == (
-        "Promoting a finding to an asset"
-    )
+    assert caption(["promote_openaev_finding_to_asset"], False) == ("Promoting a finding to an asset")
     assert caption(["set_openaev_run_scope"], False) == "Updating the run scope"
     assert caption(["update_openaev_run_status"], False) == "Updating the run status"
     assert caption(["consult_agent"], False) == "Consulting a specialist agent"
-    assert caption(["transfer_to_agent"], False) == (
-        "Handing over to a specialist agent"
-    )
+    assert caption(["transfer_to_agent"], False) == ("Handing over to a specialist agent")
     assert caption(["spawn_background_task"], False) == "Delegating a background task"
     assert caption(["query_openaev_attack_path"], False) == "Reading the attack path"
     assert caption(["search_openaev_findings"], False) == "Reviewing findings"
     assert caption(["search_openaev_assets"], False) == "Searching assets in scope"
-    assert caption(["search_openaev_asset_groups"], False) == (
-        "Searching asset groups in scope"
-    )
+    assert caption(["search_openaev_asset_groups"], False) == ("Searching asset groups in scope")
     assert caption(["search_openaev_teams"], False) == "Searching teams in scope"
     assert caption(["search_openaev_players"], False) == "Searching players in scope"
     assert caption(["search_knowledge"], False) == "Searching knowledge"
     assert caption(["store_knowledge"], False) == "Storing knowledge"
     assert caption(["store_memory"], False) == "Saving learned tradecraft"
     # A new authoring-tier tool still outranks a new read when both ran.
-    assert caption(
-        ["search_openaev_findings", "promote_openaev_finding_to_asset"], False
-    ) == "Promoting a finding to an asset"
+    assert (
+        caption(["search_openaev_findings", "promote_openaev_finding_to_asset"], False)
+        == "Promoting a finding to an asset"
+    )
 
 
 def test_every_priority_tool_has_a_caption():
     # _iteration_activity_caption indexes _ACTIVITY_TOOL_CAPTIONS by each name in
     # _ACTIVITY_TOOL_PRIORITY, so a priority entry with no caption would KeyError
     # at runtime. Guard the two tables against drift.
-    missing = [
-        n for n in ap._ACTIVITY_TOOL_PRIORITY if n not in ap._ACTIVITY_TOOL_CAPTIONS
-    ]
+    missing = [n for n in ap._ACTIVITY_TOOL_PRIORITY if n not in ap._ACTIVITY_TOOL_CAPTIONS]
     assert missing == [], f"priority tools missing a caption: {missing}"
 
 

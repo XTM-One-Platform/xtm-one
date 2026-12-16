@@ -59,9 +59,7 @@ async def handle_client_credentials(data: dict, db: AsyncSession) -> JSONRespons
 
     invalid = JSONResponse(content={"error": "invalid_client"}, status_code=401)
 
-    client = await authenticate_client(
-        db, client_id, client_secret, grant_type="client_credentials"
-    )
+    client = await authenticate_client(db, client_id, client_secret, grant_type="client_credentials")
     if client is None:
         # The answer stays the uniform invalid_client; the integration's
         # managers alone learn why (#105).
@@ -88,9 +86,7 @@ async def handle_client_credentials(data: dict, db: AsyncSession) -> JSONRespons
         # is not narrowed to one of them here: the task surface re-checks the
         # binding per request (``_client_covers_exposure``), which is where
         # an unbinding must take effect.
-        reachable = await resolvable_exposures_for_integration(
-            db, client.a2a_integration_id, OAUTH_A2A_PROVIDER
-        )
+        reachable = await resolvable_exposures_for_integration(db, client.a2a_integration_id, OAUTH_A2A_PROVIDER)
         if not reachable:
             from app.a2a.refusals import REASON_NO_REACHABLE_AGENT, note_refusal
 
@@ -107,10 +103,7 @@ async def handle_client_credentials(data: dict, db: AsyncSession) -> JSONRespons
         # token's subject. ``sub`` is attribution only — the human who owns
         # this partner relationship, falling back to a reachable exposure's
         # run-as user for a company-managed integration, which has no owner.
-        subject = str(
-            await _integration_owner(db, client.a2a_integration_id)
-            or reachable[0].run_as_user_id
-        )
+        subject = str(await _integration_owner(db, client.a2a_integration_id) or reachable[0].run_as_user_id)
     else:
         return invalid
     return JSONResponse(
@@ -130,11 +123,7 @@ async def _integration_owner(db: AsyncSession, integration_id) -> object | None:
 
     from app.models.integration import Integration
 
-    return (
-        await db.execute(
-            select(Integration.user_id).where(Integration.id == integration_id)
-        )
-    ).scalar_one_or_none()
+    return (await db.execute(select(Integration.user_id).where(Integration.id == integration_id))).scalar_one_or_none()
 
 
 def register_a2a_grants() -> None:

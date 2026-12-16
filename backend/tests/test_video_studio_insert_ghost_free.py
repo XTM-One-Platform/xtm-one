@@ -91,7 +91,9 @@ def test_an_unkeyed_insert_is_drawn_at_nothing_past_the_subject_s_outermost_pixe
         return np.asarray(Image.fromarray(frame).resize(size, Image.Resampling.BILINEAR))
 
     sways = (0.0, 2.0, -1.0, 3.0, 0.5, -2.0)
-    surface = screen_insert.Surface.of_plate([(at_1080p(_frame(seed, head_x=300.0 + sway)), quad_px) for seed, sway in enumerate(sways)])
+    surface = screen_insert.Surface.of_plate(
+        [(at_1080p(_frame(seed, head_x=300.0 + sway)), quad_px) for seed, sway in enumerate(sways)]
+    )
     footage = at_1080p(_frame(40))
     insert = screen_insert.InsertSource(
         "p.png",
@@ -99,7 +101,9 @@ def test_an_unkeyed_insert_is_drawn_at_nothing_past_the_subject_s_outermost_pixe
         tuple((float(x) / size[0], float(y) / size[1]) for x, y in quad_px),
         footage=screen_insert.Footage("f", "video", 30.0, "clip/demo"),
     )
-    layer = screen_insert.compose(insert, Image.new("RGB", (1200, 660), (200, 205, 215)), size, 0, footage=footage, surface=surface)
+    layer = screen_insert.compose(
+        insert, Image.new("RGB", (1200, 660), (200, 205, 215)), size, 0, footage=footage, surface=surface
+    )
     assert layer is not None
     box = layer.warped.box
     front = surface.front(footage, quad_px, box, screen_insert.OCCLUSION_FEATHER).foreground

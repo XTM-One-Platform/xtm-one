@@ -159,7 +159,11 @@ def test_the_scorer_names_the_agent_with_its_run_and_time() -> None:
     with pytest.raises(rules.CaseRuleError):
         loop.relevance_record({"score": 50, "bar": 50, "scorer": {"agent_name": "A", "at": "yesterday"}})
     record = loop.relevance_record(
-        {"score": 50, "bar": 50, "scorer": {"agent_name": "Threat Relevance Analyst", "at": "2026-12-13T09:58:00+01:00"}}
+        {
+            "score": 50,
+            "bar": 50,
+            "scorer": {"agent_name": "Threat Relevance Analyst", "at": "2026-12-13T09:58:00+01:00"},
+        }
     )
     assert record["scorer"]["at"] == "2026-12-13T08:58:00+00:00"
     assert record["scorer"]["run_id"] is None

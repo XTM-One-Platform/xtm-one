@@ -25,18 +25,14 @@ def test_the_write_path_requires_an_administrator():
     """Reused rather than reinvented: the toggle rides on the existing platform
     settings route, so it inherits that route's check. If someone relaxes the
     route to ``get_current_user``, this fails."""
-    params = inspect.signature(
-        settings_api.update_platform_settings_endpoint
-    ).parameters
+    params = inspect.signature(settings_api.update_platform_settings_endpoint).parameters
     assert params["user"].default.dependency is require_admin
 
 
 # --- The tri-state survives the round trip --------------------------------
 
 
-@pytest.mark.parametrize(
-    ("stored", "wire"), [(None, None), (True, False), (False, True)]
-)
+@pytest.mark.parametrize(("stored", "wire"), [(None, None), (True, False), (False, True)])
 def test_the_column_and_the_wire_round_trip(stored, wire):
     """``None`` must stay ``None`` in both directions. Collapsing it to
     ``False`` pins the platform to disabled and hides every later change to the
@@ -88,8 +84,10 @@ def test_no_api_module_names_the_negative_polarity_on_the_wire():
             if isinstance(node, ast.Constant) and node.value == "ai_disabled":
                 named.append(f"{where}:{node.lineno}")
             targets = (
-                node.targets if isinstance(node, ast.Assign)
-                else [node.target] if isinstance(node, ast.AugAssign | ast.AnnAssign)
+                node.targets
+                if isinstance(node, ast.Assign)
+                else [node.target]
+                if isinstance(node, ast.AugAssign | ast.AnnAssign)
                 else []
             )
             for target in targets:
@@ -262,10 +260,7 @@ def test_the_ai_gate_is_read_at_entry_only_never_mid_execution():
                 if (
                     isinstance(node, ast.ImportFrom)
                     and "agentic_gate" in (node.module or "")
-                    and any(
-                        a.name in {"agentic_refusal", "agentic_verdict", "is_licensed"}
-                        for a in node.names
-                    )
+                    and any(a.name in {"agentic_refusal", "agentic_verdict", "is_licensed"} for a in node.names)
                 ):
                     combined_callers.add(path.relative_to(root).as_posix())
         if path.name == "ai_state.py" or "ai_state" not in source:
@@ -293,12 +288,9 @@ def test_the_ai_gate_is_read_at_entry_only_never_mid_execution():
                 if any("ai_state" in a.name for a in node.names):
                     callers.add(path.relative_to(root).as_posix())
 
-    assert callers <= entry_points, (
-        f"the AI gate reached beyond the entry points: {sorted(callers - entry_points)}"
-    )
+    assert callers <= entry_points, f"the AI gate reached beyond the entry points: {sorted(callers - entry_points)}"
     assert combined_callers <= combined_gate_entry_points, (
-        "the background gate reached beyond the entry points: "
-        f"{sorted(combined_callers - combined_gate_entry_points)}"
+        f"the background gate reached beyond the entry points: {sorted(combined_callers - combined_gate_entry_points)}"
     )
 
 

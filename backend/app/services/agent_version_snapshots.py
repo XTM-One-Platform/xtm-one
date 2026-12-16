@@ -134,9 +134,7 @@ async def resolve_agent_version_snapshots(
                 continue
         agent_skill_uuid_map[agent_id] = skill_uuid_ids
         all_skill_uuids.update(skill_uuid_ids)
-        agent_has_no_persona_map[agent_id] = not (
-            isinstance(persona_raw, str) and persona_raw.strip()
-        )
+        agent_has_no_persona_map[agent_id] = not (isinstance(persona_raw, str) and persona_raw.strip())
         null_fields: set[str] = set()
         if len(config_field_values) >= len(tracked_fields):
             for index, field_name in enumerate(tracked_fields):
@@ -145,18 +143,10 @@ async def resolve_agent_version_snapshots(
         agent_null_config_fields_map[agent_id] = null_fields
 
     # 2. Persona, prompt and config max-versions in three batched calls.
-    persona_versions_by_agent = await get_active_agent_persona_version_numbers(
-        db, agent_ids=unique_agent_ids
-    )
-    prompt_versions_by_prompt = await get_active_prompt_version_numbers(
-        db, prompt_ids=list(all_prompt_uuids)
-    )
-    config_versions_by_agent = await get_active_agent_config_version_numbers(
-        db, agent_ids=unique_agent_ids
-    )
-    skill_versions_by_skill = await get_active_skill_version_numbers(
-        db, skill_ids=list(all_skill_uuids)
-    )
+    persona_versions_by_agent = await get_active_agent_persona_version_numbers(db, agent_ids=unique_agent_ids)
+    prompt_versions_by_prompt = await get_active_prompt_version_numbers(db, prompt_ids=list(all_prompt_uuids))
+    config_versions_by_agent = await get_active_agent_config_version_numbers(db, agent_ids=unique_agent_ids)
+    skill_versions_by_skill = await get_active_skill_version_numbers(db, skill_ids=list(all_skill_uuids))
 
     # 3. Assemble per-agent tuples in the shape callers expect.
     snapshots: dict[
@@ -170,19 +160,14 @@ async def resolve_agent_version_snapshots(
     ] = {}
     for agent_id in unique_agent_ids:
         persona_version = persona_versions_by_agent.get(str(agent_id))
-        if (
-            persona_version is None
-            and agent_has_no_persona_map.get(agent_id, False)
-        ):
+        if persona_version is None and agent_has_no_persona_map.get(agent_id, False):
             persona_version = DEFAULT_PERSONA_SNAPSHOT_MARKER
         prompt_versions = {
             str(pid): version
             for pid in agent_prompt_uuid_map.get(agent_id, [])
             if (version := prompt_versions_by_prompt.get(str(pid))) is not None
         }
-        config_versions: dict[str, int | None] = dict(
-            config_versions_by_agent.get(str(agent_id), {})
-        )
+        config_versions: dict[str, int | None] = dict(config_versions_by_agent.get(str(agent_id), {}))
         for field_name in agent_null_config_fields_map.get(agent_id, set()):
             config_versions.setdefault(field_name, None)
         # Skills with no snapshotted version yet (URL-backed skills that were

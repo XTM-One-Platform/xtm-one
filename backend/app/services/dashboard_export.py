@@ -101,7 +101,9 @@ def mint_dashboard_render_token(dashboard_id: uuid.UUID, user_id: uuid.UUID) -> 
 
 def decode_dashboard_render_token(token: str) -> DashboardRenderClaims:
     """Validate a dashboard render token and return what it is bound to (``RenderTokenError`` otherwise)."""
-    dashboard_id, user_id = decode_confined_render_token(token, scope=DASHBOARD_RENDER_TOKEN_SCOPE, claim="dashboard_id")
+    dashboard_id, user_id = decode_confined_render_token(
+        token, scope=DASHBOARD_RENDER_TOKEN_SCOPE, claim="dashboard_id"
+    )
     return DashboardRenderClaims(dashboard_id=dashboard_id, user_id=user_id)
 
 
@@ -261,8 +263,10 @@ async def send_dashboard_export(
         dashboard = found[0]
         title, sender_name = dashboard.title, sender.full_name or sender.email
         rows = (
-            await db.execute(select(User).where(func.lower(User.email).in_(wanted), User.is_active.is_(True)))
-        ).scalars().all()
+            (await db.execute(select(User).where(func.lower(User.email).in_(wanted), User.is_active.is_(True))))
+            .scalars()
+            .all()
+        )
         by_email = {row.email.lower(): row for row in rows}
         for address in wanted:
             person = by_email.get(address)
@@ -278,14 +282,20 @@ async def send_dashboard_export(
     body = email_heading(heading)
     if message and message.strip():
         body += email_paragraph(message.strip()[:MAX_MESSAGE_CHARS])
-    body += email_paragraph(f"The attached file shows “{title}” as you may read it, sent by {sender_name}.", small=True, muted=True)
+    body += email_paragraph(
+        f"The attached file shows “{title}” as you may read it, sent by {sender_name}.", small=True, muted=True
+    )
     body += email_button("Open the dashboard", link)
     html = render_email(title=heading, preheader=f"{title}: the dashboard, attached", body_html=body)
     text = f"{heading}\n\n{(message or '').strip()[:MAX_MESSAGE_CHARS]}\n\nOpen the dashboard: {link}\n"
     for reader_id, address in readers:
         try:
             exported = await export_dashboard(
-                dashboard_id=dashboard_id, user_id=reader_id, title=title, export_format=export_format, layout_ids=layout_ids
+                dashboard_id=dashboard_id,
+                user_id=reader_id,
+                title=title,
+                export_format=export_format,
+                layout_ids=layout_ids,
             )
         except Exception:
             logger.warning("Dashboard %s could not be rendered for a recipient", dashboard_id, exc_info=True)

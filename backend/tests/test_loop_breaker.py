@@ -72,10 +72,7 @@ def test_similar_calls_on_one_target_warn_at_six_and_refuse_at_ten():
     """Varying ``max_chars`` / ``offset`` to defeat a cache is one target read
     N times: the similar shape catches what the identical shape cannot."""
     breaker = _breaker()
-    actions = [
-        breaker.screen("read_file_content", {"file_id": "abc", "max_chars": 1000 + i}).action
-        for i in range(11)
-    ]
+    actions = [breaker.screen("read_file_content", {"file_id": "abc", "max_chars": 1000 + i}).action for i in range(11)]
     assert actions[:5] == ["allow"] * 5
     assert actions[5] == "warn"
     assert actions[6:9] == ["allow"] * 3
@@ -418,7 +415,9 @@ def test_a_repeat_while_the_answer_is_still_held_is_counted_as_before():
     for _ in range(5):
         decision = breaker.screen("read_file_content", args)
         actions.append(decision.action)
-        answer = ChatMessage(role="tool", content="File: a.txt\n" + "y" * 800, tool_call_id="r", name="read_file_content")
+        answer = ChatMessage(
+            role="tool", content="File: a.txt\n" + "y" * 800, tool_call_id="r", name="read_file_content"
+        )
         transcript.append(answer)
         breaker.record_answer("read_file_content", args, answer)
     assert actions == ["allow", "allow", "warn", "allow", "refuse"]
@@ -467,7 +466,9 @@ def test_an_answer_compaction_dropped_from_the_transcript_forgives_the_re_ask():
     # and the count stands - the breaker never guesses.
     blind = _breaker()
     for _ in range(4):
-        blind.record_answer("search_lookup", args, ChatMessage(role="tool", content="r", tool_call_id="c", name="search_lookup"))
+        blind.record_answer(
+            "search_lookup", args, ChatMessage(role="tool", content="r", tool_call_id="c", name="search_lookup")
+        )
         blind.screen("search_lookup", args)
     assert blind.count_of("search_lookup", args) == 4
 
@@ -515,7 +516,9 @@ def test_the_similar_ledger_forgives_cleared_re_reads_too():
     for args in reads:
         _answered(breaker, transcript, "read_file_content", args, "page " * 300)
     assert not any(e.refused for e in breaker.events), "re-reading cleared answers is not the refusal at ten"
-    assert [e.action for e in breaker.events] == ["warn", "warn"], "the second pass is a fresh series, warned afresh at six"
+    assert [e.action for e in breaker.events] == ["warn", "warn"], (
+        "the second pass is a fresh series, warned afresh at six"
+    )
     # Held re-reads still add up: ten reads over held answers are refused at ten.
     stuck = _breaker(identical_warn=0, identical_refuse=0, transcript=transcript)
     actions = [stuck.screen("read_file_content", {"file_id": "doc", "max_chars": 100 + i}).action for i in range(10)]
@@ -625,7 +628,12 @@ def test_a_refused_ask_keeps_counting_whatever_happens_to_the_refusal():
     for _ in range(2):
         decision = breaker.screen("search_lookup", args)
         assert decision.refused
-        refusal = ChatMessage(role="tool", content=al._format_loop_breaker_refusal("search_lookup", decision), tool_call_id="r", name="search_lookup")
+        refusal = ChatMessage(
+            role="tool",
+            content=al._format_loop_breaker_refusal("search_lookup", decision),
+            tool_call_id="r",
+            name="search_lookup",
+        )
         transcript.append(refusal)
         breaker.record_answer("search_lookup", args, refusal)
         refusals.append(refusal)
@@ -685,7 +693,9 @@ def test_the_real_prunes_forgive_only_the_answers_they_remove_from_the_transcrip
     kept_answers = sum(1 for m in transcript if m.role == "tool")
     evicted = 8 - kept_answers
     assert evicted > 0, "the premise: the eviction phase ran"
-    assert any(m.role == "tool" and m.content.startswith("[Truncated") for m in transcript), "the premise: truncation ran too"
+    assert any(m.role == "tool" and m.content.startswith("[Truncated") for m in transcript), (
+        "the premise: truncation ran too"
+    )
     assert breaker.count_of("get_github_file", args) == kept_answers, "evicted answers forgiven, truncated ones held"
 
 
@@ -704,7 +714,9 @@ def test_a_parallel_batch_of_identical_calls_records_one_answer_per_ask():
     assert [a.answer for a in asks] == [None, None, None]
     answers = []
     for _ in range(3):
-        answer = ChatMessage(role="tool", content="results " * 200, tool_call_id="call_search_lookup_0", name="search_lookup")
+        answer = ChatMessage(
+            role="tool", content="results " * 200, tool_call_id="call_search_lookup_0", name="search_lookup"
+        )
         transcript.append(answer)
         breaker.record_answer("search_lookup", args, answer)
         answers.append(answer)
@@ -797,7 +809,12 @@ def test_warn_at_or_past_refuse_refuses_without_a_nudge_in_the_breaker_itself():
     assert actions == ["allow"] * 4 + ["refuse", "refuse"]
     assert not any(e.action == "warn" for e in breaker.events)
     refusals_only = _breaker(identical_warn=0, identical_refuse=3)
-    assert [refusals_only.screen("search", {"q": "x"}).action for _ in range(4)] == ["allow", "allow", "refuse", "refuse"]
+    assert [refusals_only.screen("search", {"q": "x"}).action for _ in range(4)] == [
+        "allow",
+        "allow",
+        "refuse",
+        "refuse",
+    ]
     warn_only = _breaker(identical_warn=2, identical_refuse=0)
     assert [warn_only.screen("search", {"q": "x"}).action for _ in range(6)] == ["allow", "warn"] + ["allow"] * 4
 
@@ -827,7 +844,10 @@ def test_step_budget_nudge_names_the_top_three_tools_by_count():
     assert "read_file_content (9), browser (4), edit_presentation (2)" in text
     assert "search (1)" not in text
     assert "Finish or report" in text
-    assert "on " not in _format_step_budget_nudge(used=6, total=10, tool_call_totals={}).split("iterations")[1].split(".")[0]
+    assert (
+        "on "
+        not in _format_step_budget_nudge(used=6, total=10, tool_call_totals={}).split("iterations")[1].split(".")[0]
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -845,10 +865,7 @@ async def test_a_stuck_run_is_refused_from_call_five(_quiet_langfuse, monkeypatc
     composite, executed = _executor_with(["search_lookup"])
     total = 8
     llm = _ScriptedLLM(
-        [
-            _tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"}))
-            for i in range(total)
-        ]
+        [_tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"})) for i in range(total)]
         + [ChatResponse(content="Done.", model="stub")]
     )
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
@@ -879,11 +896,7 @@ async def test_a_stuck_run_is_refused_from_call_five(_quiet_langfuse, monkeypatc
     ]
     assert "this is call 5 to 'search_lookup' with identical arguments" in refusals[0].content
     assert "this is call 8 to 'search_lookup'" in refusals[-1].content
-    nudges = [
-        m
-        for m in messages
-        if m.role == "system" and m.content.startswith("[SYSTEM - repeated identical call]")
-    ]
+    nudges = [m for m in messages if m.role == "system" and m.content.startswith("[SYSTEM - repeated identical call]")]
     assert len(nudges) == 1
     assert "'search_lookup' with identical arguments 3 times" in nudges[0].content
     # The warning lands after the third call's result and before the fourth's.
@@ -907,10 +920,7 @@ async def test_a_refused_call_opens_a_loop_span_and_a_warning_does_too(_quiet_la
     monkeypatch.setattr(al, "_lf_start_loop_span", _record)
     composite, _executed = _executor_with(["search_lookup"])
     llm = _ScriptedLLM(
-        [
-            _tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"}))
-            for i in range(5)
-        ]
+        [_tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"})) for i in range(5)]
         + [ChatResponse(content="Done.", model="stub")]
     )
     await al.run_agent_loop(
@@ -963,7 +973,9 @@ async def test_a_write_in_between_makes_the_re_read_legitimate(_quiet_langfuse, 
         ("notion-update-page", "notion-fetch", {"id": "p"}),
     ],
 )
-async def test_the_same_check_after_each_write_is_never_warned_or_refused(_quiet_langfuse, monkeypatch, write, check, check_args):  # noqa: F811
+async def test_the_same_check_after_each_write_is_never_warned_or_refused(
+    _quiet_langfuse, monkeypatch, write, check, check_args
+):  # noqa: F811
     """write, check, write, check ... eight times, the check with identical
     arguments every time and a verb the classifier does not know: no warning,
     no refusal - each check is a new question after the write before it."""
@@ -1075,7 +1087,9 @@ async def test_a_write_that_took_no_effect_does_not_reset_the_read_count(_quiet_
         script.append(_tool_call_response(ToolCall(id=f"r{i}", name="read_file_content", arguments={"file_id": "abc"})))
         script.append(
             _tool_call_response(
-                ToolCall(id=f"w{i}", name="edit_presentation", arguments={"presentation_id": "d", "operations": [{"op": i}]})
+                ToolCall(
+                    id=f"w{i}", name="edit_presentation", arguments={"presentation_id": "d", "operations": [{"op": i}]}
+                )
             )
         )
     script.append(ChatResponse(content="Done.", model="stub"))
@@ -1207,17 +1221,29 @@ async def test_a_view_is_recorded_when_a_request_carried_the_pixels_never_when_t
     # it); r2 at step 2 carries the pixels; request 3 carries them; r3 at
     # step 3 is the second view.
     llm = _RecordingLLM(
-        [_read_call(1, ref.file_id), _read_call(2, ref.file_id), _read_call(3, ref.file_id), ChatResponse(content="Done.", model="stub")],
+        [
+            _read_call(1, ref.file_id),
+            _read_call(2, ref.file_id),
+            _read_call(3, ref.file_id),
+            ChatResponse(content="Done.", model="stub"),
+        ],
         strip_files_before_request=2,
     )
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
     with caplog.at_level(logging.WARNING, logger="app.tools.agent_loop"):
         await al.run_agent_loop(
-            llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=10, file_context=ctx
+            llm=llm,
+            messages=messages,
+            tools=composite.all_tools,
+            executor=composite,
+            max_iterations=10,
+            file_context=ctx,
         )
     r1, r2, r3 = (m for m in messages if m.role == "tool")
     # (a) r1 went out without its pixels: not a view. r2 carries them again.
-    assert r1.files is None and "call read_file_content" in r1.content, "the honest recovery note, never 'already viewed'"
+    assert r1.files is None and "call read_file_content" in r1.content, (
+        "the honest recovery note, never 'already viewed'"
+    )
     assert r2.files == [ref], "a result no request carried was never seen: the pixels come again"
     assert "the image is attached to this result" in (r2.content or "") or r2.files == [ref]
     assert any("reached the model WITHOUT its pixels" in rec.getMessage() for rec in caplog.records), (
@@ -1267,7 +1293,9 @@ def _mixed_executor(monkeypatch, shots: list):
 
 
 @pytest.mark.asyncio
-async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_alike(_quiet_langfuse, monkeypatch, caplog):  # noqa: F811
+async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_alike(
+    _quiet_langfuse, monkeypatch, caplog
+):  # noqa: F811
     """The cap was enforced inside ``read_file_content``
     only, so seven screenshots sent seven images. It is now applied where every
     tool result is appended: past ``AGENT_LOOP_VISION_VIEWS_PER_TURN`` distinct
@@ -1294,7 +1322,9 @@ async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_al
                 ToolCall(id="s2", name="browser", arguments={"action": "screenshot", "full_page": True}),
             ),
             _read_call(1, a.file_id),
-            _tool_call_response(ToolCall(id="s3", name="browser", arguments={"action": "screenshot", "selector": "#x"})),
+            _tool_call_response(
+                ToolCall(id="s3", name="browser", arguments={"action": "screenshot", "selector": "#x"})
+            ),
             _read_call(2, b.file_id),
             ChatResponse(content="Done.", model="stub"),
         ]
@@ -1302,7 +1332,12 @@ async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_al
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
     with caplog.at_level(logging.WARNING, logger="app.tools.agent_loop"):
         await al.run_agent_loop(
-            llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=10, file_context=ctx
+            llm=llm,
+            messages=messages,
+            tools=composite.all_tools,
+            executor=composite,
+            max_iterations=10,
+            file_context=ctx,
         )
     s1, s2, r1, s3, r2 = (m for m in messages if m.role == "tool")
     # Within the budget: both screenshots of the first batch (in flight
@@ -1315,13 +1350,18 @@ async def test_the_vision_cap_is_applied_by_the_loop_to_screenshots_and_reads_al
     # send, never an invitation to read again.
     for refused, ref in ((s3, shots[2]), (r2, b)):
         assert refused.files is None, refused.content
-        assert "[Image(s) not attached - vision budget exhausted for this turn: 3 distinct images already shown (the cap is 3)" in refused.content
+        assert (
+            "[Image(s) not attached - vision budget exhausted for this turn: 3 distinct images already shown (the cap is 3)"
+            in refused.content
+        )
         assert ref.filename in refused.content and ref.file_id in refused.content
         assert "is attached" not in refused.content.split("[Image(s) not attached")[0]
         assert "call read_file_content" not in refused.content
     assert "your notes: b: the OLD seal" in r2.content
     assert "no notes saved" in s3.content
-    assert f"![Screenshot](/api/v1/chat/files/{shots[2].file_id}/download)" in s3.content, "the Markdown the reply needs survives"
+    assert f"![Screenshot](/api/v1/chat/files/{shots[2].file_id}/download)" in s3.content, (
+        "the Markdown the reply needs survives"
+    )
     assert not any(m.role == "tool" and m.files for m in (s3, r2))
     # The ledger holds exactly the three images a request carried.
     assert set(ctx.vision_views) == {shots[0].file_id, shots[1].file_id, a.file_id}
@@ -1345,7 +1385,11 @@ async def test_a_dedup_cache_replay_of_a_shown_image_is_not_re_sent(_quiet_langf
     figure = FileRef.from_bytes(b"\x89PNG figure", "figure.png", "image/png")
     composite, executed = _executor_returning(
         {
-            "fetch_image_asset": ToolResult(tool_call_id="", content=f"[[FILE:{figure.file_id}]] The PNG is attached to this result.", files=[figure]),
+            "fetch_image_asset": ToolResult(
+                tool_call_id="",
+                content=f"[[FILE:{figure.file_id}]] The PNG is attached to this result.",
+                files=[figure],
+            ),
         }
     )
     assert not al._is_dedup_exempt("fetch_image_asset"), "the premise: a fetch is a read the cache may replay"
@@ -1447,7 +1491,9 @@ def _file_reader() -> tuple[CompositeToolExecutor, list[str]]:
 
     callable_exec.register("get_github_file", _get_github_file)
     composite = CompositeToolExecutor()
-    composite.add_tools([ToolDefinition(name="get_github_file", description="read", source="custom:test")], callable_exec)
+    composite.add_tools(
+        [ToolDefinition(name="get_github_file", description="read", source="custom:test")], callable_exec
+    )
     return composite, executed
 
 
@@ -1466,7 +1512,10 @@ def _read(call_id: str, path: str, *, written: bool) -> ChatResponse:
 
 
 def _alternating_reads(rounds: int, *, written: bool = True) -> list[ChatResponse]:
-    paths = ("frontend/src/components/presentation/DeckStage.tsx", "frontend/src/components/presentation/presentation.css")
+    paths = (
+        "frontend/src/components/presentation/DeckStage.tsx",
+        "frontend/src/components/presentation/presentation.css",
+    )
     script = [_read(f"r{i}", paths[i % 2], written=written) for i in range(rounds * 2)]
     return [*script, ChatResponse(content="Done.", model="stub")]
 
@@ -1557,11 +1606,17 @@ async def test_the_same_reads_with_the_answers_still_held_are_a_loop(_quiet_lang
     assert len(executed) == 2
     refusals = [m for m in messages if m.role == "tool" and m.content.startswith("[Loop breaker] Refused")]
     assert [m.tool_call_id for m in refusals] == ["r8", "r9", "r10", "r11"], "the fifth and sixth ask per file"
-    warnings = [e["content"] for e in events if e.get("status") == "thinking_text" and "has been called" in e.get("content", "")]
-    assert warnings == [
-        "⚠️ 'get_github_file' has been called 3 times with identical arguments this turn. "
-        "I will change approach or report what I have instead of asking again."
-    ] * 2
+    warnings = [
+        e["content"] for e in events if e.get("status") == "thinking_text" and "has been called" in e.get("content", "")
+    ]
+    assert (
+        warnings
+        == [
+            "⚠️ 'get_github_file' has been called 3 times with identical arguments this turn. "
+            "I will change approach or report what I have instead of asking again."
+        ]
+        * 2
+    )
 
 
 _DECK_STAGE = "frontend/src/components/presentation/DeckStage.tsx"
@@ -1616,14 +1671,18 @@ async def test_with_the_cache_off_an_identical_re_read_is_still_refused_because_
     assert executed == [_DECK_STAGE] * 4, "four real reads, then the refusals"
     refusals = [m for m in messages if m.role == "tool" and m.content.startswith("[Loop breaker] Refused")]
     assert [m.tool_call_id for m in refusals][:2] == ["r5", "r6"]
-    assert all(m.tool_call_id.startswith("r") and int(m.tool_call_id[1:]) >= 5 for m in refusals), "every ask from the fifth on"
+    assert all(m.tool_call_id.startswith("r") and int(m.tool_call_id[1:]) >= 5 for m in refusals), (
+        "every ask from the fifth on"
+    )
     duplicates = [m for m in messages if m.role == "tool" and m.content.startswith("[Duplicate ")]
     assert len(duplicates) == 3, "the three older identical copies were folded into the newest, not cleared"
     assert llm.requests < 30, "the brake ended the run well before the cap"
 
 
 @pytest.mark.asyncio
-async def test_with_the_cache_off_and_every_answer_cleared_the_run_ends_at_the_iteration_cap(_quiet_langfuse, monkeypatch):  # noqa: F811
+async def test_with_the_cache_off_and_every_answer_cleared_the_run_ends_at_the_iteration_cap(
+    _quiet_langfuse, monkeypatch
+):  # noqa: F811
     """The other shape: two files read in alternation under a live budget that
     holds one, with no dedup cache to replay them. Every older answer is the
     re-fetchable stub the clearing wrote (a different body each time, so the
@@ -1649,12 +1708,16 @@ async def test_with_the_cache_off_and_every_answer_cleared_the_run_ends_at_the_i
         llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=15, on_event=on_event
     )
     assert response.content == "Done."
-    assert llm.offered_tools[-1] == [], "the run ended because the wind-down stripped the tools, not because the model stopped"
+    assert llm.offered_tools[-1] == [], (
+        "the run ended because the wind-down stripped the tools, not because the model stopped"
+    )
     assert 9 <= len(executed) < 15, "every read the model asked for while tools were offered really executed"
     assert executed == [_DECK_STAGE, _PRESENTATION_CSS] * (len(executed) // 2) + [_DECK_STAGE] * (len(executed) % 2)
     assert not any(m.role == "tool" and m.content.startswith("[Loop breaker]") for m in messages), "never refused"
     assert not any(m.role == "system" and "repeated identical call" in m.content for m in messages), "never warned"
-    assert any(m.role == "system" and m.content.startswith("[SYSTEM - step budget]") for m in messages), "the 60% nudge is the backstop"
+    assert any(m.role == "system" and m.content.startswith("[SYSTEM - step budget]") for m in messages), (
+        "the 60% nudge is the backstop"
+    )
     assert any(e.get("status") == "wind_down" for e in events)
     # The premise: every answer but the newest two was cleared to the re-fetchable stub.
     tool_results = [m for m in messages if m.role == "tool"]
@@ -1706,7 +1769,9 @@ async def test_the_loop_records_an_answer_for_every_ask_of_a_parallel_batch(_qui
     assert all(a.answer is not None for a in same_asks + other_asks), "no ask left unanswered"
     assert sorted(a.answer.tool_call_id for a in same_asks) == ["c1", "c2", "c3"], "one distinct message per ask"
     assert other_asks[0].answer.tool_call_id == "c4"
-    assert all(any(a.answer is m for m in messages) for a in same_asks + other_asks), "the recorded objects ARE the transcript's"
+    assert all(any(a.answer is m for m in messages) for a in same_asks + other_asks), (
+        "the recorded objects ARE the transcript's"
+    )
     assert [a.answer_len for a in same_asks] == [len(a.answer.content) for a in same_asks]
 
 
@@ -1717,9 +1782,7 @@ async def test_an_identical_write_is_refused_too(_quiet_langfuse, monkeypatch): 
     composite, executed = _executor_with(["github_create_issue"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id=f"w{i}", name="github_create_issue", arguments={"title": "same"})
-            )
+            _tool_call_response(ToolCall(id=f"w{i}", name="github_create_issue", arguments={"title": "same"}))
             for i in range(6)
         ]
         + [ChatResponse(content="Done.", model="stub")]
@@ -1744,10 +1807,7 @@ async def test_the_step_budget_nudge_lands_once_at_sixty_percent(_quiet_langfuse
     composite, _executed = _executor_with(["alpha_lookup", "beta_lookup", "gamma_lookup"])
     names = ["alpha_lookup"] * 4 + ["beta_lookup"] * 3 + ["gamma_lookup"] * 3
     llm = _ScriptedLLM(
-        [
-            _tool_call_response(ToolCall(id=f"c{i}", name=name, arguments={"q": str(i)}))
-            for i, name in enumerate(names)
-        ]
+        [_tool_call_response(ToolCall(id=f"c{i}", name=name, arguments={"q": str(i)})) for i, name in enumerate(names)]
         + [ChatResponse(content="Done.", model="stub")]
     )
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
@@ -1773,16 +1833,11 @@ async def test_the_step_budget_nudge_never_lands_on_a_tool_stripped_iteration(_q
     monkeypatch.setattr(al, "_DEDUP_CACHE_MAX_ENTRIES", 0)
     composite, _executed = _executor_with(["alpha_lookup"])
     llm = _ScriptedLLM(
-        [
-            _tool_call_response(ToolCall(id=f"c{i}", name="alpha_lookup", arguments={"q": str(i)}))
-            for i in range(3)
-        ]
+        [_tool_call_response(ToolCall(id=f"c{i}", name="alpha_lookup", arguments={"q": str(i)})) for i in range(3)]
         + [ChatResponse(content="Done.", model="stub")]
     )
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
-    await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=3
-    )
+    await al.run_agent_loop(llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=3)
     assert not any(m.role == "system" and m.content.startswith("[SYSTEM - step budget]") for m in messages)
 
 
@@ -1809,17 +1864,15 @@ async def test_the_near_duplicate_nudge_yields_to_the_breaker(_quiet_langfuse, m
 
 @pytest.mark.asyncio
 async def test_the_step_budget_nudge_yields_to_a_wind_down_at_the_same_iteration(
-    _quiet_langfuse, monkeypatch  # noqa: F811
+    _quiet_langfuse,
+    monkeypatch,  # noqa: F811
 ):
     """On a ten-iteration run the wind-down fires at iteration 6 - the same
     one 60% lands on - so the model reads one message about its budget."""
     monkeypatch.setattr(al, "_DEDUP_CACHE_MAX_ENTRIES", 0)
     composite, _executed = _executor_with(["alpha_lookup"])
     llm = _ScriptedLLM(
-        [
-            _tool_call_response(ToolCall(id=f"c{i}", name="alpha_lookup", arguments={"q": str(i)}))
-            for i in range(8)
-        ]
+        [_tool_call_response(ToolCall(id=f"c{i}", name="alpha_lookup", arguments={"q": str(i)})) for i in range(8)]
         + [ChatResponse(content="Done.", model="stub")]
     )
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]

@@ -71,46 +71,52 @@ def _compute_per_object_diffs(
             if dt_a is None and dt_b is None:
                 continue
             if dt_a is None and dt_b is not None:
-                diffs.append({
-                    "field": field,
-                    "status": "backfilled",
-                    "new_value": dt_b.isoformat(),
-                    "interpretation": f"'{field}' was missing and is now set.",
-                })
+                diffs.append(
+                    {
+                        "field": field,
+                        "status": "backfilled",
+                        "new_value": dt_b.isoformat(),
+                        "interpretation": f"'{field}' was missing and is now set.",
+                    }
+                )
             elif dt_a is not None and dt_b is None:
-                diffs.append({
-                    "field": field,
-                    "status": "removed",
-                    "old_value": dt_a.isoformat(),
-                    "interpretation": f"'{field}' was present and is now missing.",
-                })
+                diffs.append(
+                    {
+                        "field": field,
+                        "status": "removed",
+                        "old_value": dt_a.isoformat(),
+                        "interpretation": f"'{field}' was present and is now missing.",
+                    }
+                )
             elif dt_a is not None and dt_b is not None and dt_a != dt_b:
                 delta = dt_b - dt_a
                 direction = "forward" if delta.total_seconds() > 0 else "backward"
                 total_secs = abs(delta.total_seconds())
                 abs_days = int(total_secs // 86400)
                 abs_hours = int((total_secs % 86400) // 3600)
-                diffs.append({
-                    "field": field,
-                    "status": "shifted",
-                    "old_value": dt_a.isoformat(),
-                    "new_value": dt_b.isoformat(),
-                    "delta_seconds": delta.total_seconds(),
-                    "direction": direction,
-                    "interpretation": (
-                        f"'{field}' shifted {direction} by "
-                        f"{total_secs:.0f}s "
-                        f"({abs_days}d {abs_hours}h)."
-                    ),
-                })
+                diffs.append(
+                    {
+                        "field": field,
+                        "status": "shifted",
+                        "old_value": dt_a.isoformat(),
+                        "new_value": dt_b.isoformat(),
+                        "delta_seconds": delta.total_seconds(),
+                        "direction": direction,
+                        "interpretation": (
+                            f"'{field}' shifted {direction} by {total_secs:.0f}s ({abs_days}d {abs_hours}h)."
+                        ),
+                    }
+                )
 
         if diffs:
-            results.append({
-                "id": stix_id,
-                "type": objects_a[stix_id].get("type"),
-                "name": objects_a[stix_id].get("name"),
-                "timestamp_diffs": diffs,
-            })
+            results.append(
+                {
+                    "id": stix_id,
+                    "type": objects_a[stix_id].get("type"),
+                    "name": objects_a[stix_id].get("name"),
+                    "timestamp_diffs": diffs,
+                }
+            )
 
     return results
 
@@ -140,7 +146,7 @@ def _windowed_trends(objects: dict[str, dict], field: str) -> dict:
     deltas = [daily_values[i] - daily_values[i - 1] for i in range(1, len(daily_values))]
     trend = "stable"
     if len(deltas) >= 2:
-        recent = deltas[-min(3, len(deltas)):]
+        recent = deltas[-min(3, len(deltas)) :]
         avg_recent = sum(recent) / len(recent)
         if avg_recent > 0.5:
             trend = "accelerating"
@@ -176,13 +182,15 @@ def _single_bundle_analysis(bundle: dict) -> dict:
         present = [f for f, v in ts.items() if v is not None]
         missing = [f for f, v in ts.items() if v is None]
         if present:
-            coverage.append({
-                "id": stix_id,
-                "type": obj.get("type"),
-                "name": obj.get("name"),
-                "present_fields": present,
-                "missing_fields": missing,
-            })
+            coverage.append(
+                {
+                    "id": stix_id,
+                    "type": obj.get("type"),
+                    "name": obj.get("name"),
+                    "present_fields": present,
+                    "missing_fields": missing,
+                }
+            )
 
     # Windowed trends for each timestamp field
     trends = {f: _windowed_trends(idx, f) for f in _TIMESTAMP_FIELDS}
@@ -207,11 +215,11 @@ def _dual_bundle_analysis(bundle_a: dict, bundle_b: dict) -> dict:
     idx_a: dict[str, dict] = {}
     idx_b: dict[str, dict] = {}
 
-    for obj in (bundle_a.get("objects") or []):
+    for obj in bundle_a.get("objects") or []:
         if isinstance(obj, dict) and isinstance(obj.get("id"), str):
             idx_a[obj["id"]] = obj
 
-    for obj in (bundle_b.get("objects") or []):
+    for obj in bundle_b.get("objects") or []:
         if isinstance(obj, dict) and isinstance(obj.get("id"), str):
             idx_b[obj["id"]] = obj
 
@@ -275,9 +283,7 @@ def build_timeline_diff_tool() -> tuple[list[ToolDefinition], CallableToolExecut
             return None
 
         primary = _parse(bundle_json, bundle, "bundle")
-        comparison = _parse(
-            comparison_bundle_json, comparison_bundle, "comparison_bundle"
-        )
+        comparison = _parse(comparison_bundle_json, comparison_bundle, "comparison_bundle")
 
         if errors:
             return json.dumps({"error": True, "errors": errors}, ensure_ascii=False)
@@ -293,9 +299,7 @@ def build_timeline_diff_tool() -> tuple[list[ToolDefinition], CallableToolExecut
         else:
             result = _single_bundle_analysis(primary)
 
-        return json.dumps(
-            normalize_tool_error(result), ensure_ascii=False, default=str
-        )
+        return json.dumps(normalize_tool_error(result), ensure_ascii=False, default=str)
 
     executor = CallableToolExecutor()
     executor.register("analyze_stix_timeline", _analyze_stix_timeline)

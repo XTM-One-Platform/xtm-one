@@ -76,9 +76,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(provider=provider, extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(provider=provider, extra_config_enc=b"blob")
@@ -110,9 +108,7 @@ async def test_xdr_missing_api_key_id_returns_none(_resolve):
     # base_url is present, but XDR mandates api_key_id — _get_token must surface
     # the misconfiguration as None rather than a compound token that yields zero
     # tools downstream.
-    token = await _resolve(
-        "xdr", {"base_url": "https://api.xdr.example", "api_key_id": ""}
-    )
+    token = await _resolve("xdr", {"base_url": "https://api.xdr.example", "api_key_id": ""})
     assert token is None
 
 
@@ -120,7 +116,5 @@ async def test_xdr_missing_api_key_id_returns_none(_resolve):
 async def test_xsoar_empty_api_key_id_still_compound(_resolve):
     # XSOAR v6/on-prem legitimately has no api_key_id; the XDR guard must not
     # apply, so a compound token (with an empty api_key_id segment) is returned.
-    token = await _resolve(
-        "xsoar", {"base_url": "https://xsoar.example", "api_key_id": ""}
-    )
+    token = await _resolve("xsoar", {"base_url": "https://xsoar.example", "api_key_id": ""})
     assert token == f"https://xsoar.example||{_API_KEY}||||standard"

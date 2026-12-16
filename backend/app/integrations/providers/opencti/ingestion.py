@@ -168,9 +168,7 @@ _FEEDS: dict[str, dict] = {
 }
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -304,9 +302,7 @@ def register(
         feed_type = (feed_type or "").strip().lower()
         spec = _FEEDS.get(feed_type)
         if not spec:
-            return (
-                f"feed_type must be one of: {', '.join(_FEEDS)}."
-            )
+            return f"feed_type must be one of: {', '.join(_FEEDS)}."
         # Defaults count as not passed: a field is refused only when the caller set it.
         refused = _refuse_unapplied(
             action,
@@ -346,9 +342,7 @@ def register(
                 f"  {field}(first: $first, search: $search) {{"
                 f"    edges {{ node {{ id name ingestion_running }} }} }} }}"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, field)
@@ -378,12 +372,7 @@ def register(
                 return "name is required for action 'create'."
             if spec["needs_uri"] and not uri:
                 return f"uri is required to create a {feed_type} feed."
-            if (
-                spec["needs_user"]
-                and not user_id
-                and "user_id" not in extra
-                and "automatic_user" not in extra
-            ):
+            if spec["needs_user"] and not user_id and "user_id" not in extra and "automatic_user" not in extra:
                 return (
                     f"user_id is required to create a {feed_type} feed (the ingestion "
                     "runs as this user). Get one from manage_opencti_user list or "
@@ -405,10 +394,7 @@ def register(
             inp["ingestion_running"] = bool(running)
             inp.update(extra)
             field = spec["add"]
-            query = (
-                f"mutation FeedAdd($input: {spec['add_input']}!) {{"
-                f"  {field}(input: $input) {{ id name }} }}"
-            )
+            query = f"mutation FeedAdd($input: {spec['add_input']}!) {{  {field}(input: $input) {{ id name }} }}"
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
@@ -443,9 +429,7 @@ def register(
             if uri and spec["needs_uri"]:
                 edits.append({"key": "uri", "value": [uri]})
             for key, value in extra.items():
-                edits.append(
-                    {"key": key, "value": value if isinstance(value, list) else [value]}
-                )
+                edits.append({"key": key, "value": value if isinstance(value, list) else [value]})
             if not edits:
                 return "Provide name, description, uri, or config fields to update."
             field = spec["patch"]
@@ -526,10 +510,7 @@ def register(
                 f"{res.get('nbRelationships', '?')} relationships."
             )
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "toggle, reset, delete, test."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, toggle, reset, delete, test."
 
     # ── Intake forms ───────────────────────────────────────────────────
     async def manage_opencti_form(
@@ -573,9 +554,7 @@ def register(
                 "  forms(first: $first, search: $search, orderBy: name,"
                 "    orderMode: asc) { edges { node { id name active } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "forms")
@@ -590,10 +569,7 @@ def register(
         if action == "get":
             if not form_id:
                 return "form_id is required for action 'get'."
-            query = (
-                "query Form($id: ID!) {"
-                "  form(id: $id) { id name description active form_schema } }"
-            )
+            query = "query Form($id: ID!) {  form(id: $id) { id name description active form_schema } }"
             data, err = await _gql(query, {"id": form_id})
             if err:
                 return err
@@ -611,18 +587,12 @@ def register(
 
         if action == "create":
             if not name or not description or not form_schema:
-                return (
-                    "name, description and form_schema (a JSON string) are required "
-                    "for action 'create'."
-                )
+                return "name, description and form_schema (a JSON string) are required for action 'create'."
             try:
                 json.loads(form_schema)
             except ValueError as exc:
                 return f"form_schema must be a valid JSON string: {exc}"
-            query = (
-                "mutation FormAdd($input: FormAddInput!) {"
-                "  formAdd(input: $input) { id name } }"
-            )
+            query = "mutation FormAdd($input: FormAddInput!) {  formAdd(input: $input) { id name } }"
             inp = {
                 "name": name,
                 "description": description,
@@ -682,9 +652,7 @@ def register(
                 "mutation FormSubmit($input: FormSubmissionInput!) {"
                 "  formSubmit(input: $input) { success bundleId message entityId } }"
             )
-            data, err = await _gql(
-                query, {"input": {"formId": form_id, "values": values}}
-            )
+            data, err = await _gql(query, {"input": {"formId": form_id, "values": values}})
             if err:
                 return err
             r = data.get("formSubmit") or {}
@@ -697,10 +665,7 @@ def register(
         if action == "import":
             if not content:
                 return "content (a form configuration export JSON) is required for 'import'."
-            query = (
-                "mutation FormImport($file: Upload!) {"
-                "  formImport(file: $file) { id name } }"
-            )
+            query = "mutation FormImport($file: Upload!) {  formImport(file: $file) { id name } }"
             async with _client(headers, timeout=60) as client:
                 data, err = await _graphql_upload(
                     client,
@@ -718,10 +683,7 @@ def register(
             f = data.get("formImport") or {}
             return f"Imported intake form '{f.get('name')}' (id: {f.get('id')})."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "delete, submit, import."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete, submit, import."
 
     executor.register("manage_opencti_ingestion", manage_opencti_ingestion)
     executor.register("manage_opencti_form", manage_opencti_form)
@@ -770,10 +732,24 @@ def register(
                     "uri": {"type": "string", "description": "Feed source URL."},
                     "user_id": {"type": "string", "description": "User the ingestion runs as."},
                     "scheduling_period": {"type": "string", "description": "ISO 8601 duration, e.g. PT1H, P1D."},
-                    "authentication_type": {"type": "string", "enum": ["none", "basic", "bearer", "certificate"], "default": "none"},
-                    "authentication_value": {"type": "string", "description": "Credentials (e.g. 'user:pass' for basic, token for bearer)."},
-                    "running": {"type": "boolean", "description": "Start (true) / stop (false) for 'toggle'; initial running state for 'create'.", "default": True},
-                    "config": {"type": "string", "description": "JSON object of type-specific fields (see description)."},
+                    "authentication_type": {
+                        "type": "string",
+                        "enum": ["none", "basic", "bearer", "certificate"],
+                        "default": "none",
+                    },
+                    "authentication_value": {
+                        "type": "string",
+                        "description": "Credentials (e.g. 'user:pass' for basic, token for bearer).",
+                    },
+                    "running": {
+                        "type": "boolean",
+                        "description": "Start (true) / stop (false) for 'toggle'; initial running state for 'create'.",
+                        "default": True,
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object of type-specific fields (see description).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 50},
                 },

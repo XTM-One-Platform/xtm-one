@@ -108,21 +108,21 @@ async def check_flow_references(
 
     while frontier:
         rows = (
-            await db.execute(
-                select(Flow).where(
-                    Flow.id.in_(frontier),
-                    user_visible_filter(
-                        Flow, user.id, user_group_ids, is_admin=user.is_admin
-                    ),
+            (
+                await db.execute(
+                    select(Flow).where(
+                        Flow.id.in_(frontier),
+                        user_visible_filter(Flow, user.id, user_group_ids, is_admin=user.is_admin),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         seen |= frontier
         nxt: set[uuid.UUID] = set()
         for row in rows:
-            children = {
-                c for c in (_as_uuid(x) for x in called_flow_ids(row.graph)) if c
-            }
+            children = {c for c in (_as_uuid(x) for x in called_flow_ids(row.graph)) if c}
             edges[row.id] = sorted(children)
             nxt |= children - seen
         frontier = nxt
@@ -141,10 +141,7 @@ async def check_flow_references(
             issues.append(
                 {
                     "code": "flow.call_missing",
-                    "message": (
-                        "This step calls a flow that no longer exists, or that "
-                        "you cannot access."
-                    ),
+                    "message": ("This step calls a flow that no longer exists, or that you cannot access."),
                     "severity": "warning",
                     "node_id": node.get("id"),
                     "edge_id": None,
@@ -188,9 +185,7 @@ def _call_tool_names(config: Any) -> tuple[str, list[str]]:
 def _llm_wired(graph: dict, node_id: Any) -> bool:
     """The runner's rule (``FlowWalker._wired_llm``): an LLM node wired into
     this node's ``llm`` socket puts it in LLM mode."""
-    kinds = {
-        n.get("id"): n.get("kind") for n in graph.get("nodes") or [] if isinstance(n, dict)
-    }
+    kinds = {n.get("id"): n.get("kind") for n in graph.get("nodes") or [] if isinstance(n, dict)}
     return any(
         isinstance(e, dict)
         and e.get("target") == node_id
@@ -279,9 +274,7 @@ async def check_tool_references(
     if not isinstance(graph, dict):
         return issues
     nodes = [
-        node
-        for node in (graph.get("nodes") or [])
-        if isinstance(node, dict) and node.get("kind") == CALL_TOOL_KIND
+        node for node in (graph.get("nodes") or []) if isinstance(node, dict) and node.get("kind") == CALL_TOOL_KIND
     ]
     stored = [(node, *_call_tool_names(node.get("config"))) for node in nodes]
     if not any(tool_name or candidates for _, tool_name, candidates in stored):
@@ -307,20 +300,13 @@ async def check_tool_references(
         db, scope, [pin for pins in node_pins for field_pins in pins for pin in field_pins.values()]
     )
     bypass = user.is_admin if admin_bypass is None else admin_bypass
-    co_editor = (
-        check_co_editors
-        and owner_id is not None
-        and owner_id != user.id
-        and not is_company_managed
-    )
+    co_editor = check_co_editors and owner_id is not None and owner_id != user.id and not is_company_managed
     checked = not bypass and (co_editor or user.is_admin)
     if user_group_ids is None:
         from app.api.v1.helpers import get_user_group_ids
 
         user_group_ids = await get_user_group_ids(db, user.id)
-    writer = CustomToolScope(
-        user.id, tuple(user_group_ids), user.is_admin and not checked
-    )
+    writer = CustomToolScope(user.id, tuple(user_group_ids), user.is_admin and not checked)
     usable = await usable_custom_tool_ids(db, writer, [t.id for t in (*designated.values(), *pinnable.values())])
     writer_uses = {name for name, tool in designated.items() if tool.id in usable} | builtins
     added = (_graph_tool_names(graph) - _graph_tool_names(previous_graph)) if checked else set()
@@ -439,15 +425,9 @@ async def check_tool_references(
         # Losing SOME candidates narrows the choice; losing them all leaves the
         # model nothing to call, and the node fails at run time.
         if not any(writer_can(n, candidates_pinned) for n in names):
-            message = (
-                f"None of this node's tools are available to you ({gone}) — "
-                "the model would have nothing to call."
-            )
+            message = f"None of this node's tools are available to you ({gone}) — the model would have nothing to call."
         else:
-            message = (
-                f"{gone} is no longer available to you and will be left out "
-                "of what the model may choose from."
-            )
+            message = f"{gone} is no longer available to you and will be left out of what the model may choose from."
         issues.append(
             {
                 "code": "call_tool.candidate_missing",
@@ -616,9 +596,7 @@ def _checked_refs(graph: Any) -> list[tuple[Any, str, str, str]]:
     return refs
 
 
-async def _allowed_ids(
-    db: AsyncSession, user: User, refs: list[tuple[Any, str, str, str]]
-) -> dict[str, set[str]]:
+async def _allowed_ids(db: AsyncSession, user: User, refs: list[tuple[Any, str, str, str]]) -> dict[str, set[str]]:
     """What each source offers *user* without an admin bypass: the catalog's
     pickers (``catalog_sources``) and, for a placeholder, every variable
     their own run would resolve (secrets they can see included)."""
@@ -633,9 +611,9 @@ async def _allowed_ids(
         groups = await get_user_group_ids(db, user.id)
         allowed[VARIABLE_PLACEHOLDERS] = {
             str(row)
-            for row in (
-                await db.execute(select(Variable.id).where(user_visible_filter(Variable, user.id, groups)))
-            ).scalars().all()
+            for row in (await db.execute(select(Variable.id).where(user_visible_filter(Variable, user.id, groups))))
+            .scalars()
+            .all()
         }
     return allowed
 
@@ -653,15 +631,9 @@ async def _unseen_source_refs(
     with *missing_is_seen*, an id naming no row is not one of them."""
     models = _source_models()
     stored = {
-        (models[source], value)
-        for _node_id, _field, source, value in _checked_refs(previous_graph)
-        if source in models
+        (models[source], value) for _node_id, _field, source, value in _checked_refs(previous_graph) if source in models
     }
-    refs = [
-        ref
-        for ref in _checked_refs(graph)
-        if ref[2] in models and (models[ref[2]], ref[3]) not in stored
-    ]
+    refs = [ref for ref in _checked_refs(graph) if ref[2] in models and (models[ref[2]], ref[3]) not in stored]
     if not refs:
         return []
     allowed = await _allowed_ids(db, user, refs)
@@ -674,8 +646,7 @@ async def _unseen_source_refs(
     existing: set[tuple[Any, str]] = set()
     for model, ids in by_model.items():
         existing |= {
-            (model, str(row))
-            for row in (await db.execute(select(model.id).where(model.id.in_(ids)))).scalars().all()
+            (model, str(row)) for row in (await db.execute(select(model.id).where(model.id.in_(ids)))).scalars().all()
         }
     return [ref for ref in unseen if (models[ref[2]], ref[3]) in existing]
 
@@ -685,9 +656,7 @@ def _without_placeholders(value: Any, ids: set[str]) -> Any:
     if isinstance(value, str):
         from app.services.variable_resolver import VAR_ID_PATTERN
 
-        return VAR_ID_PATTERN.sub(
-            lambda m: "" if str(_as_uuid(m.group(1))) in ids else m.group(0), value
-        )
+        return VAR_ID_PATTERN.sub(lambda m: "" if str(_as_uuid(m.group(1))) in ids else m.group(0), value)
     if isinstance(value, dict):
         return {k: _without_placeholders(v, ids) for k, v in value.items()}
     if isinstance(value, list):
@@ -699,9 +668,7 @@ def _names_one_of(value: Any, ids: set[str]) -> bool:
     return str(_as_uuid(value) if isinstance(value, str) else value) in ids
 
 
-async def strip_unseen_references(
-    db: AsyncSession, user: User, graph: Any
-) -> list[dict[str, Any]]:
+async def strip_unseen_references(db: AsyncSession, user: User, graph: Any) -> list[dict[str, Any]]:
     """Drop, in place, every integration and other id of *graph* its non-admin
     *user* cannot see, for a copy they will own (duplicate): a copy leaves out
     what its copier could not bind, with a warning per node. An id
@@ -713,9 +680,7 @@ async def strip_unseen_references(
 
     if user.is_admin or not isinstance(graph, dict):
         return []
-    dropped = await _unseen_source_refs(
-        db, user, graph=graph, previous_graph=None, missing_is_seen=True
-    )
+    dropped = await _unseen_source_refs(db, user, graph=graph, previous_graph=None, missing_is_seen=True)
     integration_refs = flow_integration_refs(graph)
     if integration_refs:
         hidden = await integration_ids_writer_cannot_see(
@@ -815,9 +780,7 @@ async def check_source_references(
             }
         )
     # Every flow write calls this check, so trace inspection is held here too.
-    return issues + await check_trace_tool_references(
-        db, user, graph=graph, previous_graph=previous_graph
-    )
+    return issues + await check_trace_tool_references(db, user, graph=graph, previous_graph=previous_graph)
 
 
 def _wired_trace_suites(graph: Any) -> list[tuple[Any, str, set[str]]]:
@@ -869,9 +832,7 @@ async def check_trace_tool_references(
     from app.services.builtin_tools.traces import may_read_agent_traces
 
     stored = {
-        (agent_id, suite)
-        for _node_id, agent_id, suites in _wired_trace_suites(previous_graph)
-        for suite in suites
+        (agent_id, suite) for _node_id, agent_id, suites in _wired_trace_suites(previous_graph) for suite in suites
     }
     added = [
         (node_id, agent_id, {suite for suite in suites if (agent_id, suite) not in stored})
@@ -882,8 +843,7 @@ async def check_trace_tool_references(
         return []
     ids = {uuid.UUID(agent_id) for _node_id, agent_id, _suites in added}
     agents = {
-        str(agent.id): agent
-        for agent in (await db.execute(select(Agent).where(Agent.id.in_(ids)))).scalars().all()
+        str(agent.id): agent for agent in (await db.execute(select(Agent).where(Agent.id.in_(ids)))).scalars().all()
     }
     group_ids = await get_user_group_ids(db, user.id)
     issues: list[dict[str, Any]] = []
@@ -998,9 +958,7 @@ async def check_three_tier_references(
     return issues
 
 
-def _reaches(
-    edges: dict[uuid.UUID, list[uuid.UUID]], start: uuid.UUID, goal: uuid.UUID
-) -> bool:
+def _reaches(edges: dict[uuid.UUID, list[uuid.UUID]], start: uuid.UUID, goal: uuid.UUID) -> bool:
     """Can *start* reach *goal* by following calls? (start == goal counts.)"""
     stack, seen = [start], set()
     while stack:

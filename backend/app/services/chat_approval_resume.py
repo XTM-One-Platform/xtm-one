@@ -72,9 +72,7 @@ class PartialDecisionSetError(Exception):
 
     def __init__(self, missing: list[str]) -> None:
         self.missing = missing
-        super().__init__(
-            "Decisions missing for pending tool call(s): " + ", ".join(missing)
-        )
+        super().__init__("Decisions missing for pending tool call(s): " + ", ".join(missing))
 
 
 def _load_metadata(message: Message) -> dict[str, Any]:
@@ -100,9 +98,7 @@ def _load_metadata(message: Message) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-async def latest_assistant_message(
-    db: AsyncSession, conversation_id: str | uuid.UUID
-) -> Message | None:
+async def latest_assistant_message(db: AsyncSession, conversation_id: str | uuid.UUID) -> Message | None:
     """The most recent assistant message in a conversation.
 
     Ordered by ``sequence`` and then ``created_at``: two messages written inside
@@ -121,9 +117,7 @@ async def latest_assistant_message(
     return result.scalar_one_or_none()
 
 
-async def load_pending(
-    db: AsyncSession, conversation_id: str | uuid.UUID
-) -> tuple[Message, list[dict]] | None:
+async def load_pending(db: AsyncSession, conversation_id: str | uuid.UUID) -> tuple[Message, list[dict]] | None:
     """The message carrying pending proposals, and the proposals, or ``None``.
 
     Only the *latest* assistant message is consulted. An older one may still
@@ -155,11 +149,7 @@ def usable(proposals: Any) -> list[dict]:
     one bad entry sat among good ones. Filtering once, here, keeps the four
     helpers from disagreeing about what counts.
     """
-    return [
-        p
-        for p in (proposals or [])
-        if isinstance(p, dict) and p.get("tool_call_id")
-    ]
+    return [p for p in (proposals or []) if isinstance(p, dict) and p.get("tool_call_id")]
 
 
 def normalize_decisions(raw: Any) -> dict[str, dict]:
@@ -192,8 +182,7 @@ def require_complete(proposals: list[dict], decisions: dict[str, dict]) -> None:
     missing = [
         str(p.get("tool_call_id"))
         for p in proposals
-        if p.get("tool_call_id")
-        and str(p.get("tool_call_id")) not in decisions
+        if p.get("tool_call_id") and str(p.get("tool_call_id")) not in decisions
     ]
     if missing:
         raise PartialDecisionSetError(missing)
@@ -211,8 +200,7 @@ def approved_ids(proposals: list[dict], decisions: dict[str, dict]) -> set[str]:
     return {
         str(p.get("tool_call_id"))
         for p in proposals
-        if p.get("tool_call_id")
-        and is_approval((decisions.get(str(p.get("tool_call_id"))) or {}).get("decision"))
+        if p.get("tool_call_id") and is_approval((decisions.get(str(p.get("tool_call_id"))) or {}).get("decision"))
     }
 
 
@@ -275,9 +263,7 @@ def seed_gated_assistant_message(messages: list, proposals: list[dict]) -> None:
     )
 
 
-async def mark_answered_by_id(
-    db: AsyncSession, message_id: uuid.UUID | str
-) -> None:
+async def mark_answered_by_id(db: AsyncSession, message_id: uuid.UUID | str) -> None:
     """Re-fetch the message by id and mark its proposal set answered.
 
     The id rather than the instance, because the caller has just run a whole
@@ -291,9 +277,7 @@ async def mark_answered_by_id(
     Silent when the row has gone: there is nothing to mark, and failing here
     would discard a turn that already succeeded.
     """
-    result = await db.execute(
-        select(Message).where(Message.id == uuid.UUID(str(message_id)))
-    )
+    result = await db.execute(select(Message).where(Message.id == uuid.UUID(str(message_id))))
     message = result.scalar_one_or_none()
     if message is None:
         logger.warning(
@@ -322,9 +306,7 @@ def mark_answered(message: Message) -> None:
     message.metadata_json = json.dumps(metadata) if metadata else None
 
 
-async def retire_pending(
-    db: AsyncSession, conversation_id: str | uuid.UUID
-) -> bool:
+async def retire_pending(db: AsyncSession, conversation_id: str | uuid.UUID) -> bool:
     """Retire a pending proposal because the conversation moved on (FR-002c4).
 
     Called when a user sends a new message instead of deciding, **on every send
@@ -368,7 +350,8 @@ async def retire_pending(
         live_proposals = usable(await get_pending_approvals(conv_key))
     except Exception:
         logger.warning(
-            "Could not read the pending approvals for %s while retiring", conv_key,
+            "Could not read the pending approvals for %s while retiring",
+            conv_key,
             exc_info=True,
         )
 
@@ -405,12 +388,8 @@ async def retire_pending(
             # anywhere, so nothing could render it as expired: the exact outcome
             # this function exists to prevent. Deduplicated by call id, the
             # message's copy winning, since that is the one the reviewer saw.
-            merged: dict[str, dict] = {
-                str(p["tool_call_id"]): p for p in live_proposals
-            }
-            merged.update(
-                {str(p["tool_call_id"]): p for p in stored_proposals}
-            )
+            merged: dict[str, dict] = {str(p["tool_call_id"]): p for p in live_proposals}
+            merged.update({str(p["tool_call_id"]): p for p in stored_proposals})
             metadata[PENDING_KEY] = list(merged.values())
             metadata[RETIRED_KEY] = "superseded"
             message.metadata_json = json.dumps(metadata)
@@ -419,7 +398,8 @@ async def retire_pending(
         await clear_pending_approvals(conv_key)
     except Exception:
         logger.warning(
-            "Could not clear the pending approvals for %s after retiring", conv_key,
+            "Could not clear the pending approvals for %s after retiring",
+            conv_key,
             exc_info=True,
         )
 
@@ -439,9 +419,7 @@ async def retire_pending(
 # sites just call it.
 
 
-async def retire_for_new_turn(
-    db: AsyncSession, conversation_id: str | uuid.UUID, *, surface: str
-) -> bool:
+async def retire_for_new_turn(db: AsyncSession, conversation_id: str | uuid.UUID, *, surface: str) -> bool:
     """Retire anything pending because a new turn is starting (FR-002c4).
 
     Call this from **every** send path. ``surface`` names the caller for the log
@@ -605,4 +583,3 @@ async def record_refused_decision(
             reason,
             exc_info=True,
         )
-

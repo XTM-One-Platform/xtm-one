@@ -89,9 +89,7 @@ def test_a_scheduled_fanout_is_autonomous_despite_carrying_a_user():
 
 def test_the_trigger_is_read_from_the_payload_when_no_context_says():
     """Both are stamped by the same call, but only the payload is guaranteed."""
-    run = _run(
-        triggered_by_user_id="user-1", trigger_payload={"trigger_type": "schedule"}
-    )
+    run = _run(triggered_by_user_id="user-1", trigger_payload={"trigger_type": "schedule"})
     assert is_interactive_run(run) is False
 
 
@@ -115,4 +113,3 @@ def test_an_agent_delegation_still_counts_as_its_user():
         trigger_payload={"trigger_type": "delegation", "task": "x"},
     )
     assert is_interactive_run(run) is True
-

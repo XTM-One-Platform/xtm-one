@@ -37,7 +37,9 @@ def _wordmark() -> Image.Image:
     pen = ImageDraw.Draw(logo)
     for index in range(7):
         x = 150 + index * 64
-        pen.rectangle((x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255))
+        pen.rectangle(
+            (x, 20 + (index % 3) * 8, x + 40, 100), fill=(20, 60, 200, 255) if index % 2 else (40, 40, 40, 255)
+        )
     return logo
 
 
@@ -65,7 +67,9 @@ def _document(*, overlay: bool) -> dict:
     and, when *overlay*, an image overlay of the template's logo."""
     scene: dict = {"id": "s1", "type": "statement", "start": 0.0, "end": 6.0, "show_logo": False, "backdrop": None}
     if overlay:
-        scene["overlays"] = [{"type": "image", "brand": "logo", "src": "overlay/logo", "t0": 0.5, "t1": 5.5, "w": 576.0}]
+        scene["overlays"] = [
+            {"type": "image", "brand": "logo", "src": "overlay/logo", "t0": 0.5, "t1": 5.5, "w": 576.0}
+        ]
     return {"watermark": "bottom-right", "height": DESIGN_H, "duration": 6.0, "fps": FPS, "scenes": [scene]}
 
 

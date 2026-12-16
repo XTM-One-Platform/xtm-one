@@ -115,9 +115,7 @@ def _create_experiments(conn) -> None:
         sa.CheckConstraint(_in("change_type", _CHANGE_TYPES), name="ck_concierge_experiments_change_type_valid"),
         if_not_exists=True,
     )
-    op.create_index(
-        "ix_concierge_experiments_finding", _EXPERIMENTS, ["finding_id", "created_at"], if_not_exists=True
-    )
+    op.create_index("ix_concierge_experiments_finding", _EXPERIMENTS, ["finding_id", "created_at"], if_not_exists=True)
     op.create_index("ix_concierge_experiments_status", _EXPERIMENTS, ["status"], if_not_exists=True)
 
 

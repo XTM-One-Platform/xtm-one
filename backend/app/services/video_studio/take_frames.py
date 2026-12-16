@@ -98,7 +98,11 @@ async def resolve(
             continue
         try:
             source = await clips.resolve_frame(
-                db, user, recording_id=holder["take_id"], at_step=holder.get("at_step"), at_seconds=holder.get("at_seconds")
+                db,
+                user,
+                recording_id=holder["take_id"],
+                at_step=holder.get("at_step"),
+                at_seconds=holder.get("at_seconds"),
             )
             with tempfile.TemporaryDirectory(prefix="xtm-take-frame-") as work:
                 png = await clips.frame_picture(source, work)

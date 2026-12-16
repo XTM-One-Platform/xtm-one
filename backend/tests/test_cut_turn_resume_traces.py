@@ -193,9 +193,7 @@ def runner(monkeypatch):
     conv = SimpleNamespace(
         id=CONV, user_id=USER, agent_id=None, channel="web", channel_thread_id=None, tool_overrides_json=None
     )
-    msg = SimpleNamespace(
-        id=MSG, role="user", content="research the quarterly risks", sequence=7, created_at=MSG_AT
-    )
+    msg = SimpleNamespace(id=MSG, role="user", content="research the quarterly risks", sequence=7, created_at=MSG_AT)
     state = SimpleNamespace(links=[], opened=None, cancelled=False, not_before=None)
 
     @asynccontextmanager

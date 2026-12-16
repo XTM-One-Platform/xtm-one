@@ -138,9 +138,7 @@ class _FakeJoinedTeamsErrorClient:
 
 
 @pytest.mark.asyncio
-async def test_microsoft_teams_channel_listing_returns_empty_on_first_page_403(
-    monkeypatch, caplog
-):
+async def test_microsoft_teams_channel_listing_returns_empty_on_first_page_403(monkeypatch, caplog):
     """Regression: a 403 on the very first Graph page MUST NOT raise —
     it must short-circuit, log a warning containing the error_prefix
     + HTTP status + Graph error message, and return ``[]`` so the
@@ -172,12 +170,9 @@ async def test_microsoft_teams_channel_listing_returns_empty_on_first_page_403(
     # (no swallowed 403).
     warning_records = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any("HTTP 403" in r.getMessage() for r in warning_records), (
-        f"expected an HTTP 403 warning log line; got: "
-        f"{[r.getMessage() for r in warning_records]!r}"
+        f"expected an HTTP 403 warning log line; got: {[r.getMessage() for r in warning_records]!r}"
     )
-    assert any(
-        "Insufficient privileges" in r.getMessage() for r in warning_records
-    )
+    assert any("Insufficient privileges" in r.getMessage() for r in warning_records)
 
 
 @pytest.mark.asyncio
@@ -214,13 +209,9 @@ async def test_list_integration_elements_rejects_missing_or_blank_token(
     async def _fake_get_user_integration(*_args, **_kwargs):
         return integration
 
-    monkeypatch.setattr(
-        integration_elements, "get_user_integration", _fake_get_user_integration
-    )
+    monkeypatch.setattr(integration_elements, "get_user_integration", _fake_get_user_integration)
     if decrypted_token is not None:
-        monkeypatch.setattr(
-            integration_elements, "decrypt_value", lambda _v: decrypted_token
-        )
+        monkeypatch.setattr(integration_elements, "decrypt_value", lambda _v: decrypted_token)
 
     provider_listing_called = False
 
@@ -229,9 +220,7 @@ async def test_list_integration_elements_rejects_missing_or_blank_token(
         provider_listing_called = True
         return []
 
-    monkeypatch.setattr(
-        integration_elements, "_list_provider_elements", _fake_list_provider_elements
-    )
+    monkeypatch.setattr(integration_elements, "_list_provider_elements", _fake_list_provider_elements)
 
     user = type("User", (), {"id": "user-1", "is_admin": False})()
 

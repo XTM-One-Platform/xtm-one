@@ -80,25 +80,15 @@ class FlowAdapter(OrchestrationAdapter):
         """Opt into the reconciler's fast cancel watcher (emergency stop)."""
         return self._configured_cancel_poll()
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
         payload = execution.payload or {}
         run_id = payload.get("run_id")
         if not run_id:
-            return AdapterResult.failed(
-                "flow execution payload has no run_id", retryable=False
-            )
+            return AdapterResult.failed("flow execution payload has no run_id", retryable=False)
 
-        run = (
-            await ctx.db.execute(
-                select(FlowRun).where(FlowRun.id == uuid.UUID(str(run_id)))
-            )
-        ).scalar_one_or_none()
+        run = (await ctx.db.execute(select(FlowRun).where(FlowRun.id == uuid.UUID(str(run_id))))).scalar_one_or_none()
         if run is None:
-            return AdapterResult.failed(
-                f"flow run {run_id} not found", retryable=False
-            )
+            return AdapterResult.failed(f"flow run {run_id} not found", retryable=False)
         # Terminal-status guard (same as sub_agent): a re-claim after a crash
         # between the domain write and the engine transition must not re-run.
         if run.status not in FLOW_RUN_ACTIVE_STATUSES:
@@ -113,9 +103,7 @@ class FlowAdapter(OrchestrationAdapter):
 
         user = None
         if run.user_id is not None:
-            user = (
-                await ctx.db.execute(select(User).where(User.id == run.user_id))
-            ).scalar_one_or_none()
+            user = (await ctx.db.execute(select(User).where(User.id == run.user_id))).scalar_one_or_none()
         if user is None:
             run.status = FLOW_RUN_STATUS_FAILED
             run.error = "The run's user no longer exists."
@@ -125,9 +113,7 @@ class FlowAdapter(OrchestrationAdapter):
             await queue_platform_callback(ctx.db, run)
             return AdapterResult.failed(run.error, retryable=False)
 
-        walker = FlowWalker(
-            ctx.db, run, user, cancel_event=getattr(ctx, "cancel_event", None)
-        )
+        walker = FlowWalker(ctx.db, run, user, cancel_event=getattr(ctx, "cancel_event", None))
         # The run's known-secrets scope: the engine commits after this
         # returns, so what the burst wrote is flushed while the scope is open,
         # and the failure it records as ``last_error`` is redacted in it.
@@ -155,16 +141,12 @@ class FlowAdapter(OrchestrationAdapter):
         if outcome.kind == "failed":
             # The walker already wrote run.status/error; not retryable — a
             # node failure is deterministic, replaying the burst repeats it.
-            return AdapterResult.failed(
-                failure or "flow run failed", retryable=False
-            )
+            return AdapterResult.failed(failure or "flow run failed", retryable=False)
 
         # Park.  Schedule the self-resume when the walker asked for one
         # (delay wake, assignment poll, sub-flow safety recheck) and re-arm
         # the rolling deadline.
-        deadline = datetime.now(UTC) + timedelta(
-            seconds=settings.flow_run_timeout_seconds
-        )
+        deadline = datetime.now(UTC) + timedelta(seconds=settings.flow_run_timeout_seconds)
         if outcome.wake_at is not None:
             await engine.emit_outbox_event(
                 ctx.db,
@@ -176,9 +158,7 @@ class FlowAdapter(OrchestrationAdapter):
                 dedup_key=f"wake:{outcome.wake_at.isoformat()}",
                 available_at=outcome.wake_at,
             )
-        return AdapterResult.await_event(
-            adapter_state="awaiting", deadline_at=deadline
-        )
+        return AdapterResult.await_event(adapter_state="awaiting", deadline_at=deadline)
 
     async def handle_event(
         self,
@@ -194,27 +174,18 @@ class FlowAdapter(OrchestrationAdapter):
         await engine.rearm_for_resume(ctx.db, execution_id=execution.id)
         return None
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         """Deadline blown or attempts exhausted — fail the run honestly."""
         run_id = (execution.payload or {}).get("run_id")
         if not run_id:
             return
         run = (
-            await ctx.db.execute(
-                select(FlowRun)
-                .where(FlowRun.id == uuid.UUID(str(run_id)))
-                .with_for_update()
-            )
+            await ctx.db.execute(select(FlowRun).where(FlowRun.id == uuid.UUID(str(run_id))).with_for_update())
         ).scalar_one_or_none()
         if run is None or run.status not in FLOW_RUN_ACTIVE_STATUSES:
             return
         run.status = FLOW_RUN_STATUS_FAILED
-        run.error = (
-            execution.last_error
-            or "The run made no progress for too long and was abandoned."
-        )
+        run.error = execution.last_error or "The run made no progress for too long and was abandoned."
         run.completed_at = datetime.now(UTC)
         # No burst will follow — close any journal row left `running` by the
         # abandoned execution (see flow_runner.close_running_steps).
@@ -224,9 +195,7 @@ class FlowAdapter(OrchestrationAdapter):
         )
 
         await close_running_steps(ctx.db, run.id, error=run.error)
-        await release_runner_commands(
-            ctx.db, run, reason="The flow run that dispatched this command was abandoned."
-        )
+        await release_runner_commands(ctx.db, run, reason="The flow run that dispatched this command was abandoned.")
         from app.services.flow_platform import queue_platform_callback
 
         await queue_platform_callback(ctx.db, run)

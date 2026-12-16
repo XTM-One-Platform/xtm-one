@@ -143,9 +143,7 @@ def _compute_content_hash(entries: list[DatasetEntry]) -> str:
         ],
         key=lambda r: r["input_prompt"],
     )
-    return hashlib.sha256(
-        json.dumps(rows, sort_keys=True, ensure_ascii=True).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
 
 
 async def _get_user_dataset(
@@ -157,9 +155,7 @@ async def _get_user_dataset(
     is_admin: bool = False,
 ) -> Dataset:
     did = parse_path_id(dataset_id, not_found_detail="Dataset not found")
-    query = user_visible_query(
-        Dataset, user_id, user_group_ids, is_admin=is_admin
-    ).where(Dataset.id == did)
+    query = user_visible_query(Dataset, user_id, user_group_ids, is_admin=is_admin).where(Dataset.id == did)
     result = await db.execute(query)
     dataset = result.scalar_one_or_none()
     if not dataset:
@@ -205,9 +201,7 @@ def _assert_output_schema_allowed(family: str | None, output_schema: dict | None
         )
 
 
-async def _apply_dataset_output_schema(
-    db: AsyncSession, dataset: Dataset, output_schema: dict
-) -> None:
+async def _apply_dataset_output_schema(db: AsyncSession, dataset: Dataset, output_schema: dict) -> None:
     """Validate and set the dataset's declared answer shape.
 
     Called once the request's family is final (see ``update_dataset``), so the
@@ -260,10 +254,7 @@ def _validate_family(family: str | None) -> None:
         raise HTTPException(status_code=422, detail=f"Unknown dataset family: {family}")
 
 
-
-def _apply_dataset_label_vocabulary(
-    dataset: Dataset, family: str | None, label_vocabulary: list[str] | None
-) -> None:
+def _apply_dataset_label_vocabulary(dataset: Dataset, family: str | None, label_vocabulary: list[str] | None) -> None:
     """Set the CLASSIFICATION-only declared vocabulary.
 
     A vocabulary on any other family is rejected rather than ignored: it would sit
@@ -300,9 +291,7 @@ def _apply_dataset_label_vocabulary(
     dataset.label_vocabulary = cleaned
 
 
-async def _dataset_family_conflicts(
-    db: AsyncSession, dataset: Dataset
-) -> list[DatasetFamilyConflict]:
+async def _dataset_family_conflicts(db: AsyncSession, dataset: Dataset) -> list[DatasetFamilyConflict]:
     """Re-check every evaluation already linked to ``dataset``.
 
     Run when the dataset's family changes: every existing link is re-checked and its
@@ -330,9 +319,7 @@ async def _dataset_family_conflicts(
     return conflicts
 
 
-def _assert_entry_matches_dataset_vocabulary(
-    dataset: Dataset, expected_answer: str | None
-) -> None:
+def _assert_entry_matches_dataset_vocabulary(dataset: Dataset, expected_answer: str | None) -> None:
     """Validate an entry's reference answer against the dataset's declared
     CLASSIFICATION vocabulary, when one exists.
 
@@ -340,9 +327,7 @@ def _assert_entry_matches_dataset_vocabulary(
     """
     if not dataset.label_vocabulary:
         return
-    label_err = validate_reference_labels(
-        frozenset(dataset.label_vocabulary), expected_answer
-    )
+    label_err = validate_reference_labels(frozenset(dataset.label_vocabulary), expected_answer)
     if label_err:
         raise HTTPException(status_code=422, detail=label_err)
 
@@ -365,24 +350,16 @@ def _assert_references_scorable(
                 status_code=422,
                 detail=f"Expected answer of entry {entry_id} cannot be scored: {error}",
             )
-        failure = first_conformance_failure(
-            entry_schema or dataset_schema, [(entry_id, expected_answer)]
-        )
+        failure = first_conformance_failure(entry_schema or dataset_schema, [(entry_id, expected_answer)])
         if failure is not None:
             raise HTTPException(status_code=422, detail=failure.as_detail())
 
 
-async def _build_dataset_response(
-    db: AsyncSession, dataset: Dataset, include_entries: bool = False
-) -> dict:
-    entry_count_result = await db.execute(
-        select(func.count()).where(DatasetEntry.dataset_id == dataset.id)
-    )
+async def _build_dataset_response(db: AsyncSession, dataset: Dataset, include_entries: bool = False) -> dict:
+    entry_count_result = await db.execute(select(func.count()).where(DatasetEntry.dataset_id == dataset.id))
     entry_count = entry_count_result.scalar() or 0
 
-    evaluation_count_result = await db.execute(
-        select(func.count()).where(EvaluationDataset.dataset_id == dataset.id)
-    )
+    evaluation_count_result = await db.execute(select(func.count()).where(EvaluationDataset.dataset_id == dataset.id))
     evaluation_count = evaluation_count_result.scalar() or 0
 
     resp: dict = {
@@ -420,9 +397,7 @@ async def _build_dataset_response(
 
     if include_entries:
         entries_result = await db.execute(
-            select(DatasetEntry)
-            .where(DatasetEntry.dataset_id == dataset.id)
-            .order_by(DatasetEntry.position)
+            select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id).order_by(DatasetEntry.position)
         )
         entries = entries_result.scalars().all()
         resp["entries"] = [await _build_entry_response(e, db) for e in entries]
@@ -441,9 +416,7 @@ def _stored_file_uuids(file_ids: list | None) -> list[uuid.UUID]:
     return [parsed for fid in file_ids or [] if (parsed := safe_uuid(fid)) is not None]
 
 
-async def _build_entry_response(
-    entry: DatasetEntry, db: AsyncSession | None = None
-) -> dict:
+async def _build_entry_response(entry: DatasetEntry, db: AsyncSession | None = None) -> dict:
     files_meta: list[dict] | None = None
     if db and entry.file_ids:
         from app.models.file_attachment import FileAttachment
@@ -453,9 +426,7 @@ async def _build_entry_response(
         files_meta = []
         fids = _stored_file_uuids(entry.file_ids)
         if fids:
-            result = await db.execute(
-                select(FileAttachment).where(FileAttachment.id.in_(fids))
-            )
+            result = await db.execute(select(FileAttachment).where(FileAttachment.id.in_(fids)))
             atts = {str(a.id): a for a in result.scalars().all()}
             files_meta = [
                 {
@@ -629,15 +600,11 @@ async def list_datasets(
     ``scope=all`` lists every dataset (what a detail page links to).
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    query = user_visible_query(
-        Dataset, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-    )
+    query = user_visible_query(Dataset, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
 
     if search:
         q = f"%{search.strip()}%"
-        query = query.where(
-            or_(Dataset.name.ilike(q), Dataset.description.ilike(q))
-        )
+        query = query.where(or_(Dataset.name.ilike(q), Dataset.description.ilike(q)))
     if family is not None:
         _validate_family(family)
         query = query.where(or_(Dataset.family == family, Dataset.family.is_(None)))
@@ -685,30 +652,21 @@ async def create_dataset(
             if entry.output_schema:
                 entry_schema_err = validate_output_schema(entry.output_schema)
                 if entry_schema_err:
-                    raise HTTPException(
-                        status_code=422, detail=f"(entry {i}) {entry_schema_err}"
-                    )
+                    raise HTTPException(status_code=422, detail=f"(entry {i}) {entry_schema_err}")
         # Inline entries are checked here, not through ``_apply_dataset_output_schema``:
         # the dataset has no rows yet, so that helper's query would find nothing and
         # pass a contradiction.
         _assert_references_scorable(
             body.family,
             body.output_schema or None,
-            [
-                (f"(entry {i})", e.expected_answer, e.output_schema)
-                for i, e in enumerate(body.entries)
-            ],
+            [(f"(entry {i})", e.expected_answer, e.output_schema) for i, e in enumerate(body.entries)],
         )
 
     if dataset.label_vocabulary and body.entries:
         for i, entry in enumerate(body.entries):
-            label_err = validate_reference_labels(
-                frozenset(dataset.label_vocabulary), entry.expected_answer
-            )
+            label_err = validate_reference_labels(frozenset(dataset.label_vocabulary), entry.expected_answer)
             if label_err:
-                raise HTTPException(
-                    status_code=422, detail=f"(entry {i}) {label_err}"
-                )
+                raise HTTPException(status_code=422, detail=f"(entry {i}) {label_err}")
     await apply_group_share_fields(db, dataset, body, partial=False)
     await apply_user_share_fields(db, dataset, body, partial=False)
     db.add(dataset)
@@ -753,9 +711,7 @@ async def get_dataset(
 ):
     """Get dataset detail with all entries."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     return await _build_dataset_response(db, dataset, include_entries=True)
 
 
@@ -776,14 +732,10 @@ async def seed_ground_truth(
     reports "nothing found to seed" rather than fabricating material.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
 
     aid = parse_uuid(agent_id, label="Agent ID")
-    agent = await get_user_agent(
-        db, user.id, str(aid), user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, str(aid), user_group_ids, is_admin=user.is_admin)
 
     if dataset.family == STRUCTURED_JSON and agent.output_schema:
         # Deep copy: editing the agent afterwards must never change what was seeded.
@@ -797,8 +749,7 @@ async def seed_ground_truth(
         "found": False,
         "family": dataset.family,
         "message": (
-            f"Agent '{agent.name}' has no declaration to seed for family "
-            f"'{dataset.family}'."
+            f"Agent '{agent.name}' has no declaration to seed for family '{dataset.family}'."
             if dataset.family
             else "This dataset has no family set, so there is nothing to seed."
         ),
@@ -832,9 +783,7 @@ async def update_dataset(
 ):
     """Update dataset metadata."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     require_admin_for_company_managed(dataset, user)
 
     # ``model_fields_set``, not "is not None": an explicit ``null`` sent to clear
@@ -883,9 +832,7 @@ async def update_dataset(
             # never fails on an entry written before the check.
             entry_rows = (
                 await db.execute(
-                    select(DatasetEntry.id, DatasetEntry.expected_answer).where(
-                        DatasetEntry.dataset_id == dataset.id
-                    )
+                    select(DatasetEntry.id, DatasetEntry.expected_answer).where(DatasetEntry.dataset_id == dataset.id)
                 )
             ).all()
             _assert_references_scorable(
@@ -901,23 +848,15 @@ async def update_dataset(
             # quietly invalidate a label an existing reference answer relies on.
             entry_rows = (
                 await db.execute(
-                    select(DatasetEntry.id, DatasetEntry.expected_answer).where(
-                        DatasetEntry.dataset_id == dataset.id
-                    )
+                    select(DatasetEntry.id, DatasetEntry.expected_answer).where(DatasetEntry.dataset_id == dataset.id)
                 )
             ).all()
             vocab = frozenset(dataset.label_vocabulary)
             for entry_id, expected_answer in entry_rows:
                 label_err = validate_reference_labels(vocab, expected_answer)
                 if label_err:
-                    raise HTTPException(
-                        status_code=422, detail=f"(entry {entry_id}) {label_err}"
-                    )
-    elif (
-        "family" in fields_set
-        and dataset.family != CLASSIFICATION
-        and dataset.label_vocabulary
-    ):
+                    raise HTTPException(status_code=422, detail=f"(entry {entry_id}) {label_err}")
+    elif "family" in fields_set and dataset.family != CLASSIFICATION and dataset.label_vocabulary:
         # This request moved ``family`` away from CLASSIFICATION with no
         # ``label_vocabulary`` instruction: clear the vocabulary rather than leave it on
         # a family it does not apply to. Gated on ``"family" in fields_set`` so an
@@ -927,11 +866,7 @@ async def update_dataset(
     # STRUCTURED_JSON gate sees this request's family, not the stale one.
     if body.output_schema is not None:
         await _apply_dataset_output_schema(db, dataset, body.output_schema)
-    elif (
-        "family" in fields_set
-        and dataset.family != STRUCTURED_JSON
-        and dataset.output_schema
-    ):
+    elif "family" in fields_set and dataset.family != STRUCTURED_JSON and dataset.output_schema:
         # Same rule and gate as the label_vocabulary clear above: drop a schema left on
         # a family it does not apply to, never on an update that did not touch
         # ``family`` (e.g. a family-less legacy dataset).
@@ -940,9 +875,7 @@ async def update_dataset(
         if not user.is_admin:
             raise HTTPException(status_code=403, detail="Only admins can set read-only")
         dataset.is_read_only = body.is_read_only
-    await apply_group_share_fields(
-        db, dataset, body, partial=True, null_keeps_stored=True
-    )
+    await apply_group_share_fields(db, dataset, body, partial=True, null_keeps_stored=True)
     # Agents never bind a dataset by id: there is no reference to sweep when it
     # goes private.
     await handle_company_managed_toggle(
@@ -960,9 +893,7 @@ async def update_dataset(
 
     # A family change is re-checked against every already-linked evaluation.
     # Conflicts are reported, never auto-resolved: the links are left untouched.
-    family_conflicts = (
-        await _dataset_family_conflicts(db, dataset) if body.family is not None else None
-    )
+    family_conflicts = await _dataset_family_conflicts(db, dataset) if body.family is not None else None
 
     # Runs read the vocabulary and answer shape from their pinned version, so a change
     # to either is a new version, as an entry write is. A dataset
@@ -1040,9 +971,7 @@ async def delete_dataset(
 ):
     """Delete a dataset (cascades to entries)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     require_admin_for_company_managed(dataset, user)
     if dataset.is_read_only:
         raise HTTPException(
@@ -1091,14 +1020,10 @@ async def delete_dataset(
 
 def _check_entry_access(dataset: Dataset) -> None:
     if dataset.is_read_only:
-        raise HTTPException(
-            status_code=403, detail="This dataset is read-only"
-        )
+        raise HTTPException(status_code=403, detail="This dataset is read-only")
 
 
-async def _lock_for_append(
-    db: AsyncSession, parent: type[Dataset] | type[Evaluation], parent_id: uuid.UUID
-) -> None:
+async def _lock_for_append(db: AsyncSession, parent: type[Dataset] | type[Evaluation], parent_id: uuid.UUID) -> None:
     """Hold *parent*'s row until the commit, so appends under it take turns.
 
     An append reads ``max(position)`` and inserts the next one: two at once would
@@ -1123,9 +1048,7 @@ async def add_entry(
 ):
     """Add a single entry to a dataset."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     require_admin_for_company_managed(dataset, user)
     _check_entry_access(dataset)
     _assert_output_schema_allowed(dataset.family, body.output_schema)
@@ -1141,9 +1064,7 @@ async def add_entry(
     # ``coalesce``, not ``or -1``: a maximum of 0 is not an empty list.
     max_pos = (
         await db.execute(
-            select(func.coalesce(func.max(DatasetEntry.position), -1)).where(
-                DatasetEntry.dataset_id == dataset.id
-            )
+            select(func.coalesce(func.max(DatasetEntry.position), -1)).where(DatasetEntry.dataset_id == dataset.id)
         )
     ).scalar_one()
 
@@ -1289,9 +1210,7 @@ async def upload_entry_file(
     }
 
 
-@router.delete(
-    "/entries/{entry_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/entries/{entry_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_entry_file(
     entry_id: str,
     file_id: str,
@@ -1454,9 +1373,7 @@ async def _file_ids_named_in(
     return {by_hex[token] for token in found.scalars().all()}
 
 
-async def _delete_dataset_files_if_unreferenced(
-    db: AsyncSession, file_uuids: Iterable[uuid.UUID]
-) -> list[str]:
+async def _delete_dataset_files_if_unreferenced(db: AsyncSession, file_uuids: Iterable[uuid.UUID]) -> list[str]:
     """Delete the files dataset entries just let go of that nothing else uses.
 
     The caller - removing an entry file, deleting an entry, deleting a dataset -
@@ -1544,9 +1461,7 @@ async def _delete_dataset_files_if_unreferenced(
 # ---------------------------------------------------------------------------
 
 
-@router.get(
-    "/{dataset_id}/versions", response_model=list[DatasetVersionResponse]
-)
+@router.get("/{dataset_id}/versions", response_model=list[DatasetVersionResponse])
 async def list_dataset_versions(
     dataset_id: str,
     user: User = Depends(require_admin),
@@ -1554,9 +1469,7 @@ async def list_dataset_versions(
 ):
     """List the immutable version snapshots of a dataset, newest first."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     result = await db.execute(
         select(DatasetVersion)
         .where(DatasetVersion.dataset_id == dataset.id)
@@ -1587,9 +1500,7 @@ async def get_dataset_version(
 ):
     """Browse a single dataset version snapshot with its frozen entries."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
     version = await dataset_versioning.get_version(db, dataset.id, version_number)
     if version is None:
         raise HTTPException(status_code=404, detail="Dataset version not found")
@@ -1631,14 +1542,10 @@ async def export_dataset(
 ):
     """Download the dataset as a portable ZIP package."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
 
     entries_result = await db.execute(
-        select(DatasetEntry)
-        .where(DatasetEntry.dataset_id == dataset.id)
-        .order_by(DatasetEntry.position)
+        select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id).order_by(DatasetEntry.position)
     )
     entries = entries_result.scalars().all()
 
@@ -1651,9 +1558,7 @@ async def export_dataset(
         from app.models.file_attachment import FileAttachment
         from app.services.file_storage import file_storage
 
-        fa_result = await db.execute(
-            select(FileAttachment).where(FileAttachment.id.in_(all_file_uuids))
-        )
+        fa_result = await db.execute(select(FileAttachment).where(FileAttachment.id.in_(all_file_uuids)))
         for att in fa_result.scalars().all():
             fid = str(att.id)
             file_map[fid] = {
@@ -1672,7 +1577,7 @@ async def export_dataset(
     entry_dicts = []
     for e in entries:
         entry_file_ids = []
-        for fid in (e.file_ids or []):
+        for fid in e.file_ids or []:
             if fid in file_map:
                 entry_file_ids.append(fid)
         entry_dicts.append(
@@ -1729,10 +1634,7 @@ async def export_dataset(
             "output_schema": dataset.output_schema,
         },
         "entries": entry_dicts,
-        "files": [
-            {k: v for k, v in fe.items() if not k.startswith("_")}
-            for fe in file_entries
-        ],
+        "files": [{k: v for k, v in fe.items() if not k.startswith("_")} for fe in file_entries],
     }
 
     # Build ZIP in memory
@@ -1763,38 +1665,24 @@ def _manifest_position(entry: dict, index: int) -> object:
     return index if position is None else position
 
 
-def _assert_manifest_shape(
-    ds_meta: Any, entries_data: Any, files_meta: Any
-) -> None:
+def _assert_manifest_shape(ds_meta: Any, entries_data: Any, files_meta: Any) -> None:
     """Reject a manifest whose JSON types cannot carry what import reads.
 
     The three sections and the entry positions; each value is then checked by
     ``_validated_manifest``, and what it means by the helpers ``create_dataset`` uses.
     """
     if not isinstance(ds_meta, dict):
-        raise HTTPException(
-            status_code=422, detail="manifest 'dataset' must be an object."
-        )
-    if not isinstance(entries_data, list) or not all(
-        isinstance(entry, dict) for entry in entries_data
-    ):
-        raise HTTPException(
-            status_code=422, detail="manifest 'entries' must be a list of objects."
-        )
-    if not isinstance(files_meta, list) or not all(
-        isinstance(meta, dict) for meta in files_meta
-    ):
-        raise HTTPException(
-            status_code=422, detail="manifest 'files' must be a list of objects."
-        )
+        raise HTTPException(status_code=422, detail="manifest 'dataset' must be an object.")
+    if not isinstance(entries_data, list) or not all(isinstance(entry, dict) for entry in entries_data):
+        raise HTTPException(status_code=422, detail="manifest 'entries' must be a list of objects.")
+    if not isinstance(files_meta, list) or not all(isinstance(meta, dict) for meta in files_meta):
+        raise HTTPException(status_code=422, detail="manifest 'files' must be a list of objects.")
 
     # The evaluation import finds an entry by its position.
     for i, entry in enumerate(entries_data):
         position = _manifest_position(entry, i)
         if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position < 2**31:
-            raise HTTPException(
-                status_code=422, detail=f"(entry {i}) position must be a non-negative integer."
-            )
+            raise HTTPException(status_code=422, detail=f"(entry {i}) position must be a non-negative integer.")
 
     family = ds_meta.get("family")
     if family is not None and not isinstance(family, str):
@@ -1802,12 +1690,9 @@ def _assert_manifest_shape(
 
     vocabulary = ds_meta.get("label_vocabulary")
     if vocabulary is not None and (
-        not isinstance(vocabulary, list)
-        or not all(isinstance(label, str) for label in vocabulary)
+        not isinstance(vocabulary, list) or not all(isinstance(label, str) for label in vocabulary)
     ):
-        raise HTTPException(
-            status_code=422, detail="label_vocabulary must be a list of strings."
-        )
+        raise HTTPException(status_code=422, detail="label_vocabulary must be a list of strings.")
 
 
 def _read_and_hash(zf: zipfile.ZipFile, budget: ArchiveBudget, path: str) -> tuple[bytes, str]:
@@ -1887,9 +1772,7 @@ class CheckedPackage(NamedTuple):
     tied: set[int]
 
 
-def checked_package_manifest(
-    manifest: Any, user: User, *, positions_in_use: Set[int] = frozenset()
-) -> CheckedPackage:
+def checked_package_manifest(manifest: Any, user: User, *, positions_in_use: Set[int] = frozenset()) -> CheckedPackage:
     """Validate a ``filigran-dataset-v1`` manifest exactly as the import does (a 400 or
     422 naming what is wrong), without storing anything: the import's first half, and
     what a conversion preview runs on the package it would import."""
@@ -1942,9 +1825,7 @@ def checked_package_manifest(
     # Same order as ``create_dataset``: the CLASSIFICATION-only and non-blank
     # checks run before any label matching, so a vocabulary on the wrong family
     # reports that rather than "not in dataset vocabulary".
-    _apply_dataset_label_vocabulary(
-        dataset, family, ds_meta.get("label_vocabulary")
-    )
+    _apply_dataset_label_vocabulary(dataset, family, ds_meta.get("label_vocabulary"))
 
     if dataset_schema:
         schema_err = validate_output_schema(dataset_schema)
@@ -1957,16 +1838,11 @@ def checked_package_manifest(
         if entry_schema:
             entry_schema_err = validate_output_schema(entry_schema)
             if entry_schema_err:
-                raise HTTPException(
-                    status_code=422, detail=f"(entry {i}) {entry_schema_err}"
-                )
+                raise HTTPException(status_code=422, detail=f"(entry {i}) {entry_schema_err}")
     _assert_references_scorable(
         family,
         dataset_schema or None,
-        [
-            (f"(entry {i})", ed.get("expected_answer", ""), ed.get("output_schema"))
-            for i, ed in enumerate(entries_data)
-        ],
+        [(f"(entry {i})", ed.get("expected_answer", ""), ed.get("output_schema")) for i, ed in enumerate(entries_data)],
     )
 
     if dataset.label_vocabulary:
@@ -1976,9 +1852,7 @@ def checked_package_manifest(
                 ed.get("expected_answer", ""),
             )
             if label_err:
-                raise HTTPException(
-                    status_code=422, detail=f"(entry {i}) {label_err}"
-                )
+                raise HTTPException(status_code=422, detail=f"(entry {i}) {label_err}")
 
     return CheckedPackage(dataset, entries_data, files_meta, manifest_positions, tied)
 
@@ -2030,15 +1904,11 @@ async def import_dataset_package(
             if "manifest.json" not in zf.namelist():
                 raise HTTPException(status_code=400, detail="ZIP missing manifest.json")
 
-            manifest_raw = await asyncio.to_thread(
-                budget.read, zf, "manifest.json", max_member=MAX_JSON_MEMBER_SIZE
-            )
+            manifest_raw = await asyncio.to_thread(budget.read, zf, "manifest.json", max_member=MAX_JSON_MEMBER_SIZE)
             try:
                 manifest = await asyncio.to_thread(json.loads, manifest_raw)
             except Exception as err:
-                raise HTTPException(
-                    status_code=400, detail="manifest.json is not valid JSON"
-                ) from err
+                raise HTTPException(status_code=400, detail="manifest.json is not valid JSON") from err
 
             checked = checked_package_manifest(manifest, user, positions_in_use=positions_in_use)
             dataset, entries_data, files_meta = checked.dataset, checked.entries_data, checked.files_meta
@@ -2177,6 +2047,7 @@ async def hf_import_dataset(
 
     async def generate():
         try:
+
             async def fetch_page(client: httpx.AsyncClient, offset: int) -> list:
                 length = min(page_size, total - offset)
                 resp = await client.get(
@@ -2211,12 +2082,20 @@ async def hf_import_dataset(
             entry_dicts = []
             for row_obj in rows:
                 row = row_obj.get("row", row_obj)
-                entry_dicts.append({
-                    "input_prompt": str(row.get(body.input_column, "")),
-                    "expected_answer": str(row.get(body.expected_answer_column, "")) if body.expected_answer_column else "",
-                    "evaluation_prompt": (str(row.get(body.evaluation_prompt_column, "")) or None) if body.evaluation_prompt_column else None,
-                    "description": (str(row.get(body.description_column, "")) or None) if body.description_column else None,
-                })
+                entry_dicts.append(
+                    {
+                        "input_prompt": str(row.get(body.input_column, "")),
+                        "expected_answer": str(row.get(body.expected_answer_column, ""))
+                        if body.expected_answer_column
+                        else "",
+                        "evaluation_prompt": (str(row.get(body.evaluation_prompt_column, "")) or None)
+                        if body.evaluation_prompt_column
+                        else None,
+                        "description": (str(row.get(body.description_column, "")) or None)
+                        if body.description_column
+                        else None,
+                    }
+                )
 
             tmp_entries = [
                 SimpleNamespace(
@@ -2250,14 +2129,16 @@ async def hf_import_dataset(
             await db.flush()
 
             for i, ed in enumerate(entry_dicts):
-                db.add(DatasetEntry(
-                    dataset_id=dataset.id,
-                    position=i,
-                    input_prompt=ed["input_prompt"],
-                    expected_answer=ed["expected_answer"],
-                    evaluation_prompt=ed["evaluation_prompt"],
-                    description=ed["description"],
-                ))
+                db.add(
+                    DatasetEntry(
+                        dataset_id=dataset.id,
+                        position=i,
+                        input_prompt=ed["input_prompt"],
+                        expected_answer=ed["expected_answer"],
+                        evaluation_prompt=ed["evaluation_prompt"],
+                        description=ed["description"],
+                    )
+                )
 
             await log_audit(
                 db,
@@ -2412,14 +2293,10 @@ async def link_dataset_to_evaluation(
 ):
     """Link a dataset to an evaluation."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    dataset = await _get_user_dataset(
-        db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin
-    )
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
 
     eid = parse_path_id(evaluation_id, not_found_detail="Evaluation not found")
-    eval_result = await db.execute(
-        select(Evaluation).where(Evaluation.id == eid)
-    )
+    eval_result = await db.execute(select(Evaluation).where(Evaluation.id == eid))
     evaluation = eval_result.scalar_one_or_none()
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
@@ -2510,9 +2387,7 @@ async def list_evaluation_datasets(
     eid = safe_uuid(evaluation_id)
     if eid is None:
         return []
-    evaluation_family = (
-        await db.execute(select(Evaluation.family).where(Evaluation.id == eid))
-    ).scalar_one_or_none()
+    evaluation_family = (await db.execute(select(Evaluation.family).where(Evaluation.id == eid))).scalar_one_or_none()
     result = await db.execute(
         select(EvaluationDataset, Dataset)
         .join(Dataset, Dataset.id == EvaluationDataset.dataset_id)
@@ -2523,9 +2398,7 @@ async def list_evaluation_datasets(
 
     out = []
     for ed, ds in rows:
-        entry_count_result = await db.execute(
-            select(func.count()).where(DatasetEntry.dataset_id == ds.id)
-        )
+        entry_count_result = await db.execute(select(func.count()).where(DatasetEntry.dataset_id == ds.id))
         entry_count = entry_count_result.scalar() or 0
         out.append(
             {
@@ -2539,9 +2412,7 @@ async def list_evaluation_datasets(
                 "family": ds.family,
                 "needs_family": ds.family is None,
                 "for_training": await is_for_training(db, ds.id),
-                "family_conflict": check_family_compatibility(
-                    ds.family, evaluation_family
-                ),
+                "family_conflict": check_family_compatibility(ds.family, evaluation_family),
             }
         )
     return out

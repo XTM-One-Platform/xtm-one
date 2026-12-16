@@ -79,7 +79,9 @@ async def test_nobody_else_sees_or_undoes_a_users_consolidations(who: str) -> No
             # Nor through the agent lane route: the row is a user lane's.
             async with world.sessions() as session:
                 with pytest.raises(HTTPException) as agent_route:
-                    await routes.undo_agent_memory_consolidation(str(world.agent), str(world.merge), user=caller, db=session)
+                    await routes.undo_agent_memory_consolidation(
+                        str(world.agent), str(world.merge), user=caller, db=session
+                    )
             assert agent_route.value.status_code == 404
         async with world.sessions() as session:
             assert (await session.get(MemoryConsolidation, world.merge)).undone_at is None

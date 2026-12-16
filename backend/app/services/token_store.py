@@ -167,7 +167,7 @@ async def list_invitations() -> list[dict]:
         if not val:
             continue
         item = json.loads(val)
-        item["id"] = key[len(_INVITE_PREFIX):]  # token_hash, safe to expose
+        item["id"] = key[len(_INVITE_PREFIX) :]  # token_hash, safe to expose
         out.append(item)
     out.sort(key=lambda d: d.get("created_at", ""), reverse=True)
     return out

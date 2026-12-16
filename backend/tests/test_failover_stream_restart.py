@@ -143,9 +143,7 @@ def test_a_stream_with_tools_is_restarted_on_the_fallback_after_a_reset():
         order.append("reset")
         client.bubble = ""
 
-    response = asyncio.run(
-        wrapper.chat_stream_with_tools(_messages(), on_token=_on_token, on_stream_reset=_reset)
-    )
+    response = asyncio.run(wrapper.chat_stream_with_tools(_messages(), on_token=_on_token, on_stream_reset=_reset))
 
     assert response.content == FINAL
     assert client.bubble == FINAL
@@ -255,9 +253,7 @@ def test_no_reset_for_an_error_every_provider_would_repeat():
     async def _on_token(chunk: str) -> None:
         return None
 
-    wrapper = FailoverLLMProvider(
-        primary=_DropsMidAnswer(RuntimeError("prompt is too long")), fallbacks=[_Answers()]
-    )
+    wrapper = FailoverLLMProvider(primary=_DropsMidAnswer(RuntimeError("prompt is too long")), fallbacks=[_Answers()])
     with pytest.raises(RuntimeError, match="prompt is too long"):
         asyncio.run(wrapper.chat_stream_with_tools(_messages(), on_token=_on_token, on_stream_reset=_reset))
     assert resets == []

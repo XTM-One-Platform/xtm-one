@@ -1732,8 +1732,7 @@ def _patch_options(
     given = [
         o
         for o in (ask.get("options") or [])
-        if isinstance(o, Mapping)
-        and (o.get("label"), o.get("effect")) not in standard
+        if isinstance(o, Mapping) and (o.get("label"), o.get("effect")) not in standard
     ]
     # #4817, #5322: every agent option stays, its launches included, partial or not playable alike.
     given = _agent_given(given)[:MAX_OPTIONS]

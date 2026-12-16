@@ -384,8 +384,12 @@ async def test_with_two_packs_each_keeps_its_place_and_an_unknown_action_runs_la
         goal=TWO_STEP,
     )
     plain_pack = SourcePack(
-        slug="plain-pack", label="plain", description="", subject_types=("unknown",),
-        sources=(_http("Plain", "first"),), max_iterations=10,
+        slug="plain-pack",
+        label="plain",
+        description="",
+        subject_types=("unknown",),
+        sources=(_http("Plain", "first"),),
+        max_iterations=10,
     )
     monkeypatch.setattr(packs_module, "BUILTIN_PACKS", {goal_pack.slug: goal_pack, plain_pack.slug: plain_pack})
     monkeypatch.setattr(packs_module, "DEFAULT_PACK_SLUG", goal_pack.slug)
@@ -538,10 +542,20 @@ def test_the_instruction_settles_the_template_choice():
 
     prompt = executive_summary_payload(_reported_run([DISINFO_INFRASTRUCTURE_SLUG]), [])["prompt"]
     xtm = TemplateOption(
-        id=uuid.uuid4(), name="XTM One Brand Deck", description=None, supported_schemes=("dark",), is_default=True, is_company_managed=True
+        id=uuid.uuid4(),
+        name="XTM One Brand Deck",
+        description=None,
+        supported_schemes=("dark",),
+        is_default=True,
+        is_company_managed=True,
     )
     other = TemplateOption(
-        id=uuid.uuid4(), name="Filigran Brand Deck", description=None, supported_schemes=("dark",), is_default=False, is_company_managed=True
+        id=uuid.uuid4(),
+        name="Filigran Brand Deck",
+        description=None,
+        supported_schemes=("dark",),
+        is_default=False,
+        is_company_managed=True,
     )
     assert template_choice_settled(prompt, str(xtm.id), [xtm, other]) is True
     assert template_choice_settled(prompt, str(other.id), [xtm, other]) is False
@@ -576,7 +590,9 @@ async def _read(executor, investigation_id: str) -> str:
     from app.tools.base import ToolCall
 
     result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="read_investigation_report", arguments={"investigation_id": investigation_id})
+        ToolCall(
+            id=str(uuid.uuid4()), name="read_investigation_report", arguments={"investigation_id": investigation_id}
+        )
     )
     return str(result.content)
 
@@ -602,7 +618,6 @@ async def test_another_users_run_is_answered_like_an_unknown_one():
     )
     assert "is available to you" in await _read(executor, "33333333-3333-3333-3333-333333333333")
     assert "is available to you" in await _read(executor, "66666666-6666-6666-6666-666666666666")
-
 
 
 def test_an_action_no_source_of_the_run_can_serve_is_said_up_front():

@@ -148,10 +148,7 @@ def parse_inline_markup(value: str) -> list[Segment]:
     and stays literal.
     """
     if _TAG_LIKE_RE.search(value):
-        raise InlineMarkupError(
-            "HTML is not allowed in this field. Use inline markup instead: "
-            f"{MARKUP_SUMMARY}."
-        )
+        raise InlineMarkupError(f"HTML is not allowed in this field. Use inline markup instead: {MARKUP_SUMMARY}.")
     segments: list[Segment] = []
     cursor = 0
 
@@ -184,9 +181,7 @@ def parse_inline_markup(value: str) -> list[Segment]:
             text = match.group("span_text")
             if kind not in MARKUP_SPAN_KINDS:
                 raise InlineMarkupError(
-                    f"unknown span tone {kind!r} in [[{kind}:...]]. Use one of: "
-                    + ", ".join(MARKUP_SPAN_KINDS)
-                    + "."
+                    f"unknown span tone {kind!r} in [[{kind}:...]]. Use one of: " + ", ".join(MARKUP_SPAN_KINDS) + "."
                 )
             _reject_nested(text, f"[[{kind}:...]] span")
             segments.append(Segment("span", text, tone=kind))

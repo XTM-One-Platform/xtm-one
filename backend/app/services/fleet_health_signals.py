@@ -1111,9 +1111,7 @@ def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> li
     return out
 
 
-async def _answered_unapplied(
-    db: AsyncSession, scope: Any, now: datetime
-) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """Open, unclaimed answered items idle :data:`UNAPPLIED_AFTER` or more: (unapplied, queued) (#3127, #5416).
 
     Unapplied: the answer was stamped ``unapplied`` (no consumer at answer
@@ -1355,9 +1353,7 @@ async def _shared_state_findings(
 
 def archive_keys(policies: Iterable[object]) -> set[str]:
     """The keys the retention policies roll into (their ``archive_key``)."""
-    return {
-        p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)
-    }
+    return {p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)}
 
 
 def oversize_state_keys(rows: Iterable[Sequence[Any]], archives: set[str], *, hard: int) -> list[str]:

@@ -30,9 +30,7 @@ def _post(env, content: str, *, client_id: str) -> tuple[asyncio.Task, list[dict
     conversation_id = str(env.conv.id)
     frames: list[dict] = []
     connection = HeadlessTurnConnection(conversation_id, {"content": content})
-    auth = chat_module.ChatConnectionAuth(
-        user_id=env.user_id, session=SimpleNamespace(), origin=client_id
-    )
+    auth = chat_module.ChatConnectionAuth(user_id=env.user_id, session=SimpleNamespace(), origin=client_id)
 
     async def _run(conn):
         await chat_module.run_chat_connection(conn, conversation_id, auth)
@@ -42,9 +40,7 @@ def _post(env, content: str, *, client_id: str) -> tuple[asyncio.Task, list[dict
 
     async def _written(message):
         body = message.get("body") or b""
-        frames.extend(
-            json.loads(chunk[6:]) for chunk in body.decode().split("\n\n") if chunk.startswith("data: ")
-        )
+        frames.extend(json.loads(chunk[6:]) for chunk in body.decode().split("\n\n") if chunk.startswith("data: "))
 
     task = asyncio.create_task(DetachedTurnStreamResponse(connection, _run)({"type": "http"}, _client_stays, _written))
     return task, frames

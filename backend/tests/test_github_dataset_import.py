@@ -38,23 +38,31 @@ ANNOTATIONS = [
     {
         "file_upload": "0a-APT1.txt",
         "data": {"text": "APT1 uses Mimikatz."},
-        "annotations": [{"result": [
-            {"id": "e1", "type": "labels", "value": {"start": 0, "end": 4, "labels": ["intrusion-set"]}},
-            {"id": "e2", "type": "labels", "value": {"start": 10, "end": 18, "labels": ["tool"]}},
-            {"type": "relation", "from_id": "e1", "to_id": "e2", "labels": ["uses"]},
-        ]}],
+        "annotations": [
+            {
+                "result": [
+                    {"id": "e1", "type": "labels", "value": {"start": 0, "end": 4, "labels": ["intrusion-set"]}},
+                    {"id": "e2", "type": "labels", "value": {"start": 10, "end": 18, "labels": ["tool"]}},
+                    {"type": "relation", "from_id": "e1", "to_id": "e2", "labels": ["uses"]},
+                ]
+            }
+        ],
     },
     {
         "file_upload": "0b-FIN7.txt",
         "data": {"text": "FIN7 targets retailers."},
-        "annotations": [{"result": [
-            {"id": "e1", "type": "labels", "value": {"start": 0, "end": 4, "labels": ["intrusion-set"]}},
-        ]}],
+        "annotations": [
+            {
+                "result": [
+                    {"id": "e1", "type": "labels", "value": {"start": 0, "end": 4, "labels": ["intrusion-set"]}},
+                ]
+            }
+        ],
     },
 ]
 
 #: The conversion a person or an agent writes for that export.
-SCRIPT = '''
+SCRIPT = """
 tasks = read_json("Dataset/Annotations.json")
 entries = []
 for task in tasks:
@@ -75,7 +83,7 @@ for task in tasks:
     })
 print(len(entries), "reports")
 write_dataset(entries, name="STIXnet", family="STIX_BUNDLE", description="converted")
-'''
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -121,8 +129,15 @@ def github(monkeypatch):
             raise _response(url, answer)
         body = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
         return FetchResult(
-            url=url, title=None, text="", content_type="text/plain", status_code=200, char_count=0,
-            body=body[:max_bytes], headers={"content-length": str(len(body))}, body_capped=len(body) > max_bytes,
+            url=url,
+            title=None,
+            text="",
+            content_type="text/plain",
+            status_code=200,
+            char_count=0,
+            body=body[:max_bytes],
+            headers={"content-length": str(len(body))},
+            body_capped=len(body) > max_bytes,
         )
 
     monkeypatch.setattr("app.services.web_fetch.fetch_url_bytes", fake_fetch)
@@ -214,7 +229,11 @@ async def test_files_are_read_at_the_commit_within_bounds(github, monkeypatch):
 
 def test_a_preview_tells_text_from_binary():
     assert gh.file_preview("a.txt", b"hello", 5) == {
-        "path": "a.txt", "size": 5, "binary": False, "content": "hello", "truncated": False,
+        "path": "a.txt",
+        "size": 5,
+        "binary": False,
+        "content": "hello",
+        "truncated": False,
     }
     assert gh.file_preview("a.bin", b"\x00\x01", 2)["binary"] is True
     assert gh.file_preview("a.txt", b"hel", None, truncated=True)["truncated"] is True
@@ -248,7 +267,11 @@ def test_a_repository_file_attached_twice_is_stored_once():
         "dataset": {"name": "x", "family": "PROSE"},
         "entries": [
             {"input_prompt": "a", "expected_answer": "b", "files": ["docs/r.txt"]},
-            {"input_prompt": "c", "expected_answer": {"k": 1}, "files": ["docs/r.txt", {"filename": "n.txt", "content": "n"}]},
+            {
+                "input_prompt": "c",
+                "expected_answer": {"k": 1},
+                "files": ["docs/r.txt", {"filename": "n.txt", "content": "n"}],
+            },
         ],
     }
     manifest, raw = gh.build_package(output, {"docs/r.txt": b"report"}, default_name="d", overrides={"name": "mine"})
@@ -314,7 +337,9 @@ async def test_a_script_that_fails_after_writing_its_dataset_hands_nothing_back(
 async def test_an_import_whose_script_fails_after_writing_creates_nothing(github):
     _repository_answers(github)
     body = GitHubImportRequest(
-        repository="Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"],
+        repository="Mhackiori/STIXnet",
+        commit=COMMIT,
+        paths=["Dataset/Annotations.json"],
         code=SCRIPT + "\nraise RuntimeError('a step was skipped')\n",
     )
 
@@ -334,7 +359,9 @@ async def test_a_script_that_writes_nothing_is_told_how():
 async def test_a_preview_reports_what_the_import_would_refuse(github):
     _repository_answers(github)
     body = GitHubConversionPreviewRequest(
-        repository="Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"],
+        repository="Mhackiori/STIXnet",
+        commit=COMMIT,
+        paths=["Dataset/Annotations.json"],
         code=SCRIPT.replace('family="STIX_BUNDLE"', 'family="NOT_A_FAMILY"'),
     )
 
@@ -347,8 +374,11 @@ async def test_a_preview_reports_what_the_import_would_refuse(github):
 async def test_a_preview_shows_the_first_entries(github):
     _repository_answers(github)
     body = GitHubConversionPreviewRequest(
-        repository="https://github.com/Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"],
-        code=SCRIPT, preview_entries=1,
+        repository="https://github.com/Mhackiori/STIXnet",
+        commit=COMMIT,
+        paths=["Dataset/Annotations.json"],
+        code=SCRIPT,
+        preview_entries=1,
     )
 
     result = await datasets_api.github_preview(body=body, user=User(id=uuid.uuid4()), db=_Session(), _ai_gate=None)
@@ -385,7 +415,11 @@ async def test_an_import_records_where_the_dataset_came_from(github, monkeypatch
     # No file attached: this database has no file_attachments table.
     code = SCRIPT.replace('"files": [{"filename": name, "content": text}],', "")
     body = GitHubImportRequest(
-        repository="Mhackiori/STIXnet", commit=COMMIT, ref="main", paths=["Dataset/Annotations.json"], code=code,
+        repository="Mhackiori/STIXnet",
+        commit=COMMIT,
+        ref="main",
+        paths=["Dataset/Annotations.json"],
+        code=code,
     )
     async with contextlib.AsyncExitStack() as stack:
         db = await stack.enter_async_context(scratch_database("ghds", tables=_TABLES))
@@ -399,15 +433,23 @@ async def test_an_import_records_where_the_dataset_came_from(github, monkeypatch
     assert created["name"] == "STIXnet" and created["family"] == "STIX_BUNDLE"
     assert len(created["entries"]) == 2 and created["current_version"] == 1
     assert created["import_source"] == {
-        "kind": "github", "repository": "Mhackiori/STIXnet", "ref": "main", "commit": COMMIT,
-        "paths": ["Dataset/Annotations.json"], "license": None, "script": code,
+        "kind": "github",
+        "repository": "Mhackiori/STIXnet",
+        "ref": "main",
+        "commit": COMMIT,
+        "paths": ["Dataset/Annotations.json"],
+        "license": None,
+        "script": code,
     }
 
 
 async def test_an_import_whose_script_fails_creates_nothing(github):
     _repository_answers(github)
     body = GitHubImportRequest(
-        repository="Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"], code="raise SystemExit(3)",
+        repository="Mhackiori/STIXnet",
+        commit=COMMIT,
+        paths=["Dataset/Annotations.json"],
+        code="raise SystemExit(3)",
     )
 
     with pytest.raises(HTTPException) as refused:

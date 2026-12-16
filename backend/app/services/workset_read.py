@@ -174,8 +174,7 @@ class Coverage:
             )
         if self.evicted:
             parts.append(
-                f"{self.evicted} evicted (metadata and summary kept, content "
-                "reclaimed — those are NOT searchable)"
+                f"{self.evicted} evicted (metadata and summary kept, content reclaimed — those are NOT searchable)"
             )
         if self.discarded:
             parts.append(f"{self.discarded} discarded")
@@ -201,10 +200,7 @@ class Coverage:
                 " This workset is NOT sealed: more items may still arrive, so "
                 "this is what has been collected so far, not the whole window."
             )
-        if (
-            self.declared_total is not None
-            and self.declared_total != self.total
-        ):
+        if self.declared_total is not None and self.declared_total != self.total:
             line += (
                 f" The caller announced {self.declared_total} item(s) and "
                 f"{self.total} are present — that gap is unexplained."
@@ -326,9 +322,7 @@ class SearchScope:
     withheld: int = 0
 
 
-async def _search_scope(
-    db: AsyncSession, workset: Workset, user: User | None
-) -> SearchScope:
+async def _search_scope(db: AsyncSession, workset: Workset, user: User | None) -> SearchScope:
     """The collections a search looks in, and the documents it may return.
 
     One pass over the workset's non-evicted items: they carry both halves, and
@@ -364,9 +358,7 @@ async def _search_scope(
     if not rows:
         return SearchScope()
 
-    borrowed = [
-        document_id for document_id, _kb, foreign in rows if foreign
-    ]
+    borrowed = [document_id for document_id, _kb, foreign in rows if foreign]
     still_readable: set[uuid.UUID] = set(borrowed)
     if borrowed and user is not None:
         still_readable = await readable_document_ids(db, user, borrowed)
@@ -393,9 +385,7 @@ async def _search_scope(
     )
 
 
-async def _items_for_documents(
-    db: AsyncSession, workset: Workset, document_ids: list[str]
-) -> dict[str, WorksetItem]:
+async def _items_for_documents(db: AsyncSession, workset: Workset, document_ids: list[str]) -> dict[str, WorksetItem]:
     """This workset's items behind the documents a search actually returned.
 
     Bounded by the result count, not by the corpus size. It resolves a hit to
@@ -471,10 +461,7 @@ async def search(
             )
         return SearchResult(
             coverage=coverage,
-            error=(
-                "Nothing in this workset is searchable yet — no item has "
-                "embedded content. " + coverage.describe()
-            ),
+            error=("Nothing in this workset is searchable yet — no item has embedded content. " + coverage.describe()),
         )
 
     try:
@@ -511,17 +498,13 @@ async def search(
             expected_embedding_model=model,
         )
     except Exception as exc:
-        logger.warning(
-            "Workset hybrid search failed: %s", format_exception_message(exc)
-        )
+        logger.warning("Workset hybrid search failed: %s", format_exception_message(exc))
         return SearchResult(
             coverage=coverage,
             error=f"The search failed: {format_exception_message(exc)}",
         )
 
-    by_document = await _items_for_documents(
-        db, workset, [str(r.source_id or "") for r in results]
-    )
+    by_document = await _items_for_documents(db, workset, [str(r.source_id or "") for r in results])
     # One content read per DOCUMENT that produced a hit, not one per hit: ten
     # passages from the same report would otherwise be ten reads of it.
     chunk_cache: dict[uuid.UUID, DocumentChunks] = {}
@@ -547,12 +530,8 @@ async def search(
                 title=item.title,
                 snippet=result.content,
                 score=round(result.rrf_score, 6),
-                chunk_index=await _locate_chunk(
-                    db, item, result.content, cache=chunk_cache
-                ),
-                occurred_at=(
-                    item.occurred_at.isoformat() if item.occurred_at else None
-                ),
+                chunk_index=await _locate_chunk(db, item, result.content, cache=chunk_cache),
+                occurred_at=(item.occurred_at.isoformat() if item.occurred_at else None),
                 source_url=item.source_url,
                 priority_score=item.priority_score,
                 summary=item.summary,
@@ -608,9 +587,7 @@ def _chunks_of(content: str, *, chunk_size: int, chunk_overlap: int) -> list[str
     """
     from app.services.chunking import chunk_text
 
-    return chunk_text(
-        content, chunk_size=chunk_size, chunk_overlap=chunk_overlap
-    )
+    return chunk_text(content, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
 @dataclass
@@ -649,9 +626,7 @@ def _chunks_match_embeddings(chunks: list[str], embedded: list[str]) -> bool | N
     """
     if not embedded:
         return None
-    embeddable = [
-        chunk for chunk in chunks if len(chunk.strip()) >= _MIN_EMBEDDED_CHUNK_CHARS
-    ]
+    embeddable = [chunk for chunk in chunks if len(chunk.strip()) >= _MIN_EMBEDDED_CHUNK_CHARS]
     return Counter(embeddable) == Counter(embedded)
 
 
@@ -740,16 +715,9 @@ async def chunks_for_document(
     # Parameters the chunker can actually have been run with. An overlap of 0
     # is a legitimate "no overlap" setting, not a missing one - only a
     # non-positive size or an overlap outside [0, size) cannot be trusted.
-    known = (
-        chunk_size is not None
-        and chunk_size > 0
-        and chunk_overlap is not None
-        and 0 <= chunk_overlap < chunk_size
-    )
+    known = chunk_size is not None and chunk_size > 0 and chunk_overlap is not None and 0 <= chunk_overlap < chunk_size
     if known:
-        chunks = _chunks_of(
-            content, chunk_size=chunk_size, chunk_overlap=chunk_overlap
-        )
+        chunks = _chunks_of(content, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     else:
         # Chunk it anyway - a character window is still useful - but say it is
         # not exact.
@@ -762,11 +730,7 @@ async def chunks_for_document(
     if exact and status == "ready":
         embedded = await _embedded_chunk_texts(db, document_id)
         matches = _chunks_match_embeddings(chunks, embedded)
-        if (
-            matches is False
-            and is_html_document(source, filename)
-            and set(embedded).isdisjoint(chunks)
-        ):
+        if matches is False and is_html_document(source, filename) and set(embedded).isdisjoint(chunks):
             # The HTML setting changed since this document was embedded, and
             # changing it re-embeds nothing: its stored chunks may still be
             # the OTHER representation. Use that one when it matches exactly.
@@ -821,9 +785,7 @@ async def _locate_chunk(
     """
     if item.knowledge_document_id is None or not snippet:
         return None
-    resolved = await chunks_for_document(
-        db, item.knowledge_document_id, cache=cache
-    )
+    resolved = await chunks_for_document(db, item.knowledge_document_id, cache=cache)
     if resolved is None or not resolved.exact:
         return None
     for index, chunk in enumerate(resolved.chunks):
@@ -927,9 +889,7 @@ async def read_item(
     if item.document_is_foreign and user is not None:
         from app.services.workset import readable_document_ids
 
-        if not await readable_document_ids(
-            db, user, [item.knowledge_document_id]
-        ):
+        if not await readable_document_ids(db, user, [item.knowledge_document_id]):
             return ReadResult(
                 item_id=item.id,
                 title=item.title,
@@ -944,9 +904,7 @@ async def read_item(
             )
 
     content = await db.scalar(
-        select(KnowledgeDocument.content).where(
-            KnowledgeDocument.id == item.knowledge_document_id
-        )
+        select(KnowledgeDocument.content).where(KnowledgeDocument.id == item.knowledge_document_id)
     )
     if content is None:
         return ReadResult(
@@ -963,9 +921,7 @@ async def read_item(
         resolved = await chunks_for_document(db, item.knowledge_document_id)
         chunks = resolved.chunks if resolved else []
         if not chunks:
-            return ReadResult(
-                item_id=item.id, title=item.title, error="This item has no chunks."
-            )
+            return ReadResult(item_id=item.id, title=item.title, error="This item has no chunks.")
         index = max(0, min(int(chunk_index), len(chunks) - 1))
         before = max(0, min(int(expand_before or 0), MAX_EXPAND_CHUNKS))
         after = max(0, min(int(expand_after or 0), MAX_EXPAND_CHUNKS))
@@ -976,10 +932,7 @@ async def read_item(
         notes: list[str] = []
         if truncated:
             text = text[:window]
-            notes.append(
-                f"Truncated at {window} characters. Ask for fewer chunks, or "
-                "raise max_chars."
-            )
+            notes.append(f"Truncated at {window} characters. Ask for fewer chunks, or raise max_chars.")
         if resolved is not None and not resolved.exact:
             # The window is real text; the ORDINAL is not one an embedding
             # would agree with. Say so rather than report a confident index —
@@ -1009,10 +962,7 @@ async def read_item(
             item_id=item.id,
             title=item.title,
             total_chars=total,
-            error=(
-                f"Offset {start} is past the end of this item "
-                f"({total} characters)."
-            ),
+            error=(f"Offset {start} is past the end of this item ({total} characters)."),
         )
     end = min(start + window, total)
     return ReadResult(
@@ -1024,11 +974,7 @@ async def read_item(
         end=end,
         total_chars=total,
         truncated=end < total,
-        note=(
-            f"{total - end} characters remain — continue with offset={end}."
-            if end < total
-            else None
-        ),
+        note=(f"{total - end} characters remain — continue with offset={end}." if end < total else None),
     )
 
 
@@ -1076,9 +1022,7 @@ async def digest(
     )
     # Count separately and fetch only what could possibly be rendered: a digest
     # of the top 20 must not load a 500-item corpus to discover it omitted 480.
-    total_considered = await db.scalar(
-        select(func.count()).select_from(considered.subquery())
-    ) or 0
+    total_considered = await db.scalar(select(func.count()).select_from(considered.subquery())) or 0
     items = (
         (
             await db.execute(
@@ -1104,17 +1048,9 @@ async def digest(
         when = item.occurred_at.date().isoformat() if item.occurred_at else "undated"
         score = "—" if item.priority_score is None else str(item.priority_score)
         summary = item.summary or "(not summarised yet)"
-        corroboration = (
-            f" [corroborated by {item.corroboration_count}]"
-            if item.corroboration_count
-            else ""
-        )
+        corroboration = f" [corroborated by {item.corroboration_count}]" if item.corroboration_count else ""
         evicted = " [content evicted]" if item.status == WORKSET_ITEM_EVICTED_STATUS else ""
-        line = (
-            f"- [{score}] {item.title} ({when}){corroboration}{evicted}\n"
-            f"  {summary}\n"
-            f"  cite: item={item.id}"
-        )
+        line = f"- [{score}] {item.title} ({when}){corroboration}{evicted}\n  {summary}\n  cite: item={item.id}"
         if used + len(line) > budget:
             break
         lines.append(line)
@@ -1198,9 +1134,7 @@ async def list_items(
         conditions.append(WorksetItem.occurred_at <= until)
 
     base = select(WorksetItem).where(*conditions)
-    total = await db.scalar(
-        select(func.count()).select_from(base.subquery())
-    ) or 0
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
     if sort == "date":
         ordering = (
@@ -1217,15 +1151,7 @@ async def list_items(
 
     page = max(1, min(int(limit or LIST_DEFAULT_LIMIT), LIST_MAX_LIMIT))
     start = max(0, int(offset or 0))
-    rows = (
-        (
-            await db.execute(
-                base.order_by(*ordering).limit(page).offset(start)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    rows = (await db.execute(base.order_by(*ordering).limit(page).offset(start))).scalars().all()
     documents = await _document_states(
         db, [row.knowledge_document_id for row in rows if row.status == "pending" and row.knowledge_document_id]
     )
@@ -1418,14 +1344,10 @@ class Progress:
             lines.append(self.breakdown())
         if self.declared_total is not None and self.declared_total != self.added:
             lines.append(
-                f"The caller announced {self.declared_total}; {self.added} are "
-                "present. That gap is unexplained."
+                f"The caller announced {self.declared_total}; {self.added} are present. That gap is unexplained."
             )
         if not self.sealed:
-            lines.append(
-                "Ingestion is NOT sealed, so more may still arrive and none of "
-                "this is final."
-            )
+            lines.append("Ingestion is NOT sealed, so more may still arrive and none of this is final.")
         if self.deferred:
             until = (
                 f" until {self.deferred_until.isoformat(timespec='minutes')}" if self.deferred_until is not None else ""
@@ -1436,10 +1358,7 @@ class Progress:
                 "they are summarised automatically. They are searchable now."
             )
         if self.failed:
-            lines.append(
-                f"{self.failed} item(s) failed permanently and will not "
-                "progress."
-            )
+            lines.append(f"{self.failed} item(s) failed permanently and will not progress.")
         if self.stalled:
             lines.append(
                 f"STALLED: an outstanding item has made no progress for {self.waiting_seconds // 60} minute(s)"
@@ -1514,15 +1433,18 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
     from app.tools.wait_policy import DEFAULT_MAXIMUM_WAIT_TIME
 
     coverage = await coverage_of(db, workset)
-    in_progress = await db.scalar(
-        select(func.count())
-        .select_from(WorksetItem)
-        .where(
-            WorksetItem.workset_id == workset.id,
-            WorksetItem.status == "pending",
-            WorksetItem.claimed_at.is_not(None),
+    in_progress = (
+        await db.scalar(
+            select(func.count())
+            .select_from(WorksetItem)
+            .where(
+                WorksetItem.workset_id == workset.id,
+                WorksetItem.status == "pending",
+                WorksetItem.claimed_at.is_not(None),
+            )
         )
-    ) or 0
+        or 0
+    )
 
     result = Progress(
         declared_total=workset.declared_total,
@@ -1534,11 +1456,7 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
         failed=coverage.failed,
         evicted=coverage.evicted,
         discarded=coverage.discarded,
-        last_progress_at=(
-            workset.last_progress_at.isoformat()
-            if workset.last_progress_at
-            else None
-        ),
+        last_progress_at=(workset.last_progress_at.isoformat() if workset.last_progress_at else None),
         settled=coverage.settled,
         complete=coverage.complete,
         deferred=coverage.deferred,
@@ -1580,15 +1498,11 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
             eta = moving * mean / workers
             low = moving * min(durations) / workers
             high = moving * max(durations) / workers
-            spread = (
-                (sum((d - mean) ** 2 for d in durations) / len(durations)) ** 0.5
-            ) / mean
+            spread = ((sum((d - mean) ** 2 for d in durations) / len(durations)) ** 0.5) / mean
             result.eta_seconds = int(eta)
             result.eta_range = (int(low), int(high))
             result.eta_confidence = (
-                "stable"
-                if len(durations) >= _ETA_SAMPLE_SIZE and spread < _ETA_STABLE_CV
-                else "rough"
+                "stable" if len(durations) >= _ETA_SAMPLE_SIZE and spread < _ETA_STABLE_CV else "rough"
             )
 
     # What to actually pass to `wait`: the estimate, clamped to what a single
@@ -1596,7 +1510,5 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
     # will be clamped out from under it.
     if moving > 0 and not result.stalled:
         estimate = result.eta_seconds or DEFAULT_MAXIMUM_WAIT_TIME
-        result.suggested_wait_seconds = max(
-            5, min(int(estimate), DEFAULT_MAXIMUM_WAIT_TIME)
-        )
+        result.suggested_wait_seconds = max(5, min(int(estimate), DEFAULT_MAXIMUM_WAIT_TIME))
     return result

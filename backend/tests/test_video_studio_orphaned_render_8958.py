@@ -63,7 +63,9 @@ def test_the_reason_says_where_it_stood_and_what_became_of_its_job():
     assert said.startswith("Stalled: no progress for 70 min at 94% (Watching the render")
     assert "no worker holds its lease any more" in said and "Render this revision again" in said
     assert "its job is gone" in jobs.orphan_reason(row, None, timedelta(minutes=16))
-    assert "its job ended (dead_letter)" in jobs.orphan_reason(row, SimpleNamespace(state="dead_letter"), timedelta(minutes=16))
+    assert "its job ended (dead_letter)" in jobs.orphan_reason(
+        row, SimpleNamespace(state="dead_letter"), timedelta(minutes=16)
+    )
     assert "()" not in jobs.orphan_reason(_render(now, stage=None), None, timedelta(minutes=16))
 
 

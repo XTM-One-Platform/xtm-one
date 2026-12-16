@@ -30,8 +30,7 @@ def _assert_release_before_stream(func, func_name: str) -> None:
     stream_pos = source.find("StreamingResponse(")
     assert stream_pos != -1, f"{func_name} must return a StreamingResponse"
     assert release_pos < stream_pos, (
-        f"{func_name}: release_db_connection_before_loop must be called BEFORE "
-        "returning the StreamingResponse"
+        f"{func_name}: release_db_connection_before_loop must be called BEFORE returning the StreamingResponse"
     )
 
 

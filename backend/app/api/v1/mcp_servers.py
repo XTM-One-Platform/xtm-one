@@ -314,9 +314,7 @@ def _to_response(
         can_manage=can_manage,
         discovered_tools=tools,
         tool_count=len(srv.discovered_tools) if srv.discovered_tools else None,
-        tools_discovered_at=(
-            srv.tools_discovered_at.isoformat() if srv.tools_discovered_at else None
-        ),
+        tools_discovered_at=(srv.tools_discovered_at.isoformat() if srv.tools_discovered_at else None),
         call_count=srv.call_count or 0,
         last_called_at=(srv.last_called_at.isoformat() if srv.last_called_at else None),
         vault_secrets=vault_status(srv, vault_viewer if can_manage else None),
@@ -342,9 +340,7 @@ async def list_mcp_servers(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            MCPServer, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(MCPServer, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     servers = result.scalars().all()
     names = await resolve_owner_names(db, servers)
@@ -379,18 +375,14 @@ async def create_mcp_server(
 ):
     """Create a new MCP server configuration."""
     # Only admins can create company-managed servers
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed MCP servers"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed MCP servers")
     _refuse_disabled_stdio(body.transport)
     _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     await require_allowed_token_url(body.token_url)
     relay_group_id = await checked_relay_group_id(db, user=user, value=body.relay_group_id)
     _refuse_stdio_relay(body.transport, relay_group_id)
-    await require_allowed_mcp_server_url(
-        body.url, transport=body.transport, routed=relay_group_id is not None
-    )
+    await require_allowed_mcp_server_url(body.url, transport=body.transport, routed=relay_group_id is not None)
 
     srv = MCPServer(
         user_id=user.id,
@@ -404,9 +396,7 @@ async def create_mcp_server(
         auth_mode=body.auth_mode,
         credential_mode=body.credential_mode,
         client_id_enc=encrypt_value(body.client_id) if body.client_id else None,
-        client_secret_enc=(
-            encrypt_value(body.client_secret) if body.client_secret else None
-        ),
+        client_secret_enc=(encrypt_value(body.client_secret) if body.client_secret else None),
         scopes=body.scopes,
         authorize_url=body.authorize_url,
         token_url=body.token_url,
@@ -443,9 +433,7 @@ async def create_mcp_server(
     )
     await db.commit()
     await db.refresh(srv)
-    return _to_response(
-        srv, can_manage=can_manage(user, srv), owner_name=user.full_name
-    )
+    return _to_response(srv, can_manage=can_manage(user, srv), owner_name=user.full_name)
 
 
 @router.get("/{server_id}", response_model=MCPServerResponse)
@@ -456,14 +444,10 @@ async def get_mcp_server(
 ):
     """Get a single MCP server (must be own, group-shared, company-managed, or admin)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    srv = await get_user_mcp_server(
-        db, user.id, server_id, user_group_ids, is_admin=user.is_admin
-    )
+    srv = await get_user_mcp_server(db, user.id, server_id, user_group_ids, is_admin=user.is_admin)
     owner_name = None
     if srv.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == srv.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == srv.user_id))
         owner_name = owner_row.scalar_one_or_none()
     response = _to_response(
         srv,
@@ -510,9 +494,7 @@ async def update_mcp_server(
     # before the re-point check below, which compares them to the stored ones,
     # so a value sent back as shown changes no destination.
     try:
-        new_args = (
-            restore_masked_args(body.args, srv.args) if body.args is not None else None
-        )
+        new_args = restore_masked_args(body.args, srv.args) if body.args is not None else None
     except MaskedArgumentError:
         raise HTTPException(
             status_code=422,
@@ -530,16 +512,21 @@ async def update_mcp_server(
         except MaskedArgumentError:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    f"The {label} is still masked and does not match the stored "
-                    f"one. Type the full {label} again."
-                ),
+                detail=(f"The {label} is still masked and does not match the stored one. Type the full {label} again."),
             ) from None
         if urls[field] != getattr(body, field):
             setattr(body, field, urls[field])
     # A vault reference the editor could not have written may not follow a
     # destination they chose: such an edit replaces it, or is refused.
-    replaced = {column for column, value in (("headers_enc", body.headers), ("env_enc", body.env), ("client_secret_enc", body.client_secret)) if value is not None}
+    replaced = {
+        column
+        for column, value in (
+            ("headers_enc", body.headers),
+            ("env_enc", body.env),
+            ("client_secret_enc", body.client_secret),
+        )
+        if value is not None
+    }
     if (
         retained := retained_reference_writer_problem(
             srv, replaced=replaced, principal=principal_from(user, user_group_ids)
@@ -612,9 +599,7 @@ async def update_mcp_server(
         srv.client_id_enc = encrypt_value(body.client_id) if body.client_id else None
         srv.dcr_registered_at = None
     if body.client_secret is not None:
-        srv.client_secret_enc = (
-            encrypt_value(body.client_secret) if body.client_secret else None
-        )
+        srv.client_secret_enc = encrypt_value(body.client_secret) if body.client_secret else None
     # A cleared field means "unset", which must land as NULL: an empty string
     # would be a configured-but-blank endpoint that discovery then refuses to
     # fill in (it only fills what is missing).
@@ -699,9 +684,7 @@ async def update_mcp_server(
     await db.refresh(srv)
     owner_name = None
     if srv.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == srv.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == srv.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         srv,
@@ -719,9 +702,7 @@ async def delete_mcp_server(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete an MCP server (creator or admin only)."""
-    srv = await get_manageable_entity(
-        db, MCPServer, user, server_id, action="delete", entity_label="MCP server"
-    )
+    srv = await get_manageable_entity(db, MCPServer, user, server_id, action="delete", entity_label="MCP server")
     await log_audit(
         db,
         user=user,
@@ -739,9 +720,7 @@ async def delete_mcp_server(
     # Purge stale references from all agents' mcp_server_ids (pre-filtered by a
     # text ``contains`` so only rows mentioning the id are loaded).
     sid = str(srv.id)
-    agents_result = await db.execute(
-        select(Agent).where(cast(Agent.mcp_server_ids, Text).contains(sid))
-    )
+    agents_result = await db.execute(select(Agent).where(cast(Agent.mcp_server_ids, Text).contains(sid)))
     for agent in agents_result.scalars().all():
         if agent.mcp_server_ids and sid in agent.mcp_server_ids:
             agent.mcp_server_ids = [v for v in agent.mcp_server_ids if v != sid]
@@ -785,10 +764,7 @@ async def discover_mcp_oauth(
         # loopback host is exactly how a locally-run MCP server is reached.
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Enter an https:// URL for the MCP server "
-                "(http:// is accepted only for localhost)"
-            ),
+            detail=("Enter an https:// URL for the MCP server (http:// is accepted only for localhost)"),
         )
 
     # One call fans out to several outbound requests against a caller-chosen
@@ -807,9 +783,7 @@ async def discover_mcp_oauth(
     route = None
     relay_group_id = await checked_relay_group_id(db, user=user, value=body.relay_group_id)
     if relay_group_id is not None:
-        route = (
-            await load_egress_routes(db, [("mcp_server", "discovery", relay_group_id)])
-        ).get("discovery")
+        route = (await load_egress_routes(db, [("mcp_server", "discovery", relay_group_id)])).get("discovery")
 
     # Authenticating the caller opened a transaction that would pin a pool
     # connection for the whole probe chain (up to DISCOVERY_BUDGET_SECONDS of
@@ -831,9 +805,7 @@ async def discover_mcp_oauth(
     # it — and left the form with nothing to pre-fill in exactly the case the
     # operator most needs to see (a server that publishes no registration
     # endpoint, where the conventional ``{origin}/register`` is the only lead).
-    registration_url = endpoints.registration_url or fallback_registration_url(
-        endpoints
-    )
+    registration_url = endpoints.registration_url or fallback_registration_url(endpoints)
 
     return MCPOAuthDiscoveryResponse(
         authorize_url=endpoints.authorize_url,
@@ -844,9 +816,7 @@ async def discover_mcp_oauth(
         scopes=endpoints.scopes,
         issuer=endpoints.issuer,
         discovered=endpoints.discovered,
-        supports_dynamic_registration=bool(
-            registration_url and security_option("mcp_outbound_dcr_enabled")
-        ),
+        supports_dynamic_registration=bool(registration_url and security_option("mcp_outbound_dcr_enabled")),
     )
 
 
@@ -881,9 +851,7 @@ async def start_mcp_oauth(
         # the server row, exactly like the shared API key of a header-authenticated
         # company-managed server — so authorizing it grants every user of the
         # platform that access. Only an admin may do so.
-        require_admin_for_company_managed(
-            srv, user, "Only admins can authorize a company-managed MCP server"
-        )
+        require_admin_for_company_managed(srv, user, "Only admins can authorize a company-managed MCP server")
     # per_user: anyone who can see the server connects their own account; the
     # callback stores it on their own credential, never on the server row.
 
@@ -980,9 +948,7 @@ async def test_mcp_server(
     call fails. It is returned both when the endpoint answered ``401`` and when
     it connected but advertises OAuth protection with no credential in hand.
     """
-    srv = await get_manageable_entity(
-        db, MCPServer, user, server_id, action="test", entity_label="MCP server"
-    )
+    srv = await get_manageable_entity(db, MCPServer, user, server_id, action="test", entity_label="MCP server")
 
     from app.services.mcp_user_credentials import credential_for_runtime
     from app.tools.mcp_client import STDIO_DISABLED, MCPManager
@@ -1026,10 +992,7 @@ async def test_mcp_server(
         "tool_count": test_result.get("tool_count"),
     }
     if status_value == "auth_required":
-        safe_result["message"] = (
-            "This server requires authorization. Connect it with OAuth to "
-            "allow tool calls."
-        )
+        safe_result["message"] = "This server requires authorization. Connect it with OAuth to allow tool calls."
         # Tells the UI whether the fix is one click (OAuth is configured) or
         # needs the auth mode switched over first.
         safe_result["oauth_configured"] = srv.auth_mode == "oauth"
@@ -1047,9 +1010,7 @@ async def test_mcp_server(
         # sentence of _refuse_disabled_stdio says so.
         safe_result["message"] = test_result["message"]
     elif status_value != "ok":
-        safe_result["message"] = (
-            "Connection test failed. Check the server configuration."
-        )
+        safe_result["message"] = "Connection test failed. Check the server configuration."
     return safe_result
 
 
@@ -1061,9 +1022,7 @@ async def test_mcp_tool(
     db: AsyncSession = Depends(get_db),
 ):
     """Test a single MCP tool by executing it with provided arguments."""
-    srv = await get_manageable_entity(
-        db, MCPServer, user, server_id, action="test tool on", entity_label="MCP server"
-    )
+    srv = await get_manageable_entity(db, MCPServer, user, server_id, action="test tool on", entity_label="MCP server")
 
     from app.services.mcp_user_credentials import credential_for_runtime
     from app.tools.base import ToolCall
@@ -1140,9 +1099,7 @@ async def refresh_mcp_tools(
     await db.refresh(srv)
     owner_name = None
     if srv.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == srv.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == srv.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         srv,
@@ -1172,9 +1129,7 @@ async def export_mcp_server(
     from fastapi.responses import JSONResponse
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    srv = await get_user_mcp_server(
-        db, user.id, server_id, user_group_ids, is_admin=user.is_admin
-    )
+    srv = await get_user_mcp_server(db, user.id, server_id, user_group_ids, is_admin=user.is_admin)
     redact = not can_manage(user, srv, user_group_ids)
 
     def _url(value: str | None) -> str | None:
@@ -1203,11 +1158,7 @@ async def export_mcp_server(
     safe_name = srv.name.lower().replace(" ", "-")
     return JSONResponse(
         content=bundle,
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"mcp-server-{safe_name}.json"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"mcp-server-{safe_name}.json")},
     )
 
 
@@ -1280,16 +1231,10 @@ def _refusal_detail(exc: DestinationRefusedError, *, url: str | None = None) -> 
     """
     where = f" ({url})" if url else ""
     if exc.reason == UNUSABLE_TRANSPORT_UNVERIFIED:
-        return (
-            f"A configuration URL must use https{where}. Plain http is refused "
-            "rather than silently upgraded."
-        )
+        return f"A configuration URL must use https{where}. Plain http is refused rather than silently upgraded."
     if exc.reason == UNUSABLE_CARD_MALFORMED:
         return f"That is not a usable URL{where}."
-    return (
-        f"That URL points somewhere this platform will not fetch from{where}: "
-        f"{str(exc).rstrip('.')}."
-    )
+    return f"That URL points somewhere this platform will not fetch from{where}: {str(exc).rstrip('.')}."
 
 
 class _NoDocumentError(Exception):
@@ -1328,9 +1273,7 @@ def _no_document(url: str, exc: Exception) -> HTTPException:
         # traceback, whose exception line could quote the URL in full.
         level = logging.WARNING
         cause = f"unexpected {type(exc).__name__}: {format_exception_message(exc)}"
-    logger.log(
-        level, "MCP configuration fetch from %s failed: %s", _url_host(url), _hosts_only(cause)
-    )
+    logger.log(level, "MCP configuration fetch from %s failed: %s", _url_host(url), _hosts_only(cause))
     return HTTPException(status_code=400, detail=_CONFIG_FETCH_FAILED_DETAIL)
 
 
@@ -1350,9 +1293,7 @@ def _checked_config_url(url: str) -> str:
     except (httpx.InvalidURL, ValueError) as exc:
         # Neither parser can read it (a port out of range, a stray control
         # character, an unbalanced bracket): the guard's own "malformed" answer.
-        refusal = DestinationRefusedError(
-            format_exception_message(exc), reason=UNUSABLE_CARD_MALFORMED
-        )
+        refusal = DestinationRefusedError(format_exception_message(exc), reason=UNUSABLE_CARD_MALFORMED)
         raise HTTPException(status_code=400, detail=_refusal_detail(refusal, url=url)) from exc
     return target
 
@@ -1515,9 +1456,7 @@ async def preview_mcp_config_import(
     splitting this from the import itself.
     """
     if bool(body.content) == bool(body.url):
-        raise HTTPException(
-            status_code=400, detail="Provide either a file's content or a URL, not both."
-        )
+        raise HTTPException(status_code=400, detail="Provide either a file's content or a URL, not both.")
 
     raw = body.content
     if body.url:
@@ -1660,9 +1599,7 @@ async def import_mcp_config(
             command=candidate.command if candidate.transport == "stdio" else None,
             args=candidate.args if candidate.transport == "stdio" else None,
             env_enc=(
-                encrypt_value(json.dumps(candidate.env))
-                if candidate.transport == "stdio" and candidate.env
-                else None
+                encrypt_value(json.dumps(candidate.env)) if candidate.transport == "stdio" and candidate.env else None
             ),
             url=candidate.url if candidate.transport != "stdio" else None,
             headers_enc=(
@@ -1699,11 +1636,7 @@ async def import_mcp_config(
         )
         await db.commit()
         await db.refresh(srv)
-        created.append(
-            _to_response(
-                srv, can_manage=can_manage(user, srv), owner_name=user.full_name
-            )
-        )
+        created.append(_to_response(srv, can_manage=can_manage(user, srv), owner_name=user.full_name))
 
     return MCPConfigImportResponse(created=created, failed=failed)
 
@@ -1722,13 +1655,9 @@ async def import_mcp_server(
 ):
     """Import an MCP server from an export bundle."""
     if body.version != 1:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export version: {body.version}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export version: {body.version}")
     if body.export_type != "mcp_server":
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export type: {body.export_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export type: {body.export_type}")
 
     data = body.mcp_server
     if not data.get("name"):
@@ -1740,9 +1669,7 @@ async def import_mcp_server(
     # An export bundle is untyped JSON: held to what the form's model checks.
     transport = data.get("transport", "sse")
     if transport not in {"stdio", "sse", "streamable_http"}:
-        raise HTTPException(
-            status_code=422, detail="transport must be one of stdio, sse, streamable_http"
-        )
+        raise HTTPException(status_code=422, detail="transport must be one of stdio, sse, streamable_http")
     _refuse_disabled_stdio(transport)
     if data.get("auth_mode") not in {None, "headers", "oauth"}:
         raise HTTPException(status_code=422, detail="auth_mode must be headers or oauth")
@@ -1787,6 +1714,4 @@ async def import_mcp_server(
     )
     await db.commit()
     await db.refresh(srv)
-    return _to_response(
-        srv, can_manage=can_manage(user, srv), owner_name=user.full_name
-    )
+    return _to_response(srv, can_manage=can_manage(user, srv), owner_name=user.full_name)

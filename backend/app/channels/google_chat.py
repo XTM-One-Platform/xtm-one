@@ -96,9 +96,7 @@ class GoogleChatChannel(BaseChannel):
         )
 
         creds_str = (
-            self.credentials_json
-            if isinstance(self.credentials_json, str)
-            else json.dumps(self.credentials_json)
+            self.credentials_json if isinstance(self.credentials_json, str) else json.dumps(self.credentials_json)
         )
         cache_key = app_token_cache_key("googlechat_bot", creds_str)
         cached = get_cached_app_token(cache_key)
@@ -109,9 +107,7 @@ class GoogleChatChannel(BaseChannel):
             import jwt as pyjwt
 
             creds = (
-                json.loads(self.credentials_json)
-                if isinstance(self.credentials_json, str)
-                else self.credentials_json
+                json.loads(self.credentials_json) if isinstance(self.credentials_json, str) else self.credentials_json
             )
 
             now = int(time.time())
@@ -136,9 +132,7 @@ class GoogleChatChannel(BaseChannel):
                 if resp.status_code == 200:
                     token_data = resp.json()
                     token = token_data["access_token"]
-                    set_cached_app_token(
-                        cache_key, token, token_data.get("expires_in", 3600)
-                    )
+                    set_cached_app_token(cache_key, token, token_data.get("expires_in", 3600))
                     return token
                 logger.error("Google Chat OAuth failed: %s", resp.text[:500])
         except ImportError:
@@ -390,9 +384,7 @@ async def googlechat_webhook(request: Request) -> JSONResponse:
     if project_number:
         auth_header = request.headers.get("Authorization", "")
         token = auth_header.removeprefix("Bearer ").strip()
-        if not token or not await asyncio.to_thread(
-            _verify_google_chat_jwt, token, project_number
-        ):
+        if not token or not await asyncio.to_thread(_verify_google_chat_jwt, token, project_number):
             logger.warning("Google Chat webhook rejected: invalid bearer JWT")
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
     else:
@@ -584,9 +576,7 @@ async def _process_googlechat_message(
                 )
                 await channel.send_message(error_msg)
             except Exception as send_exc:
-                logger.debug(
-                    "Failed to send error message to Google Chat: %s", format_exception_message(send_exc)
-                )
+                logger.debug("Failed to send error message to Google Chat: %s", format_exception_message(send_exc))
 
 
 # ── Decision cards (#842, S11) ───────────────────────────────────────────────

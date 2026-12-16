@@ -68,9 +68,7 @@ class FlowEventType(Base):
 
     __tablename__ = "flow_event_types"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -88,12 +86,8 @@ class FlowEventType(Base):
     # Standard three-tier visibility (own / group-shared / company-managed),
     # same columns as Flow so `user_visible_query` applies unchanged.
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
@@ -103,19 +97,11 @@ class FlowEventType(Base):
     # shared entity without them raises ``AttributeError`` at query-build time
     # on the non-admin branch — which is how every flow endpoint 500ed for
     # non-admin users once the builder shipped unflagged.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -128,9 +114,7 @@ class FlowEvent(Base):
 
     __tablename__ = "flow_events"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     event_type_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("flow_event_types.id", ondelete="CASCADE"),
@@ -145,12 +129,8 @@ class FlowEvent(Base):
         nullable=True,
         index=True,
     )
-    flow_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True, index=True
-    )
-    run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True, index=True
-    )
+    flow_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
 
     # run | flow | global — see EVENT_SCOPES.
     scope: Mapped[str] = mapped_column(String(10), nullable=False, default="flow")
@@ -163,15 +143,11 @@ class FlowEvent(Base):
     # EVENT_CHAIN_MAX_DEPTH when starting listener runs.
     chain_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
 
     __table_args__ = (
         CheckConstraint("chain_depth >= 0", name="ck_flow_events_chain_depth"),
-        CheckConstraint(
-            "scope IN ('run','flow','global')", name="ck_flow_events_scope"
-        ),
+        CheckConstraint("scope IN ('run','flow','global')", name="ck_flow_events_scope"),
         # Supersede lookup for platform events that re-fire for the SAME
         # subject — today the memory events, whose emitter deletes an
         # entry's older emissions when it writes a newer one. Without this the

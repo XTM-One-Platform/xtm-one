@@ -29,18 +29,13 @@ _TOOL = ToolDefinition(
 _SPEC = {
     "spec": {
         "title": "Quarterly threat review",
-        "slides": [
-            {"id": f"s{i}", "layout": "content", "title": f"Slide {i}", "notes": "n" * 40}
-            for i in range(40)
-        ],
+        "slides": [{"id": f"s{i}", "layout": "content", "title": f"Slide {i}", "notes": "n" * 40} for i in range(40)],
     }
 }
 
 
 def _sse(events: list[dict]) -> bytes:
-    return "".join(
-        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
-    ).encode()
+    return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()
 
 
 def _message_start() -> dict:
@@ -124,9 +119,7 @@ def _text_events() -> list[dict]:
 def _provider(events: list[dict], sent: list[dict]) -> AnthropicProvider:
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
-        return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(events)
-        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(events))
 
     provider = AnthropicProvider(api_key="test-key")
     provider.client = anthropic.AsyncAnthropic(
@@ -162,9 +155,7 @@ async def test_a_tool_round_streams_from_the_raw_events(no_sdk_accumulation):
     assert sent[0]["stream"] is True
     assert response.stop_reason == "tool_use"
     assert response.content == "Building."
-    assert [(call.id, call.name) for call in response.tool_calls] == [
-        ("toolu_1", "generate_presentation")
-    ]
+    assert [(call.id, call.name) for call in response.tool_calls] == [("toolu_1", "generate_presentation")]
     assert response.tool_calls[0].arguments == _SPEC
     assert response.usage["input_tokens"] == 120
     assert response.usage["output_tokens"] == 900

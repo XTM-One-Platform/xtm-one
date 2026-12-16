@@ -126,9 +126,7 @@ async def test_concurrent_callers_initialize_at_most_once(monkeypatch):
 
     monkeypatch.setattr(lt, "_blocking_init_and_auth", _failing)
 
-    results = await asyncio.gather(
-        *[lt.get_langfuse_client(_FakeDB(_enabled_config())) for _ in range(5)]
-    )
+    results = await asyncio.gather(*[lt.get_langfuse_client(_FakeDB(_enabled_config())) for _ in range(5)])
 
     assert all(r is None for r in results)
     # Single-flight: the lock winner runs the init and arms the cooldown; the

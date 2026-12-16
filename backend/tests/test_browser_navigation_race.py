@@ -366,7 +366,9 @@ async def test_a_title_is_not_read_on_a_url_the_policy_blocks(install_page):
     result = await _call({"action": "click", "selector": "#save"})
 
     assert result.is_error is False
-    assert result.content.endswith("(title unavailable: the page moved to a URL the browser's URL policy does not allow)")
+    assert result.content.endswith(
+        "(title unavailable: the page moved to a URL the browser's URL policy does not allow)"
+    )
     page.evaluate.assert_not_awaited()
 
 
@@ -392,7 +394,9 @@ async def test_navigate_answers_where_the_document_says_it_is_not_the_committed_
     result = await browser_tool.browser_navigate("agent:conv", SPA_B)
 
     assert result.startswith(f"Navigated to: {SPA_A}\nTitle: Assignment\n")
-    assert result.endswith(f"Note: not the requested {SPA_B} (a redirect or the application's own routing); scripts run on {SPA_A}.")
+    assert result.endswith(
+        f"Note: not the requested {SPA_B} (a redirect or the application's own routing); scripts run on {SPA_A}."
+    )
     page.wait_for_load_state.assert_awaited_once_with("load", timeout=browser_tool.ACTION_TIMEOUT_MS)
 
 

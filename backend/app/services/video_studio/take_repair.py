@@ -492,7 +492,9 @@ async def painted_from_mp4(
     height = max(2, round(width * size[1] / max(size[0], 1)))
     # Streamed: a 300 s take is 18,000 thumbnails, only the one before is held.
     moved = _Changes()
-    changed = [moved(thumb) async for thumb in encoder.iter_gray_frames(str(mp4_path), width=width, height=height, fps=fps)]
+    changed = [
+        moved(thumb) async for thumb in encoder.iter_gray_frames(str(mp4_path), width=width, height=height, fps=fps)
+    ]
     times = [index / fps for index in range(len(changed))]
     picked = select_painted(times, changed, spans=paced_spans(events), faults=fault_spans(capture))
     files = await encoder.extract_frames(str(mp4_path), picked, fps=fps, out_dir=str(workdir))
@@ -530,7 +532,9 @@ def repaired(events: list[dict], faults: Sequence[tuple[float, float]] = ()) -> 
         {"t": [round(s.start, 3), round(s.end, 3)], "what": "drawn again at its rate", "painted": round(s.painted, 1)}
         for s in paced_spans(events)
     ]
-    found += [{"t": [round(a, 3), round(b, 3)], "what": "off-scale frames dropped, the frame before holds"} for a, b in faults]
+    found += [
+        {"t": [round(a, 3), round(b, 3)], "what": "off-scale frames dropped, the frame before holds"} for a, b in faults
+    ]
     return sorted(found, key=lambda entry: entry["t"][0])
 
 
@@ -615,6 +619,7 @@ def repair_words(capture: dict | None) -> str:
     said = "; ".join(f"{s['t'][0]:.1f}-{s['t'][1]:.1f} s {s['what']}" for s in spans[:12]) or "no stretch needed it"
     more = f" (+{len(spans) - 12} more)" if len(spans) > 12 else ""
     left = found.get("residual") or []
-    tail = ("Residual, record it again for these: " + "; ".join(left)) if left else "No residual: nothing to record again."
+    tail = (
+        ("Residual, record it again for these: " + "; ".join(left)) if left else "No residual: nothing to record again."
+    )
     return f"Repaired from recording `{found.get('of')}` from {source}: {said}{more}. {tail}."
-

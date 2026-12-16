@@ -27,12 +27,8 @@ from ._common import (
 )
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def list_servicenow_catalog_items(
-        text: str = "", limit: int = 20, offset: int = 0
-    ) -> str:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def list_servicenow_catalog_items(text: str = "", limit: int = 20, offset: int = 0) -> str:
         """Browse/search orderable Service Catalog items; returns their sys_ids.
 
         ``text`` searches item names/descriptions. Use the returned item sys_id
@@ -88,10 +84,8 @@ def register(
 
         def _fmt(v: dict[str, Any]) -> str:
             mandatory = disp(v.get("mandatory")) in ("true", "True", "1")
-            return (
-                f"  {disp(v.get('name')) or '?'} ({disp(v.get('label'))})"
-                f" - type {disp(v.get('type'))}"
-                + (" [MANDATORY]" if mandatory else "")
+            return f"  {disp(v.get('name')) or '?'} ({disp(v.get('label'))}) - type {disp(v.get('type'))}" + (
+                " [MANDATORY]" if mandatory else ""
             )
 
         return format_entity_list(variables, _fmt, noun="variable")
@@ -189,9 +183,7 @@ def register(
         Filter to one parent request by its number (REQ...) or sys_id via
         ``request``, or pass a raw ``query``.
         """
-        filters: dict[str, Any] = {
-            "active": None if active is None else ("true" if active else "false")
-        }
+        filters: dict[str, Any] = {"active": None if active is None else ("true" if active else "false")}
         if request and request.strip():
             req = request.strip()
             # RITMs link to their parent via the ``request`` reference; accept a
@@ -223,9 +215,7 @@ def register(
         )
 
     executor.register("list_servicenow_catalog_items", list_servicenow_catalog_items)
-    executor.register(
-        "get_servicenow_catalog_item_variables", get_servicenow_catalog_item_variables
-    )
+    executor.register("get_servicenow_catalog_item_variables", get_servicenow_catalog_item_variables)
     executor.register("order_servicenow_catalog_item", order_servicenow_catalog_item)
     executor.register("list_servicenow_requests", list_servicenow_requests)
     executor.register("list_servicenow_request_items", list_servicenow_request_items)
@@ -261,9 +251,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "item_sys_id": {"type": "string", "description": "Catalog item sys_id"}
-                },
+                "properties": {"item_sys_id": {"type": "string", "description": "Catalog item sys_id"}},
                 "required": ["item_sys_id"],
             },
             source=_SOURCE,
@@ -299,8 +287,7 @@ def register(
         ToolDefinition(
             name="list_servicenow_requests",
             description=(
-                "List Service Catalog requests (sc_request / REQ records), "
-                "newest-first. active defaults to true."
+                "List Service Catalog requests (sc_request / REQ records), newest-first. active defaults to true."
             ),
             input_schema={
                 "type": "object",

@@ -104,9 +104,7 @@ class TestNotGatedOnChat:
 
         assert not hasattr(hooks, "is_chat_enabled")
         code_lines = [
-            line
-            for line in pyi.getsource(hooks).splitlines()
-            if line.strip().startswith(("import ", "from "))
+            line for line in pyi.getsource(hooks).splitlines() if line.strip().startswith(("import ", "from "))
         ]
         assert not [line for line in code_lines if "is_chat_" in line]
 
@@ -632,9 +630,7 @@ class TestAutomaticRevocationIsAccountable:
 
         owner, run_as = uuid.uuid4(), uuid.uuid4()
         session = self._revoke(owner_id=owner, run_as_id=run_as)
-        recipients = {
-            o.user_id for o in session.new if isinstance(o, Activity)
-        }
+        recipients = {o.user_id for o in session.new if isinstance(o, Activity)}
         assert recipients == {owner, run_as}
 
     def test_owner_who_is_the_run_as_user_is_notified_once(self):
@@ -650,9 +646,7 @@ class TestAutomaticRevocationIsAccountable:
 
         run_as = uuid.uuid4()
         session = self._revoke(owner_id=None, run_as_id=run_as)
-        recipients = {
-            o.user_id for o in session.new if isinstance(o, Activity)
-        }
+        recipients = {o.user_id for o in session.new if isinstance(o, Activity)}
         assert recipients == {run_as}
 
 
@@ -702,9 +696,7 @@ class TestRevocationAndRebindingInOneFlush:
             # would fail for a reason that has nothing to do with what this
             # test is about.
             if "a2a_integration_settings" in str(_stmt):
-                return TestRevocationAndRebindingInOneFlush._Result(
-                    [(i, "inbound") for i in self._inbound_ids]
-                )
+                return TestRevocationAndRebindingInOneFlush._Result([(i, "inbound") for i in self._inbound_ids])
             # Every exposure lookup answers from the same list — including the
             # one the sync half makes AFTER the revocation, which is the
             # point: the database still reads ``revoked_at IS NULL`` for a row
@@ -729,15 +721,11 @@ class TestRevocationAndRebindingInOneFlush:
         return agent
 
     def _live(self, agent, run_as):
-        return A2AExposure(
-            agent_id=agent.id, card_token="old-token", run_as_user_id=run_as
-        )
+        return A2AExposure(agent_id=agent.id, card_token="old-token", run_as_user_id=run_as)
 
     def test_sharing_change_plus_new_binding_leaves_a_live_exposure(self):
         owner = uuid.uuid4()
-        agent = self._persistent(
-            user_id=owner, enabled=True, shared_group_ids=["g1"]
-        )
+        agent = self._persistent(user_id=owner, enabled=True, shared_group_ids=["g1"])
         agent.integration_bindings = {}
         old = self._live(agent, owner)
         # The integration bound below faces inward, so exposure follows it.

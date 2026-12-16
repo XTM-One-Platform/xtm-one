@@ -23,9 +23,7 @@ from app.tools.base import ToolCall
 # ---------------------------------------------------------------------------
 
 
-def _make_executor_with_tool(
-    tool_name: str, has_var_keyword: bool = False
-) -> _SafeIntegrationExecutor:
+def _make_executor_with_tool(tool_name: str, has_var_keyword: bool = False) -> _SafeIntegrationExecutor:
     """Build a _SafeIntegrationExecutor with a single registered handler."""
 
     if has_var_keyword:

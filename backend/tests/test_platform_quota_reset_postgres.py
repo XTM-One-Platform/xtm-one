@@ -61,10 +61,7 @@ def _real_global_baseline(monkeypatch):
 
 
 def _now_keys() -> dict[str, str]:
-    return {
-        period: quota._current_period_key(period)
-        for period in ("daily", "monthly", "yearly")
-    }
+    return {period: quota._current_period_key(period) for period in ("daily", "monthly", "yearly")}
 
 
 def _reset_code(key, **claims) -> str:
@@ -77,9 +74,7 @@ async def _commit_fails():
 
 async def _global_rows(session) -> dict[tuple[str, str], int]:
     rows = (
-        await session.execute(
-            select(QuotaGlobalUsage.usage_type, QuotaGlobalUsage.period, QuotaGlobalUsage.count)
-        )
+        await session.execute(select(QuotaGlobalUsage.usage_type, QuotaGlobalUsage.period, QuotaGlobalUsage.count))
     ).all()
     return {(row.usage_type, row.period): row.count for row in rows}
 
@@ -137,18 +132,14 @@ async def _seed_platform_usage(session, redis: _FakeRedis, user_id: uuid.UUID) -
 
 
 @pytest.mark.asyncio
-async def test_a_reset_clears_the_named_counters_of_the_current_windows_only(
-    monkeypatch, redis
-):
+async def test_a_reset_clears_the_named_counters_of_the_current_windows_only(monkeypatch, redis):
     key = _signing_key(monkeypatch)
     now = _now_keys()
     async with _temp_database() as session_factory:
         async with session_factory() as session:
             user = await _seed_user(session)
             await _seed_platform_usage(session, redis, user.id)
-            result = await redeem_support_code(
-                session, _reset_code(key, note="POC-118"), user.id
-            )
+            result = await redeem_support_code(session, _reset_code(key, note="POC-118"), user.id)
 
             assert result["kind"] == PLATFORM_QUOTA_RESET_KIND
             assert result["note"] == "POC-118"
@@ -210,9 +201,7 @@ async def test_a_narrowed_reset_leaves_the_windows_it_does_not_name(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_the_ceiling_lets_work_through_again_once_the_reset_committed(
-    monkeypatch, redis
-):
+async def test_the_ceiling_lets_work_through_again_once_the_reset_committed(monkeypatch, redis):
     """The point of the code: the license ceiling refused every run, and after
     the reset it admits them again. The counter is gone from both stores, so
     the gate reads it back from the database - like after a Redis loss - and
@@ -273,9 +262,7 @@ async def test_the_write_of_the_platform_counters_brings_nothing_back(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_a_reset_whose_commit_fails_changes_nothing_and_keeps_the_code(
-    monkeypatch, redis
-):
+async def test_a_reset_whose_commit_fails_changes_nothing_and_keeps_the_code(monkeypatch, redis):
     """The reset commits the redemption with the clear. When that commit
     fails, neither lands: the rows roll back, the counters Redis alone held
     come back from the stash, and the code can be redeemed again."""
@@ -305,9 +292,7 @@ async def test_a_reset_whose_commit_fails_changes_nothing_and_keeps_the_code(
 
 
 @pytest.mark.asyncio
-async def test_a_reset_behind_a_stuck_write_of_the_platform_counters_changes_nothing(
-    monkeypatch, redis
-):
+async def test_a_reset_behind_a_stuck_write_of_the_platform_counters_changes_nothing(monkeypatch, redis):
     """The write of the platform-wide counters holds its lock for one
     statement. One that keeps it past the bounded wait refuses the reset
     before anything is cleared, and the code stays unused."""
@@ -337,9 +322,7 @@ async def test_a_reset_behind_a_stuck_write_of_the_platform_counters_changes_not
 
 
 @pytest.mark.asyncio
-async def test_a_read_back_waits_for_a_reset_in_flight_and_reads_what_it_left(
-    monkeypatch, redis
-):
+async def test_a_read_back_waits_for_a_reset_in_flight_and_reads_what_it_left(monkeypatch, redis):
     """A gate that misses the counter while the reset has not committed yet
     must not read the row the reset is deleting: it waits on the lock the
     reset holds, then reads none (committed) - 0, not the old mark."""
@@ -361,15 +344,11 @@ async def test_a_read_back_waits_for_a_reset_in_flight_and_reads_what_it_left(
                 await real_commit()
 
             admin_session.commit = _held_commit
-            reset = asyncio.create_task(
-                quota.reset_platform_quota_usage(admin_session, ["agentic"], ["daily"])
-            )
+            reset = asyncio.create_task(quota.reset_platform_quota_usage(admin_session, ["agentic"], ["daily"]))
             await asyncio.wait_for(committing.wait(), timeout=10)
             # The counter has left Redis; the row is deleted but not committed.
             assert quota._global_usage_key("agentic", now["daily"]) not in redis.store
-            read = asyncio.create_task(
-                quota._get_global_count(redis, "agentic", now["daily"])
-            )
+            read = asyncio.create_task(quota._get_global_count(redis, "agentic", now["daily"]))
             await asyncio.sleep(0.3)
             assert not read.done(), "the read-back did not wait for the reset"
             released.set()
@@ -429,9 +408,7 @@ async def test_the_route_commits_its_audit_row_with_the_reset(monkeypatch, redis
 
 
 @pytest.mark.asyncio
-async def test_the_route_answers_a_busy_flush_with_a_503_and_no_audit_row(
-    monkeypatch, redis
-):
+async def test_the_route_answers_a_busy_flush_with_a_503_and_no_audit_row(monkeypatch, redis):
     key = _signing_key(monkeypatch)
     monkeypatch.setattr(quota, "_PLATFORM_RESET_GLOBAL_LOCK_WAIT_SECONDS", 0.2)
     async with _temp_database() as session_factory:
@@ -479,6 +456,4 @@ async def test_the_route_still_recharges_the_failure_pools(monkeypatch, redis):
         assert result["code_id"] == "recharge-9"
         assert result["truncated"] is False
         audit = await _audit_rows(session_factory)
-        assert [row.summary for row in audit] == [
-            "Recharged all agent failure pools with support code recharge-9"
-        ]
+        assert [row.summary for row in audit] == ["Recharged all agent failure pools with support code recharge-9"]

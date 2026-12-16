@@ -304,8 +304,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             lines.append(
                 f"{s.get('displayName', s.get('name', 'Untitled'))}\n"
                 f"  Site ID: {s.get('id', '')}\n"
-                f"  URL: {s.get('webUrl', '')}"
-                + (f"\n  Description: {desc}" if desc else "")
+                f"  URL: {s.get('webUrl', '')}" + (f"\n  Description: {desc}" if desc else "")
             )
         # Report the total discovered, not just the returned subset, so the
         # no-query aggregation path doesn't undercount when more sites exist.
@@ -359,10 +358,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             g
             for g in groups
             if g.get("id")
-            and (
-                "Unified" in (g.get("groupTypes") or [])
-                or "Team" in (g.get("resourceProvisioningOptions") or [])
-            )
+            and ("Unified" in (g.get("groupTypes") or []) or "Team" in (g.get("resourceProvisioningOptions") or []))
         ]
 
         sem = asyncio.Semaphore(_MICROSOFT_CONCURRENCY)
@@ -502,11 +498,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         count = max(1, min(count, 50))
         folder_rel = folder.strip().strip("/")
         is_root = folder_rel == "" or folder_rel == "root"
-        path = (
-            "root/children"
-            if is_root
-            else f"root:/{_encode_drive_path(folder_rel)}:/children"
-        )
+        path = "root/children" if is_root else f"root:/{_encode_drive_path(folder_rel)}:/children"
         async with _client() as client:
             drive_base, by_address, err = await _site_drive_base(ctx, client, site_id)
             if err:
@@ -544,9 +536,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 rel_path = name if is_root else f"{folder_rel}/{name}"
                 is_folder = "folder" in item
                 prefix = "[Folder] " if is_folder else ""
-                size_info = (
-                    f" ({item.get('size', 0)} bytes)" if not is_folder else ""
-                )
+                size_info = f" ({item.get('size', 0)} bytes)" if not is_folder else ""
                 lines.append(
                     "\n".join(
                         [

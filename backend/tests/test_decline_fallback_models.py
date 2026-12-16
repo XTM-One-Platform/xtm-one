@@ -266,9 +266,7 @@ async def test_the_same_provider_keeps_the_structured_output_and_the_effort(call
     schema = {"type": "json_schema", "schema": {"type": "object"}}
 
     if call is _stream:
-        chunks = wrapper.chat_stream(
-            _messages(), model=_SONNET, structured_output=schema, reasoning_effort="high"
-        )
+        chunks = wrapper.chat_stream(_messages(), model=_SONNET, structured_output=schema, reasoning_effort="high")
         assert "".join([c async for c in chunks]) == "answered by claude-sonnet-5"
     else:
         method = wrapper.chat if call is _chat else wrapper.chat_stream_with_tools
@@ -284,9 +282,7 @@ async def test_another_provider_still_gets_neither():
     other = _Provider("openai")
     wrapper = FailoverLLMProvider(primary=primary, fallbacks=[other])
 
-    await wrapper.chat(
-        _messages(), model=_SONNET, structured_output={"type": "json_schema"}, reasoning_effort="high"
-    )
+    await wrapper.chat(_messages(), model=_SONNET, structured_output={"type": "json_schema"}, reasoning_effort="high")
 
     _, fallback_kwargs = other.calls[0]
     assert "structured_output" not in fallback_kwargs
@@ -337,7 +333,10 @@ async def test_later_calls_skip_the_declined_model(call):
     # One decline on the first call; the next two go straight to the answer.
     assert answers == ["answered by claude-sonnet-5"] * 3
     assert primary.models_called == [
-        _SONNET, "claude-sonnet-5", "claude-sonnet-5", "claude-sonnet-5",
+        _SONNET,
+        "claude-sonnet-5",
+        "claude-sonnet-5",
+        "claude-sonnet-5",
     ]
     assert wrapper.last_model == "claude-sonnet-5"
 
@@ -351,7 +350,10 @@ async def test_the_run_stays_on_the_second_fallback_once_it_answers(call):
     await call(wrapper)
 
     assert primary.models_called == [
-        _SONNET, "claude-sonnet-5", "claude-opus-4-8", "claude-opus-4-8",
+        _SONNET,
+        "claude-sonnet-5",
+        "claude-opus-4-8",
+        "claude-opus-4-8",
     ]
     assert wrapper.last_model == "claude-opus-4-8"
 
@@ -451,9 +453,7 @@ class _Session:
     ("model", "wrapped"),
     [(_SONNET, True), ("claude-opus-5-5", True), ("claude-sonnet-4-6", False)],
 )
-def test_a_single_anthropic_provider_is_wrapped_for_a_model_with_declared_fallbacks(
-    monkeypatch, model, wrapped
-):
+def test_a_single_anthropic_provider_is_wrapped_for_a_model_with_declared_fallbacks(monkeypatch, model, wrapped):
     configs = [
         SimpleNamespace(
             id=uuid.uuid4(),
@@ -464,18 +464,12 @@ def test_a_single_anthropic_provider_is_wrapped_for_a_model_with_declared_fallba
     ]
 
     async def _platform_settings(_db):
-        return SimpleNamespace(
-            agent_default_model=None, agent_default_provider_id=None, fallback_model=None
-        )
+        return SimpleNamespace(agent_default_model=None, agent_default_provider_id=None, fallback_model=None)
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings)
     monkeypatch.setattr(router, "_get_cached_provider", lambda cfg: _Provider(cfg.provider))
 
-    provider, resolved = asyncio.run(
-        router.get_llm_for_user(_Session(configs), user_id=None, model_override=model)
-    )
+    provider, resolved = asyncio.run(router.get_llm_for_user(_Session(configs), user_id=None, model_override=model))
 
     assert resolved == model
     assert isinstance(provider, FailoverLLMProvider) is wrapped
@@ -496,19 +490,13 @@ def test_a_single_anthropic_provider_is_wrapped_when_no_model_is_resolved(monkey
     ]
 
     async def _platform_settings(_db):
-        return SimpleNamespace(
-            agent_default_model=None, agent_default_provider_id=None, fallback_model=None
-        )
+        return SimpleNamespace(agent_default_model=None, agent_default_provider_id=None, fallback_model=None)
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings)
     # The built-in default of the resolved provider is Sonnet 5.5.
     monkeypatch.setattr(router, "_get_cached_provider", lambda cfg: _Provider(cfg.provider))
 
-    provider, _ = asyncio.run(
-        router.get_llm_for_user(_Session(configs), user_id=None, model_override=None)
-    )
+    provider, _ = asyncio.run(router.get_llm_for_user(_Session(configs), user_id=None, model_override=None))
 
     assert isinstance(provider, FailoverLLMProvider)
     assert not provider.has_configured_fallbacks  # decline fallbacks only
@@ -535,11 +523,7 @@ def test_the_proxy_unwraps_a_decline_only_wrapper_to_reach_the_anthropic_bridge(
 
     def bridge_predicate(provider) -> bool:
         # The exact condition the proxy uses to pick ``_proxy_via_anthropic``.
-        return (
-            not _has_openai_sdk(provider)
-            and hasattr(provider, "client")
-            and hasattr(provider.client, "messages")
-        )
+        return not _has_openai_sdk(provider) and hasattr(provider, "client") and hasattr(provider.client, "messages")
 
     def proxy_target(provider):
         # Mirror the proxy's unwrap step for a decline-only wrapper.

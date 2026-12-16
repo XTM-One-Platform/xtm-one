@@ -883,7 +883,9 @@ def _finding_from_observation(observation: dict, *, slide: dict, spec: dict, uni
         drawn = (
             " at the h1 size a hero steps down to"
             if size == "hero" and observation.get("stepped") is True
-            else f" at size {size}" if size else ""
+            else f" at size {size}"
+            if size
+            else ""
         )
         return LayoutFinding(
             **common,
@@ -1386,7 +1388,9 @@ def _segments_detail(observation: dict, of: str) -> str:
             "their value and the room past their stack is taken"
         )
     else:
-        detail = f"{of} - segments of the stacks are too thin to hold their value and the room past their stack is taken"
+        detail = (
+            f"{of} - segments of the stacks are too thin to hold their value and the room past their stack is taken"
+        )
     share = _number(observation.get("share")) or 0
     room = round(_number(observation.get("room")) or 0)
     need = round(_number(observation.get("need")) or 0)
@@ -1429,7 +1433,9 @@ def _segments_remedy(observation: dict) -> str:
             how = f"Give the chart more height (size lg, or fill with at least {CHART_TALLEST_CANVAS_PX}px)"
         sentences.append(f"{how}: every value is written at {CHART_TALLEST_CANVAS_PX}px.")
     if wider:
-        sentences.append("Give the chart more width (a full-width row instead of a column): every value is written there.")
+        sentences.append(
+            "Give the chart more width (a full-width row instead of a column): every value is written there."
+        )
     names = [str(name) for name in observation.get("hidden_series") or [] if str(name).strip()]
     series = f"series {_quoted_list(names)}" if names else "the series of those segments"
     whose = "its" if len(names) == 1 else "their"
@@ -1468,7 +1474,9 @@ def _values_finding(observation: dict, *, common: dict) -> LayoutFinding | None:
     elif sideways and reason == "narrow":
         detail = f"{of} - the rows stand {room}px apart and even the smallest value needs {need}px across them"
     elif sideways and reason == "short":
-        detail = f"{of} - the plot is {room}px wide and needs {need}px to keep its bars readable with the values past them"
+        detail = (
+            f"{of} - the plot is {room}px wide and needs {need}px to keep its bars readable with the values past them"
+        )
     elif sideways and reason == "upright":
         detail = (
             f"{of} - kept at the size asked (value_label_fit upright), a value needs {need}px across the rows and "
@@ -1617,8 +1625,7 @@ def _shrunk_finding(observation: dict, *, common: dict) -> LayoutFinding | None:
     shrunk = f"the values are set at {size}px {where}, under the {asked}px of label_size {label_size}"
     if room < need:
         why = (
-            f"at {asked}px the values outside it would leave the {kind} a {room}px radius, "
-            f"under the {need}px it keeps"
+            f"at {asked}px the values outside it would leave the {kind} a {room}px radius, under the {need}px it keeps"
         )
     else:
         why = f"at {asked}px two values outside the {kind} would touch"
@@ -1660,7 +1667,9 @@ def _org_chart_findings(observation: dict, *, common: dict, unit: str) -> list[L
     chart = f"org chart {position}"
     found: list[LayoutFinding] = []
 
-    def finding(kind: FindingKind, severity: Severity, message: str, amount: int | None = None, scale: float | None = None):
+    def finding(
+        kind: FindingKind, severity: Severity, message: str, amount: int | None = None, scale: float | None = None
+    ):
         found.append(LayoutFinding(**common, kind=kind, severity=severity, message=message, amount=amount, scale=scale))
 
     drawn = int(_number(facts.get("drawn")) or 0)
@@ -1925,9 +1934,7 @@ async def check_presentation_layout(
         )
     except TimeoutError:
         logger.info("Presentation layout check: render of %s did not finish within %.0fs", presentation_id, timeout)
-        return LayoutReport(
-            slide_count=0, skipped=f"the render did not finish within {timeout:.0f} seconds", unit=unit
-        )
+        return LayoutReport(slide_count=0, skipped=f"the render did not finish within {timeout:.0f} seconds", unit=unit)
     except PresentationRenderError as exc:
         logger.info(
             "Presentation layout check: render of %s failed: %s", presentation_id, format_exception_message(exc)
@@ -2022,9 +2029,7 @@ def format_layout_report(report: LayoutReport) -> str:
     if not report.findings:
         units = unit if report.slide_count == 1 else f"{unit}s"
         return f"Layout check: every one of the {report.slide_count} {units} fits its canvas."
-    lines = [
-        f"Layout check: {len(report.findings)} {unit} issue(s) the audience would see. Fix them and save again:"
-    ]
+    lines = [f"Layout check: {len(report.findings)} {unit} issue(s) the audience would see. Fix them and save again:"]
     for finding in report.findings[:MAX_REPORTED_FINDINGS]:
         where = f"{unit} {finding.slide_index + 1}"
         if finding.layout:

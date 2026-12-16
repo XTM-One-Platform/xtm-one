@@ -213,9 +213,7 @@ async def test_revoked_share_stops_granting_immediately():
     conv = _conversation(uuid.uuid4())
 
     granted = _FakeDB([_Result(scalar=uuid.uuid4())])
-    assert await conversation_access(granted, recipient, conv) == (
-        CONVERSATION_ACCESS_READ
-    )
+    assert await conversation_access(granted, recipient, conv) == (CONVERSATION_ACCESS_READ)
 
     revoked = _FakeDB([_Result(scalar=None)])
     assert await conversation_access(revoked, recipient, conv) is None
@@ -396,9 +394,7 @@ def test_request_schema_rejects_both_or_neither_principal():
     with pytest.raises(ValueError):
         CreateConversationShareRequest()
     with pytest.raises(ValueError):
-        CreateConversationShareRequest(
-            user_id=str(uuid.uuid4()), group_id=str(uuid.uuid4())
-        )
+        CreateConversationShareRequest(user_id=str(uuid.uuid4()), group_id=str(uuid.uuid4()))
 
     assert CreateConversationShareRequest(user_id=str(uuid.uuid4())).group_id is None
     assert CreateConversationShareRequest(group_id=str(uuid.uuid4())).user_id is None
@@ -564,9 +560,7 @@ async def test_share_list_resolves_both_principal_kinds():
         ]
     )
 
-    resp = await list_conversation_shares(
-        conversation_id=str(conv.id), user=owner, db=db
-    )
+    resp = await list_conversation_shares(conversation_id=str(conv.id), user=owner, db=db)
 
     assert [s.principal_type for s in resp.shares] == ["user", "group"]
     assert resp.shares[0].principal_name == "Grace Hopper"
@@ -594,9 +588,7 @@ async def test_share_list_survives_a_principal_it_cannot_resolve():
         ]
     )
 
-    resp = await list_conversation_shares(
-        conversation_id=str(conv.id), user=owner, db=db
-    )
+    resp = await list_conversation_shares(conversation_id=str(conv.id), user=owner, db=db)
 
     assert resp.shares[0].principal_name == "Unknown user"
 

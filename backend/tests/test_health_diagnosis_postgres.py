@@ -79,22 +79,35 @@ async def _seed(sessions) -> SimpleNamespace:
 
         day = timedelta(days=1)
         ok = _trace(agent.id, owner.id, NOW - day)
-        failed = _trace(agent.id, owner.id, NOW - 2 * day, status="error", cause="tool_error", cost=0.03, calls=3, errors=2)
+        failed = _trace(
+            agent.id, owner.id, NOW - 2 * day, status="error", cause="tool_error", cost=0.03, calls=3, errors=2
+        )
         failed_opted_out = _trace(agent.id, opted_out.id, NOW - 3 * day, status="error", cause="tool_error", cost=0.02)
         previous = _trace(agent.id, owner.id, NOW - 9 * day, cost=0.01)
         foreign = _trace(other.id, owner.id, NOW - day)
         db.add_all([ok, failed, failed_opted_out, previous, foreign])
 
         owner_rating = Annotation(
-            target_type="assignment_run", target_id=run.id, user_id=owner.id, agent_id=agent.id,
-            rating="negative", comment="It billed the wrong account.",
+            target_type="assignment_run",
+            target_id=run.id,
+            user_id=owner.id,
+            agent_id=agent.id,
+            rating="negative",
+            comment="It billed the wrong account.",
         )
         opted_out_rating = Annotation(
-            target_type="assignment_run", target_id=run.id, user_id=opted_out.id, agent_id=agent.id,
-            rating="negative", comment="Private remark.",
+            target_type="assignment_run",
+            target_id=run.id,
+            user_id=opted_out.id,
+            agent_id=agent.id,
+            rating="negative",
+            comment="Private remark.",
         )
         foreign_rating = Annotation(
-            target_type="assignment_run", target_id=other_run.id, user_id=owner.id, agent_id=other.id,
+            target_type="assignment_run",
+            target_id=other_run.id,
+            user_id=owner.id,
+            agent_id=other.id,
             rating="negative",
         )
         db.add_all([owner_rating, opted_out_rating, foreign_rating])
@@ -113,9 +126,18 @@ async def _seed(sessions) -> SimpleNamespace:
         )
         await db.commit()
         return SimpleNamespace(
-            owner=owner, opted_out=opted_out, agent=agent, run=run, other_run=other_run,
-            ok=ok, failed=failed, failed_opted_out=failed_opted_out, foreign=foreign,
-            owner_rating=owner_rating, opted_out_rating=opted_out_rating, foreign_rating=foreign_rating,
+            owner=owner,
+            opted_out=opted_out,
+            agent=agent,
+            run=run,
+            other_run=other_run,
+            ok=ok,
+            failed=failed,
+            failed_opted_out=failed_opted_out,
+            foreign=foreign,
+            owner_rating=owner_rating,
+            opted_out_rating=opted_out_rating,
+            foreign_rating=foreign_rating,
             finding_id=finding.finding.id,
         )
 
@@ -251,7 +273,10 @@ async def test_verify_evidence_keeps_only_the_agent_s_own_refs():
             )
 
     assert with_content == Evidence(
-        trace_ids=(str(w.failed.id),), rating_ids=(str(w.owner_rating.id),), run_ids=(str(w.run.id),), counts={"errors": 2}
+        trace_ids=(str(w.failed.id),),
+        rating_ids=(str(w.owner_rating.id),),
+        run_ids=(str(w.run.id),),
+        counts={"errors": 2},
     )
     # Eight well-formed refs asked ("nope" is not a ref), three kept.
     assert dropped == 5

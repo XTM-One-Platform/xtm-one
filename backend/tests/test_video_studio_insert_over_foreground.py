@@ -77,7 +77,9 @@ def _frame(n: int, rng: np.random.Generator, start: int = 167) -> np.ndarray:
     fur = FUR + rng.normal(0.0, 5.0, (H, W, 1)).astype(np.float32)
     shape = _object(n, start)
     frame[shape] = np.repeat(fur, 3, axis=2)[shape]
-    frame = np.asarray(Image.fromarray(np.clip(frame, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0))).astype(np.float32)
+    frame = np.asarray(
+        Image.fromarray(np.clip(frame, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0))
+    ).astype(np.float32)
     frame += rng.normal(0.0, 3.0, frame.shape).astype(np.float32)
     return np.clip(frame, 0, 255).astype(np.uint8)
 
@@ -133,7 +135,16 @@ def _composed(frames: list[np.ndarray], evidence: Path | None = None) -> tuple[l
     for n, frame in enumerate(frames):
         ahead = [(n + k, frames[n + k]) for k in (1, 2) if n + k < len(frames)]
         layer = screen_insert.compose(
-            insert, picture, (W, H), n, footage=frame, surface=surface, lock=lock, state=state, footage_ahead=ahead, evidence=evidence is not None
+            insert,
+            picture,
+            (W, H),
+            n,
+            footage=frame,
+            surface=surface,
+            lock=lock,
+            state=state,
+            footage_ahead=ahead,
+            evidence=evidence is not None,
         )
         assert layer is not None
         layers.append(layer)
@@ -143,7 +154,9 @@ def _composed(frames: list[np.ndarray], evidence: Path | None = None) -> tuple[l
     audits = {
         KEY: {
             "frames": taken["frames"],
-            "evidence": {kind: [{**proof, "path": str(folder / proof["file"])}] for kind, proof in taken["evidence"].items()},
+            "evidence": {
+                kind: [{**proof, "path": str(folder / proof["file"])}] for kind, proof in taken["evidence"].items()
+            },
         }
     }
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, len(frames) / FPS)}
@@ -217,16 +230,24 @@ def test_a_dark_object_crossing_a_dark_screen_stays_in_front_of_an_unkeyed_inser
     assert all(audit["covered"] == 0.0 for audit in audits[KEY]["frames"].values())
     # Never drawn over: its mask's doubt is the one finding - in front by its link to what crossed the
     # screen's edge, dark on dark, on more than a few of its frames.
-    assert [finding.kind for finding, _proof in found] == [render_checks.INSERT_GHOST], [finding.message for finding, _proof in found]
+    assert [finding.kind for finding, _proof in found] == [render_checks.INSERT_GHOST], [
+        finding.message for finding, _proof in found
+    ]
     sure = report["foreground"]["confidence"]
     assert sure["lowest"] < screen_insert.LOW_FRONT_CONFIDENCE and sure["low"] >= 1 and sure["frames"] >= FRAMES - 2
     assert sure["lowest_at"] == round(sure["lowest_frame"] / FPS, 3) and sure["ghost"] >= 1
-    [line] = [m.line() for m in insert_checks.classify(report, {render_checks.INSERT_GHOST}) if "what stands in front covers" in m.text]
+    [line] = [
+        m.line()
+        for m in insert_checks.classify(report, {render_checks.INSERT_GHOST})
+        if "what stands in front covers" in m.text
+    ]
     assert line.startswith("finding (insert_ghost): ")
     assert "kept in front of the insert" in line and "sure at its lowest" in line and "(dark on dark)" in line
 
 
-def test_the_same_object_with_the_insert_forced_over_it_fails_insert_over_foreground_with_its_frame_and_crop(monkeypatch, tmp_path):
+def test_the_same_object_with_the_insert_forced_over_it_fails_insert_over_foreground_with_its_frame_and_crop(
+    monkeypatch, tmp_path
+):
     # The matte rule broken: the insert drawn whole whatever the mask says.
     monkeypatch.setattr(screen_insert, "in_front", lambda share, core: np.ones_like(share))
     layers, _audits, found, report = _composed(_frames(), tmp_path / "evidence")
@@ -234,7 +255,9 @@ def test_the_same_object_with_the_insert_forced_over_it_fails_insert_over_foregr
     kinds = {finding.kind: (finding, proof) for finding, proof in found}
     finding, proof = kinds[render_checks.INSERT_FOREGROUND]
     assert finding.severity == render_checks.FAIL and finding.scene_id == "s1"
-    assert finding.message.startswith(f"insert over foreground at t=0:00.{round(100 * finding.data['worst_at']):02d}: {LABEL} is drawn over")
+    assert finding.message.startswith(
+        f"insert over foreground at t=0:00.{round(100 * finding.data['worst_at']):02d}: {LABEL} is drawn over"
+    )
     assert "past 0.5%; its worst stretch kept at 100%)" in finding.message
     assert finding.data["worst"] > screen_insert.MAX_COVERED_SHARE == 0.005 and finding.data["threshold"] == 0.005
     assert finding.data["frames"] >= FRAMES - 2 and "front_confidence" in finding.data
@@ -265,7 +288,10 @@ def test_a_keyed_subject_the_key_reads_part_key_is_never_seen_through_the_insert
     frame = np.asarray(picture.filter(ImageFilter.GaussianBlur(1.0)))
     insert = screen_insert.keyed_on(_insert(key=screen_insert.KeySpec("green", 0.3, 1.5)), frame)
     # The same frame drawn with a white source and a black one: where the two layers agree, the insert is not seen.
-    white, black = (screen_insert.compose(insert, Image.new("RGB", (960, 692), (v, v, v)), (W, H), 0, footage=frame) for v in (255, 0))
+    white, black = (
+        screen_insert.compose(insert, Image.new("RGB", (960, 692), (v, v, v)), (W, H), 0, footage=frame)
+        for v in (255, 0)
+    )
     x0, y0, x1, y1 = white.warped.box
     inside = screen_insert._coverage(QUAD, white.warped.box) > 0.5
     subject = np.zeros((H, W), dtype=bool)
@@ -274,7 +300,12 @@ def test_a_keyed_subject_the_key_reads_part_key_is_never_seen_through_the_insert
     matte = screens.key_matte(frame[y0:y1, x0:x1].astype(np.float32), insert.key.key(), insert.key.matte_tolerance())
     core = ndimage.binary_erosion(subject, iterations=4)
     assert 0.15 < float(np.median(matte[core])) < 0.45, "the key reads the subject part key"
-    seen = np.abs(np.asarray(white.warped.image, dtype=np.float32) - np.asarray(black.warped.image, dtype=np.float32))[..., :3].max(axis=-1) / 255.0
+    seen = (
+        np.abs(np.asarray(white.warped.image, dtype=np.float32) - np.asarray(black.warped.image, dtype=np.float32))[
+            ..., :3
+        ].max(axis=-1)
+        / 255.0
+    )
     assert float(seen[core].max()) <= screen_insert.DRAWN_MIN_ALPHA, "never seen through the insert"
     # Its edge keeps the key's share of each pixel: the insert blends into it there, and shows whole on the surface.
     ring = subject & ~ndimage.binary_erosion(subject, iterations=2)
@@ -283,7 +314,9 @@ def test_a_keyed_subject_the_key_reads_part_key_is_never_seen_through_the_insert
     assert float(np.median(seen[clear])) > 0.95
     assert white.audit.covered == 0.0
     # Its confidence says the key reads it part key, not clear of the surface.
-    assert white.audit.front_confidence is not None and white.audit.front_confidence < screen_insert.LOW_FRONT_CONFIDENCE
+    assert (
+        white.audit.front_confidence is not None and white.audit.front_confidence < screen_insert.LOW_FRONT_CONFIDENCE
+    )
 
 
 # ── End to end: the frame server ──────────────────────────────────────────
@@ -296,7 +329,17 @@ def _footage(tmp_path: Path, frames: list[np.ndarray]) -> Path:
     for n, frame in enumerate(frames):
         Image.fromarray(frame).save(tmp_path / f"f{n:03d}.png")
     out = tmp_path / "footage.mp4"
-    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-framerate", str(int(FPS)), "-i", str(tmp_path / "f%03d.png")]
+    command = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-framerate",
+        str(int(FPS)),
+        "-i",
+        str(tmp_path / "f%03d.png"),
+    ]
     subprocess.run(  # noqa: S603
         [*command, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv444p", str(out)],
         check=True,
@@ -323,7 +366,9 @@ def test_the_frame_server_reads_the_plate_off_the_footage_and_keeps_the_object_i
     # The plate is what its frames are drawn by, and what a range worker is handed.
     assert compositor.insert_drawn_by(insert, None)["plate"] == list(insert.plate)
     assert compositor.insert_drawn_by(dataclasses.replace(insert, plate=()), None).get("plate") is None
-    assets = compositor.CompositorAssets(sources={"clip/s1": compositor.FrameSource(str(footage), FPS)}, inserts={KEY: insert})
+    assets = compositor.CompositorAssets(
+        sources={"clip/s1": compositor.FrameSource(str(footage), FPS)}, inserts={KEY: insert}
+    )
     assert render_ranges._manifest(assets, lambda path: path)["inserts"][KEY]["plate"] == list(insert.plate)
 
     async def serve() -> tuple[list[np.ndarray], dict]:

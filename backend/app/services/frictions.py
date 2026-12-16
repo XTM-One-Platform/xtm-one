@@ -190,9 +190,7 @@ def serialize_friction(row: AgentFriction) -> dict:
         "evidence": row.evidence or "",
         "count": row.count,
         "class": row.friction_class,
-        "disposition": (
-            {"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None
-        ),
+        "disposition": ({"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None),
         "recorded_at": row.recorded_at.isoformat() if row.recorded_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
         "disposed_at": row.disposed_at.isoformat() if row.disposed_at else None,
@@ -387,9 +385,7 @@ def note_expected_error(tool: str, content: str | None, reason: str) -> None:
         return
     reason = (reason or "").strip() or EXPECTED_ERROR_DEFAULT_REASON
     evidence = f"expected ({reason}): {content or ''}"
-    _schedule(
-        _record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason))
-    )
+    _schedule(_record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason)))
 
 
 def note_probe_passed(tool: str, reason: str) -> None:
@@ -447,8 +443,7 @@ def note_turn_resumed(
         "turn_resumed",
         "",
         f"resumed after: {cause}; {replayed_calls} completed call(s) replayed; "
-        f"{'graceful' if graceful else 'counted'} resume"
-        + ("; wait_continued: true" if wait_continued else ""),
+        f"{'graceful' if graceful else 'counted'} resume" + ("; wait_continued: true" if wait_continued else ""),
         scope=run_scope(run),
     )
 
@@ -646,12 +641,16 @@ async def undisposed_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.id)
-                .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
-                .order_by(AgentFriction.recorded_at)
+            (
+                await db.execute(
+                    select(AgentFriction.id)
+                    .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                    .order_by(AgentFriction.recorded_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [str(r) for r in rows]
 
 
@@ -668,10 +667,14 @@ async def undisposed_kinds_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+            (
+                await db.execute(
+                    select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return sorted({str(r) for r in rows if isinstance(r, str)})
 
 
@@ -723,13 +726,17 @@ async def run_frictions(db: Any, run_id: object, limit: int = RUN_PAGE_MAX_FRICT
         return None
     try:
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(AgentFriction.run_id == rid)
-                .order_by(AgentFriction.recorded_at, AgentFriction.id)
-                .limit(max(1, int(limit)))
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(AgentFriction.run_id == rid)
+                    .order_by(AgentFriction.recorded_at, AgentFriction.id)
+                    .limit(max(1, int(limit)))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     except Exception as exc:
         logger.debug("Frictions of run %s unread: %s", rid, format_exception_message(exc))
         return None
@@ -804,12 +811,16 @@ async def finalisation_nag(scope: FrictionScope | None = None) -> str | None:
             await asyncio.wait(pending, timeout=2)
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(AgentFriction)
-                    .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
-                    .order_by(AgentFriction.recorded_at)
+                (
+                    await db.execute(
+                        select(AgentFriction)
+                        .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
+                        .order_by(AgentFriction.recorded_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     except Exception as exc:
         logger.debug("Finalisation nag of run %s unread: %s", scope.run_id, format_exception_message(exc))
         return None
@@ -982,14 +993,18 @@ async def list_frictions(
             clauses.append(AgentFriction.kind.in_(list(kinds)))
         total = (await db.execute(select(func.count()).select_from(AgentFriction).where(*clauses))).scalar() or 0
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(*clauses)
-                .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
-                .offset(offset)
-                .limit(limit)
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(*clauses)
+                    .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
+                    .offset(offset)
+                    .limit(limit)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [serialize_friction(r) for r in rows], int(total)
 
 

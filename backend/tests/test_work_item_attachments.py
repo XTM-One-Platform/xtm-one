@@ -878,9 +878,7 @@ async def test_complete_work_item_refuses_a_file_the_run_does_not_hold(monkeypat
     _defs, executor = _tools(origin=WorkItemOrigin(run_id=run_id))
     executor.file_context = FileContext()
     foreign = str(uuid.uuid4())
-    result = await _call(
-        executor, "complete_work_item", work_item_id=str(uuid.uuid4()), attachment_file_ids=[foreign]
-    )
+    result = await _call(executor, "complete_work_item", work_item_id=str(uuid.uuid4()), attachment_file_ids=[foreign])
 
     assert f"'{foreign}' cannot be attached" in result.content
     assert "Nothing was completed" in result.content
@@ -1152,9 +1150,7 @@ def test_result_files_join_the_creators_files_deduplicated():
     creator, result_file = str(uuid.uuid4()), str(uuid.uuid4())
     item = SimpleNamespace(attachment_file_ids=[creator])
     assert wi_service._merged_attachment_ids(item, [result_file, creator]) == [creator, result_file]
-    assert wi_service._merged_attachment_ids(SimpleNamespace(attachment_file_ids=None), [result_file]) == [
-        result_file
-    ]
+    assert wi_service._merged_attachment_ids(SimpleNamespace(attachment_file_ids=None), [result_file]) == [result_file]
 
 
 def test_result_files_past_the_cap_are_refused_naming_the_cap_and_the_count():

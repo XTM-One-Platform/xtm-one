@@ -408,10 +408,7 @@ async def _refresh_terms_of_use(db: AsyncSession) -> None:
     from app.api.v1.platform_settings_helpers import peek_platform_settings
 
     ps = await peek_platform_settings(db)
-    accepted = (
-        ps is not None
-        and ps.tou_accepted_version == settings.terms_of_use_current_version
-    )
+    accepted = ps is not None and ps.tou_accepted_version == settings.terms_of_use_current_version
     _apply("terms_accepted", 1 if accepted else 0)
 
 
@@ -445,15 +442,9 @@ async def _refresh_edition(db: AsyncSession) -> None:
     # atomically below, once every fallible read succeeds.
     if settings.is_xtm_one:
         has_ee, _active_count = await ee_platform_status(db, xtm_info)
-        edition = resolve_deployment_edition(
-            True, xtm_validated=xtm_info.license_validated, has_ee=has_ee
-        )
+        edition = resolve_deployment_edition(True, xtm_validated=xtm_info.license_validated, has_ee=has_ee)
         is_ee = edition == EDITION_ENTERPRISE
-        agentic_source = (
-            "xtm_license"
-            if xtm_info.license_validated
-            else "ee_platform" if has_ee else "none"
-        )
+        agentic_source = "xtm_license" if xtm_info.license_validated else "ee_platform" if has_ee else "none"
     else:
         is_ee = xtm_info.license_validated
         agentic_source = "xtm_license" if is_ee else "none"
@@ -487,10 +478,7 @@ async def _refresh_llm_providers(db: AsyncSession) -> None:
     from app.models.llm_config import LLMProviderConfig
 
     try:
-        result = await db.execute(
-            select(LLMProviderConfig.provider, func.count())
-            .group_by(LLMProviderConfig.provider)
-        )
+        result = await db.execute(select(LLMProviderConfig.provider, func.count()).group_by(LLMProviderConfig.provider))
         by_type: dict[str, int] = {}
         total = 0
         for provider, count in result.all():
@@ -519,25 +507,17 @@ async def _refresh_provider_breakdowns(db: AsyncSession) -> None:
     from app.models.integration import Integration
 
     try:
-        result = await db.execute(
-            select(Integration.provider, func.count())
-            .group_by(Integration.provider)
-        )
+        result = await db.execute(select(Integration.provider, func.count()).group_by(Integration.provider))
         _state.integrations_by_provider = {
-            str(provider or "unknown"): int(count or 0)
-            for provider, count in result.all()
+            str(provider or "unknown"): int(count or 0) for provider, count in result.all()
         }
     except Exception:  # pragma: no cover - defensive
         logger.debug("Telemetry integration provider breakdown failed")
 
     try:
-        result = await db.execute(
-            select(ChannelBot.provider, func.count())
-            .group_by(ChannelBot.provider)
-        )
+        result = await db.execute(select(ChannelBot.provider, func.count()).group_by(ChannelBot.provider))
         _state.channel_bots_by_provider = {
-            str(provider or "unknown"): int(count or 0)
-            for provider, count in result.all()
+            str(provider or "unknown"): int(count or 0) for provider, count in result.all()
         }
     except Exception:  # pragma: no cover - defensive
         logger.debug("Telemetry channel bot provider breakdown failed")
@@ -581,9 +561,7 @@ async def _refresh_llm_analytics(db: AsyncSession) -> None:
         ).one()
 
         window_start = _llm_by_day_window_start()
-        day_expr = sa.cast(
-            func.timezone("UTC", LLMTrace.started_at), sa.Date
-        ).label("day")
+        day_expr = sa.cast(func.timezone("UTC", LLMTrace.started_at), sa.Date).label("day")
         rows = (
             await db.execute(
                 select(
@@ -620,12 +598,8 @@ async def _refresh_llm_analytics(db: AsyncSession) -> None:
         # fallible read succeeded (mirrors the _refresh_edition contract).
         _state.llm_total_cost = float(totals.total_cost or 0)
         _state.llm_total_tokens = int(totals.total_tokens or 0)
-        _state.llm_avg_latency_ms = (
-            None if totals.avg_latency_ms is None else float(totals.avg_latency_ms)
-        )
-        _state.llm_avg_feedback = (
-            None if totals.avg_feedback is None else float(totals.avg_feedback)
-        )
+        _state.llm_avg_latency_ms = None if totals.avg_latency_ms is None else float(totals.avg_latency_ms)
+        _state.llm_avg_feedback = None if totals.avg_feedback is None else float(totals.avg_feedback)
         _state.llm_total_cost_by_day = cost_by_day
         _state.llm_total_tokens_by_day = tokens_by_day
         _state.llm_avg_latency_ms_by_day = latency_by_day
@@ -662,23 +636,17 @@ async def _refresh_login_analytics(db: AsyncSession) -> None:
     # NULL-safe exclusion of MCP OAuth grants: ``details`` may be NULL or
     # missing the key (OIDC/SAML rows), and ``NULL NOT IN (...)`` would
     # silently drop those real sign-ins — COALESCE keeps them counted.
-    sign_in_filter = func.coalesce(
-        AuditLog.details["login_method"].astext, ""
-    ).notin_(_MCP_OAUTH_LOGIN_METHODS)
+    sign_in_filter = func.coalesce(AuditLog.details["login_method"].astext, "").notin_(_MCP_OAUTH_LOGIN_METHODS)
 
     try:
         total = (
             await db.execute(
-                select(func.count())
-                .select_from(AuditLog)
-                .where(AuditLog.action == "login", sign_in_filter)
+                select(func.count()).select_from(AuditLog).where(AuditLog.action == "login", sign_in_filter)
             )
         ).scalar()
 
         window_start = _llm_by_day_window_start()
-        day_expr = sa.cast(
-            func.timezone("UTC", AuditLog.created_at), sa.Date
-        ).label("day")
+        day_expr = sa.cast(func.timezone("UTC", AuditLog.created_at), sa.Date).label("day")
         rows = (
             await db.execute(
                 select(day_expr, func.count().label("login_count"))
@@ -735,9 +703,7 @@ async def _refresh_agent_format_adoption(db: AsyncSession) -> None:
         # ``details`` is nullable and older rows predate the format keys, so
         # COALESCE the missing case into an explicit "unknown" bucket rather
         # than letting NULL silently drop the row from the GROUP BY.
-        format_expr = func.coalesce(
-            AuditLog.details[details_key].astext, "unknown"
-        ).label("format")
+        format_expr = func.coalesce(AuditLog.details[details_key].astext, "unknown").label("format")
         rows = (
             await db.execute(
                 select(format_expr, func.count().label("count"))
@@ -815,9 +781,7 @@ async def _refresh_activity_by_day(db: AsyncSession) -> None:
                 by_day[row.day.isoformat()] = int(row.row_count or 0)
             setattr(_state, attr, by_day)
         except Exception:  # pragma: no cover - defensive
-            logger.debug(
-                "Telemetry activity by-day refresh failed for %s", attr, exc_info=True
-            )
+            logger.debug("Telemetry activity by-day refresh failed for %s", attr, exc_info=True)
 
 
 _ASSIGNMENT_ORIGINS = ("builtin", "template_default", "custom")
@@ -856,9 +820,7 @@ async def _refresh_assignments_ran_by_month(db: AsyncSession) -> None:
 
     previous_start, current_start = _month_starts_utc()
     try:
-        month_expr = func.to_char(
-            func.timezone("UTC", AssignmentRun.created_at), "YYYY-MM"
-        ).label("month")
+        month_expr = func.to_char(func.timezone("UTC", AssignmentRun.created_at), "YYYY-MM").label("month")
         rows = (
             await db.execute(
                 select(
@@ -897,16 +859,13 @@ async def _refresh_assignments_ran_by_month(db: AsyncSession) -> None:
                 for entry in template.default_assignments or []:
                     if not isinstance(entry, Mapping):
                         continue
-                    name = default_assignment_text(
-                        template.slug, entry, "name", "Untitled Assignment"
-                    )
+                    name = default_assignment_text(template.slug, entry, "name", "Untitled Assignment")
                     if isinstance(name, str):
                         names.add(name)
                 default_names[template.slug] = names
 
         by_month: dict[str, dict[str, int]] = {
-            start.strftime("%Y-%m"): dict.fromkeys(_ASSIGNMENT_ORIGINS, 0)
-            for start in (previous_start, current_start)
+            start.strftime("%Y-%m"): dict.fromkeys(_ASSIGNMENT_ORIGINS, 0) for start in (previous_start, current_start)
         }
         for row in rows:
             counts = by_month.get(str(row.month))
@@ -914,9 +873,7 @@ async def _refresh_assignments_ran_by_month(db: AsyncSession) -> None:
                 continue
             if row.is_builtin:
                 origin = "builtin"
-            elif row.template_slug and row.name in default_names.get(
-                row.template_slug, set()
-            ):
+            elif row.template_slug and row.name in default_names.get(row.template_slug, set()):
                 origin = "template_default"
             else:
                 origin = "custom"
@@ -943,20 +900,14 @@ async def _refresh_agentic_executions(db: AsyncSession) -> None:
     from app.models.agentic_execution import AgenticExecutionDaily
 
     try:
-        total = (
-            await db.execute(
-                select(func.coalesce(func.sum(AgenticExecutionDaily.count), 0))
-            )
-        ).scalar()
+        total = (await db.execute(select(func.coalesce(func.sum(AgenticExecutionDaily.count), 0)))).scalar()
 
         window_start = _llm_by_day_window_start().date()
         rows = (
             await db.execute(
                 select(
                     AgenticExecutionDaily.day,
-                    func.coalesce(func.sum(AgenticExecutionDaily.count), 0).label(
-                        "execution_count"
-                    ),
+                    func.coalesce(func.sum(AgenticExecutionDaily.count), 0).label("execution_count"),
                 )
                 .where(AgenticExecutionDaily.day >= window_start)
                 .group_by(AgenticExecutionDaily.day)
@@ -1055,8 +1006,7 @@ async def refresh_telemetry_data(db: AsyncSession) -> None:
         _apply("messages_count", await _scalar_count(db, Message))
 
     logger.debug(
-        "Telemetry snapshot refreshed: edition=%s agentic_source=%s agents=%d "
-        "assignments=%d users=%d integrations=%d",
+        "Telemetry snapshot refreshed: edition=%s agentic_source=%s agents=%d assignments=%d users=%d integrations=%d",
         _state.edition,
         _state.agentic_source or "n/a",
         _state.agents_count,
@@ -1135,8 +1085,7 @@ async def _probe_endpoint(endpoint: str) -> bool:
             # Reachable but rejecting the probe — log the status so operators can
             # tell this apart from an unreachable/air-gapped collector below.
             logger.info(
-                "[TELEMETRY] Collector at %s rejected the probe (HTTP %s) — "
-                "telemetry disabled",
+                "[TELEMETRY] Collector at %s rejected the probe (HTTP %s) — telemetry disabled",
                 endpoint,
                 resp.status_code,
             )
@@ -1158,9 +1107,7 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
             except Exception:  # pragma: no cover - defensive
                 return [Observation(0)]
 
-        meter.create_observable_gauge(
-            f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1"
-        )
+        meter.create_observable_gauge(f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1")
 
     def _single_float(attr: str, description: str, unit: str = "1"):
         """Float gauge that is simply omitted while its value is ``None``
@@ -1175,9 +1122,7 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
             except Exception:  # pragma: no cover - defensive
                 return []
 
-        meter.create_observable_gauge(
-            f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit=unit
-        )
+        meter.create_observable_gauge(f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit=unit)
 
     def _by_day(attr: str, description: str, unit: str = "1"):
         """Multi-dimensional gauge: one observation per day of the rolling
@@ -1190,32 +1135,39 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
 
         def _cb(_options: CallbackOptions) -> Iterable[Observation]:
             try:
-                return [
-                    Observation(value, {"date": day})
-                    for day, value in getattr(state, attr).items()
-                ]
+                return [Observation(value, {"date": day}) for day, value in getattr(state, attr).items()]
             except Exception:  # pragma: no cover - defensive
                 return []
 
-        meter.create_observable_gauge(
-            f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit=unit
-        )
+        meter.create_observable_gauge(f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit=unit)
 
     # Edition / licensing
-    _single("is_enterprise_edition", "Whether AI is licensed - a validated Filigran license or a connected Enterprise Edition platform (1 = Enterprise, 0 = Community)")
-    _single("ai_enabled", "Whether AI is switched on here, resolved from PLATFORM_MODE and the runtime override (1 = on, 0 = off). Sum the zeros to count deployments running without AI")
+    _single(
+        "is_enterprise_edition",
+        "Whether AI is licensed - a validated Filigran license or a connected Enterprise Edition platform (1 = Enterprise, 0 = Community)",
+    )
+    _single(
+        "ai_enabled",
+        "Whether AI is switched on here, resolved from PLATFORM_MODE and the runtime override (1 = on, 0 = off). Sum the zeros to count deployments running without AI",
+    )
     _single("registered_platforms_count", "Number of active registered OpenCTI/OpenAEV platforms")
     _single("registered_ee_platforms_count", "Number of active registered platforms with an EE contract")
 
     # Entity counts
     _single("users_count", "Total number of users")
     _single("active_users_count", "Number of active users")
-    _single("terms_accepted", "Whether the platform has accepted the current Terms of Use version (1=accepted, 0=pending or gate inactive)")
+    _single(
+        "terms_accepted",
+        "Whether the platform has accepted the current Terms of Use version (1=accepted, 0=pending or gate inactive)",
+    )
     _single("agents_count", "Total number of agents")
     _single("company_managed_agents_count", "Number of company-managed agents")
     _single("assignments_count", "Total number of assignments")
     _single("active_assignments_count", "Number of enabled assignments")
-    _single("assignment_runs_count", "Total number of assignment runs (all-time cumulative; per-day activity in assignment_runs_by_day)")
+    _single(
+        "assignment_runs_count",
+        "Total number of assignment runs (all-time cumulative; per-day activity in assignment_runs_by_day)",
+    )
     _single("integrations_count", "Total number of integrations")
     _single("knowledge_bases_count", "Total number of knowledge bases")
     _single("mcp_servers_count", "Total number of MCP servers")
@@ -1224,22 +1176,41 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
     _single("prompts_count", "Total number of prompts")
     _single("agent_skills_count", "Total number of agent skills")
     _single("groups_count", "Total number of groups")
-    _single("conversations_count", "Total number of conversations (all-time cumulative; per-day activity in conversations_by_day)")
-    _single("messages_count", "Total number of chat messages (all-time cumulative; per-day activity in messages_by_day)")
+    _single(
+        "conversations_count",
+        "Total number of conversations (all-time cumulative; per-day activity in conversations_by_day)",
+    )
+    _single(
+        "messages_count", "Total number of chat messages (all-time cumulative; per-day activity in messages_by_day)"
+    )
     _single("llm_providers_count", "Total number of configured LLM providers")
 
     # Per-day activity series — the source for runs/conversations/messages
     # per day (and monthly rollups) in adoption analytics.
     _activity_window = _LLM_BY_DAY_WINDOW_DAYS
-    _by_day("assignment_runs_by_day", f"Assignment runs created per day, last {_activity_window} days, keyed by the date attribute")
-    _by_day("conversations_by_day", f"Conversations created per day, last {_activity_window} days, keyed by the date attribute")
-    _by_day("messages_by_day", f"Chat messages created per day, last {_activity_window} days, keyed by the date attribute")
+    _by_day(
+        "assignment_runs_by_day",
+        f"Assignment runs created per day, last {_activity_window} days, keyed by the date attribute",
+    )
+    _by_day(
+        "conversations_by_day",
+        f"Conversations created per day, last {_activity_window} days, keyed by the date attribute",
+    )
+    _by_day(
+        "messages_by_day", f"Chat messages created per day, last {_activity_window} days, keyed by the date attribute"
+    )
 
     # Agentic executions — the volume of agentic work (chat turns, General
     # Assistant turns, assignment runs, sub-agent tasks, extension tasks), one
     # count per logical request regardless of agent fan-out.
-    _single("agentic_executions_count", "Total number of agentic executions (all-time cumulative; per-day activity in agentic_executions_by_day)")
-    _by_day("agentic_executions_by_day", f"Agentic executions per day, last {_activity_window} days, keyed by the date attribute")
+    _single(
+        "agentic_executions_count",
+        "Total number of agentic executions (all-time cumulative; per-day activity in agentic_executions_by_day)",
+    )
+    _by_day(
+        "agentic_executions_by_day",
+        f"Agentic executions per day, last {_activity_window} days, keyed by the date attribute",
+    )
 
     # Multi-dimensional: distinct assignments that ran per UTC month, by origin.
     def _assignments_ran_by_month_cb(_options: CallbackOptions) -> Iterable[Observation]:
@@ -1285,15 +1256,12 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
         def _cb(_options: CallbackOptions) -> Iterable[Observation]:
             try:
                 return [
-                    Observation(int(count), {"provider": provider})
-                    for provider, count in getattr(state, attr).items()
+                    Observation(int(count), {"provider": provider}) for provider, count in getattr(state, attr).items()
                 ]
             except Exception:  # pragma: no cover - defensive
                 return []
 
-        meter.create_observable_gauge(
-            f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1"
-        )
+        meter.create_observable_gauge(f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1")
 
     _by_provider(
         "integrations_by_provider",
@@ -1309,20 +1277,16 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
         def _cb(_options: CallbackOptions) -> Iterable[Observation]:
             try:
                 return [
-                    Observation(int(count), {"format": format_id})
-                    for format_id, count in getattr(state, attr).items()
+                    Observation(int(count), {"format": format_id}) for format_id, count in getattr(state, attr).items()
                 ]
             except Exception:  # pragma: no cover - defensive
                 return []
 
-        meter.create_observable_gauge(
-            f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1"
-        )
+        meter.create_observable_gauge(f"{_PREFIX}{attr}", callbacks=[_cb], description=description, unit="1")
 
     _by_format(
         "agent_exports_by_format",
-        "Agent exports from the audit trail, broken down by target format "
-        "(native, agentschema)",
+        "Agent exports from the audit trail, broken down by target format (native, agentschema)",
     )
     _by_format(
         "agent_imports_by_format",
@@ -1331,8 +1295,7 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
     )
     _single(
         "agent_imports_rejected_count",
-        "Agent import uploads rejected by format detection or schema validation "
-        "before anything was created",
+        "Agent import uploads rejected by format detection or schema validation before anything was created",
     )
 
     # LLM analytics aggregates (local trace store) — totals + per-day series.
@@ -1341,10 +1304,19 @@ def _register_gauges(meter, state: _TelemetryState) -> None:
     _single("llm_total_tokens", "Total LLM tokens across retained traces")
     _single_float("llm_avg_latency_ms", "Average LLM trace latency across retained traces", unit="ms")
     _single_float("llm_avg_feedback", "Average user feedback score across retained traces")
-    _by_day("llm_total_cost_by_day", f"LLM cost per day (USD), last {_window} days, keyed by the date attribute", unit="USD")
+    _by_day(
+        "llm_total_cost_by_day", f"LLM cost per day (USD), last {_window} days, keyed by the date attribute", unit="USD"
+    )
     _by_day("llm_total_tokens_by_day", f"LLM tokens per day, last {_window} days, keyed by the date attribute")
-    _by_day("llm_avg_latency_ms_by_day", f"Average LLM trace latency per day, last {_window} days, keyed by the date attribute", unit="ms")
-    _by_day("llm_avg_feedback_by_day", f"Average user feedback score per day, last {_window} days, keyed by the date attribute")
+    _by_day(
+        "llm_avg_latency_ms_by_day",
+        f"Average LLM trace latency per day, last {_window} days, keyed by the date attribute",
+        unit="ms",
+    )
+    _by_day(
+        "llm_avg_feedback_by_day",
+        f"Average user feedback score per day, last {_window} days, keyed by the date attribute",
+    )
 
     # Login activity (audit trail) — cumulative total + per-day series.
     _single("user_login_count", "Total number of user logins (all-time, from the audit trail; local, OIDC, and SAML)")
@@ -1578,9 +1550,7 @@ async def init_telemetry(db: AsyncSession) -> None:
 
         # Includes the optional TELEMETRY_TAGS deployment tags — see
         # ``_build_resource_attributes`` for the tags contract.
-        resource = Resource.create(
-            _build_resource_attributes(instance_id, creation)
-        )
+        resource = Resource.create(_build_resource_attributes(instance_id, creation))
 
         # DELTA temporality across the board — matches the Filigran collector
         # configured for OpenCTI/OpenAEV.
@@ -1613,8 +1583,7 @@ async def init_telemetry(db: AsyncSession) -> None:
         _recorder = recorder
         _initialized = True
         logger.info(
-            "[TELEMETRY] Initialised — anonymous usage metrics go to %s every %d "
-            "minutes, from one process per install",
+            "[TELEMETRY] Initialised — anonymous usage metrics go to %s every %d minutes, from one process per install",
             endpoint,
             export_interval_ms // _ONE_MINUTE_MS,
         )

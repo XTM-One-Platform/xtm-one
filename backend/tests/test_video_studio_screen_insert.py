@@ -111,7 +111,9 @@ def test_a_quad_goes_round_a_convex_surface_in_order():
 def test_the_fields_of_another_kind_of_overlay_are_dropped():
     insert = Overlay.model_validate(_insert(width=0.3, opacity=0.5, style="accent", subtext="x"))
     assert set(insert.model_dump(exclude_unset=True)) == {"type", "source", "quad", "start", "duration"}
-    badge = Overlay.model_validate({"type": "badge", "text": "Live", "quad": QUAD, "glow": 0.5, "source": {"clip_id": CLIP}})
+    badge = Overlay.model_validate(
+        {"type": "badge", "text": "Live", "quad": QUAD, "glow": 0.5, "source": {"clip_id": CLIP}}
+    )
     assert set(badge.model_dump(exclude_unset=True)) == {"type", "text"}
 
 
@@ -183,7 +185,9 @@ def test_a_large_source_is_reduced_before_it_is_sampled():
     # bands; reduced first they average to an even grey.
     stripes = np.zeros((3000, 4000, 3), dtype=np.uint8)
     stripes[:, ::2] = 255
-    warped = screen_insert.warp(Image.fromarray(stripes), [(0.1, 0.1), (0.5, 0.1), (0.5, 0.5), (0.1, 0.5)], (1000, 1000))
+    warped = screen_insert.warp(
+        Image.fromarray(stripes), [(0.1, 0.1), (0.5, 0.1), (0.5, 0.5), (0.1, 0.5)], (1000, 1000)
+    )
     interior = np.asarray(warped.image)[20:-20, 20:-20, 0].astype(float)
     assert abs(interior.mean() - 127.5) < 6 and interior.std() < 6
 
@@ -232,9 +236,7 @@ def test_an_insert_plays_its_source_from_its_trim_and_holds_its_last_frame():
         )
     )
     key = timeline.insert_key("shot", 0)
-    media = timeline.PlanMedia(
-        clips={"shot": _clip_media(8.0)}, inserts={key: _clip_media(4.0)}, inserts_gathered=True
-    )
+    media = timeline.PlanMedia(clips={"shot": _clip_media(8.0)}, inserts={key: _clip_media(4.0)}, inserts_gathered=True)
     scene = timeline.plan(spec, media, fps=30, theme={}).document["scenes"][0]
     (drawn,) = scene["inserts"]
     assert (drawn["src"], drawn["kind"], drawn["fit"], drawn["glow"]) == ("insert/shot.0", "video", "cover", 0.3)
@@ -247,8 +249,12 @@ def test_an_insert_plays_its_source_from_its_trim_and_holds_its_last_frame():
 
 
 def test_an_insert_whose_source_is_missing_is_left_out_and_said():
-    spec = parse_video_spec(validate_video_spec(_spec({"id": "shot", "type": "clip", "clip_id": CLIP, "overlays": [_insert()]})))
-    plan = timeline.plan(spec, timeline.PlanMedia(clips={"shot": _clip_media()}, inserts_gathered=True), fps=30, theme={})
+    spec = parse_video_spec(
+        validate_video_spec(_spec({"id": "shot", "type": "clip", "clip_id": CLIP, "overlays": [_insert()]}))
+    )
+    plan = timeline.plan(
+        spec, timeline.PlanMedia(clips={"shot": _clip_media()}, inserts_gathered=True), fps=30, theme={}
+    )
     assert "inserts" not in plan.document["scenes"][0]
     assert any("screen insert 0 is left out" in note for note in plan.notes)
     # An estimate of the timeline plans no insert at all.
@@ -283,9 +289,7 @@ def test_a_picture_insert_and_a_recording_step():
         ],
     )
     key = timeline.insert_key("demo", 0)
-    media = timeline.PlanMedia(
-        takes={TAKE: take}, inserts={key: timeline.ImageMedia(1280, 720)}, inserts_gathered=True
-    )
+    media = timeline.PlanMedia(takes={TAKE: take}, inserts={key: timeline.ImageMedia(1280, 720)}, inserts_gathered=True)
     (drawn,) = timeline.plan(spec, media, fps=30, theme={}).document["scenes"][0]["inserts"]
     assert (drawn["kind"], drawn["src_w"], drawn["src_h"]) == ("image", 1280, 720)
     assert "time_map" not in drawn
@@ -332,7 +336,11 @@ def test_the_panes_split_the_wall_in_perspective_with_a_gutter():
     panes = pane_quads(flat, 1, 3, 0.02)
     # Each pane is (1 - 2 x 0.02) / 3 of the wall's width, 0.02 apart; the wall's own edges have no gutter.
     width = 0.6 * (1 - 0.04) / 3
-    assert [round(pane[0][0], 4) for pane in panes] == [0.1, round(0.1 + width + 0.012, 4), round(0.1 + 2 * (width + 0.012), 4)]
+    assert [round(pane[0][0], 4) for pane in panes] == [
+        0.1,
+        round(0.1 + width + 0.012, 4),
+        round(0.1 + 2 * (width + 0.012), 4),
+    ]
     assert panes[0][0] == flat[0] and panes[2][1] == flat[1] and panes[2][2] == flat[2] and panes[0][3] == flat[3]
     assert all(quad_problems(pane) == [] for pane in panes)
     # A wall seen from the left (its right edge shorter): the far panes are drawn narrower - the split is the
@@ -347,7 +355,9 @@ def test_the_panes_split_the_wall_in_perspective_with_a_gutter():
 
 
 def test_a_wall_is_planned_pane_by_pane():
-    spec = parse_video_spec(validate_video_spec(_spec({"id": "shot", "type": "clip", "clip_id": CLIP, "overlays": [_wall()]})))
+    spec = parse_video_spec(
+        validate_video_spec(_spec({"id": "shot", "type": "clip", "clip_id": CLIP, "overlays": [_wall()]}))
+    )
     parts = timeline.insert_sources(spec)
     assert list(parts) == ["insert/shot.0.0", "insert/shot.0.1", "insert/shot.0.2"]
     assert [(p.kind, p.ref, p.index, p.pane) for p in parts.values()] == [
@@ -355,7 +365,10 @@ def test_a_wall_is_planned_pane_by_pane():
         ("take", TAKE, 0, 1),
         ("file", PICTURE, 0, 2),
     ]
-    assert timeline.insert_scene("insert/shot.0.2") == "shot" and timeline.insert_label("insert/shot.0.2") == "its screen insert 0 (pane 3)"
+    assert (
+        timeline.insert_scene("insert/shot.0.2") == "shot"
+        and timeline.insert_label("insert/shot.0.2") == "its screen insert 0 (pane 3)"
+    )
     refs = referenced_ids(validate_video_spec(_spec({"type": "clip", "clip_id": CLIP, "overlays": [_wall()]})))
     assert TAKE in refs["take"] and PICTURE in refs["file"]
     # Pane 2's source could not be read: the other two are drawn, each on its own part of the quad.
@@ -503,7 +516,15 @@ async def test_the_page_places_the_warped_frame_on_the_box_the_server_drew(tmp_p
                 "transition_in": {"type": "cut", "duration": 0},
                 "overlays": [],
                 "inserts": [
-                    {"src": "insert/shot.0", "kind": "image", "quad": QUAD, "fit": "cover", "glow": 0.0, "t0": 0.0, "t1": 2.0}
+                    {
+                        "src": "insert/shot.0",
+                        "kind": "image",
+                        "quad": QUAD,
+                        "fit": "cover",
+                        "glow": 0.0,
+                        "t0": 0.0,
+                        "t1": 2.0,
+                    }
                 ],
                 "start": 0.0,
                 "end": 2.0,

@@ -47,7 +47,9 @@ logger = logging.getLogger(__name__)
 MARKER_KEY = "security_audit:undeclared_proxy_seen"
 MARKER_TTL_SECONDS = 24 * 60 * 60
 WARNING_INTERVAL_SECONDS = 24 * 60 * 60
-_REPEAT_NOTE = "Said once a day for the whole platform; the security audit (Settings > Access and security) reports it too."
+_REPEAT_NOTE = (
+    "Said once a day for the whole platform; the security audit (Settings > Access and security) reports it too."
+)
 
 CLIENT_ADDRESSES_DOCS_URL = "https://filigran.io/docs/deploy/configure/xtm-one/"
 

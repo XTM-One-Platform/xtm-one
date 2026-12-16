@@ -15,23 +15,16 @@ def _format_users(users: list[dict[str, Any]], header: str) -> str:
         active = "active" if u.get("active") else "inactive"
         email = u.get("emailAddress", "")
         email_str = f" <{email}>" if email else ""
-        lines.append(
-            f"  {u.get('displayName', '?')}{email_str} [{active}] "
-            f"accountId: {u.get('accountId', '?')}"
-        )
+        lines.append(f"  {u.get('displayName', '?')}{email_str} [{active}] accountId: {u.get('accountId', '?')}")
     return "\n".join(lines)
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def get_jira_myself() -> str:
         """Get the authenticated user's Jira profile (account ID, name, email, timezone)."""
-        resp, err = await jira_request(
-            "get", f"{api}/myself", "get current user profile", headers=headers
-        )
+        resp, err = await jira_request("get", f"{api}/myself", "get current user profile", headers=headers)
         if err:
             return err
         me = resp.json()
@@ -43,8 +36,7 @@ def register(
         if me.get("timeZone"):
             lines.append(f"  Timezone: {me['timeZone']}")
         lines.append(
-            "\nUse the Account ID for JQL (e.g. assignee = ACCOUNT_ID) or for "
-            "assign_jira_issue / create_jira_issue."
+            "\nUse the Account ID for JQL (e.g. assignee = ACCOUNT_ID) or for assign_jira_issue / create_jira_issue."
         )
         return "\n".join(lines)
 

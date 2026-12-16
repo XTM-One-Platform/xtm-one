@@ -41,7 +41,15 @@ _HEADING_FONTS = sorted(
 
 
 def _scene(sid: str, kind: str, start: float, end: float, **fields) -> dict:
-    return {"id": sid, "type": kind, "transition_in": {"type": "cut", "duration": 0}, "overlays": [], "start": start, "end": end, **fields}
+    return {
+        "id": sid,
+        "type": kind,
+        "transition_in": {"type": "cut", "duration": 0},
+        "overlays": [],
+        "start": start,
+        "end": end,
+        **fields,
+    }
 
 
 def _statement(sid: str, start: float, end: float, figure: str) -> dict:
@@ -65,11 +73,30 @@ def _statement(sid: str, start: float, end: float, figure: str) -> dict:
 #: Each scene, and the texts it draws in the gradient.
 _SCENES = [
     (
-        _scene("intro", "title", 0, 4, title="eXtended Threat\n*Management*", kicker="XTM Platform", style="gradient", align="center", show_logo=False),
+        _scene(
+            "intro",
+            "title",
+            0,
+            4,
+            title="eXtended Threat\n*Management*",
+            kicker="XTM Platform",
+            style="gradient",
+            align="center",
+            show_logo=False,
+        ),
         ["Management"],
     ),
     (
-        _scene("reach", "title", 4, 8, title="Équipe Ångström *jazz gypsy staff*", style="gradient", align="left", show_logo=False),
+        _scene(
+            "reach",
+            "title",
+            4,
+            8,
+            title="Équipe Ångström *jazz gypsy staff*",
+            style="gradient",
+            align="left",
+            show_logo=False,
+        ),
         ["jazz", "gypsy", "staff"],
     ),
     (_scene("close", "outro", 8, 12, title="Know your Ågency", url="filigran.io"), ["Ågency"]),
@@ -197,7 +224,9 @@ async def test_text_drawn_in_the_gradient_keeps_its_whole_glyphs(heading_font):
         assert [item["text"] for item in drawn] == expected, scene["id"]
         for item in drawn:
             cut = [glyph for glyph in item["glyphs"] if not any(_inside(glyph, box) for box in item["painted"])]
-            assert not cut, f'{scene["id"]}: the gradient of "{item["text"]}" is painted in {item["painted"]}, its glyphs reach {cut}'
+            assert not cut, (
+                f'{scene["id"]}: the gradient of "{item["text"]}" is painted in {item["painted"]}, its glyphs reach {cut}'
+            )
             assert _inside(item["ink"], _bounds(item["painted"])), (
                 f'{scene["id"]}: the ink of "{item["text"]}" reaches {item["ink"]}, its gradient is painted in {item["painted"]}'
             )

@@ -56,9 +56,7 @@ def _file(owner: User, conversation: Conversation, name: str) -> FileAttachment:
 
 
 def _clip(owner: User) -> VideoClip:
-    return VideoClip(
-        user_id=owner.id, provider="gemini", model="veo-3", prompt="A cow", params={}, status=JOB_READY
-    )
+    return VideoClip(user_id=owner.id, provider="gemini", model="veo-3", prompt="A cow", params={}, status=JOB_READY)
 
 
 def _spec(files: list[FileAttachment], clip: VideoClip) -> dict:

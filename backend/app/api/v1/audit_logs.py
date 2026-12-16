@@ -27,9 +27,7 @@ def _parse_iso_datetime(value: str, *, label: str) -> datetime:
     try:
         dt = datetime.fromisoformat(value)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(
-            status_code=422, detail=f"Invalid {label}: {value!r}"
-        ) from exc
+        raise HTTPException(status_code=422, detail=f"Invalid {label}: {value!r}") from exc
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
@@ -97,12 +95,8 @@ class AuditLogListResponse(BaseModel):
 async def list_audit_logs(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-    search: str | None = Query(
-        None, description="Search in summary, entity name, or user email"
-    ),
-    user_id: str | None = Query(
-        None, description="Filter by user ID (several comma-separated)"
-    ),
+    search: str | None = Query(None, description="Search in summary, entity name, or user email"),
+    user_id: str | None = Query(None, description="Filter by user ID (several comma-separated)"),
     action: str | None = Query(
         None,
         description="Filter by action (create, update, delete, etc.; several comma-separated)",
@@ -111,18 +105,10 @@ async def list_audit_logs(
         None,
         description="Filter by entity type (agent, assignment, etc.; several comma-separated)",
     ),
-    date_from: str | None = Query(
-        None, description="Filter logs created on or after this ISO-8601 datetime"
-    ),
-    date_to: str | None = Query(
-        None, description="Filter logs created on or before this ISO-8601 datetime"
-    ),
-    sort: str | None = Query(
-        None, description="Sort column: time (default), action, entity or user"
-    ),
-    direction: str | None = Query(
-        None, description="Sort direction: desc (default) or asc"
-    ),
+    date_from: str | None = Query(None, description="Filter logs created on or after this ISO-8601 datetime"),
+    date_to: str | None = Query(None, description="Filter logs created on or before this ISO-8601 datetime"),
+    sort: str | None = Query(None, description="Sort column: time (default), action, entity or user"),
+    direction: str | None = Query(None, description="Sort direction: desc (default) or asc"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
@@ -159,9 +145,7 @@ async def list_audit_logs(
     if search:
         pattern = f"%{search}%"
         search_filter = (
-            AuditLog.summary.ilike(pattern)
-            | AuditLog.entity_name.ilike(pattern)
-            | AuditLog.user_email.ilike(pattern)
+            AuditLog.summary.ilike(pattern) | AuditLog.entity_name.ilike(pattern) | AuditLog.user_email.ilike(pattern)
         )
         query = query.where(search_filter)
         count_query = count_query.where(search_filter)
@@ -170,9 +154,7 @@ async def list_audit_logs(
     total = await db.scalar(count_query) or 0
 
     # Get paginated results
-    result = await db.execute(
-        query.order_by(*audit_log_order(sort, direction)).limit(limit).offset(offset)
-    )
+    result = await db.execute(query.order_by(*audit_log_order(sort, direction)).limit(limit).offset(offset))
     logs = result.scalars().all()
 
     return AuditLogListResponse(
@@ -202,9 +184,7 @@ async def list_actions(
     db: AsyncSession = Depends(get_db),
 ):
     """List distinct action types for filter dropdowns."""
-    result = await db.execute(
-        select(AuditLog.action).distinct().order_by(AuditLog.action)
-    )
+    result = await db.execute(select(AuditLog.action).distinct().order_by(AuditLog.action))
     return [row[0] for row in result.all()]
 
 
@@ -214,7 +194,5 @@ async def list_entity_types(
     db: AsyncSession = Depends(get_db),
 ):
     """List distinct entity types for filter dropdowns."""
-    result = await db.execute(
-        select(AuditLog.entity_type).distinct().order_by(AuditLog.entity_type)
-    )
+    result = await db.execute(select(AuditLog.entity_type).distinct().order_by(AuditLog.entity_type))
     return [row[0] for row in result.all()]

@@ -76,9 +76,7 @@ def test_ee_sources_name_every_granting_path_in_a_fixed_order():
         "xtm_sublicense",
     ]
     assert _registration_ee_sources(_reg(), xtm) == ["xtm_sublicense"]
-    assert _registration_ee_sources(
-        _reg(license_validated=True), _xtm(validated=False)
-    ) == ["platform_license"]
+    assert _registration_ee_sources(_reg(license_validated=True), _xtm(validated=False)) == ["platform_license"]
     assert _registration_ee_sources(_reg(platform_id="other"), xtm) == []
 
 
@@ -91,6 +89,4 @@ def test_ee_enabled_is_exactly_a_non_empty_ee_sources():
         _reg(platform_id="other", license_validated=True),
     ):
         for info in (xtm, _xtm(validated=False)):
-            assert _registration_ee_enabled(reg, info) is bool(
-                _registration_ee_sources(reg, info)
-            )
+            assert _registration_ee_enabled(reg, info) is bool(_registration_ee_sources(reg, info))

@@ -62,9 +62,7 @@ router = APIRouter()
 class CreateUserRequest(BaseModel):
     email: EmailStr
     full_name: str
-    password: str | None = (
-        None  # Required for local accounts, omit for SSO pre-provisioning
-    )
+    password: str | None = None  # Required for local accounts, omit for SSO pre-provisioning
     role: str = "user"  # "admin" | "user"
     account_type: str = "local"  # "local" | "sso"
 
@@ -223,14 +221,10 @@ async def create_user(
         raise HTTPException(status_code=400, detail="Role must be 'admin' or 'user'")
 
     if body.account_type not in ("local", "sso"):
-        raise HTTPException(
-            status_code=400, detail="Account type must be 'local' or 'sso'"
-        )
+        raise HTTPException(status_code=400, detail="Account type must be 'local' or 'sso'")
 
     if body.account_type == "local" and not body.password:
-        raise HTTPException(
-            status_code=400, detail="Password is required for local accounts"
-        )
+        raise HTTPException(status_code=400, detail="Password is required for local accounts")
 
     if body.password:
         validate_password(body.password)
@@ -248,13 +242,9 @@ async def create_user(
 
     # Case-insensitive duplicate check (matches every other email-identity
     # path in the platform).
-    exists = await db.execute(
-        select(User).where(func.lower(User.email) == email)
-    )
+    exists = await db.execute(select(User).where(func.lower(User.email) == email))
     if exists.scalar_one_or_none():
-        raise HTTPException(
-            status_code=409, detail="A user with this email already exists"
-        )
+        raise HTTPException(status_code=409, detail="A user with this email already exists")
 
     # Resolve the actual SSO provider from platform config so the label
     # matches what _get_or_create_sso_user will set on first login.
@@ -276,9 +266,7 @@ async def create_user(
 
     user = User(
         email=email,
-        hashed_password=(
-            await hash_password_async(body.password) if body.password else None
-        ),
+        hashed_password=(await hash_password_async(body.password) if body.password else None),
         full_name=body.full_name,
         role=body.role,
         sso_provider=sso_provider,
@@ -291,9 +279,7 @@ async def create_user(
     # chat agent" heuristic — which picks whichever built-in agent has
     # the most recent ``created_at`` rather than the intended router.
     if settings.is_xtm_one:
-        ctem_r = await db.execute(
-            select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1)
-        )
+        ctem_r = await db.execute(select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1))
         ctem_id = ctem_r.scalar_one_or_none()
         if ctem_id:
             user.default_agent_id = ctem_id
@@ -361,9 +347,7 @@ def escape_like(value: str) -> str:
     effect; escaping the term alone does nothing on its own.
     """
     return (
-        value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
-        .replace("%", f"{_LIKE_ESCAPE}%")
-        .replace("_", f"{_LIKE_ESCAPE}_")
+        value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2).replace("%", f"{_LIKE_ESCAPE}%").replace("_", f"{_LIKE_ESCAPE}_")
     )
 
 
@@ -419,14 +403,10 @@ async def search_user_directory(
             try:
                 wanted.append(uuid.UUID(raw))
             except ValueError as exc:
-                raise HTTPException(
-                    status_code=422, detail=f"Invalid user id: {raw!r}"
-                ) from exc
+                raise HTTPException(status_code=422, detail=f"Invalid user id: {raw!r}") from exc
         if not wanted:
             return []
-        result = await db.execute(
-            select(User).where(User.id.in_(wanted[:100])).order_by(User.full_name)
-        )
+        result = await db.execute(select(User).where(User.id.in_(wanted[:100])).order_by(User.full_name))
     else:
         term = f"%{escape_like(q.strip().lower())}%"
         result = await db.execute(
@@ -543,11 +523,7 @@ def user_filters(
         ids = [gid for gid in (safe_uuid(value) for value in groups) if gid]
         member_of = []
         if ids:
-            member_of.append(
-                User.id.in_(
-                    select(GroupMember.user_id).where(GroupMember.group_id.in_(ids))
-                )
-            )
+            member_of.append(User.id.in_(select(GroupMember.user_id).where(GroupMember.group_id.in_(ids))))
         if "none" in groups:
             member_of.append(~User.id.in_(select(GroupMember.user_id)))
         clauses.append(or_(*member_of) if member_of else User.id.is_(None))
@@ -558,12 +534,8 @@ def user_filters(
 async def count_users(
     search: str | None = Query(None, description="Name, email or title contains"),
     role: str | None = Query(None, description="One role or several comma-separated"),
-    status_filter: str | None = Query(
-        None, alias="status", description="active or disabled"
-    ),
-    group: str | None = Query(
-        None, description="Group ids comma-separated; none = in no group"
-    ),
+    status_filter: str | None = Query(None, alias="status", description="active or disabled"),
+    group: str | None = Query(None, description="Group ids comma-separated; none = in no group"),
     created: str | None = Query(None, description="Created within: 24h, 7d, 30d or 90d"),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
@@ -578,12 +550,8 @@ async def count_users(
 async def list_users(
     search: str | None = Query(None, description="Name, email or title contains"),
     role: str | None = Query(None, description="One role or several comma-separated"),
-    status_filter: str | None = Query(
-        None, alias="status", description="active or disabled"
-    ),
-    group: str | None = Query(
-        None, description="Group ids comma-separated; none = in no group"
-    ),
+    status_filter: str | None = Query(None, alias="status", description="active or disabled"),
+    group: str | None = Query(None, description="Group ids comma-separated; none = in no group"),
     created: str | None = Query(None, description="Created within: 24h, 7d, 30d or 90d"),
     sort: str | None = Query(
         None,
@@ -600,28 +568,12 @@ async def list_users(
     clauses = user_filters(search, role, status_filter, group, created)
     # Subqueries for counts
     integ_count = (
-        select(func.count(Integration.id))
-        .where(Integration.user_id == User.id)
-        .correlate(User)
-        .scalar_subquery()
+        select(func.count(Integration.id)).where(Integration.user_id == User.id).correlate(User).scalar_subquery()
     )
-    mcp_count = (
-        select(func.count(MCPServer.id))
-        .where(MCPServer.user_id == User.id)
-        .correlate(User)
-        .scalar_subquery()
-    )
-    agent_count = (
-        select(func.count(Agent.id))
-        .where(Agent.user_id == User.id)
-        .correlate(User)
-        .scalar_subquery()
-    )
+    mcp_count = select(func.count(MCPServer.id)).where(MCPServer.user_id == User.id).correlate(User).scalar_subquery()
+    agent_count = select(func.count(Agent.id)).where(Agent.user_id == User.id).correlate(User).scalar_subquery()
     kb_count = (
-        select(func.count(KnowledgeBase.id))
-        .where(KnowledgeBase.user_id == User.id)
-        .correlate(User)
-        .scalar_subquery()
+        select(func.count(KnowledgeBase.id)).where(KnowledgeBase.user_id == User.id).correlate(User).scalar_subquery()
     )
 
     result = await db.execute(
@@ -821,22 +773,12 @@ async def get_user(
 
     # Count personal resources (single query each)
     integ_count = (
-        await db.execute(
-            select(func.count(Integration.id)).where(Integration.user_id == user.id)
-        )
+        await db.execute(select(func.count(Integration.id)).where(Integration.user_id == user.id))
     ).scalar() or 0
-    mcp_count = (
-        await db.execute(
-            select(func.count(MCPServer.id)).where(MCPServer.user_id == user.id)
-        )
-    ).scalar() or 0
-    agent_count = (
-        await db.execute(select(func.count(Agent.id)).where(Agent.user_id == user.id))
-    ).scalar() or 0
+    mcp_count = (await db.execute(select(func.count(MCPServer.id)).where(MCPServer.user_id == user.id))).scalar() or 0
+    agent_count = (await db.execute(select(func.count(Agent.id)).where(Agent.user_id == user.id))).scalar() or 0
     kb_count = (
-        await db.execute(
-            select(func.count(KnowledgeBase.id)).where(KnowledgeBase.user_id == user.id)
-        )
+        await db.execute(select(func.count(KnowledgeBase.id)).where(KnowledgeBase.user_id == user.id))
     ).scalar() or 0
 
     return UserDetailResponse(
@@ -856,11 +798,7 @@ async def get_user(
         agent_count=agent_count,
         knowledge_base_count=kb_count,
         mfa_enabled=bool(getattr(user, "mfa_enabled", False)),
-        mfa_confirmed_at=(
-            user.mfa_confirmed_at.isoformat()
-            if getattr(user, "mfa_confirmed_at", None)
-            else None
-        ),
+        mfa_confirmed_at=(user.mfa_confirmed_at.isoformat() if getattr(user, "mfa_confirmed_at", None) else None),
         provisioning_source=provisioning_source(user),
         deactivated_at=user.deactivated_at.isoformat() if user.deactivated_at else None,
         deactivation_source=user.deactivation_source,
@@ -902,12 +840,9 @@ async def get_user_stats(
         await db.execute(
             select(
                 # Agents
-                (
-                    select(func.count(Agent.id))
-                    .where(Agent.user_id == uid)
-                    .correlate(None)
-                    .scalar_subquery()
-                ).label("agents"),
+                (select(func.count(Agent.id)).where(Agent.user_id == uid).correlate(None).scalar_subquery()).label(
+                    "agents"
+                ),
                 # Active assignments: not those paused while the owner's
                 # account is deactivated
                 (
@@ -962,9 +897,7 @@ async def get_user_stats(
                 # Connected integrations
                 (
                     select(func.count(Integration.id))
-                    .where(
-                        Integration.user_id == uid, Integration.status == "connected"
-                    )
+                    .where(Integration.user_id == uid, Integration.status == "connected")
                     .correlate(None)
                     .scalar_subquery()
                 ).label("connected_integrations"),
@@ -984,10 +917,7 @@ async def get_user_stats(
                 ).label("last_login"),
                 # API keys
                 (
-                    select(func.count(UserApiKey.id))
-                    .where(UserApiKey.user_id == uid)
-                    .correlate(None)
-                    .scalar_subquery()
+                    select(func.count(UserApiKey.id)).where(UserApiKey.user_id == uid).correlate(None).scalar_subquery()
                 ).label("api_keys"),
                 # API key total requests
                 (
@@ -1028,9 +958,7 @@ async def list_user_integrations(
         # Names no user, like an unknown id: an empty list.
         return []
     result = await db.execute(
-        select(Integration)
-        .where(Integration.user_id == owner_uuid)
-        .order_by(Integration.created_at.desc())
+        select(Integration).where(Integration.user_id == owner_uuid).order_by(Integration.created_at.desc())
     )
     return [_user_integration_item(i) for i in result.scalars().all()]
 
@@ -1076,9 +1004,7 @@ async def list_user_mcp_servers(
         # Names no user, like an unknown id: an empty list.
         return []
     result = await db.execute(
-        select(MCPServer)
-        .where(MCPServer.user_id == owner_uuid)
-        .order_by(MCPServer.created_at.desc())
+        select(MCPServer).where(MCPServer.user_id == owner_uuid).order_by(MCPServer.created_at.desc())
     )
     return [
         UserMCPServerItem(
@@ -1104,11 +1030,7 @@ async def list_user_agents(
     if owner_uuid is None:
         # Names no user, like an unknown id: an empty list.
         return []
-    result = await db.execute(
-        select(Agent)
-        .where(Agent.user_id == owner_uuid)
-        .order_by(Agent.created_at.desc())
-    )
+    result = await db.execute(select(Agent).where(Agent.user_id == owner_uuid).order_by(Agent.created_at.desc()))
     return [
         UserAgentItem(
             id=str(a.id),
@@ -1174,9 +1096,7 @@ async def list_user_custom_tools(
         # Names no user, like an unknown id: an empty list.
         return []
     result = await db.execute(
-        select(CustomTool)
-        .where(CustomTool.user_id == owner_uuid)
-        .order_by(CustomTool.created_at.desc())
+        select(CustomTool).where(CustomTool.user_id == owner_uuid).order_by(CustomTool.created_at.desc())
     )
     return [
         UserCustomToolItem(
@@ -1215,9 +1135,7 @@ async def list_user_api_keys(
         raise HTTPException(status_code=404, detail="User not found")
 
     result = await db.execute(
-        select(UserApiKey)
-        .where(UserApiKey.user_id == uid)
-        .order_by(UserApiKey.created_at.desc())
+        select(UserApiKey).where(UserApiKey.user_id == uid).order_by(UserApiKey.created_at.desc())
     )
     return [
         UserApiKeyItem(
@@ -1233,9 +1151,7 @@ async def list_user_api_keys(
     ]
 
 
-@router.delete(
-    "/{user_id}/integrations/{integration_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{user_id}/integrations/{integration_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_integration(
     user_id: str,
     integration_id: str,
@@ -1269,9 +1185,7 @@ async def delete_user_integration(
     await db.commit()
 
 
-@router.delete(
-    "/{user_id}/mcp-servers/{server_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{user_id}/mcp-servers/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_mcp_server(
     user_id: str,
     server_id: str,
@@ -1332,9 +1246,7 @@ async def delete_user(
 
     # The platform admin (from ADMIN_EMAIL env) cannot be deleted
     if is_platform_admin(user):
-        raise HTTPException(
-            status_code=400, detail="The platform admin account cannot be deleted"
-        )
+        raise HTTPException(status_code=400, detail="The platform admin account cannot be deleted")
 
     user_email = user.email
     user_name = user.full_name
@@ -1398,9 +1310,7 @@ async def delete_user(
     await _clear_deleted_user_memory(str(uid), agent_ids, db=db)
 
 
-async def _clear_deleted_user_memory(
-    user_id: str, agent_ids: list[str], *, db: AsyncSession | None = None
-) -> None:
+async def _clear_deleted_user_memory(user_id: str, agent_ids: list[str], *, db: AsyncSession | None = None) -> None:
     """Drop the Redis memory of an account whose deletion has committed.
 
     The cascade deleted the account's private agents (*agent_ids*) and its
@@ -1465,9 +1375,7 @@ async def update_user_role(
 
     # The platform admin (from ADMIN_EMAIL env) cannot be demoted
     if is_platform_admin(user) and body.role != "admin":
-        raise HTTPException(
-            status_code=400, detail="The platform admin account cannot be demoted"
-        )
+        raise HTTPException(status_code=400, detail="The platform admin account cannot be demoted")
 
     user.role = body.role
     from app.services.fleets import refresh_handovers_of_members
@@ -1566,9 +1474,7 @@ async def update_user_email(
     if email_service.is_email_configured():
         html, text = email_service.email_changed_email(old_email=old_email, new_email=email)
         for recipient in dict.fromkeys((old_email, email)):
-            await email_service.send_email(
-                to=recipient, subject="Your email address changed", html=html, text=text
-            )
+            await email_service.send_email(to=recipient, subject="Your email address changed", html=html, text=text)
     return {"status": "ok", "user_id": user_id, "email": email}
 
 
@@ -1591,9 +1497,7 @@ async def toggle_user_active(
 
     # The platform admin (from ADMIN_EMAIL env) cannot be disabled
     if is_platform_admin(user):
-        raise HTTPException(
-            status_code=400, detail="The platform admin account cannot be disabled"
-        )
+        raise HTTPException(status_code=400, detail="The platform admin account cannot be disabled")
 
     # Share grants are deliberately NOT pruned here, unlike ``delete_user``.
     # Deactivation is reversible: pruning would silently destroy sharing
@@ -1823,9 +1727,7 @@ async def send_password_reset(
         # here means the actual SMTP exchange failed.  The token still lives
         # in Redis — the admin sees ``email_sent=false`` and can re-issue.
         html, text = password_reset_email(link, ttl_hours)
-        email_sent = await _send_email(
-            to=user.email, subject="Reset your password", html=html, text=text
-        )
+        email_sent = await _send_email(to=user.email, subject="Reset your password", html=html, text=text)
     else:
         return_link = link
 
@@ -1836,8 +1738,7 @@ async def send_password_reset(
         entity_type="password",
         entity_id=user.id,
         entity_name=user.full_name,
-        summary=f"Issued password reset for '{user.email}'"
-        + ("" if send_email else " (link returned, email skipped)"),
+        summary=f"Issued password reset for '{user.email}'" + ("" if send_email else " (link returned, email skipped)"),
         request=request,
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -1879,16 +1780,11 @@ async def list_user_groups(
 
     # Fetch groups with member counts
     member_count = (
-        select(func.count(GroupMember.id))
-        .where(GroupMember.group_id == Group.id)
-        .correlate(Group)
-        .scalar_subquery()
+        select(func.count(GroupMember.id)).where(GroupMember.group_id == Group.id).correlate(Group).scalar_subquery()
     )
 
     result = await db.execute(
-        select(
-            Group, GroupMember.created_at.label("added_at"), member_count.label("mc")
-        )
+        select(Group, GroupMember.created_at.label("added_at"), member_count.label("mc"))
         .join(GroupMember, GroupMember.group_id == Group.id)
         .where(GroupMember.user_id == uid)
         .order_by(Group.name.asc())
@@ -1939,9 +1835,7 @@ async def list_channel_identities(
     for key in identities:
         parts = key.split(":", 1)
         if len(parts) == 2:
-            items.append(
-                ChannelIdentityItem(channel_type=parts[0], platform_id=parts[1])
-            )
+            items.append(ChannelIdentityItem(channel_type=parts[0], platform_id=parts[1]))
     return items
 
 
@@ -1967,9 +1861,7 @@ async def add_channel_identity(
     identity_key = f"{body.channel_type}:{body.platform_id}"
     current = user.channel_identities or {}
     if identity_key in current:
-        raise HTTPException(
-            status_code=409, detail="This channel identity is already linked"
-        )
+        raise HTTPException(status_code=409, detail="This channel identity is already linked")
 
     # Check no other user already owns this identity
     existing = await db.execute(
@@ -2088,9 +1980,7 @@ async def impersonate_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if not target.is_active:
-        raise HTTPException(
-            status_code=400, detail="Cannot impersonate a disabled user"
-        )
+        raise HTTPException(status_code=400, detail="Cannot impersonate a disabled user")
 
     # Create a JWT for the target user with impersonation metadata.
     # Only the ``impersonated_by`` session marker is embedded — never the

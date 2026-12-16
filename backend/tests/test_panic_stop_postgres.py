@@ -266,9 +266,7 @@ async def _world(session, user):
 
 
 async def _get(session, model, row_id):
-    return (
-        await session.execute(select(model).where(model.id == row_id))
-    ).scalar_one()
+    return (await session.execute(select(model).where(model.id == row_id))).scalar_one()
 
 
 def _stub_redis(live_conversations: list[str]):
@@ -279,9 +277,7 @@ def _stub_redis(live_conversations: list[str]):
             "list_processing_conversations",
             AsyncMock(return_value=live_conversations),
         ),
-        patch.object(
-            chat_turn_guard, "request_turn_cancel", AsyncMock(return_value=True)
-        ),
+        patch.object(chat_turn_guard, "request_turn_cancel", AsyncMock(return_value=True)),
     )
 
 
@@ -299,9 +295,7 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
             b = await _world(session, bob)
             # A company-managed automation that runs AS alice: in her scope.
             admin = await _user(session, role="admin")
-            run_as_alice = await _assignment(
-                session, admin, run_as=alice, company=True
-            )
+            run_as_alice = await _assignment(session, admin, run_as=alice, company=True)
             # A pause alice made by hand: the stop must not restamp it, the
             # resume must not lift it.
             manual = await _assignment(session, alice, enabled=False)
@@ -320,9 +314,7 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
         async with sessions() as session:
             with list_patch, cancel_patch as cancel:
                 actor = await _get(session, type(alice), alice.id)
-                outcome = await panic.emergency_stop(
-                    session, actor=actor, scope="self"
-                )
+                outcome = await panic.emergency_stop(session, actor=actor, scope="self")
                 await session.commit()
 
         # Only alice's live conversation was asked to stop.
@@ -379,22 +371,24 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
 
             # One audit row for the stop, attributed to alice, with the counts.
             audit = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_STOP)
-                )
+                await session.execute(select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_STOP))
             ).scalar_one()
             assert audit.user_id == alice.id
             assert audit.entity_type == "user"
             assert audit.details["assignments_paused"] == 2
             # ...plus one ``pause`` row per assignment the stop paused.
             pauses = (
-                await session.execute(
-                    select(AuditLog).where(
-                        AuditLog.action == "pause",
-                        AuditLog.details["reason"].astext == PANIC_STOP_REASON,
+                (
+                    await session.execute(
+                        select(AuditLog).where(
+                            AuditLog.action == "pause",
+                            AuditLog.details["reason"].astext == PANIC_STOP_REASON,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert len(pauses) == 2
 
             # Status: what a resume would touch.
@@ -431,9 +425,7 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
             assert audit.summary.endswith("— reason: Agent looping on a ticket queue")
             for assignment_id in (a["assignment"].id, run_as_alice.id):
                 row = await _get(session, Assignment, assignment_id)
-                assert row.paused_details.endswith(
-                    "Reason: Agent looping on a ticket queue"
-                )
+                assert row.paused_details.endswith("Reason: Agent looping on a ticket queue")
             manual_row = await _get(session, Assignment, manual.id)
             assert manual_row.paused_details == "by hand"
             # ...and the banner now knows why.
@@ -442,9 +434,7 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
             # Bob cannot annotate alice's stop.
             bob_actor = await _get(session, type(bob), bob.id)
             with pytest.raises(LookupError):
-                await panic.record_stop_reason(
-                    session, actor=bob_actor, audit_id=outcome.audit_id, reason="mine"
-                )
+                await panic.record_stop_reason(session, actor=bob_actor, audit_id=outcome.audit_id, reason="mine")
 
         async with sessions() as session:
             actor = await _get(session, type(alice), alice.id)
@@ -469,17 +459,11 @@ async def test_self_scope_stops_only_the_actors_world_and_resumes_it():
             # The resume reason is on the panic_resume row AND on each
             # per-assignment resume row.
             lifted = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_RESUME)
-                )
+                await session.execute(select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_RESUME))
             ).scalar_one()
             assert lifted.details["reason"] == "Loop fixed, safe to resume"
             assert lifted.summary.endswith("— reason: Loop fixed, safe to resume")
-            resumes = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action == "resume")
-                )
-            ).scalars().all()
+            resumes = (await session.execute(select(AuditLog).where(AuditLog.action == "resume"))).scalars().all()
             assert len(resumes) == 2
             assert {r.details["note"] for r in resumes} == {"Loop fixed, safe to resume"}
 
@@ -506,18 +490,14 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
         # anything live is selected.
         async with sessions() as session:
             actor = await _get(session, type(admin), admin.id)
-            armed = await panic.arm_admission_barrier(
-                session, actor=actor, scope="platform"
-            )
+            armed = await panic.arm_admission_barrier(session, actor=actor, scope="platform")
             await session.commit()
         assert armed.audit_id is not None
         assert armed.assignments_paused == 2 and armed.ai_disabled is True
         async with sessions() as session:
             assert await panic.platform_stop_open(session) is True
             # Even if phase 2 failed now, the banner and the resume would work.
-            probe = await panic.emergency_stop_status(
-                session, actor=await _get(session, type(alice), alice.id)
-            )
+            probe = await panic.emergency_stop_status(session, actor=await _get(session, type(alice), alice.id))
             assert probe["platform_stop_active"] is True and probe["active"] is True
             assert (await _get(session, AuditLog, armed.audit_id)).details["phase"] == "armed"
 
@@ -526,9 +506,7 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
         async with sessions() as session:
             with list_patch, cancel_patch as cancel:
                 actor = await _get(session, type(admin), admin.id)
-                outcome = await panic.emergency_stop(
-                    session, actor=actor, scope="platform", outcome=armed
-                )
+                outcome = await panic.emergency_stop(session, actor=actor, scope="platform", outcome=armed)
                 await session.commit()
         assert outcome.audit_id == armed.audit_id
 
@@ -557,9 +535,7 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
             assert ps.ai_disabled is True
 
             audit = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_STOP)
-                )
+                await session.execute(select(AuditLog).where(AuditLog.action == panic.AUDIT_ACTION_STOP))
             ).scalar_one()  # ONE row for the two phases
             assert audit.entity_type == "platform"
             assert audit.details["ai_disabled"] is True
@@ -575,13 +551,17 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
                 )
             await session.rollback()
             toggles = (
-                await session.execute(
-                    select(AuditLog).where(
-                        AuditLog.action == "toggle",
-                        AuditLog.details["setting"].astext == "ai_enabled",
+                (
+                    await session.execute(
+                        select(AuditLog).where(
+                            AuditLog.action == "toggle",
+                            AuditLog.details["setting"].astext == "ai_enabled",
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert [t.details["to"] for t in toggles] == [False]
 
             actor = await _get(session, type(admin), admin.id)
@@ -593,9 +573,7 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
             assert status["active"] is True
             assert status["last_stop"]["scope"] == "platform"
             # A non-admin sees the platform stop too: their assignments carry it.
-            alice_status = await panic.emergency_stop_status(
-                session, actor=await _get(session, type(alice), alice.id)
-            )
+            alice_status = await panic.emergency_stop_status(session, actor=await _get(session, type(alice), alice.id))
             assert alice_status["active"] is True
             assert alice_status["platform_stop_active"] is True
             assert alice_status["self_paused_assignments"] == 1
@@ -649,9 +627,7 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
             # The stubs wrap the phase that touches Redis (the chat-turn arm).
             with list_patch, cancel_patch:
                 actor = await _get(session, type(admin), admin.id)
-                await panic.emergency_stop(
-                    session, actor=actor, scope="platform", outcome=armed
-                )
+                await panic.emergency_stop(session, actor=actor, scope="platform", outcome=armed)
                 await session.commit()
         # A SECOND platform stop while the first is open (a token stop after a
         # UI stop) records the False the first one wrote — the resume must
@@ -661,15 +637,11 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
             second = await panic.arm_admission_barrier(session, actor=actor, scope="platform")
             await session.commit()
         async with sessions() as session:
-            assert (await _get(session, AuditLog, second.audit_id)).details[
-                "ai_override_before_stop"
-            ] is False
+            assert (await _get(session, AuditLog, second.audit_id)).details["ai_override_before_stop"] is False
             assert await panic._ai_override_before_stop(session) is False
         async with sessions() as session:
             actor = await _get(session, type(admin), admin.id)
-            lifted = await panic.resume_after_emergency_stop(
-                session, actor=actor, scope="platform", reason="over"
-            )
+            lifted = await panic.resume_after_emergency_stop(session, actor=actor, scope="platform", reason="over")
             await session.commit()
         assert lifted.ai_enabled is False
         async with sessions() as session:
@@ -689,14 +661,10 @@ async def test_platform_scope_reaches_everyone_and_the_kill_switch():
             await panic.arm_admission_barrier(session, actor=actor, scope="platform")
             await session.commit()
         async with sessions() as session:
-            assert (await _get(session, AuditLog, first.audit_id)).details[
-                "ai_override_before_stop"
-            ] is None
+            assert (await _get(session, AuditLog, first.audit_id)).details["ai_override_before_stop"] is None
             assert await panic._ai_override_before_stop(session) is None
             actor = await _get(session, type(admin), admin.id)
-            await panic.resume_after_emergency_stop(
-                session, actor=actor, scope="platform", reason="over"
-            )
+            await panic.resume_after_emergency_stop(session, actor=actor, scope="platform", reason="over")
             await session.commit()
         async with sessions() as session:
             ps = (await session.execute(select(PlatformSettings))).scalars().one()
@@ -802,12 +770,10 @@ async def test_the_emergency_token_presses_the_platform_stop_without_a_session()
             assert audit.details["via"] == "api_token"
             assert audit.details["reason"] == "Runbook step 3: agent looping"
             rejected = (
-                await session.execute(
-                    select(AuditLog).where(
-                        AuditLog.action == panic.SECURITY_EVENT_TOKEN_REJECTED
-                    )
-                )
-            ).scalars().all()
+                (await session.execute(select(AuditLog).where(AuditLog.action == panic.SECURITY_EVENT_TOKEN_REJECTED)))
+                .scalars()
+                .all()
+            )
             assert len(rejected) == 2  # unconfigured probe + wrong token
 
         # The minting administrator is demoted: the token keeps working, now
@@ -896,9 +862,10 @@ async def test_late_admissions_are_swept_once_the_stop_is_durable():
         # The sweep opens its own session: point the app's factory at ours.
         from app.core import database as core_db
 
-        with patch.object(core_db, "async_session", sessions), patch(
-            "app.a2a.client.delegation.spawn_run_cancel"
-        ) as spawn:
+        with (
+            patch.object(core_db, "async_session", sessions),
+            patch("app.a2a.client.delegation.spawn_run_cancel") as spawn,
+        ):
             before = outcome.runs_cancelled
             swept = await panic.sweep_late_admissions(outcome)
         assert swept == 1
@@ -937,9 +904,7 @@ async def test_the_delayed_pass_of_a_self_stop_spares_a_run_the_user_starts_afte
                 actor = await _get(session, type(alice), alice.id)
                 outcome = await panic.emergency_stop(session, actor=actor, scope="self")
                 await session.commit()
-        with patch.object(core_db, "async_session", sessions), patch(
-            "app.a2a.client.delegation.spawn_run_cancel"
-        ):
+        with patch.object(core_db, "async_session", sessions), patch("app.a2a.client.delegation.spawn_run_cancel"):
             assert await panic.sweep_late_admissions(outcome) == 0
         assert outcome.first_swept_at is not None
 
@@ -960,9 +925,7 @@ async def test_the_delayed_pass_of_a_self_stop_spares_a_run_the_user_starts_afte
             orphan.created_at = after
             # Flushed before the first pass read the table, committed after.
             flushed_before = await _run(session, alice_row)
-            flushed_before.created_at = outcome.first_swept_at - timedelta(
-                milliseconds=1
-            )
+            flushed_before.created_at = outcome.first_swept_at - timedelta(milliseconds=1)
             await session.commit()
 
         with (
@@ -1000,9 +963,7 @@ async def test_the_delayed_pass_of_a_platform_stop_still_cancels_every_run():
         async with sessions() as session:
             with list_patch, cancel_patch:
                 actor = await _get(session, type(admin), admin.id)
-                outcome = await panic.emergency_stop(
-                    session, actor=actor, scope="platform"
-                )
+                outcome = await panic.emergency_stop(session, actor=actor, scope="platform")
                 await session.commit()
         with (
             patch.object(core_db, "async_session", sessions),
@@ -1086,9 +1047,7 @@ async def test_a_sub_flow_a_cancelled_run_started_during_the_stop_is_swept():
         with (
             patch.object(core_db, "async_session", sessions),
             patch("app.a2a.client.delegation.spawn_run_cancel"),
-            patch(
-                "app.services.flow_run_stream.publish_flow_run_update", AsyncMock()
-            ),
+            patch("app.services.flow_run_stream.publish_flow_run_update", AsyncMock()),
         ):
             before = outcome.flow_runs_cancelled
             await panic.sweep_late_admissions(outcome)
@@ -1098,9 +1057,7 @@ async def test_a_sub_flow_a_cancelled_run_started_during_the_stop_is_swept():
             assert (await _get(session, FlowRun, child.id)).status == "cancelled"
             assert (await _get(session, FlowRun, grandchild.id)).status == "cancelled"
             assert (await _get(session, FlowRun, bobs_child.id)).status == "pending"
-            assert (
-                await _get(session, OrchestrationExecution, child_exec.id)
-            ).state == "cancelled"
+            assert (await _get(session, OrchestrationExecution, child_exec.id)).state == "cancelled"
             audit = await _get(session, AuditLog, outcome.audit_id)
             assert audit.details["flow_runs_cancelled"] == before + 2
 
@@ -1177,9 +1134,7 @@ async def test_a_platform_sweep_cancels_tasks_and_turns_admitted_after_the_stop(
         async with sessions() as session:
             with list_patch, cancel_patch:
                 actor = await _get(session, type(admin), admin.id)
-                outcome = await panic.emergency_stop(
-                    session, actor=actor, scope="platform"
-                )
+                outcome = await panic.emergency_stop(session, actor=actor, scope="platform")
                 await session.commit()
 
         async with sessions() as session:
@@ -1240,9 +1195,7 @@ async def _self_stop(sessions, user):
 async def _self_resume(sessions, user):
     async with sessions() as session:
         actor = await _get(session, type(user), user.id)
-        outcome = await panic.resume_after_emergency_stop(
-            session, actor=actor, scope="self", reason="all clear"
-        )
+        outcome = await panic.resume_after_emergency_stop(session, actor=actor, scope="self", reason="all clear")
         await session.commit()
     return outcome
 
@@ -1328,9 +1281,7 @@ async def test_the_sweep_catches_a_run_flushed_before_the_stop_and_committed_aft
 
         from app.core import database as core_db
 
-        with patch.object(core_db, "async_session", sessions), patch(
-            "app.a2a.client.delegation.spawn_run_cancel"
-        ):
+        with patch.object(core_db, "async_session", sessions), patch("app.a2a.client.delegation.spawn_run_cancel"):
             swept = await panic.sweep_late_admissions(outcome)
         assert swept == 1
         async with sessions() as session:
@@ -1346,11 +1297,7 @@ async def test_the_stop_gives_up_runner_commands_through_the_transport():
             alice = await _user(session)
             bob = await _user(session)
             a = await _world(session, alice)
-            runner = (
-                await session.execute(
-                    select(Runner).where(Runner.id == a["command"].runner_id)
-                )
-            ).scalar_one()
+            runner = (await session.execute(select(Runner).where(Runner.id == a["command"].runner_id))).scalar_one()
             dispatched = RunnerCommand(
                 id=uuid.uuid4(),
                 runner_id=runner.id,
@@ -1415,26 +1362,20 @@ async def test_an_open_platform_stop_outlives_the_audit_rows_of_its_presser():
                 await session.commit()
             async with sessions() as session:
                 actor = await _get(session, type(presser), presser.id)
-                outcome = await panic.emergency_stop(
-                    session, actor=actor, scope="platform"
-                )
+                outcome = await panic.emergency_stop(session, actor=actor, scope="platform")
                 await session.commit()
         assert outcome.assignments_paused == 1
 
         async with sessions() as session:
-            await session.execute(
-                text("DELETE FROM users WHERE id = :id"), {"id": presser.id}
-            )
+            await session.execute(text("DELETE FROM users WHERE id = :id"), {"id": presser.id})
             await session.commit()
 
         async with sessions() as session:
             stops = (
-                await session.execute(
-                    select(AuditLog.user_id).where(
-                        AuditLog.action == panic.AUDIT_ACTION_STOP
-                    )
-                )
-            ).scalars().all()
+                (await session.execute(select(AuditLog.user_id).where(AuditLog.action == panic.AUDIT_ACTION_STOP)))
+                .scalars()
+                .all()
+            )
             assert stops == [admin.id]  # the presser's row went with them
             assert await panic.platform_stop_open(session) is True
             row = await _get(session, Assignment, held.id)
@@ -1481,9 +1422,7 @@ async def test_an_open_platform_stop_outlives_the_audit_rows_of_its_presser():
             assert ps.platform_stop_times is None
             assert ps.platform_stop_ai_override is None
             assert await panic.platform_stop_open(session) is False
-            status = await panic.emergency_stop_status(
-                session, actor=await _get(session, type(alice), alice.id)
-            )
+            status = await panic.emergency_stop_status(session, actor=await _get(session, type(alice), alice.id))
             assert status["active"] is False
             assert status["last_stop"] is None
 
@@ -1500,9 +1439,7 @@ def _run_stop_state_upgrade(sync_conn) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    spec = importlib.util.spec_from_file_location(
-        _STOP_STATE_REVISION.stem, _STOP_STATE_REVISION
-    )
+    spec = importlib.util.spec_from_file_location(_STOP_STATE_REVISION.stem, _STOP_STATE_REVISION)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with Operations.context(MigrationContext.configure(sync_conn)):
@@ -1558,9 +1495,7 @@ async def test_the_migration_carries_a_platform_stop_open_at_upgrade_over(
                 ]
             )
             if not open_at_upgrade:
-                session.add(
-                    _row(panic.AUDIT_ACTION_RESUME, second + timedelta(hours=1))
-                )
+                session.add(_row(panic.AUDIT_ACTION_RESUME, second + timedelta(hours=1)))
             await session.commit()
 
         engine = sessions.kw["bind"]
@@ -1571,9 +1506,7 @@ async def test_the_migration_carries_a_platform_stop_open_at_upgrade_over(
                 "platform_stop_times",
                 "platform_stop_ai_override",
             ):
-                await conn.execute(
-                    text(f"ALTER TABLE platform_settings DROP COLUMN {column}")
-                )
+                await conn.execute(text(f"ALTER TABLE platform_settings DROP COLUMN {column}"))
         async with engine.begin() as conn:
             await conn.run_sync(_run_stop_state_upgrade)
         # A re-run is a no-op.

@@ -80,9 +80,7 @@ _LABEL = "Workspace"
 
 
 async def _manageable(db: AsyncSession, user: User, workspace_id: str) -> Workspace:
-    return await get_manageable_entity(
-        db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL
-    )
+    return await get_manageable_entity(db, Workspace, user, workspace_id, action="edit", entity_label=_LABEL)
 
 
 @router.get("/{workspace_id}/knowledge", response_model=WorkspaceKnowledgeSummary)
@@ -112,9 +110,7 @@ async def get_workspace_knowledge(
             pending=by_status.get("pending", 0) + by_status.get("processing", 0),
             failed=by_status.get("error", 0),
         )
-    bound, skills = await count_visible_links(
-        db, workspace, user.id, group_ids, is_admin=user.is_admin
-    )
+    bound, skills = await count_visible_links(db, workspace, user.id, group_ids, is_admin=user.is_admin)
     return WorkspaceKnowledgeSummary(
         conversations=WorkspaceConversationCounts(**await index_counts(db, workspace.id)),
         instructions=workspace.instructions or "",
@@ -187,19 +183,19 @@ async def add_workspace_source_from_attachment(
 
     workspace = await _manageable(db, user, workspace_id)
     attachment = await load_readable_file(db, body.file_attachment_id, user)
-    filed_here = attachment.conversation_id is not None and (
-        await db.execute(
-            select(Conversation.workspace_id).where(Conversation.id == attachment.conversation_id)
-        )
-    ).scalar_one_or_none() == workspace.id
+    filed_here = (
+        attachment.conversation_id is not None
+        and (
+            await db.execute(select(Conversation.workspace_id).where(Conversation.id == attachment.conversation_id))
+        ).scalar_one_or_none()
+        == workspace.id
+    )
     if not filed_here:
         raise file_not_found()
     try:
         data = await file_storage.download(attachment.s3_object_name)
     except Exception:
-        raise HTTPException(
-            status_code=404, detail="The file's content could not be loaded."
-        ) from None
+        raise HTTPException(status_code=404, detail="The file's content could not be loaded.") from None
 
     kb = await ensure_workspace_kb(db, workspace, WORKSPACE_KB_SOURCES)
     doc = await kb_documents.add_file_document(
@@ -229,9 +225,7 @@ async def add_workspace_source_from_attachment(
 async def _skill_refs(db: AsyncSession, workspace: Workspace, user: User, group_ids: list[str]):
     return [
         WorkspaceSkillRef(skill_id=str(s.id), name=s.name, description=s.description or "")
-        for s in await visible_linked_skills(
-            db, workspace, user.id, group_ids, is_admin=user.is_admin
-        )
+        for s in await visible_linked_skills(db, workspace, user.id, group_ids, is_admin=user.is_admin)
     ]
 
 

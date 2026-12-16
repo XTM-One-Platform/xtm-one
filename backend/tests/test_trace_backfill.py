@@ -52,16 +52,10 @@ async def test_trace_backfill_batches_and_returns_cursor(monkeypatch):
         return []
 
     async def _load_spans(_session, trace_ids):
-        return [
-            SimpleNamespace(id=uuid4(), trace_id=trace_id, position=1, started_at=now)
-            for trace_id in trace_ids
-        ]
+        return [SimpleNamespace(id=uuid4(), trace_id=trace_id, position=1, started_at=now) for trace_id in trace_ids]
 
     async def _load_scores(_session, trace_ids):
-        return [
-            SimpleNamespace(id=uuid4(), trace_id=trace_id, created_at=now)
-            for trace_id in trace_ids
-        ]
+        return [SimpleNamespace(id=uuid4(), trace_id=trace_id, created_at=now) for trace_id in trace_ids]
 
     monkeypatch.setattr(service, "_load_trace_batch", _load_trace_batch)
     monkeypatch.setattr(service, "_load_spans", _load_spans)

@@ -373,7 +373,9 @@ async def test_a_malformed_change_set_is_refused_before_any_request(files, delet
     commit, _ = _commit_tool()
     fake = FakeGitHub()
     with patch(_SAFE_REQUEST, new=fake):
-        result = await commit(repo="acme/app", message="chore: x", files=files, delete_paths=delete_paths, branch="main")
+        result = await commit(
+            repo="acme/app", message="chore: x", files=files, delete_paths=delete_paths, branch="main"
+        )
 
     assert result.startswith("Error:")
     assert expected in result
@@ -515,7 +517,11 @@ async def test_an_empty_repository_names_the_tool_that_makes_its_first_commit(me
         (None, ["README.md/x"], "does not exist"),
         # A new spelling of an existing name, which a case-insensitive checkout reads as that name.
         ([{"path": "readme.md", "content": "x"}], None, "'readme.md' differs only in case from 'README.md'"),
-        ([{"path": "scripts/RUN.sh", "content": "x"}], None, "'scripts/RUN.sh' differs only in case from 'scripts/run.sh'"),
+        (
+            [{"path": "scripts/RUN.sh", "content": "x"}],
+            None,
+            "'scripts/RUN.sh' differs only in case from 'scripts/run.sh'",
+        ),
         (
             [{"path": "Src/new.py", "content": "x"}],
             None,
@@ -591,7 +597,9 @@ async def test_an_unchanged_tree_commits_nothing():
     commit, _ = _commit_tool()
     fake = FakeGitHub(new_tree=BASE_TREE)
     with patch(_SAFE_REQUEST, new=fake):
-        result = await commit(repo="acme/app", message="x", files=[{"path": "README.md", "content": "same"}], branch="main")
+        result = await commit(
+            repo="acme/app", message="x", files=[{"path": "README.md", "content": "same"}], branch="main"
+        )
 
     assert isinstance(result, ToolResult)
     assert result.no_op is True
@@ -610,7 +618,9 @@ async def test_an_unchanged_tree_on_a_branch_that_moved_meanwhile_is_not_a_no_op
     fake = FakeGitHub(new_tree=BASE_TREE, moved_tip="9" * 40)
     redis = AsyncMock()
     with patch(_SAFE_REQUEST, new=fake), patch.dict(sys.modules, {"app.core.redis": _redis_module_with(redis)}):
-        result = await commit(repo="acme/app", message="x", files=[{"path": "AGENTS.md", "content": "same"}], branch="main")
+        result = await commit(
+            repo="acme/app", message="x", files=[{"path": "AGENTS.md", "content": "same"}], branch="main"
+        )
 
     assert result == (
         "Error: branch 'main' of acme/app changed while the commit was being built (it now points at 99999999), "
@@ -632,7 +642,9 @@ async def test_a_branch_that_moved_meanwhile_is_left_unchanged():
     assert f"Commit {NEW_COMMIT[:8]} was created but branch 'main' was not moved to it" in result
 
 
-@pytest.mark.parametrize("fake_kwargs", [{"move_timeout": True}, {"move_status": 502}], ids=["no answer", "gateway error"])
+@pytest.mark.parametrize(
+    "fake_kwargs", [{"move_timeout": True}, {"move_status": 502}], ids=["no answer", "gateway error"]
+)
 @pytest.mark.asyncio
 async def test_a_move_without_a_clear_answer_is_not_reported_as_unchanged(fake_kwargs):
     """The move may have gone through before the answer was lost."""
@@ -661,7 +673,9 @@ async def test_a_case_only_rename_of_a_file_is_committed(files, delete_paths):
     commit, _ = _commit_tool()
     fake = FakeGitHub()
     with patch(_SAFE_REQUEST, new=fake):
-        result = await commit(repo="acme/app", message="docs: rename", files=files, delete_paths=delete_paths, branch="main")
+        result = await commit(
+            repo="acme/app", message="docs: rename", files=files, delete_paths=delete_paths, branch="main"
+        )
 
     assert fake.payload("post", f"{API}/git/trees")["tree"] == [
         *({"path": change["path"], "mode": "100644", "type": "blob", "content": "x"} for change in files),
@@ -682,7 +696,9 @@ async def test_a_case_twin_is_told_apart_from_the_directories_already_read():
     commit, _ = _commit_tool()
     fake = FakeGitHub()
     with patch(_SAFE_REQUEST, new=fake):
-        result = await commit(repo="acme/app", message="x", files=[{"path": "Src/new.py", "content": "x"}], branch="main")
+        result = await commit(
+            repo="acme/app", message="x", files=[{"path": "Src/new.py", "content": "x"}], branch="main"
+        )
 
     assert "differs only in case from the directory 'src'" in result
     assert fake.urls() == [f"{API}/git/ref/heads/main", f"{API}/git/commits/{TIP}", f"{API}/git/trees/{BASE_TREE}"]
@@ -853,6 +869,7 @@ def test_the_tool_is_offered_with_the_github_tools_and_classified_as_a_write():
     assert not any("<" in text or ">" in text for text in texts)
     # A write: never served from the dedup cache, and it resets the read counts.
     assert infer_tool_type("create_github_commit") == "write"
+
 
 # --- Signing (sign_when_possible): createCommitOnBranch unless a file mode is involved ---
 
@@ -1055,7 +1072,12 @@ async def test_the_signed_commit_carries_the_change_the_message_and_the_tip():
             "changed while the commit was being built (it no longer points at aaaaaaaa)",
         ),
         (
-            [{"type": "UNPROCESSABLE", "message": "Protected branch update failed. Changes must be made through a pull request."}],
+            [
+                {
+                    "type": "UNPROCESSABLE",
+                    "message": "Protected branch update failed. Changes must be made through a pull request.",
+                }
+            ],
             "it is protected (commit to a branch made with create_github_branch",
         ),
         ([{"type": "FORBIDDEN", "message": "Resource not accessible by integration"}], "GitHub access denied"),
@@ -1124,7 +1146,9 @@ async def test_signing_that_is_unavailable_never_fails_the_commit(fake_kwargs, r
     assert f"Not signed: {reason}, so the commit was built through the Git Data API" in result
 
 
-@pytest.mark.parametrize("fake_kwargs", [{"graphql_timeout": True}, {"graphql_status": 502}], ids=["no answer", "gateway error"])
+@pytest.mark.parametrize(
+    "fake_kwargs", [{"graphql_timeout": True}, {"graphql_status": 502}], ids=["no answer", "gateway error"]
+)
 @pytest.mark.asyncio
 async def test_a_signed_commit_without_a_clear_answer_is_not_committed_again(fake_kwargs):
     """The mutation may have landed: neither 'unchanged' nor a second, unsigned commit."""
@@ -1453,7 +1477,9 @@ async def test_a_commit_that_was_never_created_leaves_the_branch_unchanged():
     ids=["file mode", "too large", "mutation not offered"],
 )
 @pytest.mark.asyncio
-async def test_a_branch_that_requires_signed_commits_is_named_as_the_refusal(message, fake_kwargs, files, why, alternative):
+async def test_a_branch_that_requires_signed_commits_is_named_as_the_refusal(
+    message, fake_kwargs, files, why, alternative
+):
     """Not 'open a pull request': its head would carry the same unsigned commit."""
     commit, _ = _commit_tool()
     fake = FakeGitHub(move_status=422, move_message=message, **fake_kwargs)
@@ -1629,7 +1655,9 @@ async def test_a_commit_given_files_never_touches_a_checkout_record():
     sink = _FakeCheckoutSink({"src/app.py": b"new\n"})
     fake = FakeGitHub()
     with patch(_SAFE_REQUEST, new=fake), patch.object(contents, "current_workspace", return_value=sink):
-        result = await commit(repo="acme/app", message="x", files=[{"path": "src/app.py", "content": "new\n"}], branch="feat/x")
+        result = await commit(
+            repo="acme/app", message="x", files=[{"path": "src/app.py", "content": "new\n"}], branch="feat/x"
+        )
 
     assert result.startswith("Committed 1 file change(s)")
     assert sink.advanced == []

@@ -118,13 +118,17 @@ async def _stored_rows(ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, object]:
         return {}
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(FileAttachment).where(
-                    FileAttachment.id.in_(wanted),
-                    FileAttachment.template_container_id.is_(None),
+            (
+                await db.execute(
+                    select(FileAttachment).where(
+                        FileAttachment.id.in_(wanted),
+                        FileAttachment.template_container_id.is_(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return {row.id: row for row in rows}
 
 

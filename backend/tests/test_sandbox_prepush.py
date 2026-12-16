@@ -244,7 +244,9 @@ def test_a_class_change_names_verify_classes_and_a_backend_or_test_change_does_n
     """verify-classes guards the frontend sources and stylesheets, under any folder, never a backend file."""
     from pathlib import Path
 
-    spec = load_checks((Path(__file__).resolve().parents[2] / CHECKS_FILE).read_text())["frontend-design-system-classes"]
+    spec = load_checks((Path(__file__).resolve().parents[2] / CHECKS_FILE).read_text())[
+        "frontend-design-system-classes"
+    ]
     assert "--compile" in spec.argv
     changes = CheckoutChanges(
         modified=("frontend/src/components/x/card.tsx", "frontend/src/index.css", "backend/app/x.py"),

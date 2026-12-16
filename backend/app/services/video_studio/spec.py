@@ -446,7 +446,9 @@ class TakeStep(_Strict):
         if action == "type" and self.text is None:
             raise ValueError("type needs the text to type")
         if self.on_canvas and action not in POINTER_ACTIONS:
-            raise ValueError(f"at and node are the target of a pointer action ({', '.join(sorted(POINTER_ACTIONS))}), not of {action}")
+            raise ValueError(
+                f"at and node are the target of a pointer action ({', '.join(sorted(POINTER_ACTIONS))}), not of {action}"
+            )
         if action in POINTER_ACTIONS and has_locator + (self.at is not None) + (self.node is not None) > 1:
             raise ValueError(f"{action} acts on one target: an element (selector, role and name, text), at or node")
         if action in _TARGETED_POINTER_ACTIONS and not (has_locator or self.on_canvas):
@@ -919,7 +921,9 @@ class InsertKey(_Strict):
         text = str(value).strip().lower()
         if text in INSERT_KEY_COLORS or _HEX_RE.match(text):
             return text
-        raise ValueError(f"a key's color is {', '.join(INSERT_KEY_COLORS)} or a #rrggbb colour, got {str(value)[:20]!r}")
+        raise ValueError(
+            f"a key's color is {', '.join(INSERT_KEY_COLORS)} or a #rrggbb colour, got {str(value)[:20]!r}"
+        )
 
 
 #: The most a screen insert's push draws its source within its quad: four times its fitted size.
@@ -957,7 +961,17 @@ MAX_INSERT_DESPILL_WIDTH = 16.0
 #: A hue named by where it falls on the wheel (HSV degrees, each name up to its bound): a cast's ("tinted blue",
 #: ``screen_insert.hue_name``) and the colours an author declares what stands in front of a keyed insert holds
 #: (:class:`InsertDespill`).
-HUE_NAMES = ((15.0, "red"), (45.0, "orange"), (70.0, "yellow"), (160.0, "green"), (200.0, "cyan"), (260.0, "blue"), (290.0, "purple"), (345.0, "magenta"), (360.0, "red"))
+HUE_NAMES = (
+    (15.0, "red"),
+    (45.0, "orange"),
+    (70.0, "yellow"),
+    (160.0, "green"),
+    (200.0, "cyan"),
+    (260.0, "blue"),
+    (290.0, "purple"),
+    (345.0, "magenta"),
+    (360.0, "red"),
+)
 #: The most own colours a keyed insert declares.
 MAX_INSERT_OWN_HUES = 8
 
@@ -992,7 +1006,9 @@ class InsertDespill(_Strict):
         for given in value:
             text = str(given).strip().lower()
             if text not in names and not _HEX_RE.match(text):
-                raise ValueError(f"an own hue is a colour name ({', '.join(names)}) or a #rrggbb colour, got {str(given)[:20]!r}")
+                raise ValueError(
+                    f"an own hue is a colour name ({', '.join(names)}) or a #rrggbb colour, got {str(given)[:20]!r}"
+                )
             out.append(text)
         return list(dict.fromkeys(out)) or None
 
@@ -1074,7 +1090,11 @@ class Overlay(_Strict):
     #: ``screen_insert``: the surface's corners in the footage, 0-1: top left, top right, bottom right, bottom left -
     #: or ``auto`` on a static insert: the bezel found on its first footage frame. A static insert without one
     #: is ``auto``: the save measures that bezel and stores it here (``insert_bezels``).
-    quad: Annotated[list[tuple[QuadCoordinate, QuadCoordinate]], Field(min_length=4, max_length=4)] | Literal["auto"] | None = None
+    quad: (
+        Annotated[list[tuple[QuadCoordinate, QuadCoordinate]], Field(min_length=4, max_length=4)]
+        | Literal["auto"]
+        | None
+    ) = None
     #: ``screen_insert``: seconds of a video source skipped at its start.
     trim_start: float | None = Field(None, ge=0.0, le=3600.0)
     #: ``screen_insert``: ``cover`` fills the surface and cuts the source's edges, ``contain`` keeps it whole on
@@ -1202,7 +1222,9 @@ class Overlay(_Strict):
             return [(None, self.source, quad)] if self.source is not None else []
         rows, cols = self.grid
         quads = pane_quads(quad, rows, cols, self.pane_gutter)
-        return [(index, source, pane) for index, (source, pane) in enumerate(zip(self.sources or [], quads, strict=True))]
+        return [
+            (index, source, pane) for index, (source, pane) in enumerate(zip(self.sources or [], quads, strict=True))
+        ]
 
     @property
     def shown_sources(self) -> list[InsertSource]:
@@ -1670,7 +1692,11 @@ class ImageAnimation(_Strict):
 def _image_box(value: list[float]) -> list[float]:
     """A region of an image: ``[x, y, width, height]`` in shares of the image (0-1), inside it."""
     x, y, width, height = value
-    if not (0 <= x < 1 and 0 <= y < 1 and 0 < width <= 1 and 0 < height <= 1) or x + width > 1.001 or y + height > 1.001:
+    if (
+        not (0 <= x < 1 and 0 <= y < 1 and 0 < width <= 1 and 0 < height <= 1)
+        or x + width > 1.001
+        or y + height > 1.001
+    ):
         raise ValueError("a box is [x, y, width, height] in shares of the image (0 to 1), inside it")
     return [round(float(v), 4) for v in value]
 
@@ -1954,7 +1980,9 @@ EASE_NAMES = (
     "move",
     "emphasis",
 )
-_BEZIER_RE = re.compile(r"^cubic-bezier\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)$")
+_BEZIER_RE = re.compile(
+    r"^cubic-bezier\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)$"
+)
 _SPRING_RE = re.compile(r"^spring\(\s*([0-9.eE+]+)\s*,\s*([0-9.eE+]+)\s*\)$")
 _PATH_RE = re.compile(r"^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+\-\s]+$")
 _PATH_NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
@@ -2264,9 +2292,9 @@ class MotionElement(_Strict):
     kind: Literal["text", "shape", "path", "image", "lottie", "particles"]
     x: float = Field(0.5, ge=-1.0, le=2.0)
     y: float = Field(0.5, ge=-1.0, le=2.0)
-    anchor: Literal["center", "top_left", "top", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right"] = (
-        "center"
-    )
+    anchor: Literal[
+        "center", "top_left", "top", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right"
+    ] = "center"
     width: float | None = Field(None, gt=0.0, le=3.0)
     height: float | None = Field(None, gt=0.0, le=3.0)
     #: Stands under an element listed before it (its id), ``gap`` below its bottom as the page lays it out: a title
@@ -3239,11 +3267,18 @@ def insert_footage(spec: dict) -> dict[str, str]:
     out: dict[str, str] = {}
     for scene in spec.get("scenes") or []:
         if not isinstance(scene, dict) or not any(
-            isinstance(overlay, dict) and overlay.get("type") == "screen_insert" for overlay in scene.get("overlays") or []
+            isinstance(overlay, dict) and overlay.get("type") == "screen_insert"
+            for overlay in scene.get("overlays") or []
         ):
             continue
         backdrop = scene.get("backdrop") if isinstance(scene.get("backdrop"), dict) else {}
-        footage = scene.get("clip_id") if scene.get("type") == "clip" else backdrop.get("clip_id") if scene.get("type") == "statement" else None
+        footage = (
+            scene.get("clip_id")
+            if scene.get("type") == "clip"
+            else backdrop.get("clip_id")
+            if scene.get("type") == "statement"
+            else None
+        )
         if footage:
             out.setdefault(str(footage), str(scene.get("id") or ""))
     return out
@@ -3300,7 +3335,7 @@ def unclosed_accents(spec: dict) -> list[str]:
                 continue
             word = found.group(1).rstrip(".,;:!?")
             notes.append(
-                f"Scene {scene.get('id') or index}: the * before \"{word}\" in {what} {number} opens no accent "
+                f'Scene {scene.get("id") or index}: the * before "{word}" in {what} {number} opens no accent '
                 f"(no * closes it), so it is drawn as typed. Wrap the accent words in a pair (*{word}*), or "
                 "remove the *."
             )

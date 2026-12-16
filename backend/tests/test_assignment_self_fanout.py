@@ -30,8 +30,7 @@ def _engine_source() -> str:
 def _background_task_block(source: str) -> str:
     """The engine segment from the self-fan-out gate to the file-context step."""
     assert "_self_fanout_allowed" in source, (
-        "execute_assignment_run must compute _self_fanout_allowed "
-        "(chat/assignment parity for spawn_background_task)"
+        "execute_assignment_run must compute _self_fanout_allowed (chat/assignment parity for spawn_background_task)"
     )
     block = source.split("_self_fanout_allowed = (", 1)[1]
     return block.split("Inject file context", 1)[0]
@@ -72,8 +71,7 @@ def test_engine_gate_does_not_require_peer_handover_agents():
     peers_block_end = source.index("Failed to load handover tools for assignment")
     build_call = source.index("build_sub_agent_tools")
     assert build_call > peers_block_end, (
-        "build_sub_agent_tools must be called outside the "
-        "`if agent.handover_agent_ids:` block"
+        "build_sub_agent_tools must be called outside the `if agent.handover_agent_ids:` block"
     )
 
 
@@ -104,8 +102,7 @@ def test_engine_uses_effective_user_identity_for_spawn():
     call = block.split("build_sub_agent_tools(", 1)[1].split("composite.add_tools", 1)[0]
     assert "user_id=str(_delegation_user_id)" in call
     assert "agent.id" not in call.split("parent_agent_id", 1)[0], (
-        "the user_id argument must never fall back to agent.id — "
-        "SubAgentTask.user_id is a users FK"
+        "the user_id argument must never fall back to agent.id — SubAgentTask.user_id is a users FK"
     )
 
 
@@ -117,8 +114,7 @@ def test_background_tasks_are_quota_metered():
     source = inspect.getsource(sub_agent._execute_sub_agent_task)
     assert "run_agent_chat(" in source
     assert "meter_quota=False" not in source, (
-        "background sub-agent tasks must stay quota-metered — only nested "
-        "consult/transfer handovers are exempt (OBS-3)"
+        "background sub-agent tasks must stay quota-metered — only nested consult/transfer handovers are exempt (OBS-3)"
     )
 
 
@@ -128,6 +124,5 @@ def test_nested_consult_and_transfer_stay_unmetered_in_assignments():
     metered exactly once (OBS-3)."""
     source = _engine_source()
     assert source.count("meter_quota=False") >= 2, (
-        "assignment-path consult_agent and transfer_to_agent must both pass "
-        "meter_quota=False"
+        "assignment-path consult_agent and transfer_to_agent must both pass meter_quota=False"
     )

@@ -268,9 +268,7 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
     except Exception:  # a read is served whatever the inventory answers
         logger.info("CTEM case asset owners unavailable", exc_info=True)
         return
-    people = {
-        str(asset_id): (str(owner or "").strip(), str(user or "").strip()) for asset_id, _o, owner, user in found
-    }
+    people = {str(asset_id): (str(owner or "").strip(), str(user or "").strip()) for asset_id, _o, owner, user in found}
     identities: dict[str, dict[str, Any]] = {}
     orgs = {org for _a, org, _o, _u in found if org is not None}
     names = [t for pair in people.values() for t in pair if t]
@@ -478,9 +476,7 @@ async def inventory_names(
     return out
 
 
-def fold_names(
-    names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
-) -> tuple[list[str], dict[str, list[str]]]:
+def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) -> tuple[list[str], dict[str, list[str]]]:
     """*names* with one entry per inventory asset, and the other names of each (#4295, pure).
 
     A name *resolved* maps to an inventory asset is replaced by that asset's name, the first time
@@ -552,9 +548,7 @@ async def fold_issues(
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
     names = {
-        a
-        for issue in issues.values()
-        for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+        a for issue in issues.values() for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
     }
     extra = {} if index is None else {"index": index}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}

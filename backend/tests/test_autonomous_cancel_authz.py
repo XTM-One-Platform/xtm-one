@@ -139,9 +139,7 @@ class TestCallerEntitlement:
     def test_the_platform_identity_decides_not_the_url(self):
         # A different registration is refused even at the URL the run was
         # started under.
-        assert not caller_may_manage_autonomous_run(
-            user=_platform(ISSUER, identifier="opencti"), payload=_payload()
-        )
+        assert not caller_may_manage_autonomous_run(user=_platform(ISSUER, identifier="opencti"), payload=_payload())
 
     def test_a_platform_credential_without_an_issuer_is_not_entitled(self):
         assert not caller_may_manage_autonomous_run(user=_platform(issuer=None), payload=_payload())
@@ -151,9 +149,7 @@ class TestCallerEntitlement:
             user=_platform("https://OpenAEV.example.test:443/", identifier="openaev"),
             payload=_issuer_only_payload(started_by_issuer="https://openaev.example.test"),
         )
-        assert not caller_may_manage_autonomous_run(
-            user=_platform(OTHER_ISSUER), payload=_issuer_only_payload()
-        )
+        assert not caller_may_manage_autonomous_run(user=_platform(OTHER_ISSUER), payload=_issuer_only_payload())
 
     def test_an_issuer_tag_without_a_platform_credential_grants_nothing(self):
         # Only the credential the request authenticated with counts.

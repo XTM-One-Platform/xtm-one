@@ -97,9 +97,7 @@ def render_links(links: list[LinkedKnowledgeBase]) -> str:
     for link in links:
         state = "searchable" if link.readable else "not readable by you"
         lines.append(f"- {link.label} ({link.kind}): {state}")
-    lines.append(
-        'Ask: get_organization(category="enterprise_knowledge", query="the procedure or policy you need").'
-    )
+    lines.append('Ask: get_organization(category="enterprise_knowledge", query="the procedure or policy you need").')
     return "\n".join(lines)
 
 

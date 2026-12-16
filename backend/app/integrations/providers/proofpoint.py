@@ -143,11 +143,7 @@ def _fmt_named(items: Any) -> str:
     """Render a list of ``{"id": ..., "name": ...}`` objects as ``name (id)``."""
     if not isinstance(items, list) or not items:
         return ""
-    return ", ".join(
-        f"{i.get('name', '?')} ({i.get('id', '?')})"
-        for i in items
-        if isinstance(i, dict)
-    )
+    return ", ".join(f"{i.get('name', '?')} ({i.get('id', '?')})" for i in items if isinstance(i, dict))
 
 
 def _fmt_threat_info(threats: Any) -> str:
@@ -190,16 +186,11 @@ def _fmt_message_event(evt: dict) -> str:
             scores.append(f"{label}={value}")
     lines = [
         f"  • [{_dt(evt.get('messageTime'))}] {_trunc(evt.get('subject'), 120) or '(no subject)'}",
-        f"    from: {evt.get('fromAddress') or evt.get('sender', 'N/A')}  "
-        f"to: {_trunc(recipients, 150) or 'N/A'}",
-        f"    GUID: {evt.get('GUID', 'N/A')}"
-        + (f"  scores: {', '.join(scores)}" if scores else ""),
+        f"    from: {evt.get('fromAddress') or evt.get('sender', 'N/A')}  to: {_trunc(recipients, 150) or 'N/A'}",
+        f"    GUID: {evt.get('GUID', 'N/A')}" + (f"  scores: {', '.join(scores)}" if scores else ""),
     ]
     if evt.get("quarantineFolder"):
-        lines.append(
-            f"    quarantine: {evt.get('quarantineFolder')} "
-            f"(rule: {evt.get('quarantineRule', 'N/A')})"
-        )
+        lines.append(f"    quarantine: {evt.get('quarantineFolder')} (rule: {evt.get('quarantineRule', 'N/A')})")
     threats = _fmt_threat_info(evt.get("threatsInfoMap"))
     if threats:
         lines.append(threats)
@@ -209,8 +200,7 @@ def _fmt_message_event(evt: dict) -> str:
 def _fmt_click_event(evt: dict) -> str:
     """Compact one-block rendering of a SIEM click event."""
     lines = [
-        f"  • [{_dt(evt.get('clickTime'))}] "
-        f"[{evt.get('classification', '?')}] {_trunc(evt.get('url'), 150)}",
+        f"  • [{_dt(evt.get('clickTime'))}] [{evt.get('classification', '?')}] {_trunc(evt.get('url'), 150)}",
         f"    recipient: {evt.get('recipient', 'N/A')}  "
         f"clickIP: {evt.get('clickIP', 'N/A')}  status: {evt.get('threatStatus', '?')}",
         f"    threatID: {evt.get('threatID', 'N/A')}",
@@ -432,10 +422,7 @@ def build_tools(
         """
         endpoint = _SIEM_ENDPOINTS.get((event_type or "all").strip().lower())
         if not endpoint:
-            return (
-                f"Error: unknown event_type '{event_type}'. Supported values: "
-                f"{', '.join(sorted(_SIEM_ENDPOINTS))}."
-            )
+            return f"Error: unknown event_type '{event_type}'. Supported values: {', '.join(sorted(_SIEM_ENDPOINTS))}."
         params: dict[str, Any] = {"format": "json"}
         interval = (str(interval) if interval else "").strip()
         if interval:
@@ -450,17 +437,12 @@ def build_tools(
         threat_type = (str(threat_type) if threat_type else "").strip()
         if threat_type:
             if threat_type not in _THREAT_TYPES:
-                return (
-                    f"Error: threat_type must be one of {', '.join(_THREAT_TYPES)}."
-                )
+                return f"Error: threat_type must be one of {', '.join(_THREAT_TYPES)}."
             params["threatType"] = threat_type
         threat_status = (str(threat_status) if threat_status else "").strip()
         if threat_status:
             if threat_status not in _THREAT_STATUSES:
-                return (
-                    "Error: threat_status must be one of "
-                    f"{', '.join(_THREAT_STATUSES)}."
-                )
+                return f"Error: threat_status must be one of {', '.join(_THREAT_STATUSES)}."
             params["threatStatus"] = threat_status
         data, err = await _api(
             endpoint,
@@ -533,10 +515,7 @@ def build_tools(
         data, err = await _api("/campaign/ids", "list campaigns", params=params)
         if err:
             if "bad request" in err:
-                err += (
-                    " Reminder: campaign-ID windows span at most ONE DAY per "
-                    "request — check the 'interval' bounds."
-                )
+                err += " Reminder: campaign-ID windows span at most ONE DAY per request — check the 'interval' bounds."
             return err
         campaigns = (data or {}).get("campaigns")
         if not isinstance(campaigns, list):
@@ -549,10 +528,7 @@ def build_tools(
             if c.get("verticallyTargeted"):
                 flags.append("vertically targeted")
             tail = f"  [{', '.join(flags)}]" if flags else ""
-            return (
-                f"  • {c.get('id', '?')}  "
-                f"(updated: {_dt(c.get('lastUpdatedAt'))}){tail}"
-            )
+            return f"  • {c.get('id', '?')}  (updated: {_dt(c.get('lastUpdatedAt'))}){tail}"
 
         out = format_entity_list(
             campaigns,
@@ -561,26 +537,17 @@ def build_tools(
             empty_msg=f"No campaigns were active in {interval}.",
         )
         if len(campaigns) >= params["size"]:
-            out += (
-                f"\n\n(Possibly more results — pass page={params['page'] + 1} "
-                "to paginate.)"
-            )
+            out += f"\n\n(Possibly more results — pass page={params['page'] + 1} to paginate.)"
         return (
-            out
-            + "\n\nUse get_proofpoint_campaign with a campaign ID for details "
+            out + "\n\nUse get_proofpoint_campaign with a campaign ID for details "
             "(actors, malware, techniques, threat variants)."
         )
 
     async def get_proofpoint_campaign(campaign_id: str) -> str:
         """Get campaign details: description, actors, malware, techniques, variants."""
         if _is_unsafe_path_id(campaign_id):
-            return (
-                "Error: campaign_id must be a plain campaign identifier (no "
-                "path separators or traversal sequences)."
-            )
-        data, err = await _api(
-            f"/campaign/{campaign_id.strip()}", f"get campaign {campaign_id}"
-        )
+            return "Error: campaign_id must be a plain campaign identifier (no path separators or traversal sequences)."
+        data, err = await _api(f"/campaign/{campaign_id.strip()}", f"get campaign {campaign_id}")
         if err:
             return err
         if not isinstance(data, dict) or not data.get("id"):
@@ -613,9 +580,7 @@ def build_tools(
                 if m.get("threat"):
                     lines.append(f"      artifact: {_trunc(m.get('threat'), 150)}")
             if len(members) > _MAX_EVENTS_SHOWN:
-                lines.append(
-                    f"    … {len(members) - _MAX_EVENTS_SHOWN} more variants not shown."
-                )
+                lines.append(f"    … {len(members) - _MAX_EVENTS_SHOWN} more variants not shown.")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -631,10 +596,7 @@ def build_tools(
         threat_id = (threat_id or "").strip()
         campaign_id = (campaign_id or "").strip()
         if bool(threat_id) == bool(campaign_id):
-            return (
-                "Error: provide exactly ONE of threat_id or campaign_id (they "
-                "are mutually exclusive)."
-            )
+            return "Error: provide exactly ONE of threat_id or campaign_id (they are mutually exclusive)."
         params: dict[str, Any] = {}
         if threat_id:
             params["threatId"] = threat_id
@@ -647,10 +609,7 @@ def build_tools(
             return err
         reports = (data or {}).get("reports")
         if not isinstance(reports, list) or not reports:
-            return (
-                f"No forensic reports found for "
-                f"{'threat ' + threat_id if threat_id else 'campaign ' + campaign_id}."
-            )
+            return f"No forensic reports found for {'threat ' + threat_id if threat_id else 'campaign ' + campaign_id}."
         lines = [f"Found {len(reports)} forensic report(s):"]
         for report in reports:
             if not isinstance(report, dict):
@@ -662,34 +621,19 @@ def build_tools(
             evidences = report.get("forensics")
             if not isinstance(evidences, list):
                 continue
-            malicious = [
-                e for e in evidences if isinstance(e, dict) and e.get("malicious")
-            ]
+            malicious = [e for e in evidences if isinstance(e, dict) and e.get("malicious")]
             benign_count = len(evidences) - len(malicious)
-            lines.append(
-                f"  {len(evidences)} evidence item(s), {len(malicious)} malicious:"
-            )
+            lines.append(f"  {len(evidences)} evidence item(s), {len(malicious)} malicious:")
             for e in malicious[:_MAX_EVENTS_SHOWN]:
                 what = e.get("what") or {}
-                detail = _trunc(
-                    _json.dumps(what, default=str, sort_keys=True), 300
-                )
-                lines.append(
-                    f"    • [{e.get('type', '?')}] "
-                    f"{_trunc(e.get('display'), 150) or '(no display)'}"
-                )
+                detail = _trunc(_json.dumps(what, default=str, sort_keys=True), 300)
+                lines.append(f"    • [{e.get('type', '?')}] {_trunc(e.get('display'), 150) or '(no display)'}")
                 if detail and detail != "{}":
                     lines.append(f"      {detail}")
             if len(malicious) > _MAX_EVENTS_SHOWN:
-                lines.append(
-                    f"    … {len(malicious) - _MAX_EVENTS_SHOWN} more malicious "
-                    "evidence items not shown."
-                )
+                lines.append(f"    … {len(malicious) - _MAX_EVENTS_SHOWN} more malicious evidence items not shown.")
             if benign_count:
-                lines.append(
-                    f"    ({benign_count} non-malicious contextual evidence "
-                    "items omitted)"
-                )
+                lines.append(f"    ({benign_count} non-malicious contextual evidence items omitted)")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -699,13 +643,8 @@ def build_tools(
     async def get_proofpoint_threat(threat_id: str) -> str:
         """Get the TAP threat summary for a threat ID (severity, actors, families)."""
         if _is_unsafe_path_id(threat_id):
-            return (
-                "Error: threat_id must be a plain threat identifier (no path "
-                "separators or traversal sequences)."
-            )
-        data, err = await _api(
-            f"/threat/summary/{threat_id.strip()}", f"get threat {threat_id}"
-        )
+            return "Error: threat_id must be a plain threat identifier (no path separators or traversal sequences)."
+        data, err = await _api(f"/threat/summary/{threat_id.strip()}", f"get threat {threat_id}")
         if err:
             return err
         if not isinstance(data, dict) or not data.get("id"):
@@ -714,8 +653,7 @@ def build_tools(
             f"Threat: {_trunc(data.get('name'), 150)} (id: {data.get('id')})",
             f"  type: {data.get('type', '?')}  category: {data.get('category', '?')}  "
             f"status: {data.get('status', '?')}",
-            f"  severity: {data.get('severity', '?')}/1000  "
-            f"attack spread: {data.get('attackSpread', '?')} customer(s)",
+            f"  severity: {data.get('severity', '?')}/1000  attack spread: {data.get('attackSpread', '?')} customer(s)",
             f"  identified: {_dt(data.get('identifiedAt'))}",
         ]
         flags = [
@@ -739,26 +677,18 @@ def build_tools(
             rendered = _fmt_named(data.get(key))
             if rendered:
                 lines.append(f"  {label}: {rendered}")
-        lines.append(
-            "\nUse get_proofpoint_forensics with this threat_id for IOC-level "
-            "evidence."
-        )
+        lines.append("\nUse get_proofpoint_forensics with this threat_id for IOC-level evidence.")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
     # People API
     # ══════════════════════════════════════════════════════════════════════
 
-    def _people_params(
-        window: Any, size: Any, page: Any, size_cap: int
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    def _people_params(window: Any, size: Any, page: Any, size_cap: int) -> tuple[dict[str, Any] | None, str | None]:
         """Validate and normalise People API params → ``(params, error)``."""
         window_val = _to_int(window, 90)
         if window_val is None or window_val not in _PEOPLE_WINDOWS:
-            return None, (
-                "Error: window must be one of "
-                f"{', '.join(str(w) for w in _PEOPLE_WINDOWS)} (days)."
-            )
+            return None, (f"Error: window must be one of {', '.join(str(w) for w in _PEOPLE_WINDOWS)} (days).")
         size_val = _to_int(size, 50)
         page_val = _to_int(page, 1)
         if size_val is None or page_val is None:
@@ -809,9 +739,7 @@ def build_tools(
         params, err_msg = _people_params(window, size, page, size_cap=200)
         if err_msg:
             return err_msg
-        data, err = await _api(
-            "/people/top-clickers", "list top clickers", params=params
-        )
+        data, err = await _api("/people/top-clickers", "list top clickers", params=params)
         if err:
             return err
         users = (data or {}).get("users")
@@ -837,13 +765,8 @@ def build_tools(
         if not cleaned:
             return "Error: provide at least one rewritten URL to decode."
         if len(cleaned) > 100:
-            return (
-                f"Error: too many URLs ({len(cleaned)}) — decode at most 100 "
-                "URLs per call."
-            )
-        data, err = await _api(
-            "/url/decode", "decode URLs", json={"urls": cleaned}
-        )
+            return f"Error: too many URLs ({len(cleaned)}) — decode at most 100 URLs per call."
+        data, err = await _api("/url/decode", "decode URLs", json={"urls": cleaned})
         if err:
             return err
         results = (data or {}).get("urls")
@@ -856,14 +779,9 @@ def build_tools(
             if r.get("success"):
                 lines.append(f"  {i}. {_trunc(r.get('decodedUrl'), 500)}")
                 if r.get("recipientEmail"):
-                    lines.append(
-                        f"     (original recipient: {r['recipientEmail']})"
-                    )
+                    lines.append(f"     (original recipient: {r['recipientEmail']})")
             else:
-                lines.append(
-                    f"  {i}. DECODE FAILED: "
-                    f"{_trunc(r.get('error'), 200) or 'unknown error'}"
-                )
+                lines.append(f"  {i}. DECODE FAILED: {_trunc(r.get('error'), 200) or 'unknown error'}")
         return "\n".join(lines)
 
     # ── Registration ──────────────────────────────────────────────────────
@@ -953,10 +871,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "threat_status": {
                     "type": "string",
                     "enum": list(_THREAT_STATUSES),
-                    "description": (
-                        "Optional filter by threat status (default: active "
-                        "and cleared)."
-                    ),
+                    "description": ("Optional filter by threat status (default: active and cleared)."),
                 },
             },
             [],
@@ -973,8 +888,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "interval": {
                     "type": "string",
                     "description": (
-                        "Required ISO8601 interval of at most 1 day, e.g. "
-                        "'2026-07-09T00:00:00Z/2026-07-10T00:00:00Z'."
+                        "Required ISO8601 interval of at most 1 day, e.g. '2026-07-09T00:00:00Z/2026-07-10T00:00:00Z'."
                     ),
                 },
                 "size": {
@@ -1021,10 +935,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
                 "campaign_id": {
                     "type": "string",
-                    "description": (
-                        "Campaign identifier. Mutually exclusive with "
-                        "threat_id."
-                    ),
+                    "description": ("Campaign identifier. Mutually exclusive with threat_id."),
                 },
                 "include_campaign_forensics": {
                     "type": "boolean",
@@ -1112,10 +1023,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                         {"type": "array", "items": {"type": "string"}},
                         {"type": "string"},
                     ],
-                    "description": (
-                        "The rewritten URL(s) to decode (max 100); a single "
-                        "URL string is also accepted."
-                    ),
+                    "description": ("The rewritten URL(s) to decode (max 100); a single URL string is also accepted."),
                 },
             },
             ["urls"],

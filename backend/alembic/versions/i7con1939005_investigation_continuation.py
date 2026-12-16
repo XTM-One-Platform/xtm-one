@@ -114,19 +114,13 @@ def upgrade() -> None:
     if not _has_column(conn, "investigation_steps", "source_ref"):
         terminate_lock_holders(conn, "investigation_steps")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE investigation_steps "
-            "ADD COLUMN IF NOT EXISTS source_ref JSON"
-        )
+        op.execute("ALTER TABLE investigation_steps ADD COLUMN IF NOT EXISTS source_ref JSON")
 
     # ── investigations.continues_investigation_id ───────────────────────
     if not _has_column(conn, "investigations", "continues_investigation_id"):
         terminate_lock_holders(conn, "investigations")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE investigations "
-            "ADD COLUMN IF NOT EXISTS continues_investigation_id UUID"
-        )
+        op.execute("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS continues_investigation_id UUID")
 
     # The FK in two steps. ADD ... NOT VALID takes a brief lock and skips the
     # table scan; VALIDATE does the scan under SHARE UPDATE EXCLUSIVE, which
@@ -149,9 +143,7 @@ def upgrade() -> None:
 
     # Walking a chain reads by parent id, so the lookup is indexed.
     with op.get_context().autocommit_block():
-        create_index_in_place(
-            conn, _IX_NAME, "investigations", "(continues_investigation_id)"
-        )
+        create_index_in_place(conn, _IX_NAME, "investigations", "(continues_investigation_id)")
 
 
 def downgrade() -> None:
@@ -165,14 +157,9 @@ def downgrade() -> None:
     if _has_column(conn, "investigations", "continues_investigation_id"):
         terminate_lock_holders(conn, "investigations")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE investigations "
-            "DROP COLUMN IF EXISTS continues_investigation_id"
-        )
+        op.execute("ALTER TABLE investigations DROP COLUMN IF EXISTS continues_investigation_id")
 
     if _has_column(conn, "investigation_steps", "source_ref"):
         terminate_lock_holders(conn, "investigation_steps")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE investigation_steps DROP COLUMN IF EXISTS source_ref"
-        )
+        op.execute("ALTER TABLE investigation_steps DROP COLUMN IF EXISTS source_ref")

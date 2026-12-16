@@ -97,11 +97,17 @@ def test_read_unblended_every_frame_of_the_crossfade_out_that_shows_the_insert_i
     assert shows and faint
     # Every frame of the join that shows half of it or more read, unblended, and present; the others said as a fact.
     assert set(shows) <= set(gate.read_frames[key])
-    assert set(gate.alphas[key]) == {n for n in shows if render_.audits[key]["placed"][n][4] < insert_checks.BLEND_WHOLE}
+    assert set(gate.alphas[key]) == {
+        n for n in shows if render_.audits[key]["placed"][n][4] < insert_checks.BLEND_WHOLE
+    }
     summary = result.by_key[key]
     assert summary["missing"] == 0 and summary["joins_missing"] == 0 and summary["faint"] == len(faint)
     assert insert_checks.PRESENCE_MIN_SHOWN <= summary["least_alpha"] < 0.75
-    report = next(r for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key) if r["key"] == key)
+    report = next(
+        r
+        for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key)
+        if r["key"] == key
+    )
     lines = [m.text for m in insert_checks.classify(report)]
     # Its source seen on the join is its presence line's alone: the joins line says what its layer measured.
     joins = [line for line in lines if line.startswith("on its scene's joins with the scenes beside it: ")]
@@ -231,7 +237,9 @@ def test_on_the_statement_the_insert_really_removed_on_the_join_still_fails():
 async def test_the_frame_server_keeps_the_scene_painted_black_and_white_on_the_frames_that_blend_an_insert(tmp_path):
     path = tmp_path / "ui.png"
     Image.new("RGB", (60, 40), (40, 46, 60)).save(path)
-    insert = InsertSource(str(path), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(path), "image", key="backdrop/a"))
+    insert = InsertSource(
+        str(path), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(path), "image", key="backdrop/a")
+    )
     server = compositor.FrameServer(
         compositor.CompositorAssets(inserts={"insert/a.0": insert}),
         "<html></html>",
@@ -312,7 +320,9 @@ async def test_in_a_real_chromium_the_black_and_white_paintings_unblend_a_crossf
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True, args=list(RENDER_CHROMIUM_ARGS))
             try:
-                context = await browser.new_context(viewport={"width": int(document["width"]), "height": int(document["height"])})
+                context = await browser.new_context(
+                    viewport={"width": int(document["width"]), "height": int(document["height"])}
+                )
                 await context.route("**/*", handle)
                 page = await context.new_page()
                 await page.goto(index, wait_until="load")
@@ -344,4 +354,6 @@ async def test_in_a_real_chromium_the_black_and_white_paintings_unblend_a_crossf
     unblended = (seen - black) / np.maximum(weight, 1 / 255)[..., None]
     shows = weight >= insert_checks.PRESENCE_MIN_SHOWN
     assert np.abs(unblended - alone)[shows].mean() < 3.0, "the frame unblended is the scene it leaves, drawn alone"
-    assert np.abs(seen - alone)[shows].mean() > 3 * np.abs(unblended - alone)[shows].mean(), "the blend is not the scene"
+    assert np.abs(seen - alone)[shows].mean() > 3 * np.abs(unblended - alone)[shows].mean(), (
+        "the blend is not the scene"
+    )

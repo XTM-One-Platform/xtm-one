@@ -10,9 +10,7 @@ from pathlib import Path
 
 from app.integrations.providers import teams_bot
 
-_MIGRATION = next(
-    (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob("u5257teamscred01_*.py")
-)
+_MIGRATION = next((Path(__file__).resolve().parents[1] / "alembic" / "versions").glob("u5257teamscred01_*.py"))
 
 
 def _migration():

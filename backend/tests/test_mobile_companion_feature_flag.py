@@ -249,12 +249,18 @@ def test_off_the_agent_builder_does_not_name_the_tool_but_still_accepts_it():
 
 def test_the_tool_is_only_built_and_listed_with_the_flag_on():
     for module, gate in (
-        ("agent_chat.py", 'if "phone" in agent_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):'),
+        (
+            "agent_chat.py",
+            'if "phone" in agent_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):',
+        ),
         (
             "assignment_engine.py",
             'if "phone" in agent_builtin_tool_ids and _run_file_owner_id and is_feature_enabled("MOBILE_COMPANION"):',
         ),
-        ("general_chat.py", 'if "phone" in ga_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):'),
+        (
+            "general_chat.py",
+            'if "phone" in ga_builtin_tool_ids and user_id and is_feature_enabled("MOBILE_COMPANION"):',
+        ),
         ("flow_access.py", 'and not (tool_id == "phone" and not is_feature_enabled("MOBILE_COMPANION"))'),
     ):
         assert _has(_read_backend("app", "services", module), gate), module

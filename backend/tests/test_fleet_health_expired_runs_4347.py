@@ -277,7 +277,9 @@ def _patch_engine(monkeypatch, created):
 async def test_an_expired_event_run_is_replayed_once_with_a_fresh_queue_bound(monkeypatch):
     created: list[dict] = []
     _patch_engine(monkeypatch, created)
-    assignment = SimpleNamespace(id=uuid.uuid4(), agent_id=uuid.uuid4(), enabled=True, timeout_seconds=600, trigger_config={})
+    assignment = SimpleNamespace(
+        id=uuid.uuid4(), agent_id=uuid.uuid4(), enabled=True, timeout_seconds=600, trigger_config={}
+    )
     agent = SimpleNamespace(id=assignment.agent_id, enabled=True, is_builtin=False)
     db = _EngineDb(assignment, agent)
     run = _run({"type": "integration_event", "queue": {"queue_wait_seconds": 3629.0, "started": False}})

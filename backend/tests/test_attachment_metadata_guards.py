@@ -50,11 +50,11 @@ from app.services.chat_messages import parse_attachments, parse_message_metadata
         None,
         "",
         "not json",
-        "[]",           # valid JSON but not a dict
-        '"a string"',   # valid JSON but a scalar
-        "123",          # valid JSON but a scalar
-        "true",         # valid JSON but a bool
-        "null",         # valid JSON but None
+        "[]",  # valid JSON but not a dict
+        '"a string"',  # valid JSON but a scalar
+        "123",  # valid JSON but a scalar
+        "true",  # valid JSON but a bool
+        "null",  # valid JSON but None
     ],
 )
 def test_parse_metadata_returns_empty_dict_for_non_dict_input(value):
@@ -103,9 +103,7 @@ def test_parse_attachments_returns_none_for_missing_or_malformed(raw_meta):
     regression to the previous shape that iterated ``meta["attachments"]``
     unconditionally and raised on non-list values.
     """
-    assert (
-        parse_attachments(raw_meta, conversation_id="c", message_id="m") is None
-    )
+    assert parse_attachments(raw_meta, conversation_id="c", message_id="m") is None
 
 
 def test_parse_attachments_skips_non_dict_entries():
@@ -119,9 +117,9 @@ def test_parse_attachments_skips_non_dict_entries():
         {
             "attachments": [
                 {"filename": "a.txt", "file_id": "f-1"},
-                "stray string",           # bad
-                None,                       # bad
-                42,                          # bad
+                "stray string",  # bad
+                None,  # bad
+                42,  # bad
                 {"filename": "b.txt", "file_id": "f-2"},
             ]
         }
@@ -138,9 +136,7 @@ def test_parse_attachments_returns_none_when_only_invalid_entries():
     """All-bad list must collapse to ``None`` (not an empty list, which
     Pydantic would happily serialise as ``attachments: []``)."""
     raw = json.dumps({"attachments": ["a", 1, None]})
-    assert (
-        parse_attachments(raw, conversation_id="c", message_id="m") is None
-    )
+    assert parse_attachments(raw, conversation_id="c", message_id="m") is None
 
 
 # ── chat.py::_build_message_response (inline attachment normalisation) ──
@@ -205,9 +201,7 @@ def test_build_message_response_skips_non_dict_entries():
     assert resp.attachments is not None
     assert len(resp.attachments) == 1
     assert resp.attachments[0].filename == "ok.txt"
-    assert (resp.attachments[0].download_url or "").endswith(
-        "/files/f-9/download"
-    )
+    assert (resp.attachments[0].download_url or "").endswith("/files/f-9/download")
 
 
 # ── agent_chats.py::_parse_msg_attachments ───────────────────────────────
@@ -219,7 +213,7 @@ def test_build_message_response_skips_non_dict_entries():
         None,
         "",
         "not json",
-        "[]",                                              # non-dict JSON
+        "[]",  # non-dict JSON
         json.dumps({}),
         json.dumps({"attachments": None}),
         json.dumps({"attachments": "string"}),
@@ -238,12 +232,7 @@ def test_parse_msg_attachments_returns_none_for_missing_or_malformed(raw_meta):
     sweep as ``parse_attachments`` above so both sites have the same
     contract.
     """
-    assert (
-        _parse_msg_attachments(
-            raw_meta, conversation_id="c", message_id="m"
-        )
-        is None
-    )
+    assert _parse_msg_attachments(raw_meta, conversation_id="c", message_id="m") is None
 
 
 def test_parse_msg_attachments_skips_non_dict_entries_but_keeps_valid():
@@ -261,9 +250,7 @@ def test_parse_msg_attachments_skips_non_dict_entries_but_keeps_valid():
             ]
         }
     )
-    parsed = _parse_msg_attachments(
-        raw, conversation_id="c-1", message_id="m-1"
-    )
+    parsed = _parse_msg_attachments(raw, conversation_id="c-1", message_id="m-1")
     assert parsed is not None
     assert [a["filename"] for a in parsed] == ["a.txt", "b.txt"]
     assert parsed[0]["download_url"].endswith("/files/f-1/download")
@@ -281,9 +268,7 @@ def test_parse_msg_attachments_happy_path_unchanged():
             ]
         }
     )
-    parsed = _parse_msg_attachments(
-        raw, conversation_id="c-1", message_id="m-1"
-    )
+    parsed = _parse_msg_attachments(raw, conversation_id="c-1", message_id="m-1")
     assert parsed is not None
     assert len(parsed) == 2
     assert all("download_url" in a for a in parsed)

@@ -112,7 +112,9 @@ def check_shipped(document: object, *, where: str = "dashboard") -> dict:
                 f"{where}: data source '{sid}' names an integration; a shipped dashboard is bound when it is created"
             )
     if not _integration_sources(document):
-        raise IntegrationDashboardError(f"{where}: a shipped dashboard reads its integration through at least one source")
+        raise IntegrationDashboardError(
+            f"{where}: a shipped dashboard reads its integration through at least one source"
+        )
     try:
         checked = validate_definition(bind(document, _UNBOUND))
     except DashboardSpecError as exc:

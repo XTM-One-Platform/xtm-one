@@ -78,9 +78,7 @@ class TestFormatSectionBreakdown:
         assert "platform_scaffolding=300" in out
 
     def test_empty_sections_are_skipped(self):
-        out = format_section_breakdown(
-            [("persona", "abc"), ("skills", "")], total_chars=3
-        )
+        out = format_section_breakdown([("persona", "abc"), ("skills", "")], total_chars=3)
         assert "skills" not in out
         assert "persona=3" in out
 

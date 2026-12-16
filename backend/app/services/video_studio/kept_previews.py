@@ -138,7 +138,9 @@ async def shared(db: Any, effective: dict[str, Any], template: Any, *, user: Any
     )
 
 
-async def inputs(db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any) -> KeptInputs | None:
+async def inputs(
+    db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any
+) -> KeptInputs | None:
     """What a preview of *scene_id* at *quality* drawn for *user* from the *effective* spec, wearing *template*
     (``templates.VideoTemplate``), is made from, before anything is drawn; ``None`` for a scene the video does not
     have or whose drawing cannot be read."""
@@ -293,7 +295,9 @@ async def serve(render_id: str, source: Kept) -> bool:
     try:
         served = await _serve(render_id, source)
     except Exception as exc:  # drawn by its job instead
-        logger.warning("Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc))
+        logger.warning(
+            "Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc)
+        )
     if not served:
         await _give_back(render_id)
     return served
@@ -368,7 +372,12 @@ async def _serve(render_id: str, source: Kept) -> bool:
             stored.append(video.id)
             frames = []
             for index, file_id in enumerate(made_from["frame_file_ids"]):
-                copied = await _copy(str(file_id), folder, user_id=user_id, name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg")
+                copied = await _copy(
+                    str(file_id),
+                    folder,
+                    user_id=user_id,
+                    name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg",
+                )
                 if copied is not None:
                     frames.append(copied)
                     stored.append(copied.id)

@@ -34,7 +34,9 @@ from tests.test_video_studio_zoom_double_image_7337 import _labelled
 STEPS = 40
 
 
-def one_picture(frame: np.ndarray, one: np.ndarray, other: np.ndarray, anchors: Sequence[tuple[float, float]]) -> tuple[float, float] | None:
+def one_picture(
+    frame: np.ndarray, one: np.ndarray, other: np.ndarray, anchors: Sequence[tuple[float, float]]
+) -> tuple[float, float] | None:
     """How far the frame (grey, the canvas's box) is from the nearer keyframe moved to its instant, and from the
     cross-dissolve of the two moved there, in mean grey levels over what both moved keyframes paint. ``None`` when the
     two keyframes did not zoom or their zoom is not registered (no instant to move them to)."""
@@ -66,7 +68,10 @@ def _canvas(world: Image.Image, labels, k: float) -> Image.Image:
     """The graph zoomed *k* about the cursor, its labels drawn at a fixed size next to their nodes (a graph's labels)."""
     cx, cy = ANCHOR
     canvas = world.transform(
-        world.size, Image.Transform.AFFINE, (1 / k, 0, cx * (1 - 1 / k), 0, 1 / k, cy * (1 - 1 / k)), resample=Image.Resampling.BILINEAR
+        world.size,
+        Image.Transform.AFFINE,
+        (1 / k, 0, cx * (1 - 1 / k), 0, 1 / k, cy * (1 - 1 / k)),
+        resample=Image.Resampling.BILINEAR,
     )
     draw = ImageDraw.Draw(canvas)
     for x, y, text in labels:

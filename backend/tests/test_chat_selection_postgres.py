@@ -69,14 +69,21 @@ def _rows(owner: uuid.UUID, tag: str) -> dict:
     return {
         "mcp_server_ids": MCPServer(name=f"{tag}-server", user_id=owner),
         "custom_tool_ids": CustomTool(
-            name=f"{tag}_tool", description="A tool",
+            name=f"{tag}_tool",
+            description="A tool",
             input_schema={"type": "object", "properties": {}},
-            language="javascript", js_function="return 1;", user_id=owner,
+            language="javascript",
+            js_function="return 1;",
+            user_id=owner,
         ),
         "knowledge_base_ids": KnowledgeBase(name=f"{tag}-kb", user_id=owner),
         "integration_ids": Integration(
-            provider="github", name=f"{tag}-github", auth_type="api_key",
-            status="connected", user_id=owner, is_company_managed=False,
+            provider="github",
+            name=f"{tag}-github",
+            auth_type="api_key",
+            status="connected",
+            user_id=owner,
+            is_company_managed=False,
         ),
     }
 
@@ -97,21 +104,37 @@ async def _seed(sessions) -> SimpleNamespace:
         foreign = _rows(colleague.id, "colleague")
         own = _rows(member.id, "member")
         unshared_token = Integration(
-            provider="slack", name="Team Slack", auth_type="oauth", status="connected",
-            user_id=colleague.id, is_company_managed=False,
-            shared_group_ids=[str(analysts.id)], oauth_share_acknowledged=False,
+            provider="slack",
+            name="Team Slack",
+            auth_type="oauth",
+            status="connected",
+            user_id=colleague.id,
+            is_company_managed=False,
+            shared_group_ids=[str(analysts.id)],
+            oauth_share_acknowledged=False,
             access_token_enc="enc-token",
         )
         session.add_all([*foreign.values(), *own.values(), unshared_token])
         await session.flush()
         agent = Agent(
-            name=f"agent-{uuid.uuid4().hex[:6]}", slug=f"agent-{uuid.uuid4().hex[:8]}",
-            enabled=True, user_id=member.id, is_builtin=False, is_company_managed=False,
-            integration_bindings={}, channel_config=None, mcp_server_ids=[],
-            custom_tool_ids=[], knowledge_base_ids=[], builtin_tool_ids=[],
-            handover_agent_ids=[], output_format="markdown",
-            memory_short_term_enabled=False, memory_medium_term_enabled=False,
-            memory_persistent_enabled=False, memory_user_enabled=False,
+            name=f"agent-{uuid.uuid4().hex[:6]}",
+            slug=f"agent-{uuid.uuid4().hex[:8]}",
+            enabled=True,
+            user_id=member.id,
+            is_builtin=False,
+            is_company_managed=False,
+            integration_bindings={},
+            channel_config=None,
+            mcp_server_ids=[],
+            custom_tool_ids=[],
+            knowledge_base_ids=[],
+            builtin_tool_ids=[],
+            handover_agent_ids=[],
+            output_format="markdown",
+            memory_short_term_enabled=False,
+            memory_medium_term_enabled=False,
+            memory_persistent_enabled=False,
+            memory_user_enabled=False,
         )
         session.add(agent)
         await session.flush()
@@ -148,15 +171,21 @@ async def test_a_request_adding_a_row_its_caller_cannot_see_is_refused(surface, 
         async with db.sessions() as session:
             conv = await session.get(Conversation, w.conversations[surface])
             hidden = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested=_requested(kind, w.own[kind], w.foreign[kind]),
             )
             missing = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested=_requested(kind, w.own[kind], str(uuid.uuid4())),
             )
             own = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested=_requested(kind, w.own[kind]),
             )
 
@@ -176,7 +205,9 @@ async def test_a_visible_integration_whose_token_is_not_shared_is_not_refused(su
         async with db.sessions() as session:
             conv = await session.get(Conversation, w.conversations[surface])
             refused = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested=_requested("integration_ids", w.unshared_token),
             )
 
@@ -211,7 +242,9 @@ async def test_what_is_configured_is_not_refused(surface):
             await session.commit()
 
             refused = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested={kind: [f[kind]] for kind in KINDS},
             )
 
@@ -243,7 +276,9 @@ async def test_a_saved_id_unbound_since_is_refused_and_left_out(surface):
             await session.commit()
 
             refused = await refused_chat_selection(
-                session, user_id=w.member, conversation=conv,
+                session,
+                user_id=w.member,
+                conversation=conv,
                 requested=_requested("mcp_server_ids", f["mcp_server_ids"]),
             )
             usable = await usable_saved_selection(session, user_id=w.member, conversation=conv)
@@ -269,28 +304,39 @@ async def test_a_channel_conversation_knows_the_bindings_of_the_agent_answering_
         f = w.foreign
         async with db.sessions() as session:
             linked = Agent(
-                name="CTEM Assistant", slug=f"ctem-{uuid.uuid4().hex[:8]}",
-                enabled=True, user_id=None, is_builtin=False, is_company_managed=True,
-                integration_bindings={"github": [f["integration_ids"]]}, channel_config=None,
-                mcp_server_ids=[f["mcp_server_ids"]], custom_tool_ids=[f["custom_tool_ids"]],
-                knowledge_base_ids=[f["knowledge_base_ids"]], builtin_tool_ids=[],
-                handover_agent_ids=[], output_format="markdown",
-                memory_short_term_enabled=False, memory_medium_term_enabled=False,
-                memory_persistent_enabled=False, memory_user_enabled=False,
+                name="CTEM Assistant",
+                slug=f"ctem-{uuid.uuid4().hex[:8]}",
+                enabled=True,
+                user_id=None,
+                is_builtin=False,
+                is_company_managed=True,
+                integration_bindings={"github": [f["integration_ids"]]},
+                channel_config=None,
+                mcp_server_ids=[f["mcp_server_ids"]],
+                custom_tool_ids=[f["custom_tool_ids"]],
+                knowledge_base_ids=[f["knowledge_base_ids"]],
+                builtin_tool_ids=[],
+                handover_agent_ids=[],
+                output_format="markdown",
+                memory_short_term_enabled=False,
+                memory_medium_term_enabled=False,
+                memory_persistent_enabled=False,
+                memory_user_enabled=False,
             )
             session.add(linked)
             await session.flush()
             session.add(GeneralAssistantConfig(linked_agent_id=linked.id))
             teams = Conversation(
-                user_id=w.member, agent_id=None, channel="teams",
-                channel_thread_id="a:1personal-chat", title="Teams chat",
+                user_id=w.member,
+                agent_id=None,
+                channel="teams",
+                channel_thread_id="a:1personal-chat",
+                title="Teams chat",
             )
             session.add(teams)
             await session.commit()
             requested = {kind: [f[kind]] for kind in KINDS}
-            in_teams = await refused_chat_selection(
-                session, user_id=w.member, conversation=teams, requested=requested
-            )
+            in_teams = await refused_chat_selection(session, user_id=w.member, conversation=teams, requested=requested)
             on_the_web = await refused_chat_selection(
                 session,
                 user_id=w.member,
@@ -313,11 +359,15 @@ async def test_an_admin_may_add_any_server_tool_or_knowledge_base():
             session.add(conv)
             await session.commit()
             kept = await refused_chat_selection(
-                session, user_id=w.admin, conversation=conv,
+                session,
+                user_id=w.admin,
+                conversation=conv,
                 requested={kind: [w.foreign[kind]] for kind in KINDS[:3]},
             )
             integration = await refused_chat_selection(
-                session, user_id=w.admin, conversation=conv,
+                session,
+                user_id=w.admin,
+                conversation=conv,
                 requested=_requested("integration_ids", w.foreign["integration_ids"]),
             )
 
@@ -340,9 +390,7 @@ async def test_the_message_route_refuses_before_storing_anything(monkeypatch, su
             with pytest.raises(HTTPException) as exc:
                 await chat_api.send_message(
                     str(w.conversations[surface]),
-                    SendMessageRequest(
-                        content="hello", mcp_server_ids=[w.foreign["mcp_server_ids"]]
-                    ),
+                    SendMessageRequest(content="hello", mcp_server_ids=[w.foreign["mcp_server_ids"]]),
                     user=await session.get(User, w.member),
                     db=session,
                     _chat_gate=None,
@@ -360,7 +408,7 @@ def test_the_websocket_refuses_before_storing_the_user_message():
     source = inspect.getsource(chat_api)
     check = source.index("_turn_selection_refusal = await refused_chat_selection(")
     assert check < source.index("turn_user_msg = await store_message(")
-    assert "await _refuse_send(_turn_selection_refusal, 400)" in source[check:check + 1400]
+    assert "await _refuse_send(_turn_selection_refusal, 400)" in source[check : check + 1400]
 
 
 # --- What is known: used as stored ------------------------------------------
@@ -437,13 +485,20 @@ async def test_an_agent_turn_uses_a_stored_selection_as_stored_and_says_what_it_
             agent = await session.get(Agent, w.agent)
             with pytest.raises(_StopTurnError):
                 await run_agent_chat(
-                    session, str(w.member), agent, [], "hello",
-                    meter_quota=False, prebuilt_llm=_LLM,
+                    session,
+                    str(w.member),
+                    agent,
+                    [],
+                    "hello",
+                    meter_quota=False,
+                    prebuilt_llm=_LLM,
                     session_mcp_server_ids=[own["mcp_server_ids"], f["mcp_server_ids"]],
                     session_custom_tool_ids=[f["custom_tool_ids"], own["custom_tool_ids"]],
                     session_knowledge_base_ids=[f["knowledge_base_ids"]],
                     session_integration_ids=[
-                        f["integration_ids"], own["integration_ids"], w.unshared_token,
+                        f["integration_ids"],
+                        own["integration_ids"],
+                        w.unshared_token,
                     ],
                     unavailable_integrations_out=notice,
                 )
@@ -473,12 +528,19 @@ async def test_an_agent_turn_uses_profile_defaults_as_saved(monkeypatch):
             agent = await session.get(Agent, w.agent)
             with pytest.raises(_StopTurnError):
                 await run_agent_chat(
-                    session, str(w.member), agent, [], "hello",
-                    meter_quota=False, prebuilt_llm=_LLM, unavailable_integrations_out=notice,
+                    session,
+                    str(w.member),
+                    agent,
+                    [],
+                    "hello",
+                    meter_quota=False,
+                    prebuilt_llm=_LLM,
+                    unavailable_integrations_out=notice,
                 )
 
     assert list(spies.loader.await_args.kwargs["mcp_ids"]) == [
-        w.foreign["mcp_server_ids"], w.own["mcp_server_ids"],
+        w.foreign["mcp_server_ids"],
+        w.own["mcp_server_ids"],
     ]
     assert notice == []
 
@@ -503,7 +565,11 @@ async def test_the_general_assistant_uses_profile_defaults_as_saved(monkeypatch)
             await session.commit()
             with pytest.raises(_StopTurnError):
                 await run_general_chat(
-                    session, str(w.member), [], "hello", prebuilt_llm=_LLM,
+                    session,
+                    str(w.member),
+                    [],
+                    "hello",
+                    prebuilt_llm=_LLM,
                     unavailable_integrations_out=notice,
                 )
 
@@ -511,7 +577,8 @@ async def test_the_general_assistant_uses_profile_defaults_as_saved(monkeypatch)
     assert list(kwargs["mcp_ids"]) == [f["mcp_server_ids"], own["mcp_server_ids"]]
     assert list(kwargs["custom_tool_ids"]) == [f["custom_tool_ids"]]
     assert list(spies.knowledge.call_args.args[2]) == [
-        f["knowledge_base_ids"], own["knowledge_base_ids"],
+        f["knowledge_base_ids"],
+        own["knowledge_base_ids"],
     ]
     assert _bound_ids(spies.integrations) == [f["integration_ids"]]
     assert notice == []
@@ -532,10 +599,16 @@ async def test_the_general_assistant_session_selection_says_what_it_withholds(mo
         async with db.sessions() as session:
             with pytest.raises(_StopTurnError):
                 await run_general_chat(
-                    session, str(w.member), [], "hello", prebuilt_llm=_LLM,
+                    session,
+                    str(w.member),
+                    [],
+                    "hello",
+                    prebuilt_llm=_LLM,
                     session_mcp_server_ids=[f["mcp_server_ids"]],
                     session_integration_ids=[
-                        f["integration_ids"], own["integration_ids"], w.unshared_token,
+                        f["integration_ids"],
+                        own["integration_ids"],
+                        w.unshared_token,
                     ],
                     unavailable_integrations_out=notice,
                 )
@@ -570,7 +643,11 @@ async def test_the_general_assistant_platform_settings_run_as_configured(monkeyp
             await session.commit()
             with pytest.raises(_StopTurnError):
                 await run_general_chat(
-                    session, str(w.member), [], "hello", prebuilt_llm=_LLM,
+                    session,
+                    str(w.member),
+                    [],
+                    "hello",
+                    prebuilt_llm=_LLM,
                     unavailable_integrations_out=notice,
                 )
 
@@ -588,9 +665,16 @@ def test_a_stored_reply_serves_its_unavailable_integrations_and_drops_malformed_
 
     def _message(meta):
         return SimpleNamespace(
-            id=uuid.uuid4(), conversation_id=uuid.uuid4(), role="assistant", content="ok",
-            channel="web", channel_message_id=None, sequence=1,
-            created_at=datetime.now(UTC), llm_trace_id=None, metadata_json=json.dumps(meta),
+            id=uuid.uuid4(),
+            conversation_id=uuid.uuid4(),
+            role="assistant",
+            content="ok",
+            channel="web",
+            channel_message_id=None,
+            sequence=1,
+            created_at=datetime.now(UTC),
+            llm_trace_id=None,
+            metadata_json=json.dumps(meta),
         )
 
     served = _build_message_response(
@@ -610,7 +694,5 @@ def test_a_stored_reply_serves_its_unavailable_integrations_and_drops_malformed_
         {"provider": "github", "reason": INTEGRATION_NOT_VISIBLE_REASON},
         {"provider": "slack", "reason": OAUTH_NOT_SHARED_REASON, "name": "Team"},
     ]
-    assert _build_message_response(
-        _message({"unavailable_integrations": {"x": 1}})
-    ).unavailable_integrations is None
+    assert _build_message_response(_message({"unavailable_integrations": {"x": 1}})).unavailable_integrations is None
     assert _build_message_response(_message({})).unavailable_integrations is None

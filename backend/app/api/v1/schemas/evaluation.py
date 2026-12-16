@@ -88,14 +88,7 @@ class DedupeSortOp(_Strict):
 
 
 OperationSpec = Annotated[
-    FindJsonOp
-    | ParseJsonOp
-    | SelectPathOp
-    | ObjectKeysOp
-    | ObjectValuesOp
-    | CollectKeysOp
-    | FlattenOp
-    | DedupeSortOp,
+    FindJsonOp | ParseJsonOp | SelectPathOp | ObjectKeysOp | ObjectValuesOp | CollectKeysOp | FlattenOp | DedupeSortOp,
     Field(discriminator="op"),
 ]
 
@@ -307,7 +300,6 @@ class CreateEvaluationRequest(BaseModel):
     # The placebo-controlled method; null runs without placebo arms.
     placebo_config: PlaceboConfig | None = None
 
-
     _fit_columns = column_length_validator(Evaluation, *_EVALUATION_COLUMN_FIELDS)
 
     @model_validator(mode="after")
@@ -371,7 +363,6 @@ class UpdateEvaluationRequest(BaseModel):
     # The placebo-controlled method: `null` removes it. Its fit with the
     # execution mode is checked by the route, on the row as the update leaves it.
     placebo_config: PlaceboConfig | None = None
-
 
     _fit_columns = column_length_validator(Evaluation, *_EVALUATION_COLUMN_FIELDS)
 
@@ -466,9 +457,7 @@ class CreateExternalSubjectRequest(BaseModel):
             or self.temperature is not None
             or self.output_format == "json"
         ):
-            raise ValueError(
-                "Imported answers take no system prompt, temperature or output format: nothing runs them"
-            )
+            raise ValueError("Imported answers take no system prompt, temperature or output format: nothing runs them")
         return self
 
 

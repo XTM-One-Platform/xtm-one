@@ -44,9 +44,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Canonical OOXML Word MIME type — matches ``file_storage.MIME_TYPES["docx"]``.
-DOCX_CONTENT_TYPE = (
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-)
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 #: Monospace font + size used for inline code and fenced code blocks.
 _MONO_FONT = "Consolas"
@@ -63,9 +61,7 @@ _HYPERLINK_COLOR = (0x05, 0x63, 0xC1)
 _SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 
 #: Block-level container tags that are transparently recursed into.
-_CONTAINER_TAGS = frozenset(
-    {"div", "section", "article", "main", "header", "footer", "figure", "span"}
-)
+_CONTAINER_TAGS = frozenset({"div", "section", "article", "main", "header", "footer", "figure", "span"})
 
 #: Inline formatting state keys (see ``_add_run``).
 _InlineFormat = dict[str, bool]
@@ -109,9 +105,7 @@ def _is_safe_link_target(url: str) -> bool:
     return scheme.lower() in _SAFE_LINK_SCHEMES
 
 
-def _add_hyperlink(
-    paragraph: Paragraph, url: str, text: str, fmt: _InlineFormat
-) -> None:
+def _add_hyperlink(paragraph: Paragraph, url: str, text: str, fmt: _InlineFormat) -> None:
     """Append a live hyperlink run (real ``w:hyperlink`` element).
 
     Falls back to plain styled text with the URL in parentheses when the
@@ -135,9 +129,7 @@ def _add_hyperlink(
         return
 
     try:
-        r_id = paragraph.part.relate_to(
-            url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True
-        )
+        r_id = paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
     except Exception:
         suffix = f" ({url})" if display != url else ""
         _add_run(paragraph, f"{display}{suffix}", fmt)
@@ -249,9 +241,7 @@ def _add_inline(paragraph: Paragraph, node: object, fmt: _InlineFormat) -> None:
         _add_inline(paragraph, child, new_fmt)
 
 
-def _add_inline_children(
-    paragraph: Paragraph, node: Tag, fmt: _InlineFormat | None = None
-) -> None:
+def _add_inline_children(paragraph: Paragraph, node: Tag, fmt: _InlineFormat | None = None) -> None:
     for child in node.children:
         _add_inline(paragraph, child, fmt or {})
 
@@ -332,11 +322,7 @@ def _render_pre(doc: DocumentObject, node: Tag) -> None:
 def _render_blockquote(doc: DocumentObject, node: Tag) -> None:
     from bs4 import Tag as _Tag
 
-    blocks = [
-        child
-        for child in node.children
-        if isinstance(child, _Tag) and child.name in ("p", "div")
-    ]
+    blocks = [child for child in node.children if isinstance(child, _Tag) and child.name in ("p", "div")]
     if not blocks:
         paragraph = _styled_paragraph(doc, "Quote")
         _add_inline_children(paragraph, node)

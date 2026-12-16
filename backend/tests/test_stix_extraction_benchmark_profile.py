@@ -26,34 +26,50 @@ def benchmark():
 
 
 def _args(relations: str) -> argparse.Namespace:
-    return argparse.Namespace(profile="coarse", relations=relations, closed_world=False, no_sectors=False,
-                              min_confidence=0, alias_split=False)
+    return argparse.Namespace(
+        profile="coarse", relations=relations, closed_world=False, no_sectors=False, min_confidence=0, alias_split=False
+    )
 
 
 def _rel(rid: str, kind: str, source: str, target: str) -> dict:
-    return {"type": "relationship", "id": f"relationship--{rid}", "relationship_type": kind,
-            "source_ref": source, "target_ref": target}
+    return {
+        "type": "relationship",
+        "id": f"relationship--{rid}",
+        "relationship_type": kind,
+        "source_ref": source,
+        "target_ref": target,
+    }
 
 
 _MALWARE = {"type": "malware", "id": "malware--1", "name": "PeerStitch"}
 _DOMAIN = {"type": "domain-name", "id": "domain-name--1", "value": "evil.example"}
 _INDICATOR = {"type": "indicator", "id": "indicator--1", "pattern": "[domain-name:value = 'evil.example']"}
 
-_REFERENCE = {"type": "bundle", "objects": [_MALWARE, _DOMAIN, _rel("r1", "communicates-with", "malware--1", "domain-name--1")]}
-_PREDICTION = {"type": "bundle", "objects": [
-    _MALWARE, _DOMAIN, _INDICATOR,
-    _rel("p1", "communicates-with", "malware--1", "domain-name--1"),
-    _rel("p2", "based-on", "indicator--1", "domain-name--1"),
-    _rel("p3", "indicates", "indicator--1", "malware--1"),
-]}
+_REFERENCE = {
+    "type": "bundle",
+    "objects": [_MALWARE, _DOMAIN, _rel("r1", "communicates-with", "malware--1", "domain-name--1")],
+}
+_PREDICTION = {
+    "type": "bundle",
+    "objects": [
+        _MALWARE,
+        _DOMAIN,
+        _INDICATOR,
+        _rel("p1", "communicates-with", "malware--1", "domain-name--1"),
+        _rel("p2", "based-on", "indicator--1", "domain-name--1"),
+        _rel("p3", "indicates", "indicator--1", "malware--1"),
+    ],
+}
 
 
 def _counts(benchmark, relations: str) -> tuple[dict, dict]:
     reference, prediction = benchmark.scored(_REFERENCE, _PREDICTION, _args(relations))
     metrics = benchmark.stix_metrics(reference, prediction)
     entity, relationship = metrics["stix.entity_prf.aligned"], metrics["stix.relationship_prf.aligned"]
-    return ({k: entity.get(k) or 0 for k in ("tp", "fp", "fn")},
-            {k: relationship.get(k) or 0 for k in ("tp", "fp", "fn")})
+    return (
+        {k: entity.get(k) or 0 for k in ("tp", "fp", "fn")},
+        {k: relationship.get(k) or 0 for k in ("tp", "fp", "fn")},
+    )
 
 
 def test_an_importing_scorer_gets_every_relationship_type_it_asks_for(benchmark):
@@ -101,8 +117,9 @@ def test_two_runs_asking_one_call_at_once_go_on_with_the_first_recorded_answer(b
     a, b = benchmark.replayed(first, tmp_path, "m"), benchmark.replayed(second, tmp_path, "m")
 
     async def both():
-        return await asyncio.gather(a(step="s", system="x", user="u", schema={}),
-                                    b(step="s", system="x", user="u", schema={}))
+        return await asyncio.gather(
+            a(step="s", system="x", user="u", schema={}), b(step="s", system="x", user="u", schema={})
+        )
 
     answers = asyncio.run(both())
     assert answers[0] == answers[1] and not list(tmp_path.glob("*.tmp"))

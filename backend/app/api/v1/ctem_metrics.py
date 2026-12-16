@@ -112,9 +112,7 @@ _MAX_INFLIGHT_REFRESHES = _MAX_CONCURRENT_BUILDS * 4
 
 def _require_xtm_one() -> None:
     if settings.is_copilot_like:
-        raise HTTPException(
-            status_code=404, detail="CTEM metrics are only available in XTM One mode"
-        )
+        raise HTTPException(status_code=404, detail="CTEM metrics are only available in XTM One mode")
 
 
 def _fact(label: str, value: Any, *, unit: str = "", kind: str = "fact") -> dict:
@@ -214,16 +212,10 @@ _HISTORY_DAYS = 90
 def _numeric_metrics(facts: dict[str, Any]) -> dict[str, float]:
     """The scalar numeric metrics from a stage's facts (the readiness/efficiency
     signals: %s + counts), excluding bools, None, lists and viz blobs."""
-    return {
-        k: v
-        for k, v in (facts or {}).items()
-        if isinstance(v, (int, float)) and not isinstance(v, bool)
-    }
+    return {k: v for k, v in (facts or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
 
-def _build_stage_metrics(
-    posture: dict[str, Any], stage_facts: dict[str, dict[str, Any]]
-) -> dict[str, dict[str, Any]]:
+def _build_stage_metrics(posture: dict[str, Any], stage_facts: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """{stage: {"score": int|null, "<numeric metric>": value, ...}} for snapshotting."""
     return {
         s["key"]: {"score": s.get("score"), **_numeric_metrics(stage_facts.get(s["key"], {}))}
@@ -302,9 +294,7 @@ async def _record_and_load_history(
             trend.append({"date": r.snapshot_date.isoformat(), "score": r.posture_score})
             # Rows are ascending, so the last one before today wins as "previous".
             if r.snapshot_date < today:
-                prev_stage_scores = {
-                    k: (m or {}).get("score") for k, m in (r.stage_metrics or {}).items()
-                }
+                prev_stage_scores = {k: (m or {}).get("score") for k, m in (r.stage_metrics or {}).items()}
     except Exception as exc:
         logger.warning("CTEM history load failed for user %s: %s", user_id, format_exception_message(exc))
 
@@ -320,9 +310,7 @@ async def _build_posture_payload(
     payload (``/posture``) and the raw per-stage facts (``/stages/{stage}``) from
     a single live build.
     """
-    reg_result = await db.execute(
-        select(PlatformRegistration).where(PlatformRegistration.status == "active")
-    )
+    reg_result = await db.execute(select(PlatformRegistration).where(PlatformRegistration.status == "active"))
     registrations = reg_result.scalars().all()
     reg_by_provider: dict[str, PlatformRegistration] = {}
     for r in registrations:
@@ -333,9 +321,7 @@ async def _build_posture_payload(
 
     # Record today's snapshot + load history for the trend chart and the
     # period-over-period per-stage deltas.
-    trend, prev_stage_scores = await _record_and_load_history(
-        db, user.id, vertical, posture, stage_facts
-    )
+    trend, prev_stage_scores = await _record_and_load_history(db, user.id, vertical, posture, stage_facts)
 
     # Resolve the SINGLE owning analyst per stage (per-user override -> platform
     # default -> seeded ctem-{stage}-analyst) so each card shows one clear owner,
@@ -346,9 +332,7 @@ async def _build_posture_payload(
     seeded_agents = {
         a.slug: a
         for a in (
-            await db.execute(
-                select(Agent).where(Agent.slug.in_(list(CTEM_STAGE_AGENT_SLUGS.values())))
-            )
+            await db.execute(select(Agent).where(Agent.slug.in_(list(CTEM_STAGE_AGENT_SLUGS.values()))))
         ).scalars()
     }
     per_stage_ids: dict[str, tuple[str | None, str | None]] = {}
@@ -363,10 +347,7 @@ async def _build_posture_payload(
     override_agents: dict[str, Agent] = {}
     if override_ids:
         override_agents = {
-            str(a.id): a
-            for a in (
-                await db.execute(select(Agent).where(Agent.id.in_(override_ids)))
-            ).scalars()
+            str(a.id): a for a in (await db.execute(select(Agent).where(Agent.id.in_(override_ids)))).scalars()
         }
 
     def _stage_owner(stage_key: str) -> Agent | None:
@@ -381,16 +362,13 @@ async def _build_posture_payload(
         key = stage_obj["key"]
         stage_obj.update(_stage_display(key, stage_facts.get(key, {}), vertical))
         stage_obj["products_present"] = [
-            p for p in stage_obj["primary_products"] + stage_obj["secondary_products"]
-            if p in present
+            p for p in stage_obj["primary_products"] + stage_obj["secondary_products"] if p in present
         ]
         # Period-over-period delta: the stage's score in the most recent snapshot
         # before today (None until a prior day's snapshot exists).
         stage_obj["prev_score"] = prev_stage_scores.get(key)
         owner = _stage_owner(key)
-        stage_obj["agent"] = (
-            {"id": str(owner.id), "name": owner.name, "slug": owner.slug} if owner else None
-        )
+        stage_obj["agent"] = {"id": str(owner.id), "name": owner.name, "slug": owner.slug} if owner else None
 
     now = datetime.now(UTC)
     products: dict[str, Any] = {}
@@ -436,9 +414,7 @@ async def _build_posture_payload(
     scop = stage_facts.get("scoping", {})
     rem = stage_facts.get("remediation", {})
     _vs = [
-        v
-        for v in (val.get("prevention_success_pct"), val.get("detection_success_pct"))
-        if isinstance(v, (int, float))
+        v for v in (val.get("prevention_success_pct"), val.get("detection_success_pct")) if isinstance(v, (int, float))
     ]
     # Vertical-complete headline: each vertical's collector only emits its own
     # facts, so the keys for the other verticals stay None and the UI picks the
@@ -478,10 +454,7 @@ async def _build_posture_payload(
     # techniques...") and the AI briefing/assessment prompts all read the same
     # clean integers as the stage facts and donut scores. (``bool`` is a
     # subclass of ``int`` but never a ``float``, so flags are left untouched.)
-    headline = {
-        key: (round(value) if isinstance(value, float) else value)
-        for key, value in headline.items()
-    }
+    headline = {key: (round(value) if isinstance(value, float) else value) for key, value in headline.items()}
 
     payload = {
         **posture,
@@ -710,9 +683,7 @@ async def _build_and_cache(
         await _release_build_lock(posture_key)
 
 
-async def _posture_stage_facts(
-    db: AsyncSession, user: User, vertical: str, client
-) -> dict[str, dict[str, Any]]:
+async def _posture_stage_facts(db: AsyncSession, user: User, vertical: str, client) -> dict[str, dict[str, Any]]:
     """Raw per-stage facts for (user, vertical) - from cache, or a singleflight
     live build that also warms the posture cache. Lets ``/stages`` reuse the
     posture build instead of triggering an independent uncached full collection.
@@ -1039,7 +1010,9 @@ async def refresh_ctem_posture(
                 user.id,
             )
         except Exception as exc:
-            logger.warning("CTEM force-sync: cache clear failed for user %s: %s", user.id, format_exception_message(exc))
+            logger.warning(
+                "CTEM force-sync: cache clear failed for user %s: %s", user.id, format_exception_message(exc)
+            )
     # Force the rebuild of the active vertical inline (force=True bypasses the
     # cached short-circuit), then re-warm its cache. Forcing matters when the
     # clear above failed: without it _build_and_cache could serve the still-fresh
@@ -1132,9 +1105,7 @@ def _briefing_is_stale(generated_at: datetime | None, now: datetime | None = Non
 
 
 async def _briefing_agent(db: AsyncSession) -> Agent | None:
-    return (
-        await db.execute(select(Agent).where(Agent.slug == _BRIEFING_AGENT_SLUG))
-    ).scalar_one_or_none()
+    return (await db.execute(select(Agent).where(Agent.slug == _BRIEFING_AGENT_SLUG))).scalar_one_or_none()
 
 
 # ── Vertical-aware CTEM analyst overrides (platform default + per-user) ───────
@@ -1188,11 +1159,7 @@ def _migrate_flat_stage_map(stage_map: Any) -> dict:
     """
     if not isinstance(stage_map, dict) or not stage_map:
         return {}
-    flat = {
-        k: v.strip()
-        for k, v in stage_map.items()
-        if k in STAGE_KEYS and isinstance(v, str) and v.strip()
-    }
+    flat = {k: v.strip() for k, v in stage_map.items() if k in STAGE_KEYS and isinstance(v, str) and v.strip()}
     nested = {
         k: {s: i.strip() for s, i in v.items() if isinstance(i, str) and i.strip()}
         for k, v in stage_map.items()
@@ -1211,9 +1178,7 @@ async def _load_enabled_agent(db: AsyncSession, agent_id: Any) -> Agent | None:
     """Load an Agent by id, returning it only if it exists and is enabled."""
     if not agent_id or not is_valid_uuid(str(agent_id)):
         return None
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     return agent if (agent and agent.enabled) else None
 
 
@@ -1221,9 +1186,7 @@ async def _seeded_stage_agent(db: AsyncSession, stage: str) -> Agent | None:
     slug = CTEM_STAGE_AGENT_SLUGS.get(stage)
     if not slug:
         return None
-    return (
-        await db.execute(select(Agent).where(Agent.slug == slug))
-    ).scalar_one_or_none()
+    return (await db.execute(select(Agent).where(Agent.slug == slug))).scalar_one_or_none()
 
 
 async def resolve_stage_agent(
@@ -1242,17 +1205,13 @@ async def resolve_stage_agent(
     if user is not None:
         agent = await _load_enabled_agent(
             db,
-            _vertical_stage_override_id(
-                getattr(user, "ctem_stage_agent_ids", None), vertical, stage
-            ),
+            _vertical_stage_override_id(getattr(user, "ctem_stage_agent_ids", None), vertical, stage),
         )
         if agent:
             return agent
     try:
         ps = await get_platform_settings(db)
-        platform_id = _vertical_stage_override_id(
-            getattr(ps, "ctem_stage_agent_ids", None), vertical, stage
-        )
+        platform_id = _vertical_stage_override_id(getattr(ps, "ctem_stage_agent_ids", None), vertical, stage)
     except Exception:
         platform_id = None
     agent = await _load_enabled_agent(db, platform_id)
@@ -1273,17 +1232,13 @@ async def resolve_briefing_agent(
     if user is not None:
         agent = await _load_enabled_agent(
             db,
-            _vertical_briefing_override_id(
-                getattr(user, "ctem_briefing_agent_ids", None), vertical
-            ),
+            _vertical_briefing_override_id(getattr(user, "ctem_briefing_agent_ids", None), vertical),
         )
         if agent:
             return agent
     try:
         ps = await get_platform_settings(db)
-        platform_id = _vertical_briefing_override_id(
-            getattr(ps, "ctem_briefing_agent_ids", None), vertical
-        )
+        platform_id = _vertical_briefing_override_id(getattr(ps, "ctem_briefing_agent_ids", None), vertical)
     except Exception:
         platform_id = None
     agent = await _load_enabled_agent(db, platform_id)
@@ -1305,9 +1260,7 @@ def _apply_overrides(
     brief_map = dict(brief_map) if isinstance(brief_map, dict) else {}
     bucket = dict(stage_map.get(vertical) or {})
     for key, agent_id in overrides.items():
-        norm = (
-            agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else None
-        )
+        norm = agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else None
         if key == CTEM_BRIEFING_KEY:
             if norm:
                 brief_map[vertical] = norm
@@ -1471,9 +1424,7 @@ async def _stage_agents_response(db: AsyncSession, vertical: str, *, user: User 
     return {"vertical": vertical, "stages": stages, "briefing": briefing}
 
 
-async def _user_has_active_briefing_run(
-    db: AsyncSession, agent_id, user_id, vertical: str | None = None
-) -> bool:
+async def _user_has_active_briefing_run(db: AsyncSession, agent_id, user_id, vertical: str | None = None) -> bool:
     conditions = [
         AssignmentRun.agent_id == agent_id,
         AssignmentRun.user_id == user_id,
@@ -1483,9 +1434,7 @@ async def _user_has_active_briefing_run(
         # Scope to the vertical so an active run for a different vertical does not
         # show a spurious "generating" state on this one (runs are tagged with
         # their vertical in the trigger context).
-        conditions.append(
-            AssignmentRun.trigger_context["ctem_vertical"].astext == vertical
-        )
+        conditions.append(AssignmentRun.trigger_context["ctem_vertical"].astext == vertical)
     res = await db.execute(select(AssignmentRun.id).where(*conditions).limit(1))
     return res.scalar_one_or_none() is not None
 
@@ -1500,9 +1449,7 @@ async def _latest_artifact_is_stale(
     return bool(artifact) and is_stale(run.created_at if run else None)
 
 
-async def _is_first_vertical_run(
-    db: AsyncSession, agent_id, user_id, vertical: str
-) -> bool:
+async def _is_first_vertical_run(db: AsyncSession, agent_id, user_id, vertical: str) -> bool:
     """True when the user has NO prior COMPLETED artifact for this agent + *vertical*.
 
     The FIRST auto-population of a seeded CTEM artifact per (user, agent,
@@ -1728,19 +1675,23 @@ async def _recent_vertical_artifacts(
     runs passed over that are newer than the first artifact returned.
     """
     rows = (
-        await db.execute(
-            select(AssignmentRun)
-            .where(
-                AssignmentRun.agent_id == agent_id,
-                AssignmentRun.user_id == user_id,
-                AssignmentRun.status == "completed",
-                AssignmentRun.result_summary.isnot(None),
+        (
+            await db.execute(
+                select(AssignmentRun)
+                .where(
+                    AssignmentRun.agent_id == agent_id,
+                    AssignmentRun.user_id == user_id,
+                    AssignmentRun.status == "completed",
+                    AssignmentRun.result_summary.isnot(None),
+                )
+                .options(_artifact_columns())
+                .order_by(AssignmentRun.created_at.desc())
+                .limit(_VERTICAL_RUN_SCAN)
             )
-            .options(_artifact_columns())
-            .order_by(AssignmentRun.created_at.desc())
-            .limit(_VERTICAL_RUN_SCAN)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     wanted = max(1, int(limit))
     matched: list[tuple[Any, dict[str, Any]]] = []
     legacy: list[tuple[Any, dict[str, Any]]] = []
@@ -1986,9 +1937,7 @@ async def refresh_my_briefing(
         raise
     except Exception as exc:
         logger.warning("Briefing refresh trigger failed for user %s: %s", user.id, format_exception_message(exc))
-        raise HTTPException(
-            status_code=502, detail="Could not start briefing generation"
-        ) from exc
+        raise HTTPException(status_code=502, detail="Could not start briefing generation") from exc
 
     return {"status": "generating"}
 
@@ -2157,9 +2106,7 @@ async def refresh_stage_assessment(
         raise
     except Exception as exc:
         logger.warning("Stage assessment refresh failed for user %s: %s", user.id, format_exception_message(exc))
-        raise HTTPException(
-            status_code=502, detail="Could not start assessment generation"
-        ) from exc
+        raise HTTPException(status_code=502, detail="Could not start assessment generation") from exc
 
     return {"status": "generating"}
 

@@ -458,9 +458,7 @@ def test_the_profile_reports_its_totp_secret_status_and_whether_it_renews_itself
     from app.core.security import encrypt_value
 
     broken = _profile()
-    broken.credentials_enc = encrypt_value(
-        _json.dumps({"username": "u", "password": "p", "totp_secret": "op://x/y"})
-    )
+    broken.credentials_enc = encrypt_value(_json.dumps({"username": "u", "password": "p", "totp_secret": "op://x/y"}))
     assert profiles.totp_secret_status(broken) == "invalid"
     assert profiles.renews_by_itself(broken) is False
     assert profiles.serialize_profile(broken, can_manage=True)["totp_secret_status"] == "invalid"

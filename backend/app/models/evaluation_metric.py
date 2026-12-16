@@ -28,9 +28,7 @@ class EvaluationMetric(Base):
         Index("ix_eval_metrics_run_key", "run_id", "key"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     result_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluation_results.id", ondelete="CASCADE"),
@@ -54,6 +52,4 @@ class EvaluationMetric(Base):
     # class over its entries before averaging their F1. NULL for any other metric.
     class_counts: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

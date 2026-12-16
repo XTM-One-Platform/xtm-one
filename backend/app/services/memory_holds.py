@@ -39,7 +39,5 @@ def held_by_consolidation():
     return exists().where(
         MemoryConsolidation.undone_at.is_(None),
         MemoryConsolidation.operation.in_(HOLDING_OPERATIONS),
-        MemoryConsolidation.before_entry_ids.op("@>")(
-            func.jsonb_build_array(cast(AgentMemoryEntry.id, String))
-        ),
+        MemoryConsolidation.before_entry_ids.op("@>")(func.jsonb_build_array(cast(AgentMemoryEntry.id, String))),
     )

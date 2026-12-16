@@ -146,13 +146,17 @@ async def retire_assignments_after_runs(*, limit: int = 200) -> int:
     deleted = 0
     async with async_session() as db:
         ids = (
-            await db.execute(
-                select(Assignment.id)
-                .where(retiring_clause())
-                .order_by(Assignment.paused_at.asc())
-                .limit(max(int(limit), 1))
+            (
+                await db.execute(
+                    select(Assignment.id)
+                    .where(retiring_clause())
+                    .order_by(Assignment.paused_at.asc())
+                    .limit(max(int(limit), 1))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for assignment_id in ids:
             try:
                 assignment = (
@@ -166,11 +170,7 @@ async def retire_assignments_after_runs(*, limit: int = 200) -> int:
                     await db.rollback()
                     continue
                 name = assignment.name
-                kept_runs = (
-                    (await db.execute(detach_runs_clause(assignment.id)))
-                    .scalars()
-                    .all()
-                )
+                kept_runs = (await db.execute(detach_runs_clause(assignment.id))).scalars().all()
                 if assignment.user_id is not None:
                     await log_system_audit(
                         db,
@@ -187,9 +187,7 @@ async def retire_assignments_after_runs(*, limit: int = 200) -> int:
                             "reason": RETIRE_AFTER_RUN_REASON,
                             "scheduled_by": assignment.paused_by_label,
                             "runs_kept": len(kept_runs),
-                            "run_ids": [
-                                str(rid) for rid in kept_runs[:_KEPT_RUNS_LISTED]
-                            ],
+                            "run_ids": [str(rid) for rid in kept_runs[:_KEPT_RUNS_LISTED]],
                         },
                     )
                 # A deleted seeded fleet health check stays deleted: its fleet opts out.

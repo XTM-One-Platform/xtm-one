@@ -63,8 +63,10 @@ ZENODO = "https://zenodo.org/api/records/16753555/files/datasets.zip/content"
 ZENODO_SHA256 = "ba93bcf8b87d38944589829e522587ae8c2877f7748a474d95bf935670ad9731"
 #: ATT&CK 20.1 (MITRE's STIX data), for its revoked-by relationships: a label the benchmark
 #: annotated under an id ATT&CK later revoked is answered by the id that replaced it.
-ATTACK = ("https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/"
-          "enterprise-attack-20.1.json")
+ATTACK = (
+    "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/"
+    "enterprise-attack-20.1.json"
+)
 ATTACK_SHA256 = "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5"
 TID = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 #: (dataset, split file under datasets/, text of a document, gold technique ids of a document)
@@ -114,11 +116,21 @@ def _revoked_into(space: set[str]) -> dict[str, str]:
     """For a closed-set task: each id that replaced a label ATT&CK revoked since the annotation
     (revoked-by in ATT&CK 20.1, ``ATTACK`` the file ``fetch`` wrote), mapped back to that label."""
     bundle = json.loads(Path(os.environ["ATTACK"]).read_text())
-    ids = {o["id"]: r["external_id"] for o in bundle["objects"] if o.get("type") == "attack-pattern"
-           for r in o.get("external_references", []) if r.get("source_name") == "mitre-attack"}
-    return {ids[o["target_ref"]]: ids[o["source_ref"]] for o in bundle["objects"]
-            if o.get("type") == "relationship" and o.get("relationship_type") == "revoked-by"
-            and ids.get(o["source_ref"]) in space and o["target_ref"] in ids}
+    ids = {
+        o["id"]: r["external_id"]
+        for o in bundle["objects"]
+        if o.get("type") == "attack-pattern"
+        for r in o.get("external_references", [])
+        if r.get("source_name") == "mitre-attack"
+    }
+    return {
+        ids[o["target_ref"]]: ids[o["source_ref"]]
+        for o in bundle["objects"]
+        if o.get("type") == "relationship"
+        and o.get("relationship_type") == "revoked-by"
+        and ids.get(o["source_ref"]) in space
+        and o["target_ref"] in ids
+    }
 
 
 def _in_space(attack_id: str, space: set[str], revoked: dict[str, str]) -> str:
@@ -194,32 +206,67 @@ def datasets(folder: Path) -> None:
             data = _text(document).encode("utf-8")
             fid, filename = f"f{position}", f"report-{position}.txt"
             blobs[f"files/{fid}_{filename}"] = data
-            files.append({"id": fid, "filename": filename, "content_type": "text/plain", "size": len(data),
-                          "sha256": hashlib.sha256(data).hexdigest(), "path": f"files/{fid}_{filename}"})
+            files.append(
+                {
+                    "id": fid,
+                    "filename": filename,
+                    "content_type": "text/plain",
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "path": f"files/{fid}_{filename}",
+                }
+            )
             gold = [
-                {"type": "attack-pattern", "spec_version": "2.1", "id": f"attack-pattern--{uuid.uuid5(_NAMESPACE, t)}",
-                 "created": "2025-08-06T00:00:00.000Z", "modified": "2025-08-06T00:00:00.000Z",
-                 "name": names.get(t, t), "x_mitre_id": t,
-                 "external_references": [{"source_name": "mitre-attack", "external_id": t}]}
+                {
+                    "type": "attack-pattern",
+                    "spec_version": "2.1",
+                    "id": f"attack-pattern--{uuid.uuid5(_NAMESPACE, t)}",
+                    "created": "2025-08-06T00:00:00.000Z",
+                    "modified": "2025-08-06T00:00:00.000Z",
+                    "name": names.get(t, t),
+                    "x_mitre_id": t,
+                    "external_references": [{"source_name": "mitre-attack", "external_id": t}],
+                }
                 for t in _gold(document)
             ]
-            bundle = {"type": "bundle", "id": f"bundle--{uuid.uuid5(_NAMESPACE, f'{name}/{position}')}", "objects": gold}
-            entries.append({"position": position, "input_prompt": PROMPT, "expected_answer": json.dumps(bundle),
-                            "description": f"{name} {position}: {len(gold)} gold techniques", "files": [fid]})
-        title = {"tram2-test": "SoK TRAM2 test (31 reports, MITRE)", "annoctr-test": "SoK AnnoCTR test (34 reports, Bosch)",
-                 "tram2-dev": "SoK TRAM2 dev (30 train reports, MITRE)",
-                 "annoctr-dev": "SoK AnnoCTR dev (30 devtrain reports, Bosch)",
-                 "tram2-train": "SoK TRAM2 train (120 reports, MITRE)",
-                 "tram2-dev2": "SoK TRAM2 dev 2 (40 other train reports, MITRE)",
-                 "annoctr-dev2": "SoK AnnoCTR dev 2 (40 other devtrain reports, Bosch)"}[name]
+            bundle = {
+                "type": "bundle",
+                "id": f"bundle--{uuid.uuid5(_NAMESPACE, f'{name}/{position}')}",
+                "objects": gold,
+            }
+            entries.append(
+                {
+                    "position": position,
+                    "input_prompt": PROMPT,
+                    "expected_answer": json.dumps(bundle),
+                    "description": f"{name} {position}: {len(gold)} gold techniques",
+                    "files": [fid],
+                }
+            )
+        title = {
+            "tram2-test": "SoK TRAM2 test (31 reports, MITRE)",
+            "annoctr-test": "SoK AnnoCTR test (34 reports, Bosch)",
+            "tram2-dev": "SoK TRAM2 dev (30 train reports, MITRE)",
+            "annoctr-dev": "SoK AnnoCTR dev (30 devtrain reports, Bosch)",
+            "tram2-train": "SoK TRAM2 train (120 reports, MITRE)",
+            "tram2-dev2": "SoK TRAM2 dev 2 (40 other train reports, MITRE)",
+            "annoctr-dev2": "SoK AnnoCTR dev 2 (40 other devtrain reports, Bosch)",
+        }[name]
         manifest = {
-            "format": "filigran-dataset-v1", "version": 2,
-            "dataset": {"name": f"STIX extraction - {title}", "family": "STIX_BUNDLE", "description": (
-                "ATT&CK techniques of the SoK split (Büchel et al., USENIX Security 2025; Zenodo 16753555, "
-                "CC-BY-SA-4.0). Reference: the document's annotated technique ids as attack-patterns, nothing "
-                "else: read the attack-pattern row of stix.entity_prf.by_type. The published protocol (TRAM2 exact "
-                "ids, AnnoCTR parent ids, macro over documents) is scripts/stix_sok_benchmark.py score.")},
-            "entries": entries, "files": files,
+            "format": "filigran-dataset-v1",
+            "version": 2,
+            "dataset": {
+                "name": f"STIX extraction - {title}",
+                "family": "STIX_BUNDLE",
+                "description": (
+                    "ATT&CK techniques of the SoK split (Büchel et al., USENIX Security 2025; Zenodo 16753555, "
+                    "CC-BY-SA-4.0). Reference: the document's annotated technique ids as attack-patterns, nothing "
+                    "else: read the attack-pattern row of stix.entity_prf.by_type. The published protocol (TRAM2 exact "
+                    "ids, AnnoCTR parent ids, macro over documents) is scripts/stix_sok_benchmark.py score."
+                ),
+            },
+            "entries": entries,
+            "files": files,
         }
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
@@ -264,9 +311,16 @@ def run(model: str, dataset_zip: Path, out: Path) -> None:
     options = ExtractionOptions(**{**shipped_options(), **overrides})
     z, entries, files = _entries(dataset_zip)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "run.json").write_text(json.dumps({"model": model, "options_overrides": overrides,
-                                              "label_space": sorted(space) if space else None,
-                                              "dataset_sha256": hashlib.sha256(dataset_zip.read_bytes()).hexdigest()}))
+    (out / "run.json").write_text(
+        json.dumps(
+            {
+                "model": model,
+                "options_overrides": overrides,
+                "label_space": sorted(space) if space else None,
+                "dataset_sha256": hashlib.sha256(dataset_zip.read_bytes()).hexdigest(),
+            }
+        )
+    )
     cache = out.parent / "cache"
     gate = asyncio.Semaphore(4)
 
@@ -280,14 +334,24 @@ def run(model: str, dataset_zip: Path, out: Path) -> None:
             call = replayed(provider_structured_call(llm, model, usage), cache, model)
             started = time.monotonic()
             try:
-                result = await extract_stix(text, call, usage=usage, document_name=f"report-{entry['position']}",
-                                            options=options, knowledge=attack_knowledge, techniques=catalogue,
-                                            read_title=True)
-                record = {"answer": json.dumps(result.bundle), "seconds": round(time.monotonic() - started, 1),
-                          # Every technique proposal with its quote and verdict, and the run's counts:
-                          # where a technique was lost (error analysis on train data).
-                          "technique_scores": result.stages.get("technique_scores", []),
-                          "stats": {k: v for k, v in result.stats.items() if isinstance(v, int | float | str)}}
+                result = await extract_stix(
+                    text,
+                    call,
+                    usage=usage,
+                    document_name=f"report-{entry['position']}",
+                    options=options,
+                    knowledge=attack_knowledge,
+                    techniques=catalogue,
+                    read_title=True,
+                )
+                record = {
+                    "answer": json.dumps(result.bundle),
+                    "seconds": round(time.monotonic() - started, 1),
+                    # Every technique proposal with its quote and verdict, and the run's counts:
+                    # where a technique was lost (error analysis on train data).
+                    "technique_scores": result.stages.get("technique_scores", []),
+                    "stats": {k: v for k, v in result.stats.items() if isinstance(v, int | float | str)},
+                }
             except Exception as exc:  # recorded as the entry's failure, scored as no answer
                 record = {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
             path.write_text(json.dumps(record))
@@ -308,8 +372,14 @@ def _predicted(answer: str, parent: bool) -> set[str]:
     for o in objects:
         if o.get("type") != "attack-pattern":
             continue
-        ids = [o.get("x_mitre_id"), *(r.get("external_id") for r in o.get("external_references") or []
-                                      if r.get("source_name") == "mitre-attack")]
+        ids = [
+            o.get("x_mitre_id"),
+            *(
+                r.get("external_id")
+                for r in o.get("external_references") or []
+                if r.get("source_name") == "mitre-attack"
+            ),
+        ]
         for t in ids:
             t = str(t or "").upper()
             if TID.match(t):
@@ -343,8 +413,10 @@ def score(task: str, dataset_zip: Path, out: Path) -> None:
     rng = random.Random(7)  # noqa: S311 - a seeded bootstrap
     boot = sorted(mean([rows[rng.randrange(len(rows))][2] for _ in rows]) for _ in range(10_000))
     p, r, f = (mean([row[j] for row in rows]) for j in range(3))
-    print(f"{task}{' (label space)' if space else ''}: {len(rows)} documents with gold techniques; macro P {p:.3f} R {r:.3f} F1 {f:.3f} "
-          f"[95% {boot[249]:.3f}, {boot[9749]:.3f}]")
+    print(
+        f"{task}{' (label space)' if space else ''}: {len(rows)} documents with gold techniques; macro P {p:.3f} R {r:.3f} F1 {f:.3f} "
+        f"[95% {boot[249]:.3f}, {boot[9749]:.3f}]"
+    )
 
 
 def package(export: Path, dataset_zip: Path, runs: list[str], target: Path) -> None:
@@ -371,12 +443,28 @@ def package(export: Path, dataset_zip: Path, runs: list[str], target: Path) -> N
     # An evaluation exported before any run (a development sample's) takes a run's
     # bookkeeping from scratch; otherwise from its first completed run.
     now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
-    template_run = definition["evaluation_runs"][0] if definition["evaluation_runs"] else {
-        "is_default_model": False, "status": "completed", "trigger_reason": "manual", "execution_mode": "full_loop",
-        "apply_prompt_guards": False, "require_tool_approval": False, "persona_version_number": 1,
-        "prompt_versions": None, "agent_config_versions": {}, "skill_versions": None,
-        "metric_suite_version": "15.0.0", "scorer_selection": [], "speed_score": None,
-        "started_at": now, "completed_at": now, "created_at": now}
+    template_run = (
+        definition["evaluation_runs"][0]
+        if definition["evaluation_runs"]
+        else {
+            "is_default_model": False,
+            "status": "completed",
+            "trigger_reason": "manual",
+            "execution_mode": "full_loop",
+            "apply_prompt_guards": False,
+            "require_tool_approval": False,
+            "persona_version_number": 1,
+            "prompt_versions": None,
+            "agent_config_versions": {},
+            "skill_versions": None,
+            "metric_suite_version": "15.0.0",
+            "scorer_selection": [],
+            "speed_score": None,
+            "started_at": now,
+            "completed_at": now,
+            "created_at": now,
+        }
+    )
     agent_template = json.loads(source.read(definition["dependencies"]["agents"][0]["path"]))
     for spec in runs:
         label, model, answers = spec.split("=", 2)
@@ -385,35 +473,68 @@ def package(export: Path, dataset_zip: Path, runs: list[str], target: Path) -> N
         agent["agent"]["name"] = label
         agent_path = f"dependencies/agents/agent-{agent_index}.json"
         members[agent_path] = json.dumps(agent).encode()
-        definition["dependencies"]["agents"].append({"index": agent_index, "path": agent_path, "tags": None,
-                                                     "is_baseline": False, "output_extractor": None})
+        definition["dependencies"]["agents"].append(
+            {"index": agent_index, "path": agent_path, "tags": None, "is_baseline": False, "output_extractor": None}
+        )
         run_index = len(definition["evaluation_runs"])
         results, seconds = [], 0.0
         for entry in entries:
             path = Path(answers) / f"{entry['position']}.json"
             record = json.loads(path.read_text()) if path.exists() else {"answer": ""}
-            scored = quality_with_extraction(extractor=None, family="STIX_BUNDLE", reference=entry["expected_answer"],
-                                             agent_output=record.get("answer") or "", execution_details=None,
-                                             output_schema=None, config=config)
+            scored = quality_with_extraction(
+                extractor=None,
+                family="STIX_BUNDLE",
+                reference=entry["expected_answer"],
+                agent_output=record.get("answer") or "",
+                execution_details=None,
+                output_schema=None,
+                config=config,
+            )
             duration = float(record.get("seconds") or 0.0)
             seconds += duration
-            results.append({
-                "entry_ref": {"dataset_index": 0, "entry_position": entry["position"]},
-                "agent_output": record.get("answer") or "", "score": 0.0, "sub_scores": None,
-                "evaluator_reasoning": f"Imported: {label}, run outside this instance by "
-                                       "scripts/stix_sok_benchmark.py on the same dataset.",
-                "duration_seconds": duration, "speed_score": None, "overall_score": None, "f1_score": None,
-                "is_judge_failure": False, "execution_anomaly_kind": None, "is_reused": False, "trace_ids": [],
-                "execution_details": {"total_duration_ms": int(duration * 1000), "agent_duration_ms": int(duration * 1000),
-                                      "execution_mode": "full_loop", "metric_results": scored.metric_results},
-                "created_at": template_run["completed_at"],
-            })
+            results.append(
+                {
+                    "entry_ref": {"dataset_index": 0, "entry_position": entry["position"]},
+                    "agent_output": record.get("answer") or "",
+                    "score": 0.0,
+                    "sub_scores": None,
+                    "evaluator_reasoning": f"Imported: {label}, run outside this instance by "
+                    "scripts/stix_sok_benchmark.py on the same dataset.",
+                    "duration_seconds": duration,
+                    "speed_score": None,
+                    "overall_score": None,
+                    "f1_score": None,
+                    "is_judge_failure": False,
+                    "execution_anomaly_kind": None,
+                    "is_reused": False,
+                    "trace_ids": [],
+                    "execution_details": {
+                        "total_duration_ms": int(duration * 1000),
+                        "agent_duration_ms": int(duration * 1000),
+                        "execution_mode": "full_loop",
+                        "metric_results": scored.metric_results,
+                    },
+                    "created_at": template_run["completed_at"],
+                }
+            )
         results_path = f"evaluation_runs/run-{run_index}.json"
         members[results_path] = json.dumps({"version": 1, "run_index": run_index, "results": results}).encode()
-        definition["evaluation_runs"].append({**template_run, "index": run_index, "results_path": results_path,
-                                              "agent_index": agent_index, "model_id": model, "duration_seconds": seconds,
-                                              "completed_entries": len(results), "total_entries": len(results),
-                                              "error": None, "score": None, "overall_score": None, "f1_score": None})
+        definition["evaluation_runs"].append(
+            {
+                **template_run,
+                "index": run_index,
+                "results_path": results_path,
+                "agent_index": agent_index,
+                "model_id": model,
+                "duration_seconds": seconds,
+                "completed_entries": len(results),
+                "total_entries": len(results),
+                "error": None,
+                "score": None,
+                "overall_score": None,
+                "f1_score": None,
+            }
+        )
     labels = ", ".join(spec.split("=", 1)[0] for spec in runs)
     definition["evaluation"]["name"] += " (with imported runs)"
     definition["evaluation"]["description"] += f" Imported runs: {labels}."
@@ -443,8 +564,9 @@ def answers(export: Path, folder: Path) -> None:
         results = json.loads(source.read(run_definition["results_path"]))["results"]
         for result in results:
             position = result["entry_ref"]["entry_position"]
-            (out / f"{position}.json").write_text(json.dumps({"answer": result.get("agent_output") or "",
-                                                              "seconds": result.get("duration_seconds")}))
+            (out / f"{position}.json").write_text(
+                json.dumps({"answer": result.get("agent_output") or "", "seconds": result.get("duration_seconds")})
+            )
         print(out, len(results), "answers")
 
 
@@ -473,12 +595,22 @@ def closed(source: Path, target: Path) -> None:
                     if attack_id not in space:
                         dropped.add(o.get("id"))
                         continue
-                    o = {**o, "x_mitre_id": attack_id, "external_references": [
-                        r if r.get("source_name") != "mitre-attack" else {**r, "external_id": attack_id}
-                        for r in o.get("external_references") or []]}
+                    o = {
+                        **o,
+                        "x_mitre_id": attack_id,
+                        "external_references": [
+                            r if r.get("source_name") != "mitre-attack" else {**r, "external_id": attack_id}
+                            for r in o.get("external_references") or []
+                        ],
+                    }
                 objects.append(o)
-            objects = [o for o in objects if o.get("source_ref") not in dropped and o.get("target_ref") not in dropped
-                       and not (set(o.get("object_refs") or []) & dropped and o.get("type") != "report")]
+            objects = [
+                o
+                for o in objects
+                if o.get("source_ref") not in dropped
+                and o.get("target_ref") not in dropped
+                and not (set(o.get("object_refs") or []) & dropped and o.get("type") != "report")
+            ]
             for o in objects:
                 if o.get("type") == "report":
                     o["object_refs"] = [r for r in o.get("object_refs") or [] if r not in dropped]
@@ -492,9 +624,9 @@ JUDGE_SYSTEM = (
     "each technique, say whether the report states or clearly describes that the activity it reports (its "
     "actor, malware, tool or campaign) performs this technique, as the technique's definition describes it. A "
     "technique only mentioned as a defence, a recommendation, a different actor's past activity, or a generic "
-    "category is not supported. Answer only JSON: {\"items\": [{\"id\": \"<id>\", \"verdict\": "
-    "\"supported\"|\"not_supported\"|\"unsure\", \"quote\": \"<the shortest verbatim passage of the report that "
-    "shows it, empty when not supported>\"}]}."
+    'category is not supported. Answer only JSON: {"items": [{"id": "<id>", "verdict": '
+    '"supported"|"not_supported"|"unsure", "quote": "<the shortest verbatim passage of the report that '
+    'shows it, empty when not supported>"}]}.'
 )
 
 
@@ -546,18 +678,31 @@ def judge(dataset_zip: Path, out: Path, judged: Path, reports: int) -> None:
         listing = "\n".join(f"{t} {catalogue[t].name}: {catalogue[t].description[:700]}" for t in shown)
         async with gate:
             response = await client.responses.create(
-                model=model, reasoning={"effort": effort}, instructions=JUDGE_SYSTEM,
-                input=f"REPORT:\n<<<\n{text}\n>>>\n\nTECHNIQUES:\n{listing}")
+                model=model,
+                reasoning={"effort": effort},
+                instructions=JUDGE_SYSTEM,
+                input=f"REPORT:\n<<<\n{text}\n>>>\n\nTECHNIQUES:\n{listing}",
+            )
         raw = response.output_text or "{}"
-        verdicts = {str(v.get("id", "")).upper(): v for v in json.loads(raw[raw.find("{"):raw.rfind("}") + 1]).get("items", [])}
+        verdicts = {
+            str(v.get("id", "")).upper(): v
+            for v in json.loads(raw[raw.find("{") : raw.rfind("}") + 1]).get("items", [])
+        }
         rows = []
         for t in shown:
             v = verdicts.get(t, {})
             verdict = str(v.get("verdict", "unsure"))
             if verdict == "supported" and flat(v.get("quote", "")) not in flat(text):
                 verdict = "not_supported"  # a quote the report does not hold supports nothing
-            rows.append({"id": t, "in_gold": t in gold, "decoy": t in decoys,
-                         "sibling": t in decoys and t in siblings, "verdict": verdict})
+            rows.append(
+                {
+                    "id": t,
+                    "in_gold": t in gold,
+                    "decoy": t in decoys,
+                    "sibling": t in decoys and t in siblings,
+                    "verdict": verdict,
+                }
+            )
         path.write_text(json.dumps(rows))
         return rows
 
@@ -566,13 +711,16 @@ def judge(dataset_zip: Path, out: Path, judged: Path, reports: int) -> None:
 
     every = [row for report in asyncio.run(main()) for row in report]
     rows = [r for r in every if not r.get("decoy")]
-    for label, subset in (("in the gold", [r for r in rows if r["in_gold"]]),
-                          ("not in the gold", [r for r in rows if not r["in_gold"]]),
-                          ("control, a sibling (never predicted)", [r for r in every if r.get("sibling")]),
-                          ("control, any technique (never predicted)",
-                           [r for r in every if r.get("decoy") and not r.get("sibling")])):
+    for label, subset in (
+        ("in the gold", [r for r in rows if r["in_gold"]]),
+        ("not in the gold", [r for r in rows if not r["in_gold"]]),
+        ("control, a sibling (never predicted)", [r for r in every if r.get("sibling")]),
+        ("control, any technique (never predicted)", [r for r in every if r.get("decoy") and not r.get("sibling")]),
+    ):
         supported = sum(r["verdict"] == "supported" for r in subset)
-        print(f"{label}: {len(subset)} techniques, judged supported {supported} ({supported / max(1, len(subset)):.0%})")
+        print(
+            f"{label}: {len(subset)} techniques, judged supported {supported} ({supported / max(1, len(subset)):.0%})"
+        )
     strict = sum(r["in_gold"] for r in rows) / max(1, len(rows))
     adjusted = sum(r["in_gold"] or r["verdict"] == "supported" for r in rows) / max(1, len(rows))
     print(f"pooled precision over {len(sample)} reports: strict {strict:.3f}, gold or judged supported {adjusted:.3f}")

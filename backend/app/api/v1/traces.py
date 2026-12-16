@@ -483,9 +483,7 @@ async def _load_quota_message_metrics(
     message_count_result = await db.execute(message_stmt)
     quota_consumed = int(quota_consumed_result.scalar_one_or_none() or 0)
     message_count = int(message_count_result.scalar_one_or_none() or 0)
-    avg_quota_per_message = (
-        (quota_consumed / message_count) if message_count > 0 else None
-    )
+    avg_quota_per_message = (quota_consumed / message_count) if message_count > 0 else None
     return quota_consumed, message_count, avg_quota_per_message
 
 
@@ -1196,9 +1194,7 @@ async def _run_analytics_refresh_background(user_id: str) -> None:
                     db=db,
                     user_id=requester_id,
                     title="LLM analytics refresh failed",
-                    summary=(
-                        "Recalculation failed. Please retry and check backend logs if the issue persists."
-                    ),
+                    summary=("Recalculation failed. Please retry and check backend logs if the issue persists."),
                     status_value="failed",
                 )
         except Exception:
@@ -1390,7 +1386,9 @@ async def analytics_cost_by_agent(
     # The caller's own rights, not the usage reader a manager's read takes.
     access = await agent_row_access(db, agent_ids, user=user, user_group_ids=read.user_group_ids)
     return CostByAgentResponse(
-        items=[_cost_by_agent_item(item, owners.get(item["agent_id"], {}), access.get(item["agent_id"])) for item in items]
+        items=[
+            _cost_by_agent_item(item, owners.get(item["agent_id"], {}), access.get(item["agent_id"])) for item in items
+        ]
     )
 
 
@@ -1411,9 +1409,7 @@ def _cost_by_agent_item(item: dict[str, Any], owner: dict[str, Any], access: dic
 
 
 #: Why a per-user or per-group read is refused: it is a governance view.
-PEOPLE_BREAKDOWN_DETAIL = (
-    "Per-user and per-group usage is reserved to administrators and to the managers of a group."
-)
+PEOPLE_BREAKDOWN_DETAIL = "Per-user and per-group usage is reserved to administrators and to the managers of a group."
 
 
 async def _usage_rows_by_user(
@@ -2282,9 +2278,7 @@ async def get_span_payload(
             raw,
             trace.input,
             str(span.id),
-            lambda: trace_store.get_generation_inputs(
-                db, user=user, user_group_ids=user_group_ids, trace_id=trace.id
-            ),
+            lambda: trace_store.get_generation_inputs(db, user=user, user_group_ids=user_group_ids, trace_id=trace.id),
         )
         offloaded = is_offload_envelope(raw)
         if rebuilt is not None:

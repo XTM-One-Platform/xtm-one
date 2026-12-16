@@ -170,11 +170,14 @@ def test_server_discover_is_answered(client):
 
 
 def test_a_subscription_is_acknowledged_with_nothing_and_closed(client):
-    response = _post(client, _modern("subscriptions/listen", id=7, notifications={"toolsListChanged": True}),
-                     _headers("subscriptions/listen"))
+    response = _post(
+        client,
+        _modern("subscriptions/listen", id=7, notifications={"toolsListChanged": True}),
+        _headers("subscriptions/listen"),
+    )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    events = [json.loads(line[len("data: "):]) for line in response.text.splitlines() if line.startswith("data: ")]
+    events = [json.loads(line[len("data: ") :]) for line in response.text.splitlines() if line.startswith("data: ")]
     ack, closed = events
     assert ack["method"] == "notifications/subscriptions/acknowledged"
     # These servers emit no change notification: nothing is agreed to.
@@ -263,7 +266,9 @@ def test_an_initialize_without_a_version_is_refused(client):
 
 
 def test_a_former_tools_list_is_refused(client):
-    response = _post(client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {"MCP-Protocol-Version": "2025-11-25"})
+    response = _post(
+        client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {"MCP-Protocol-Version": "2025-11-25"}
+    )
     assert response.status_code == 400
     assert _error(response)["code"] == -32022
 
@@ -296,7 +301,9 @@ def test_a_modern_batch_is_refused_as_a_batch(client):
 
 
 def test_an_unknown_version_is_still_refused_with_the_supported_ones(client):
-    response = _post(client, {"jsonrpc": "2.0", "method": "notifications/cancelled"}, {"MCP-Protocol-Version": "2099-01-01"})
+    response = _post(
+        client, {"jsonrpc": "2.0", "method": "notifications/cancelled"}, {"MCP-Protocol-Version": "2099-01-01"}
+    )
     assert response.status_code == 400
     error = response.json()["error"]
     assert error["code"] == -32022
@@ -491,8 +498,14 @@ def registration(monkeypatch):
 
 def _registration_request() -> Request:
     return Request(
-        {"type": "http", "method": "POST", "path": "/mcp/oauth/register", "headers": [], "query_string": b"",
-         "client": ("203.0.113.9", 4000)}
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/mcp/oauth/register",
+            "headers": [],
+            "query_string": b"",
+            "client": ("203.0.113.9", 4000),
+        }
     )
 
 

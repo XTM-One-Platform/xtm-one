@@ -326,7 +326,14 @@ def video(monkeypatch):
 def _held(ids, *, provider, start_frame: bool, video_id=VIDEO):
     return asyncio.run(
         clips.resolve_consistency(
-            None, None, ids, video_id=video_id, provider=provider, model="m", start_frame=start_frame, reference_images=0
+            None,
+            None,
+            ids,
+            video_id=video_id,
+            provider=provider,
+            model="m",
+            start_frame=start_frame,
+            reference_images=0,
         )
     )
 

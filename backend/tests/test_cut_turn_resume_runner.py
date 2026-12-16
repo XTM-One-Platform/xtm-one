@@ -179,9 +179,9 @@ async def test_a_hidden_wake_after_the_cut_is_not_the_person_writing(env):
 
     compiled = env.statements[2].compile(dialect=postgresql.dialect())
     assert "messages.metadata_json IS NULL" in str(compiled)
-    assert any(
-        isinstance(value, str) and '"hidden": true' in value for value in compiled.params.values()
-    ), "a hidden message does not count"
+    assert any(isinstance(value, str) and '"hidden": true' in value for value in compiled.params.values()), (
+        "a hidden message does not count"
+    )
     import json
 
     stored = json.dumps({"hidden": True, "source": parent_wake.PARENT_WAKE_SOURCE})
@@ -411,7 +411,9 @@ async def test_a_resume_cut_after_progress_starts_its_stalled_count_over(env, mo
     async def _run(db, *, on_checkpoint, **kw):
         on_checkpoint(
             [
-                ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="c1", name="read_file", arguments={})]),
+                ChatMessage(
+                    role="assistant", content="", tool_calls=[ToolCall(id="c1", name="read_file", arguments={})]
+                ),
                 ChatMessage(role="tool", content="ok", tool_call_id="c1"),
             ]
         )

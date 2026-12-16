@@ -93,9 +93,7 @@ class _FakeRedis:
 async def test_quota_exceeded_returns_refusal_before_llm_resolution():
     """A quota-exceeded user gets the friendly refusal and the LLM router
     is never consulted (the gate sits before all heavy setup)."""
-    check = AsyncMock(
-        side_effect=QuotaExceededError("agentic", 100, 100, "monthly")
-    )
+    check = AsyncMock(side_effect=QuotaExceededError("agentic", 100, 100, "monthly"))
     increment = AsyncMock()
     get_llm = AsyncMock()
 
@@ -228,9 +226,7 @@ async def test_quota_exceeded_populates_error_envelope():
     """A quota refusal on the REST path fills the machine-readable envelope
     (not just the assistant text) so import-doc sees the real cause instead of
     a silent 200 — the same failure class the pipeline envelope fixes."""
-    check = AsyncMock(
-        side_effect=QuotaExceededError("agentic", 100, 100, "monthly")
-    )
+    check = AsyncMock(side_effect=QuotaExceededError("agentic", 100, 100, "monthly"))
     error_out: dict = {}
 
     with (
@@ -276,9 +272,7 @@ async def test_skip_llm_prepare_refusal_refunds_and_skips_finalize():
             "app.core.redis.redis_client",
             new=AsyncMock(return_value=fake_redis),
         ),
-        patch.object(
-            agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock
-        ),
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock),
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=object(),  # type: ignore[arg-type]
@@ -334,9 +328,7 @@ async def test_skip_llm_prepare_no_files_refunds_via_real_filigran_tool():
             "app.core.redis.redis_client",
             new=AsyncMock(return_value=fake_redis),
         ),
-        patch.object(
-            agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock
-        ),
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock),
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=object(),  # type: ignore[arg-type]
@@ -380,9 +372,7 @@ async def test_skip_llm_finalize_failure_does_not_refund():
             "app.core.redis.redis_client",
             new=AsyncMock(return_value=fake_redis),
         ),
-        patch.object(
-            agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock
-        ),
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=load_mock),
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=object(),  # type: ignore[arg-type]
@@ -430,9 +420,7 @@ class TestStripFileContentFromHistory:
         assert cleaned[0].content == "Summarize this"
 
     def test_message_that_is_only_a_file_block_gets_marker(self):
-        msg = ChatMessage(
-            role="user", content="[File: notes.txt]\n\nsome file body"
-        )
+        msg = ChatMessage(role="user", content="[File: notes.txt]\n\nsome file body")
         cleaned = agent_chat_mod.strip_file_content_from_history([msg])
         assert cleaned[0].content == "(file content removed)"
 
@@ -553,9 +541,9 @@ def test_llm_resolution_failure_refunds_metered_quota_source_pin():
     reaching the LLM-resolution line requires a live DB (the memory/KB setup in
     between)."""
     src = inspect.getsource(agent_chat_mod.run_agent_chat)
-    assert (
-        "Failed to refund agentic quota after LLM-resolution" in src
-    ), "the get_llm_for_user failure path must refund the metered agentic quota"
+    assert "Failed to refund agentic quota after LLM-resolution" in src, (
+        "the get_llm_for_user failure path must refund the metered agentic quota"
+    )
 
 
 def test_llm_resolution_failure_releases_activity_counter_source_pin():
@@ -567,9 +555,7 @@ def test_llm_resolution_failure_releases_activity_counter_source_pin():
     src = inspect.getsource(agent_chat_mod.run_agent_chat)
     # Match a single source line (the message is split across two literals).
     release_marker = "Failed to decrement chat activity counter after "
-    assert (
-        release_marker in src
-    ), "the get_llm_for_user failure path must release the chat activity counter"
+    assert release_marker in src, "the get_llm_for_user failure path must release the chat activity counter"
     # The release must be inside the LLM-resolution except block, i.e. after the
     # refund and before the trailing bare ``raise`` that exits the branch.
     refund_at = src.index("Failed to refund agentic quota after LLM-resolution")

@@ -91,7 +91,10 @@ def test_each_page_begun_past_the_first_holds_a_browser_more(capture):
     # The modelled sizes count it too (a draft at 720p, no page peak measured there).
     draft_shared = render_preflight.memory_needed((1280, 720), pages=3, x264_preset="veryfast")
     capture("begin_frame")
-    assert render_preflight.memory_needed((1280, 720), pages=3, x264_preset="veryfast") - draft_shared == 2 * render_preflight.BROWSER_BASE
+    assert (
+        render_preflight.memory_needed((1280, 720), pages=3, x264_preset="veryfast") - draft_shared
+        == 2 * render_preflight.BROWSER_BASE
+    )
 
 
 def test_a_ceiling_lays_out_no_more_pages_begun_than_their_browsers_leave_room_for(capture, monkeypatch):
@@ -115,5 +118,7 @@ def test_a_web_process_counts_the_browsers_asked_for(monkeypatch):
     assert render_preflight.browsers_of(5) == 1
     # A worker whose probe settled on screenshots counts one, whatever is asked.
     monkeypatch.setattr(settings, "video_studio_frame_capture", "begin_frame")
-    monkeypatch.setattr(compositor, "_CAPTURE", [compositor.FrameCapture("begin_frame", "screenshot", "no begun frame within 2 s")])
+    monkeypatch.setattr(
+        compositor, "_CAPTURE", [compositor.FrameCapture("begin_frame", "screenshot", "no begun frame within 2 s")]
+    )
     assert render_preflight.browsers_of(5) == 1

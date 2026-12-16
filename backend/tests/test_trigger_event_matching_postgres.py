@@ -44,9 +44,7 @@ EXACT = {EVENT_MATCHING_KEY: EVENT_MATCHING_EXACT}
 async def _stored_column(sessionmaker, assignment_id: uuid.UUID) -> dict:
     """The column as written, before the load listener reads it."""
     async with sessionmaker() as db:
-        return (
-            await db.execute(select(Assignment.trigger_config).where(Assignment.id == assignment_id))
-        ).scalar_one()
+        return (await db.execute(select(Assignment.trigger_config).where(Assignment.id == assignment_id))).scalar_one()
 
 
 async def _own_integration(sessionmaker, user: User) -> str:
@@ -63,9 +61,7 @@ async def _own_integration(sessionmaker, user: User) -> str:
 @pytest.mark.asyncio
 async def test_saves_that_leave_the_events_alone_keep_a_legacy_trigger_on_its_prefix_match():
     async with _temp_database("asg_match") as sessionmaker:
-        user, assignment_id = await _seed(
-            sessionmaker, trigger_type="integration_event", trigger_config=dict(LEGACY)
-        )
+        user, assignment_id = await _seed(sessionmaker, trigger_type="integration_event", trigger_config=dict(LEGACY))
         other_integration = await _own_integration(sessionmaker, user)
         for payload in (
             {"name": "Renamed"},
@@ -88,9 +84,7 @@ async def test_saves_that_leave_the_events_alone_keep_a_legacy_trigger_on_its_pr
 @pytest.mark.asyncio
 async def test_choosing_the_events_again_or_asking_for_it_switches_to_exact_and_stays():
     async with _temp_database("asg_match") as sessionmaker:
-        user, reselected = await _seed(
-            sessionmaker, trigger_type="integration_event", trigger_config=dict(LEGACY)
-        )
+        user, reselected = await _seed(sessionmaker, trigger_type="integration_event", trigger_config=dict(LEGACY))
         other_integration = await _own_integration(sessionmaker, user)
         await _put(sessionmaker, user, reselected, {"trigger_config": {**LEGACY, "event": "issues"}})
         assert await _stored_column(sessionmaker, reselected) == {**LEGACY, "event": "issues", **EXACT}
@@ -121,7 +115,12 @@ async def test_an_edit_naming_event_type_is_refused():
         current = {"provider": "microsoft", "event": "new_email"}
         user, assignment_id = await _seed(sessionmaker, trigger_type="integration_event", trigger_config=dict(current))
         with pytest.raises(Exception, match="event_type"):
-            await _put(sessionmaker, user, assignment_id, {"trigger_config": {"provider": "microsoft", "event_type": "new_email"}})
+            await _put(
+                sessionmaker,
+                user,
+                assignment_id,
+                {"trigger_config": {"provider": "microsoft", "event_type": "new_email"}},
+            )
         assert await _stored_column(sessionmaker, assignment_id) == current
 
 

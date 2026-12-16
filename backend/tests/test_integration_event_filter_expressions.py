@@ -366,7 +366,9 @@ def test_a_filter_saved_before_is_still_accepted(flt):
 def test_the_provider_family_filters_keep_their_keys():
     mail = {"from": "ceo@example.com", "subject": "Board"}
     assert event_filter_reason("new_email", mail, {"from": {"deny": ["example.com"]}}) == "sender is on the deny list"
-    assert event_filter_reason("new_email", mail, {"from": {"allow": ["example.com"]}, "exclude_automated": True}) is None
+    assert (
+        event_filter_reason("new_email", mail, {"from": {"allow": ["example.com"]}, "exclude_automated": True}) is None
+    )
     for flt in (
         {"exclude_automated": True, "from": {"deny": ["a@example.com"]}},
         {"folder": "sentitems", "from": {"allow": ["a@example.com"]}, "exclude_automated": True},
@@ -909,9 +911,12 @@ def test_the_desk_green_filter_waits_for_the_last_check():
         "enriched.head.checks.all_green does not match the filter"
     )
     assert payload_filter_reason({**payload, "enriched": _green_facts(all_green=True, pending=0)}, _DESK_GREEN) is None
-    assert payload_filter_reason(
-        {**payload, "enriched": _green_facts(all_green=True)}, {"enriched.head.checks.pending": {"eq": 0}}
-    ) == "the event has no enriched.head.checks.pending"
+    assert (
+        payload_filter_reason(
+            {**payload, "enriched": _green_facts(all_green=True)}, {"enriched.head.checks.pending": {"eq": 0}}
+        )
+        == "the event has no enriched.head.checks.pending"
+    )
     outage = {**payload, "enriched": {"unavailable": "GitHub answered HTTP 502"}}
     assert "could not be read" in payload_filter_reason(outage, _DESK_GREEN)
 
@@ -937,9 +942,11 @@ async def test_only_the_last_check_to_finish_green_passes_the_trigger(monkeypatc
     monkeypatch.setattr(event_enrichment, "_credential", _token)
     monkeypatch.setattr(event_enrichment, "_cached", _miss)
     monkeypatch.setattr(event_enrichment, "_remember", _remember)
-    monkeypatch.setattr(event_enrichment, "event_enricher", lambda _p: SimpleNamespace(
-        applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch
-    ))
+    monkeypatch.setattr(
+        event_enrichment,
+        "event_enricher",
+        lambda _p: SimpleNamespace(applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch),
+    )
     agent = SimpleNamespace(integration_bindings={"github": [str(uuid.uuid4())]}, user_id=None)
     config = {"provider": "github", "event": "workflow_run", "filter": _DESK_GREEN}
     ci = _workflow_run(actor=ME, conclusion="success")
@@ -1052,9 +1059,11 @@ async def test_the_enrichment_is_read_once_per_head_and_never_reaches_the_run(mo
     monkeypatch.setattr(event_enrichment, "_credential", _token)
     monkeypatch.setattr(event_enrichment, "_cached", _cached)
     monkeypatch.setattr(event_enrichment, "_remember", _remember)
-    monkeypatch.setattr(event_enrichment, "event_enricher", lambda _p: SimpleNamespace(
-        applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch
-    ))
+    monkeypatch.setattr(
+        event_enrichment,
+        "event_enricher",
+        lambda _p: SimpleNamespace(applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch),
+    )
     agent = SimpleNamespace(integration_bindings={"github": [str(uuid.uuid4())]}, user_id=None)
     config = {"provider": "github", "event": "workflow_run", "filter": _DESK_CI}
     payload = _workflow_run(actor="alice")
@@ -1101,9 +1110,11 @@ async def test_the_cache_is_keyed_on_whose_credential_answered(monkeypatch):
     monkeypatch.setattr(event_enrichment, "_credential", _token)
     monkeypatch.setattr(event_enrichment, "_cached", _cached)
     monkeypatch.setattr(event_enrichment, "_remember", _remember)
-    monkeypatch.setattr(event_enrichment, "event_enricher", lambda _p: SimpleNamespace(
-        applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch
-    ))
+    monkeypatch.setattr(
+        event_enrichment,
+        "event_enricher",
+        lambda _p: SimpleNamespace(applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch),
+    )
     integration = str(uuid.uuid4())
     config = {"provider": "github", "event": "workflow_run", "integration_id": integration, "filter": _DESK_CI}
     for _ in range(2):
@@ -1135,29 +1146,46 @@ async def test_the_receiving_integration_reads_and_a_pin_elsewhere_reads_nothing
     monkeypatch.setattr(event_enrichment, "_credential", _token)
     monkeypatch.setattr(event_enrichment, "_cached", _miss)
     monkeypatch.setattr(event_enrichment, "_remember", _remember)
-    monkeypatch.setattr(event_enrichment, "event_enricher", lambda _p: SimpleNamespace(
-        applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch
-    ))
+    monkeypatch.setattr(
+        event_enrichment,
+        "event_enricher",
+        lambda _p: SimpleNamespace(applies=enricher.applies, cache_key=enricher.cache_key, fetch=_fetch),
+    )
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
     agent = SimpleNamespace(integration_bindings={"github": [a, b]}, user_id=None)
     unpinned = {"provider": "github", "event": "workflow_run", "filter": _DESK_CI}
     await event_enrichment.enrichment_for(
-        None, "github", "workflow_run.completed", _workflow_run(actor=ME),
-        trigger_config=unpinned, agent=agent, receiver_integration_id=b,
+        None,
+        "github",
+        "workflow_run.completed",
+        _workflow_run(actor=ME),
+        trigger_config=unpinned,
+        agent=agent,
+        receiver_integration_id=b,
     )
     assert read_with == [b]
     pinned = {**unpinned, "integration_id": a}
     facts = await event_enrichment.enrichment_for(
-        None, "github", "workflow_run.completed", _workflow_run(actor=ME),
-        trigger_config=pinned, agent=agent, receiver_integration_id=b,
+        None,
+        "github",
+        "workflow_run.completed",
+        _workflow_run(actor=ME),
+        trigger_config=pinned,
+        agent=agent,
+        receiver_integration_id=b,
     )
     assert read_with == [b]
     assert facts is not None and "another integration" in facts["unavailable"]
     # The same integration spelled otherwise (uppercase UUID) is the receiver.
     upper = {**unpinned, "integration_id": b.upper()}
     facts = await event_enrichment.enrichment_for(
-        None, "github", "workflow_run.completed", _workflow_run(actor=ME),
-        trigger_config=upper, agent=agent, receiver_integration_id=b,
+        None,
+        "github",
+        "workflow_run.completed",
+        _workflow_run(actor=ME),
+        trigger_config=upper,
+        agent=agent,
+        receiver_integration_id=b,
     )
     assert read_with == [b, b]
     assert facts is not None and "unavailable" not in facts

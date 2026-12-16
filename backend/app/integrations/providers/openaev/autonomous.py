@@ -245,9 +245,7 @@ def _clean_trigger(trigger: dict | None) -> tuple[dict | None, str | None]:
     if not trigger:
         return None, None
     if not isinstance(trigger, dict):
-        return None, (
-            "trigger must be an object with optional 'event_id', 'match', 'filters' and 'mappings'."
-        )
+        return None, ("trigger must be an object with optional 'event_id', 'match', 'filters' and 'mappings'.")
     clean: dict = {}
     # A reused event id short-circuits the event DESCRIPTION (match / filters / event_name): the
     # event already exists on the workflow and is linked by id server-side, so re-describing it is
@@ -295,8 +293,7 @@ def _clean_trigger(trigger: dict | None) -> tuple[dict | None, str | None]:
         if op:
             if op not in _TRIGGER_OPERATORS:
                 return None, (
-                    f"trigger filter operator '{op}' is invalid. Use one of: "
-                    f"{', '.join(sorted(_TRIGGER_OPERATORS))}."
+                    f"trigger filter operator '{op}' is invalid. Use one of: {', '.join(sorted(_TRIGGER_OPERATORS))}."
                 )
             if op in _VALUE_REQUIRED_OPERATORS and not has_value:
                 return None, (
@@ -524,8 +521,7 @@ def _events_overview(steps: object) -> str:
         rows.append(f"  - {event_id} ({name}) <- {count} step(s)")
     return (
         "EVENTS in this path (reuse one by passing its id as a new step's trigger.event_id, "
-        "with optional mappings, so several actions share it instead of duplicating it):\n"
-        + "\n".join(rows)
+        "with optional mappings, so several actions share it instead of duplicating it):\n" + "\n".join(rows)
     )
 
 
@@ -1084,11 +1080,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         )
 
         record_orchestrator_step_authored()
-        trigger_note = (
-            " Its trigger was updated, so it now fires on the corrected finding."
-            if trigger_clean
-            else ""
-        )
+        trigger_note = " Its trigger was updated, so it now fires on the corrected finding." if trigger_clean else ""
         return (
             f"Updated attack-path step {step_template_id} in place ('{_clean_prose(title)}')."
             f"{trigger_note} No new step was created and its existing wiring (trigger/parent) is "
@@ -1098,9 +1090,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             "verify. Wait for a PENDING/EXECUTING step to finish before re-arming it."
         )
 
-    async def delete_openaev_attack_path_step(
-        run_id: str = "", step_template_id: str = ""
-    ) -> str:
+    async def delete_openaev_attack_path_step(run_id: str = "", step_template_id: str = "") -> str:
         run_id = (run_id or "").strip()
         step_template_id = (step_template_id or "").strip()
         if not run_id or not step_template_id:
@@ -1276,11 +1266,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         # Attribute the creation to the agent whose recon produced the value so OpenAEV applies that
         # agent's discovery mode (EXISTING_ONLY forbids it, SCOPED requires it in-scope, EXPANSIVE
         # allows anywhere). Omitted -> the orchestrator's own configured mode.
-        params = (
-            {"acting_agent_id": acting_agent_id.strip()}
-            if (acting_agent_id or "").strip()
-            else None
-        )
+        params = {"acting_agent_id": acting_agent_id.strip()} if (acting_agent_id or "").strip() else None
         resp, err = await _run_api(
             base_url,
             headers,
@@ -1473,11 +1459,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             "read run scope",
             retry_transient=True,
         )
-        if (
-            not view_err
-            and view_resp is not None
-            and _sync_tradecraft_guard(view_resp.json())
-        ):
+        if not view_err and view_resp is not None and _sync_tradecraft_guard(view_resp.json()):
             _resume_tradecraft()
         else:
             logger.warning(

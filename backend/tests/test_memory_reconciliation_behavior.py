@@ -105,15 +105,11 @@ async def _run_reconcile(
     if curator_error is not None:
         chat = AsyncMock(side_effect=curator_error)
     else:
-        chat = AsyncMock(
-            return_value=SimpleNamespace(content=curator_response or "")
-        )
+        chat = AsyncMock(return_value=SimpleNamespace(content=curator_response or ""))
     llm = SimpleNamespace(chat=chat)
 
     with (
-        patch.object(
-            pm, "_extract_candidate_facts", new=AsyncMock(return_value=facts)
-        ),
+        patch.object(pm, "_extract_candidate_facts", new=AsyncMock(return_value=facts)),
         patch.object(pm, "embed_text", new=AsyncMock(return_value=_VEC)),
         # ``persist_memory`` resolves embeddings through the provenance-aware
         # ``embed_text_with_model`` seam (embedding model tracking) —
@@ -124,12 +120,8 @@ async def _run_reconcile(
             "embed_text_with_model",
             new=AsyncMock(return_value=(_VEC, "text-embedding-3-small")),
         ),
-        patch.object(
-            pm, "_find_related_facts", new=AsyncMock(side_effect=related_by_fact)
-        ) as find_related,
-        patch.object(
-            pm, "_is_duplicate_fact", new=AsyncMock(return_value=duplicate)
-        ),
+        patch.object(pm, "_find_related_facts", new=AsyncMock(side_effect=related_by_fact)) as find_related,
+        patch.object(pm, "_is_duplicate_fact", new=AsyncMock(return_value=duplicate)),
         patch(
             "app.llm.router.get_embedding_provider",
             new=AsyncMock(return_value=("openai", "text-embedding-3-small")),
@@ -183,9 +175,7 @@ async def test_curator_add_decision_persists():
     summary, db, chat = await _run_reconcile(
         facts=[fact],
         related_by_fact=[[rel]],
-        curator_response=_curator_json(
-            [{"new_fact": fact, "action": "ADD"}]
-        ),
+        curator_response=_curator_json([{"new_fact": fact, "action": "ADD"}]),
     )
 
     assert summary["added"] == 1
@@ -205,9 +195,7 @@ async def test_skip_does_not_persist():
     summary, db, _ = await _run_reconcile(
         facts=[fact],
         related_by_fact=[[rel]],
-        curator_response=_curator_json(
-            [{"new_fact": fact, "action": "SKIP"}]
-        ),
+        curator_response=_curator_json([{"new_fact": fact, "action": "SKIP"}]),
     )
 
     assert summary["skipped"] == 1
@@ -584,18 +572,12 @@ class TestParseReconcileResponse:
         assert decisions == [{"new_fact": "f", "action": "ADD"}]
 
     def test_strips_code_fences(self):
-        raw = "```json\n" + _curator_json(
-            [{"new_fact": "f", "action": "SKIP"}]
-        ) + "\n```"
+        raw = "```json\n" + _curator_json([{"new_fact": "f", "action": "SKIP"}]) + "\n```"
         decisions = pm._parse_reconcile_response(raw)
         assert decisions[0]["action"] == "SKIP"
 
     def test_extracts_json_object_from_surrounding_prose(self):
-        raw = (
-            "Here are my decisions: "
-            + _curator_json([{"new_fact": "f", "action": "ADD"}])
-            + " Hope this helps!"
-        )
+        raw = "Here are my decisions: " + _curator_json([{"new_fact": "f", "action": "ADD"}]) + " Hope this helps!"
         decisions = pm._parse_reconcile_response(raw)
         assert len(decisions) == 1
 
@@ -637,16 +619,11 @@ class TestParseReconcileResponse:
         # array is accepted (the caller's candidate-text validation drops
         # decisions that reference no real candidate).
         raw = '[{"new_fact": "f", "action": "ADD"}]'
-        assert pm._parse_reconcile_response(raw) == [
-            {"new_fact": "f", "action": "ADD"}
-        ]
+        assert pm._parse_reconcile_response(raw) == [{"new_fact": "f", "action": "ADD"}]
 
     def test_decisions_not_a_list_returns_empty_and_warns(self, caplog):
         with caplog.at_level("WARNING", logger="app.services.persistent_memory"):
-            assert (
-                pm._parse_reconcile_response('{"decisions": {"action": "ADD"}}')
-                == []
-            )
+            assert pm._parse_reconcile_response('{"decisions": {"action": "ADD"}}') == []
         assert any("unexpected shape" in r.message for r in caplog.records)
 
     def test_non_dict_decision_items_filtered(self):

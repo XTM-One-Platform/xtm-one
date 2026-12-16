@@ -230,9 +230,7 @@ async def test_a_boot_leaves_the_opt_in_switch_and_run_as_as_they_are(monkeypatc
     existing.user_id = uuid.uuid4()
     existing.paused_reason = None if enabled else "user_toggle"
 
-    inserted = await seed_builtin_assignments(
-        _seed_db(_guardian_row(), existing), platform_mode="xtm_one"
-    )
+    inserted = await seed_builtin_assignments(_seed_db(_guardian_row(), existing), platform_mode="xtm_one")
 
     assert inserted == 0
     assert existing.enabled is enabled
@@ -397,9 +395,7 @@ async def test_the_opt_in_assignment_cannot_be_deleted(monkeypatch):
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_user_assignment)
 
     with pytest.raises(HTTPException) as exc:
-        await assignments_api.delete_assignment(
-            str(assignment.id), _request(), _admin(), _AssignmentDB(agent)
-        )
+        await assignments_api.delete_assignment(str(assignment.id), _request(), _admin(), _AssignmentDB(agent))
 
     assert exc.value.status_code == 403
 

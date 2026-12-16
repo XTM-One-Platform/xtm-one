@@ -172,9 +172,7 @@ async def test_session_accepts_case_insensitive_bearer_scheme(monkeypatch):
     _patch_grant(monkeypatch)
 
     db = _StubDB([user, _make_client()])
-    resp = await authorize_session(
-        request=_Req(body=_body(), scheme="bearer"), db=db
-    )
+    resp = await authorize_session(request=_Req(body=_body(), scheme="bearer"), db=db)
 
     assert isinstance(resp, JSONResponse)
     assert resp.status_code == 200
@@ -350,9 +348,7 @@ async def test_session_rejects_unsupported_code_challenge_method(monkeypatch):
     _patch_grant(monkeypatch)
     db = _StubDB([user, _make_client()])
     with pytest.raises(HTTPException) as exc:
-        await authorize_session(
-            request=_Req(body=_body(code_challenge_method="bogus")), db=db
-        )
+        await authorize_session(request=_Req(body=_body(code_challenge_method="bogus")), db=db)
     assert exc.value.status_code == 400
     assert "code_challenge_method" in exc.value.detail
 
@@ -366,9 +362,7 @@ async def test_session_rejects_plain_code_challenge_method(monkeypatch):
     _patch_grant(monkeypatch)
     db = _StubDB([user, _make_client()])
     with pytest.raises(HTTPException) as exc:
-        await authorize_session(
-            request=_Req(body=_body(code_challenge_method="plain")), db=db
-        )
+        await authorize_session(request=_Req(body=_body(code_challenge_method="plain")), db=db)
     assert exc.value.status_code == 400
     assert "code_challenge_method" in exc.value.detail
 

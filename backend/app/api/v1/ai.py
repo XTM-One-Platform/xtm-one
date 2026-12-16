@@ -236,9 +236,7 @@ async def generate_prompt(
     async def _generate(max_tokens: int):
         return await llm.chat(messages, model=model, temperature=0.7, max_tokens=max_tokens)
 
-    response, cut = await chat_retrying_a_cut(
-        llm, model, _PROMPT_MAX_TOKENS, _generate, label="Prompt generator"
-    )
+    response, cut = await chat_retrying_a_cut(llm, model, _PROMPT_MAX_TOKENS, _generate, label="Prompt generator")
     if cut:
         # Nothing is stored: the text lands in the editor, where the person
         # finishes or trims it, so it is handed back flagged, never withheld.

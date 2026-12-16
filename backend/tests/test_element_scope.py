@@ -309,7 +309,12 @@ async def test_a_pipeline_stage_tool_is_built_under_the_run_scope():
     with patch("app.services.integration_tools.build_integration_tools", new=_recording_builder(seen)):
         loaded = await _load_pipeline_tool_standalone(
             db,
-            {"source": "integration", "provider": "github", "tool_name": "get_github_file", "integration_id": str(integration.id)},
+            {
+                "source": "integration",
+                "provider": "github",
+                "tool_name": "get_github_file",
+                "integration_id": str(integration.id),
+            },
             str(owner),
             agent,
             None,

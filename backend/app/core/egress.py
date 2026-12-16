@@ -58,18 +58,14 @@ class EgressRoute:
         return RelayTransport(
             group_id=self.group_id,
             group_name=self.group_name,
-            allowed_destinations=(
-                list(self.allowed_destinations) if self.allowed_destinations is not None else None
-            ),
+            allowed_destinations=(list(self.allowed_destinations) if self.allowed_destinations is not None else None),
             source_type=self.source_type,
             source_id=self.source_id,
             relay_id=self.relay_id,
         )
 
 
-_ROUTE: contextvars.ContextVar[EgressRoute | None] = contextvars.ContextVar(
-    "egress_route", default=None
-)
+_ROUTE: contextvars.ContextVar[EgressRoute | None] = contextvars.ContextVar("egress_route", default=None)
 
 
 def current_route() -> EgressRoute | None:

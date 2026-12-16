@@ -31,9 +31,7 @@ from app.evaluation_metrics.core.serialization import (
 )
 
 # A JSON-compatible value. Canonical serialization rejects NaN/Infinity at the boundary.
-type JSONValue = (
-    None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
-)
+type JSONValue = None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
 
 
 class MetricStatus(StrEnum):
@@ -84,17 +82,10 @@ MACRO_COUNT_KEYS = ("tp", "fp", "fn")
 
 
 def _is_count(value: object) -> bool:
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, int | float)
-        and math.isfinite(value)
-        and value >= 0
-    )
+    return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value) and value >= 0
 
 
-def check_rollup_counts(
-    rollup: MetricRollup, scored: bool, value: float | None, detail, scale: float = 1.0
-) -> None:
+def check_rollup_counts(rollup: MetricRollup, scored: bool, value: float | None, detail, scale: float = 1.0) -> None:
     """Raise unless a scored result carries what its ``rollup`` combines over the run.
 
     ``scale`` is the result's scale: 1 for a performance rate, 100 for a quality score.
@@ -137,9 +128,7 @@ def _check_macro_classes(detail) -> None:
         for key in MACRO_COUNT_KEYS:
             count = counts.get(key)
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-                raise ValueError(
-                    f"a macro class's {key!r} must be a non-negative integer ({name!r})"
-                )
+                raise ValueError(f"a macro class's {key!r} must be a non-negative integer ({name!r})")
 
 
 class MetricError(BaseModel):

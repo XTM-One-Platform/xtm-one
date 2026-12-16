@@ -57,9 +57,7 @@ class _Recorder:
         return _StubResponse(payload), None
 
 
-def _build(
-    monkeypatch, payloads: list[Any], token: str = _TOKEN
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, payloads: list[Any], token: str = _TOKEN) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(payloads)
     monkeypatch.setattr(wiz, "safe_request", recorder)
 
@@ -143,9 +141,7 @@ async def test_missing_credentials_surface_call_time_error(monkeypatch):
     monkeypatch.setattr(wiz, "_request_access_token", _fail_mint)
     executor = CallableToolExecutor()
     build_tools(token="https://api.us1.app.wiz.io||||", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
     assert "credentials are not configured" in str(result.content)
     assert minted is False
 
@@ -166,9 +162,7 @@ async def test_client_secret_may_contain_delimiter(monkeypatch):
         token="https://api.eu1.app.wiz.io||cid||pa||ss||word",
         executor=executor,
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
     assert captured["client_secret"] == "pa||ss||word"
     assert captured["client_id"] == "cid"
     assert "Failed to authenticate" in str(result.content)
@@ -178,19 +172,11 @@ def test_resolve_api_endpoint_normalises_and_has_no_default():
     # Tenant-specific: an empty value must NOT fall back to a default host.
     assert resolve_api_endpoint("") == ""
     assert resolve_api_endpoint("   ") == ""
-    assert resolve_api_endpoint("https://api.us1.app.wiz.io") == (
-        "https://api.us1.app.wiz.io"
-    )
-    assert resolve_api_endpoint("https://api.us1.app.wiz.io/") == (
-        "https://api.us1.app.wiz.io"
-    )
+    assert resolve_api_endpoint("https://api.us1.app.wiz.io") == ("https://api.us1.app.wiz.io")
+    assert resolve_api_endpoint("https://api.us1.app.wiz.io/") == ("https://api.us1.app.wiz.io")
     # The /graphql path is appended at request time - strip it if supplied.
-    assert resolve_api_endpoint("https://api.us1.app.wiz.io/graphql") == (
-        "https://api.us1.app.wiz.io"
-    )
-    assert resolve_api_endpoint("http://api.eu1.app.wiz.io") == (
-        "https://api.eu1.app.wiz.io"
-    )
+    assert resolve_api_endpoint("https://api.us1.app.wiz.io/graphql") == ("https://api.us1.app.wiz.io")
+    assert resolve_api_endpoint("http://api.eu1.app.wiz.io") == ("https://api.eu1.app.wiz.io")
     assert resolve_api_endpoint("api.us2.app.wiz.io") == "https://api.us2.app.wiz.io"
 
 
@@ -274,9 +260,7 @@ async def test_list_issues_builds_filters_and_paginates(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_issues_rejects_bad_severity(monkeypatch):
     executor, recorder = _build(monkeypatch, [])
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={"severity": "EXTREME"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={"severity": "EXTREME"}))
     assert "severity must be one of" in str(result.content)
     assert recorder.calls == []
 
@@ -318,18 +302,14 @@ async def test_get_issue_formats_detail(monkeypatch):
                                 "serviceAccount": None,
                             }
                         ],
-                        "serviceTickets": [
-                            {"externalId": "JIRA-1", "name": "Fix bucket", "url": "https://jira/1"}
-                        ],
+                        "serviceTickets": [{"externalId": "JIRA-1", "name": "Fix bucket", "url": "https://jira/1"}],
                         "projects": [{"id": "p1", "name": "Prod", "slug": "prod"}],
                     }
                 }
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "issue-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "issue-1"}))
     assert recorder.calls[0]["json"]["variables"] == {"id": "issue-1"}
     content = str(result.content)
     assert "Bucket publicly readable" in content
@@ -342,9 +322,7 @@ async def test_get_issue_formats_detail(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_issue_not_found(monkeypatch):
     executor, _ = _build(monkeypatch, [{"data": {"issue": None}}])
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "nope"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "nope"}))
     assert "not found" in str(result.content)
 
 
@@ -367,9 +345,7 @@ async def test_posture_summary_reads_aliased_counts(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="get_wiz_posture_summary", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_wiz_posture_summary", arguments={}))
     content = str(result.content)
     assert "Critical: 3" in content
     assert "High: 12" in content
@@ -403,9 +379,7 @@ async def test_non_json_tool_response_surfaces_error(monkeypatch):
     monkeypatch.setattr(wiz, "set_cached_app_token", lambda *_a: None)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
     content = str(result.content)
     assert "non-JSON" in content
     assert "api.REGION.app.wiz.io" in content
@@ -416,9 +390,7 @@ async def test_missing_data_envelope_surfaces_error(monkeypatch):
     """A JSON body without a GraphQL ``data`` envelope must return an error,
     not silently degrade into an empty result list."""
     executor, _ = _build(monkeypatch, [{"status": "ok"}])
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
     content = str(result.content)
     assert "no GraphQL data envelope" in content
     assert "api.REGION.app.wiz.io" in content
@@ -436,9 +408,7 @@ async def test_graphql_errors_are_surfaced(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_issues", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
     content = str(result.content)
     assert "Error" in content
     assert "unauthorized" in content
@@ -504,9 +474,7 @@ async def test_update_issue_requires_resolution_reason(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_issue_rejected_uses_note_field(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"data": {"updateIssue": {"issue": {"id": "issue-1"}}}}]
-    )
+    executor, recorder = _build(monkeypatch, [{"data": {"updateIssue": {"issue": {"id": "issue-1"}}}}])
     await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -684,9 +652,7 @@ async def test_set_automation_rule_enabled_requires_both_fields(monkeypatch):
 @pytest.mark.asyncio
 async def test_update_issue_requires_a_field(monkeypatch):
     executor, recorder = _build(monkeypatch, [])
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="update_wiz_issue", arguments={"issue_id": "issue-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="update_wiz_issue", arguments={"issue_id": "issue-1"}))
     assert "provide at least one field" in str(result.content)
     assert recorder.calls == []
 
@@ -695,15 +661,7 @@ async def test_update_issue_requires_a_field(monkeypatch):
 async def test_add_issue_note_posts_input(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        [
-            {
-                "data": {
-                    "createIssueNote": {
-                        "issueNote": {"id": "n1", "createdAt": "2026-07-10T12:00:00Z"}
-                    }
-                }
-            }
-        ],
+        [{"data": {"createIssueNote": {"issueNote": {"id": "n1", "createdAt": "2026-07-10T12:00:00Z"}}}}],
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -937,9 +895,7 @@ async def test_list_projects_formats_risk_profile(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_projects", arguments={"search": "prod"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_projects", arguments={"search": "prod"}))
     assert recorder.calls[0]["json"]["variables"]["filterBy"] == {"search": "prod"}
     content = str(result.content)
     assert "Prod" in content
@@ -979,9 +935,7 @@ async def test_list_security_frameworks_counts_controls(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_security_frameworks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_security_frameworks", arguments={}))
     assert recorder.calls[0]["json"]["variables"]["filterBy"] == {"enabled": True}
     content = str(result.content)
     assert "CIS AWS 1.5" in content
@@ -1009,9 +963,7 @@ async def test_list_security_frameworks_tolerates_null_categories(monkeypatch):
                                     {
                                         "id": "c1",
                                         "name": "IAM",
-                                        "subCategories": [
-                                            {"id": "s1", "title": "MFA"}
-                                        ],
+                                        "subCategories": [{"id": "s1", "title": "MFA"}],
                                     },
                                 ],
                             }
@@ -1022,9 +974,7 @@ async def test_list_security_frameworks_tolerates_null_categories(monkeypatch):
             }
         ],
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_wiz_security_frameworks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_security_frameworks", arguments={}))
     content = str(result.content)
     assert "Custom FW" in content
     assert "Categories: 1 (1 controls)" in content
@@ -1201,12 +1151,8 @@ async def test_request_access_token_falls_back_to_auth0(monkeypatch):
     """A Cognito failure must fall through to the legacy Auth0 endpoint."""
     client_cls, posts = _fake_client(
         {
-            "https://auth.app.wiz.io/oauth/token": _FakeResponse(
-                {"error": "access_denied"}, status_code=401
-            ),
-            "https://auth.wiz.io/oauth/token": _FakeResponse(
-                {"access_token": "auth0-token", "expires_in": 86400}
-            ),
+            "https://auth.app.wiz.io/oauth/token": _FakeResponse({"error": "access_denied"}, status_code=401),
+            "https://auth.wiz.io/oauth/token": _FakeResponse({"access_token": "auth0-token", "expires_in": 86400}),
         }
     )
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
@@ -1254,9 +1200,7 @@ async def test_validate_connection_token_failure(monkeypatch):
         return None, 0
 
     monkeypatch.setattr(wiz, "_request_access_token", _fail)
-    ok, message = await validate_connection(
-        "https://api.us1.app.wiz.io", "cid", "bad"
-    )
+    ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "bad")
     assert ok is False
     assert "Authentication failed" in message
 
@@ -1268,16 +1212,10 @@ async def test_validate_connection_probe_success(monkeypatch):
 
     monkeypatch.setattr(wiz, "_request_access_token", _mint)
     client_cls, posts = _fake_client(
-        {
-            "https://api.us1.app.wiz.io/graphql": _FakeResponse(
-                {"data": {"__typename": "Query"}}
-            )
-        }
+        {"https://api.us1.app.wiz.io/graphql": _FakeResponse({"data": {"__typename": "Query"}})}
     )
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    ok, message = await validate_connection(
-        "https://api.us1.app.wiz.io/graphql", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.us1.app.wiz.io/graphql", "cid", "secret")
     assert ok is True
     assert "connected" in message.lower()
     assert posts[0]["headers"]["Authorization"] == "Bearer bearer-token"
@@ -1289,13 +1227,9 @@ async def test_validate_connection_probe_http_error(monkeypatch):
         return "bearer-token", 3000
 
     monkeypatch.setattr(wiz, "_request_access_token", _mint)
-    client_cls, _ = _fake_client(
-        {"https://api.us9.app.wiz.io/graphql": _FakeResponse({}, status_code=404)}
-    )
+    client_cls, _ = _fake_client({"https://api.us9.app.wiz.io/graphql": _FakeResponse({}, status_code=404)})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    ok, message = await validate_connection(
-        "https://api.us9.app.wiz.io", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.us9.app.wiz.io", "cid", "secret")
     assert ok is False
     assert "HTTP 404" in message
 
@@ -1308,17 +1242,9 @@ async def test_validate_connection_probe_non_json_body(monkeypatch):
         return "bearer-token", 3000
 
     monkeypatch.setattr(wiz, "_request_access_token", _mint)
-    client_cls, _ = _fake_client(
-        {
-            "https://api.us1.app.wiz.io/graphql": _FakeResponse(
-                ValueError("not JSON")
-            )
-        }
-    )
+    client_cls, _ = _fake_client({"https://api.us1.app.wiz.io/graphql": _FakeResponse(ValueError("not JSON"))})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    ok, message = await validate_connection(
-        "https://api.us1.app.wiz.io", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "secret")
     assert ok is False
     assert "non-JSON" in message
 
@@ -1332,16 +1258,10 @@ async def test_validate_connection_probe_graphql_errors(monkeypatch):
 
     monkeypatch.setattr(wiz, "_request_access_token", _mint)
     client_cls, _ = _fake_client(
-        {
-            "https://api.us1.app.wiz.io/graphql": _FakeResponse(
-                {"errors": [{"message": "unauthorized"}]}
-            )
-        }
+        {"https://api.us1.app.wiz.io/graphql": _FakeResponse({"errors": [{"message": "unauthorized"}]})}
     )
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    ok, message = await validate_connection(
-        "https://api.us1.app.wiz.io", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "secret")
     assert ok is False
     assert "unauthorized" in message
 
@@ -1354,16 +1274,8 @@ async def test_validate_connection_probe_missing_data_envelope(monkeypatch):
         return "bearer-token", 3000
 
     monkeypatch.setattr(wiz, "_request_access_token", _mint)
-    client_cls, _ = _fake_client(
-        {
-            "https://api.us1.app.wiz.io/graphql": _FakeResponse(
-                {"status": "ok"}
-            )
-        }
-    )
+    client_cls, _ = _fake_client({"https://api.us1.app.wiz.io/graphql": _FakeResponse({"status": "ok"})})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    ok, message = await validate_connection(
-        "https://api.us1.app.wiz.io", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "secret")
     assert ok is False
     assert "GraphQL" in message

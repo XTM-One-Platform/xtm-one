@@ -27,12 +27,21 @@ from app.services.dashboard_platform import check_native
 from app.services.dashboard_visualization_options import validate_options
 
 BASE = "https://cti.example"
-SERIES = [{"name": "x", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": ["finding"], "mode": "or"}]}}]
+SERIES = [
+    {
+        "name": "x",
+        "filter": {
+            "mode": "and",
+            "filters": [{"key": "base_entity", "operator": "eq", "values": ["finding"], "mode": "or"}],
+        },
+    }
+]
 
 
 def _cti(widget_type: str, perspective: str = "entities", **selection) -> dict:
     return check_native(
-        "opencti", {"type": widget_type, "perspective": perspective, "dataSelection": [{"attribute": "entity_type", **selection}]}
+        "opencti",
+        {"type": widget_type, "perspective": perspective, "dataSelection": [{"attribute": "entity_type", **selection}]},
     ).native
 
 
@@ -47,7 +56,11 @@ def _aev(widget_type: str, config: dict) -> dict:
     ("native", "view", "options"),
     [
         # Headed by its type, as OpenCTI's card; its own title in the body, beside the difference.
-        (_cti("number"), "xtm.singlevalue", {"valueStyle": "difference", "headerTitle": "Entities number", "topLabel": "Entities number"}),
+        (
+            _cti("number"),
+            "xtm.singlevalue",
+            {"valueStyle": "difference", "headerTitle": "Entities number", "topLabel": "Entities number"},
+        ),
         (_cti("list"), "xtm.list", {"listStyle": "table", "rowHeight": 48, "arrowColor": "accent"}),
         (_cti("bookmark"), "xtm.list", {"listStyle": "cards", "cardsPerRow": 3}),
         (_cti("distribution-list"), "xtm.distribution", {"listStyle": "rows"}),
@@ -57,7 +70,10 @@ def _aev(widget_type: str, config: dict) -> dict:
 )
 def test_an_opencti_widget_is_presented_as_opencti_draws_it(native, view, options):
     # Every OpenCTI widget's title capitalized (CardTitle), and OpenCTI's sentence when it has nothing to show.
-    assert presentation_of("opencti", native) == {"view": view, "options": {**options, "titleStyle": "capitalize", "emptyMessage": "found", "accentColor": "brand"}}
+    assert presentation_of("opencti", native) == {
+        "view": view,
+        "options": {**options, "titleStyle": "capitalize", "emptyMessage": "found", "accentColor": "brand"},
+    }
 
 
 def test_an_opencti_number_names_what_it_counts_in_its_body():
@@ -87,22 +103,41 @@ def test_an_opencti_map_opens_one_zoom_level_below_its_own_on_its_centre():
     }
     # No centre: the first city, else Paris, at OpenCTI's default zoom (2, opened at 1).
     plain = presentation_of("opencti", _cti("map", "relationships"))["options"]
-    assert (plain["zoom"], plain["centerLat"], plain["centerLng"], plain["centerOnFirstMarker"]) == (1.0, 48.8566969, 2.3514616, True)
+    assert (plain["zoom"], plain["centerLat"], plain["centerLng"], plain["centerOnFirstMarker"]) == (
+        1.0,
+        48.8566969,
+        2.3514616,
+        True,
+    )
     # A centre of 0 is no centre, as OpenCTI reads it (``centerLat && centerLng``).
-    assert presentation_of("opencti", _cti("map", "relationships", centerLat=0, centerLng=10))["options"]["centerOnFirstMarker"] is True
+    assert (
+        presentation_of("opencti", _cti("map", "relationships", centerLat=0, centerLng=10))["options"][
+            "centerOnFirstMarker"
+        ]
+        is True
+    )
 
 
 @pytest.mark.parametrize(
     ("native", "options"),
     [
-        (_aev("number", {"widget_configuration_type": "flat", "series": SERIES}), {"valueStyle": "tile", "valueInfo": "header"}),
-        (_aev("list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}}), {"listStyle": "rows", "rowHeight": 50}),
+        (
+            _aev("number", {"widget_configuration_type": "flat", "series": SERIES}),
+            {"valueStyle": "tile", "valueInfo": "header"},
+        ),
+        (
+            _aev("list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}}),
+            {"listStyle": "rows", "rowHeight": 50},
+        ),
     ],
     ids=["number", "list"],
 )
 def test_an_openaev_widget_is_presented_as_openaev_draws_it(native, options):
     view = "xtm.singlevalue" if options.get("valueStyle") else "xtm.list"
-    assert presentation_of("openaev", native) == {"view": view, "options": {**options, "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"}}
+    assert presentation_of("openaev", native) == {
+        "view": view,
+        "options": {**options, "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"},
+    }
 
 
 def test_every_preset_is_what_a_person_could_set():
@@ -131,7 +166,19 @@ def test_every_preset_is_what_a_person_could_set():
         ("xtm.map", {"zoom": 30}),
         ("xtm.map", {"centerLat": 91}),
     ],
-    ids=["value", "list", "row-height", "cards", "distribution", "timeline", "regions", "marker-color", "marker-icon", "zoom", "lat"],
+    ids=[
+        "value",
+        "list",
+        "row-height",
+        "cards",
+        "distribution",
+        "timeline",
+        "regions",
+        "marker-color",
+        "marker-icon",
+        "zoom",
+        "lat",
+    ],
 )
 def test_an_option_outside_its_bounds_is_refused(view, options):
     with pytest.raises(ValueError, match="options"):
@@ -139,7 +186,9 @@ def test_an_option_outside_its_bounds_is_refused(view, options):
 
 
 def test_a_preset_that_does_not_validate_is_dropped(monkeypatch):
-    monkeypatch.setattr(live_opencti, "presentation", lambda _native: {"view": "xtm.list", "options": {"listStyle": "javascript"}})
+    monkeypatch.setattr(
+        live_opencti, "presentation", lambda _native: {"view": "xtm.list", "options": {"listStyle": "javascript"}}
+    )
     assert presentation_of("opencti", _cti("list")) is None
 
 
@@ -152,7 +201,11 @@ def test_an_entity_is_coloured_as_opencti_s_item_color():
     assert [entity_color(t) for t in ("Malware", "Intrusion-Set", "Report", "Country", "uses")] == [
         "#F0B60A", "#FF9800", "#70B23B", "#05ACC1", "#616161",
     ]  # fmt: skip
-    assert (entity_color("IPv4-Addr"), entity_color("Url"), entity_color("default")) == ("#f92e56", "#4f4d01", "#41d613")
+    assert (entity_color("IPv4-Addr"), entity_color("Url"), entity_color("default")) == (
+        "#f92e56",
+        "#4f4d01",
+        "#41d613",
+    )
     assert entity_color(None) == "#5d4037"
 
 
@@ -160,7 +213,11 @@ def test_an_entity_type_is_named_drawn_and_chipped_as_opencti_does():
     assert [entity_label(t) for t in ("Intrusion-Set", "Attack-Pattern", "Case-Incident", "StixFile", "Url", None)] == [
         "Intrusion Set", "Attack Pattern", "Incident response", "File", "URL", "Unknown",
     ]  # fmt: skip
-    assert (entity_icon("Malware"), entity_icon("intrusion-set"), entity_icon("Something-New")) == ("biohazard", "gem", "sparkles")
+    assert (entity_icon("Malware"), entity_icon("intrusion-set"), entity_icon("Something-New")) == (
+        "biohazard",
+        "gem",
+        "sparkles",
+    )
     assert entity_chip("Vulnerability") == {"label": "Vulnerability", "color": "#F0B60A", "icon": "bug"}
     assert entity_chip(None) is None
 
@@ -175,7 +232,10 @@ def test_an_entity_type_is_named_drawn_and_chipped_as_opencti_does():
         ({"definition": "NONE"}, {"label": "NONE"}),
         ({"definition": "CUSTOM"}, {"label": "CUSTOM", "color": "neutral"}),
         ({"definition": "TLP:RED", "x_opencti_color": "#123456"}, {"label": "TLP:RED", "color": "#123456"}),
-        ({"definition": "TLP:RED", "x_opencti_color": "red; background:url(x)"}, {"label": "TLP:RED", "color": "danger"}),
+        (
+            {"definition": "TLP:RED", "x_opencti_color": "red; background:url(x)"},
+            {"label": "TLP:RED", "color": "danger"},
+        ),
     ],
     ids=["red", "amber", "green", "sf", "none", "unknown", "own", "own-invalid"],
 )
@@ -196,7 +256,10 @@ NODE = {
     "createdBy": {"name": "ACME CERT"},
     "creators": [{"name": "alice"}, {"name": "bob"}],
     "status": {"template": {"name": "Analyzed", "color": "#4caf50"}},
-    "objectLabel": [{"id": "l1", "value": "apt", "color": "#ff0000"}, {"id": "l2", "value": "ransomware", "color": "javascript:x"}],
+    "objectLabel": [
+        {"id": "l1", "value": "apt", "color": "#ff0000"},
+        {"id": "l2", "value": "ransomware", "color": "javascript:x"},
+    ],
     "objectMarking": [{"id": "m1", "definition": "TLP:AMBER", "x_opencti_color": None}],
     # What an answer says is never a link: rows link to the entity by its id, on the integration.
     "url": "javascript:alert(1)",
@@ -246,12 +309,21 @@ def test_an_opencti_entity_timeline_is_dated_and_carries_its_second_line():
     assert row["date"] == "2026-10-02T08:00:00Z"
     assert row["name"] == "Q3 threat landscape"
     assert row["secondary"].startswith("**Summary** x") and len(row["secondary"]) <= dashboard_live.MAX_STRING
-    assert (row["_color"], row["_icon"], row["_entityType"], row["_url"]) == ("#70B23B", "file-text", "Report", f"{BASE}/dashboard/id/r-1")
+    assert (row["_color"], row["_icon"], row["_entityType"], row["_url"]) == (
+        "#70B23B",
+        "file-text",
+        "Report",
+        f"{BASE}/dashboard/id/r-1",
+    )
     assert rows["total"] == 4
 
 
 def test_a_relationship_timeline_shows_each_relationship_s_remote_end():
-    filters = {"mode": "and", "filters": [{"key": "fromId", "values": ["apt28"], "operator": "eq", "mode": "or"}], "filterGroups": []}
+    filters = {
+        "mode": "and",
+        "filters": [{"key": "fromId", "values": ["apt28"], "operator": "eq", "mode": "or"}],
+        "filterGroups": [],
+    }
     native = _cti("timeline", "relationships", filters=filters)
     relationship = {
         "id": "rel", "entity_type": "uses", "created_at": "2026-10-01T10:00:00Z",
@@ -259,21 +331,31 @@ def test_a_relationship_timeline_shows_each_relationship_s_remote_end():
         "to": {"id": "xa", "entity_type": "Malware", "representative": {"main": "X-Agent", "secondary": "An implant"}},
     }  # fmt: skip
     (row,) = live_opencti._rows(BASE, native, {"edges": [{"node": relationship}]})["rows"]
-    assert (row["name"], row["secondary"], row["_entityType"], row["_url"]) == ("X-Agent", "An implant", "Malware", f"{BASE}/dashboard/id/xa")
+    assert (row["name"], row["secondary"], row["_entityType"], row["_url"]) == (
+        "X-Agent",
+        "An implant",
+        "Malware",
+        f"{BASE}/dashboard/id/xa",
+    )
     # Without a fromId naming the source, the source is the remote end.
     (other,) = live_opencti._rows(BASE, _cti("timeline", "relationships"), {"edges": [{"node": relationship}]})["rows"]
     assert other["name"] == "APT28"
 
 
 def test_the_events_a_timeline_draws_keep_a_second_line_of_at_most_150_characters():
-    data = dashboard_live.events_data([("A", "2026-10-01", None, None, None, {"secondary": "y" * 400, "icon": "Bug", "color": "#70B23B"})])
+    data = dashboard_live.events_data(
+        [("A", "2026-10-01", None, None, None, {"secondary": "y" * 400, "icon": "Bug", "color": "#70B23B"})]
+    )
     (event,) = data["events"]
     assert len(event["secondary"]) == MAX_SECONDARY == 150
     assert (event["icon"], event["color"]) == ("bug", "#70B23B")
 
 
 def test_a_row_s_colour_and_icon_are_validated():
-    data = dashboard_live.rows_data([("name", "Name")], [{"name": "x", "_color": "red;x", "_icon": "nope-nope"}, {"name": "y", "_color": "#abc", "_icon": "Bug"}])
+    data = dashboard_live.rows_data(
+        [("name", "Name")],
+        [{"name": "x", "_color": "red;x", "_icon": "nope-nope"}, {"name": "y", "_color": "#abc", "_icon": "Bug"}],
+    )
     assert data["rows"] == [{"name": "x"}, {"name": "y", "_color": "#abc", "_icon": "bug"}]
 
 
@@ -289,7 +371,9 @@ def test_a_distribution_list_by_type_names_each_type_and_draws_the_default_icon(
     items = _distribution(_cti("distribution-list"), [{"label": "Intrusion-Set", "value": 12, "entity": None}])
     # The type's translation (OpenCTI shows its raw ``entity_<type>`` key: drawn as intended), the default
     # circle in that name's hash colour, and no link: the item is not an entity.
-    assert items == [{"label": "Intrusion Set", "value": 12.0, "color": "#41d613", "entityType": "Intrusion-Set", "icon": "circle"}]
+    assert items == [
+        {"label": "Intrusion Set", "value": 12.0, "color": "#41d613", "entityType": "Intrusion-Set", "icon": "circle"}
+    ]
 
 
 def test_a_distribution_list_of_entities_links_each_to_its_page():
@@ -298,13 +382,32 @@ def test_a_distribution_list_of_entities_links_each_to_its_page():
     items = _distribution(
         native,
         [
-            {"label": "o1", "value": 5, "entity": {"id": "o 1", "entity_type": "Organization", "representative": {"main": "ACME"}}},
-            {"label": "l1", "value": 3, "entity": {"id": "l1", "entity_type": "Label", "value": "apt", "color": "#ff0000"}},
+            {
+                "label": "o1",
+                "value": 5,
+                "entity": {"id": "o 1", "entity_type": "Organization", "representative": {"main": "ACME"}},
+            },
+            {
+                "label": "l1",
+                "value": 3,
+                "entity": {"id": "l1", "entity_type": "Label", "value": "apt", "color": "#ff0000"},
+            },
             {"label": "u1", "value": 2, "entity": {"id": "u1", "entity_type": "User", "name": "Jane"}},
-            {"label": "x", "value": 1, "entity": {"id": "x", "entity_type": "Malware", "representative": {"main": "Restricted"}}},
+            {
+                "label": "x",
+                "value": 1,
+                "entity": {"id": "x", "entity_type": "Malware", "representative": {"main": "Restricted"}},
+            },
         ],
     )
-    assert items[0] == {"label": "ACME", "value": 5.0, "color": "#BA88FF", "entityType": "Organization", "icon": "building-2", "link": f"{BASE}/dashboard/id/o%201"}
+    assert items[0] == {
+        "label": "ACME",
+        "value": 5.0,
+        "color": "#BA88FF",
+        "entityType": "Organization",
+        "icon": "building-2",
+        "link": f"{BASE}/dashboard/id/o%201",
+    }
     # An entity's own colour wins.
     assert items[1]["color"] == "#ff0000"
     # A user, and a restricted entity, are not linked.
@@ -341,7 +444,11 @@ def test_a_map_finds_a_country_by_its_alpha_3_alias_as_opencti_s_map_does():
         )
     ]
     regions = live_opencti._geo(countries)["regions"]
-    assert [(r["code"], r["label"]) for r in regions] == [("DE", "Germany"), ("GB", "United Kingdom"), ("RE", "Réunion")]
+    assert [(r["code"], r["label"]) for r in regions] == [
+        ("DE", "Germany"),
+        ("GB", "United Kingdom"),
+        ("RE", "Réunion"),
+    ]
 
 
 def test_every_alpha_3_code_names_one_of_the_alpha_2_codes():
@@ -355,16 +462,29 @@ def test_every_alpha_3_code_names_one_of_the_alpha_2_codes():
 # ── OpenAEV ──────────────────────────────────────────────────────────────────
 
 
-
 @pytest.mark.parametrize(
     ("entity", "icon"),
-    [("scenario", {"name": "clapperboard", "color": "#00f0bc"}), ("finding", {"name": "binoculars", "color": "danger"}), ("team", {"name": "hash", "color": "accent"})],
+    [
+        ("scenario", {"name": "clapperboard", "color": "#00f0bc"}),
+        ("finding", {"name": "binoculars", "color": "danger"}),
+        ("team", {"name": "hash", "color": "accent"}),
+    ],
     ids=["scenario", "finding", "other"],
 )
 def test_an_openaev_number_has_its_entity_s_tile(entity, icon):
-    series = [{"name": "x", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": [entity], "mode": "or"}]}}]
+    series = [
+        {
+            "name": "x",
+            "filter": {
+                "mode": "and",
+                "filters": [{"key": "base_entity", "operator": "eq", "values": [entity], "mode": "or"}],
+            },
+        }
+    ]
     native = _aev("number", {"widget_configuration_type": "flat", "series": series})
-    data = live_openaev.normalize(native, {"interval_count": 1500, "previous_interval_count": 1400, "difference_count": 100})
+    data = live_openaev.normalize(
+        native, {"interval_count": 1500, "previous_interval_count": 1400, "difference_count": 100}
+    )
     # What it counts is said beside its change only when the engine has words for it.
     subject = {"subject": entity} if entity != "team" else {}
     assert data == {"value": 1500.0, "change": 100.0, "previous": 1400.0, "period": "interval", "icon": icon, **subject}
@@ -372,19 +492,44 @@ def test_an_openaev_number_has_its_entity_s_tile(entity, icon):
 
 @pytest.mark.parametrize(
     ("own", "asked", "span"),
-    [("LAST_QUARTER", None, "3m"), ("DEFAULT", "LAST_DAY", "1d"), ("LAST_YEAR", "CUSTOM", "custom"), ("ALL_TIME", None, "all"), ("DEFAULT", None, None)],
+    [
+        ("LAST_QUARTER", None, "3m"),
+        ("DEFAULT", "LAST_DAY", "1d"),
+        ("LAST_YEAR", "CUSTOM", "custom"),
+        ("ALL_TIME", None, "all"),
+        ("DEFAULT", None, None),
+    ],
     ids=["own", "dashboard", "fixed", "all-time", "unknown"],
 )
 def test_an_openaev_number_says_over_which_span_it_changed(own, asked, span):
-    series = [{"name": "x", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": ["finding"], "mode": "or"}]}}]
+    series = [
+        {
+            "name": "x",
+            "filter": {
+                "mode": "and",
+                "filters": [{"key": "base_entity", "operator": "eq", "values": ["finding"], "mode": "or"}],
+            },
+        }
+    ]
     native = _aev("number", {"widget_configuration_type": "flat", "series": series, "time_range": own})
-    data = live_openaev.normalize(native, {"interval_count": 4, "previous_interval_count": 1, "difference_count": 3}, time_range=asked)
+    data = live_openaev.normalize(
+        native, {"interval_count": 4, "previous_interval_count": 1, "difference_count": 3}, time_range=asked
+    )
     assert data.get("span") == span
 
 
 def test_an_openaev_list_types_its_columns_as_it_renders_them():
-    columns = ["base_representative", "finding_type", "inject_expectation_type", "inject_expectation_status", "base_created_at", "status"]
-    native = _aev("list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}, "columns": columns})
+    columns = [
+        "base_representative",
+        "finding_type",
+        "inject_expectation_type",
+        "inject_expectation_status",
+        "base_created_at",
+        "status",
+    ]
+    native = _aev(
+        "list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}, "columns": columns}
+    )
     answer = {
         "total": 3,
         "es_datas": [
@@ -415,7 +560,9 @@ def test_an_openaev_list_types_its_columns_as_it_renders_them():
 
 
 def test_an_openaev_row_link_is_never_built_on_a_base_that_is_not_http():
-    native = _aev("list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}, "columns": []})
+    native = _aev(
+        "list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}, "columns": []}
+    )
     data = live_openaev.normalize(native, {"es_datas": [{"base_id": "a", "base_entity": "asset"}]}, "javascript:")
     assert "_url" not in data["rows"][0]
 

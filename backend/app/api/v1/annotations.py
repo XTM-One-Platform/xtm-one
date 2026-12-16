@@ -203,9 +203,7 @@ def _ratio(positive: int, total: int) -> float | None:
     return round(positive / total * 100, 1) if total else None
 
 
-async def _resolve(
-    db: AsyncSession, user: User, target_type: str, target_id: uuid.UUID
-) -> AnnotationTarget:
+async def _resolve(db: AsyncSession, user: User, target_type: str, target_id: uuid.UUID) -> AnnotationTarget:
     try:
         return await annotation_service.resolve_target(db, user, target_type, target_id)
     except AnnotationTargetNotFoundError as exc:
@@ -323,9 +321,7 @@ async def get_agent_annotation_summary(
                     for bucket in stats.histogram
                 ],
                 daily=[
-                    CriterionDayResponse(
-                        date=day.day.isoformat(), count=day.count, mean_score=day.mean_score
-                    )
+                    CriterionDayResponse(date=day.day.isoformat(), count=day.count, mean_score=day.mean_score)
                     for day in criteria_summary.daily.get(stats.criterion.id, [])
                 ],
             )
@@ -349,9 +345,7 @@ async def list_my_annotations(
             status_code=422,
             detail=f"At most {annotation_service.MAX_OWN_BATCH} targets per request.",
         )
-    rows = await annotation_service.list_own_annotations(
-        db, user.id, target_type, list(dict.fromkeys(target_id))
-    )
+    rows = await annotation_service.list_own_annotations(db, user.id, target_type, list(dict.fromkeys(target_id)))
     return await _responses(db, target_type, rows)
 
 
@@ -363,9 +357,7 @@ async def get_my_annotation(
     db: AsyncSession = Depends(get_db),
 ):
     """The caller's own rating of the target, or ``null`` when they have none."""
-    target = await _resolve(
-        db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND)
-    )
+    target = await _resolve(db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND))
     if target.message is not None:
         row = await load_message_feedback(db, target.message, user.id)
     else:
@@ -382,9 +374,7 @@ async def upsert_target_annotation(
     db: AsyncSession = Depends(get_db),
 ):
     """Set the caller's rating of the target (re-rating replaces it)."""
-    target = await _resolve(
-        db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND)
-    )
+    target = await _resolve(db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND))
     comment = normalize_comment(body.comment)
     rating: AnnotationRating = body.rating
     scores: list[ValidatedScore] | None = None
@@ -400,9 +390,7 @@ async def upsert_target_annotation(
     if target.message is not None:
         row = await apply_message_feedback(db, target.message, user, rating, comment, scores=scores)
         return await _response(db, target, row)
-    annotation = await annotation_service.upsert_annotation(
-        db, target, user.id, rating, comment, scores=scores
-    )
+    annotation = await annotation_service.upsert_annotation(db, target, user.id, rating, comment, scores=scores)
     await annotation_service.forward_rating_to_langfuse(db, target, rating, comment)
     return await _response(db, target, annotation)
 
@@ -415,9 +403,7 @@ async def delete_target_annotation(
     db: AsyncSession = Depends(get_db),
 ):
     """Retract the caller's rating of the target. Idempotent: nothing to retract is a 204."""
-    target = await _resolve(
-        db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND)
-    )
+    target = await _resolve(db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND))
     if target.message is not None:
         await retract_message_feedback(db, target.message, user)
     elif await annotation_service.delete_annotation(db, target, user.id):
@@ -433,9 +419,7 @@ async def get_annotation_stats(
     db: AsyncSession = Depends(get_db),
 ):
     """How everyone rated the target: counts only, never who or what they wrote."""
-    target = await _resolve(
-        db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND)
-    )
+    target = await _resolve(db, user, target_type, parse_path_id(target_id, not_found_detail=TARGET_NOT_FOUND))
     positive, negative = await annotation_service.target_rating_counts(db, target)
     return AnnotationStatsResponse(
         target_type=target.target_type,
@@ -457,9 +441,7 @@ async def _responses(db: AsyncSession, target_type: str, rows) -> list[Annotatio
     else:
         grouped = await load_scores(db, annotation_ids=ids)
     criteria_by_id = (
-        {criterion.id: criterion for criterion in await load_criteria(db, include_disabled=True)}
-        if grouped
-        else {}
+        {criterion.id: criterion for criterion in await load_criteria(db, include_disabled=True)} if grouped else {}
     )
     responses = []
     for row in rows:
@@ -472,8 +454,7 @@ async def _responses(db: AsyncSession, target_type: str, rows) -> list[Annotatio
                 rating=row.rating,
                 comment=row.comment,
                 scores=[
-                    ScoreResponse(criterion_id=str(score.criterion_id), value=score_value(score))
-                    for score in scores
+                    ScoreResponse(criterion_id=str(score.criterion_id), value=score_value(score)) for score in scores
                 ],
                 weighted_score=rating_weighted_score(row.rating, scores, criteria_by_id),
                 created_at=row.created_at.isoformat(),

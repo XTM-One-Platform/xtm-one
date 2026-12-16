@@ -100,9 +100,7 @@ async def test_get_flow_examples_lists_and_fetches_the_seeded_examples_on_postgr
         # examples, in the database's name order.
         examples = {*pack, _EXTRA_TAGGED, _UNREADABLE}
         ordered = [
-            n
-            for n in (await session.execute(select(Flow.name).order_by(Flow.name))).scalars().all()
-            if n in examples
+            n for n in (await session.execute(select(Flow.name).order_by(Flow.name))).scalars().all() if n in examples
         ]
         assert len(ordered) == len(pack) + 2
         listing = await _examples(session)
@@ -114,9 +112,7 @@ async def test_get_flow_examples_lists_and_fetches_the_seeded_examples_on_postgr
         fetched = json.loads(await _examples(session, name="EXTRA-tagged"))
         assert fetched == {"name": _EXTRA_TAGGED, "graph": _EXTRA_GRAPH}
 
-        stored_graph = (
-            await session.execute(select(Flow.graph).where(Flow.name == EXAMPLE_FLOW_NAME))
-        ).scalar_one()
+        stored_graph = (await session.execute(select(Flow.graph).where(Flow.name == EXAMPLE_FLOW_NAME))).scalar_one()
         fetched = json.loads(await _examples(session, name=EXAMPLE_FLOW_NAME))
         assert fetched == {"name": EXAMPLE_FLOW_NAME, "graph": stored_graph}
 

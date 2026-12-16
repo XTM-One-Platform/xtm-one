@@ -46,7 +46,10 @@ FPS = 10
 def _source() -> figures.FigureSource:
     block = {
         "type": "architecture",
-        "nodes": [{"id": "a", "label": "OpenCTI", "row": 1, "col": 1}, {"id": "b", "label": "OpenAEV", "row": 1, "col": 2}],
+        "nodes": [
+            {"id": "a", "label": "OpenCTI", "row": 1, "col": 1},
+            {"id": "b", "label": "OpenAEV", "row": 1, "col": 2},
+        ],
         "edges": [{"source": "a", "target": "b"}],
     }
     return figures.source_from_spec(SimpleNamespace(block_spec=block))
@@ -108,13 +111,17 @@ class _Store:
 def world(monkeypatch):
     from app.services import file_storage as storage_module
 
-    world = SimpleNamespace(shot=[], opened=0, encoded=[], encode_waits=0, stop_at=None, store=_Store(), missing=set(), asks=[])
+    world = SimpleNamespace(
+        shot=[], opened=0, encoded=[], encode_waits=0, stop_at=None, store=_Store(), missing=set(), asks=[]
+    )
 
     @asynccontextmanager
     async def open_page(_url, **kw):
         world.opened += 1
         for file_id in world.asks:
-            route = SimpleNamespace(request=SimpleNamespace(url=f"https://render.local/__figure__/asset/{file_id}"), fulfill=_fulfil)
+            route = SimpleNamespace(
+                request=SimpleNamespace(url=f"https://render.local/__figure__/asset/{file_id}"), fulfill=_fulfil
+            )
             await kw["answer"](route)
         yield _Page(world)
 
@@ -190,7 +197,13 @@ def test_the_key_is_what_the_frames_are_drawn_from_never_the_pages_document():
     assert _document(source) != _document(source)  # a new deck id and slide id on every read
     assert _key() == _key()
     words = [SpokenWord(0.4, 0.9, "opencti")]
-    for changed in (_key(length=3.5), _key(words=words), _key(readable=frozenset({PICTURE_ID})), _key(scale=2), _key(fps=30)):
+    for changed in (
+        _key(length=3.5),
+        _key(words=words),
+        _key(readable=frozenset({PICTURE_ID})),
+        _key(scale=2),
+        _key(fps=30),
+    ):
         assert changed != _key()
 
 
@@ -338,7 +351,10 @@ def test_the_drawings_go_with_the_video_and_past_the_count_the_oldest_stored(wor
     store = world.store
     now = datetime.now(UTC)
     for index in range(figure_cache.KEPT_PER_VIDEO + 3):
-        store.objects[figure_cache.object_name(VIDEO_ID, f"k{index:03d}")] = (b"mp4", now - timedelta(minutes=100 - index))
+        store.objects[figure_cache.object_name(VIDEO_ID, f"k{index:03d}")] = (
+            b"mp4",
+            now - timedelta(minutes=100 - index),
+        )
     other = figure_cache.object_name(str(uuid.uuid4()), "kept")
     store.objects[other] = (b"mp4", now)
     asyncio.run(figure_cache._bound(VIDEO_ID))
@@ -363,7 +379,11 @@ def test_the_store_sweep_deletes_the_drawings_of_videos_gone(world, monkeypatch)
             return False
 
         async def execute(self, statement):
-            asked = {value for value in statement.compile().params.values() for value in (value if isinstance(value, list) else [value])}
+            asked = {
+                value
+                for value in statement.compile().params.values()
+                for value in (value if isinstance(value, list) else [value])
+            }
             return SimpleNamespace(scalars=lambda: iter([alive] if alive in asked else []))
 
     monkeypatch.setattr(database, "async_session", _Session)

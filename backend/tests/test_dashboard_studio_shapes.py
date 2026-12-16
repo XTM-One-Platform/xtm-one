@@ -92,7 +92,11 @@ def test_graph_names_each_node_once_and_adds_the_ends_an_edge_names():
     data = _close_twice(
         "graph",
         {
-            "nodes": [{"id": "apt28", "label": "APT28", "group": "Intrusion set"}, {"id": "apt28", "label": "again"}, {"label": "no id"}],
+            "nodes": [
+                {"id": "apt28", "label": "APT28", "group": "Intrusion set"},
+                {"id": "apt28", "label": "again"},
+                {"label": "no id"},
+            ],
             "edges": [
                 {"source": "apt28", "target": "x-agent", "label": "uses", "value": "3"},
                 {"source": "", "target": "apt28"},
@@ -130,7 +134,13 @@ def test_events_keep_a_readable_start_sorted_and_an_end_after_it():
         "events",
         {
             "events": [
-                {"label": "Campaign", "start": "2026-03-01T10:00:00+02:00", "end": "2026-03-04", "lane": "APT28", "value": 4},
+                {
+                    "label": "Campaign",
+                    "start": "2026-03-01T10:00:00+02:00",
+                    "end": "2026-03-04",
+                    "lane": "APT28",
+                    "value": 4,
+                },
                 {"label": "Report", "start": "2026-01-15"},
                 {"label": "Backwards", "start": "2026-05-01", "end": "2026-04-01"},
                 {"label": "Garbage", "start": "yesterday"},
@@ -188,12 +198,15 @@ def test_tree_is_bounded():
 
 @pytest.mark.parametrize("shape", ["geo", "graph", "events", "tree"])
 def test_a_shape_reads_nothing_from_values_of_the_wrong_type(shape):
-    assert closed_static_data(shape, {"points": "x", "regions": 3, "nodes": None, "edges": {}, "events": "e", "items": 1}) == {
-        "geo": {"points": [], "regions": []},
-        "graph": {"nodes": [], "edges": []},
-        "events": {"events": []},
-        "tree": {"items": []},
-    }[shape]
+    assert (
+        closed_static_data(shape, {"points": "x", "regions": 3, "nodes": None, "edges": {}, "events": "e", "items": 1})
+        == {
+            "geo": {"points": [], "regions": []},
+            "graph": {"nodes": [], "edges": []},
+            "events": {"events": []},
+            "tree": {"items": []},
+        }[shape]
+    )
 
 
 # ── The definition ───────────────────────────────────────────────────────────
@@ -213,7 +226,9 @@ def _definition(viz_type: str, shape: str, data: dict, **options) -> dict:
         "visualizations": {"viz": {"type": viz_type, "dataSources": {"primary": "src"}, "options": options}},
         "layout": {
             "tabs": {"items": [{"layoutId": "main", "label": "Main"}]},
-            "layoutDefinitions": {"main": {"structure": [{"item": "viz", "position": {"x": 0, "y": 0, "w": 12, "h": 8}}]}},
+            "layoutDefinitions": {
+                "main": {"structure": [{"item": "viz", "position": {"x": 0, "y": 0, "w": 12, "h": 8}}]}
+            },
         },
     }
 
@@ -257,7 +272,10 @@ def test_an_svg_choropleth_keeps_its_regions_and_loses_what_runs():
         ("<svg><rect></svg>", "not a usable SVG"),
         ("<html><body/></html>", "not a usable SVG"),
         ('<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>', "not a usable SVG"),
-        ('<svg xmlns="http://www.w3.org/2000/svg">' + " " * MAX_CHOROPLETH_SVG_BYTES + "</svg>", f"more than {MAX_CHOROPLETH_SVG_BYTES} bytes"),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg">' + " " * MAX_CHOROPLETH_SVG_BYTES + "</svg>",
+            f"more than {MAX_CHOROPLETH_SVG_BYTES} bytes",
+        ),
     ],
 )
 def test_an_svg_choropleth_refuses_what_is_no_safe_svg(svg, fragment):
@@ -276,7 +294,10 @@ def test_an_svg_choropleths_other_options_keep_the_common_bound():
 def test_a_new_static_shape_that_does_not_fit_is_refused():
     with pytest.raises(DefinitionError) as refused:
         validate_definition(_definition("xtm.map", "places", {}))
-    assert "dataSources.src.static.options.shape: Input should be 'number', 'series', 'distribution', 'rows', 'text', 'geo', 'graph', 'events', 'tree' or 'outcomes'" in str(refused.value)
+    assert (
+        "dataSources.src.static.options.shape: Input should be 'number', 'series', 'distribution', 'rows', 'text', 'geo', 'graph', 'events', 'tree' or 'outcomes'"
+        in str(refused.value)
+    )
 
 
 # ── Platform widgets ─────────────────────────────────────────────────────────

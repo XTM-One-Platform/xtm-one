@@ -313,9 +313,11 @@ async def _evidence_health_run_as_problem(
     if not run_as:
         return None
     before = (stored or {}).get("evidence_health") or {}
-    if isinstance(before, dict) and (before.get("run_as_user_id") or "").strip() == run_as and (
-        before.get("integration") or ""
-    ).strip() == (settings.integration or "").strip():
+    if (
+        isinstance(before, dict)
+        and (before.get("run_as_user_id") or "").strip() == run_as
+        and (before.get("integration") or "").strip() == (settings.integration or "").strip()
+    ):
         return None
     integration = (settings.integration or "").strip()
     if not integration:
@@ -538,7 +540,6 @@ async def save_organization_context(
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")))
     return await _with_threshold_rescope(answer, row, before)
-
 
 
 class EnterpriseKnowledgeLink(BaseModel):
@@ -3223,9 +3224,7 @@ async def delete_organization_sync(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Delete it again."
-        ) from None
+        raise HTTPException(status_code=409, detail="Another save came in at the same time. Delete it again.") from None
 
 
 #: How the audit summary names what became of a deleted sync's rows.

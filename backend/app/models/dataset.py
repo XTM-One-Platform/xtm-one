@@ -27,9 +27,7 @@ class Dataset(Base):
 
     __tablename__ = "datasets"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -39,25 +37,15 @@ class Dataset(Base):
 
     # Three-tier visibility
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
     # rationale and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -78,9 +66,7 @@ class Dataset(Base):
     # CLASSIFICATION only: every label an answer may hold, possibly more
     # than the references use. Entries are checked against it on write, so the
     # engine takes it as the complete label set.
-    label_vocabulary: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    label_vocabulary: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The shape of every expected answer, ``{"type": "json_schema",
     # "definition": ...}``; ``regex`` and ``tool_sequence`` are refused
@@ -92,9 +78,7 @@ class Dataset(Base):
 
     # SHA-256 of canonical entry content (sorted by position).
     # NULL while dataset is being actively edited. UNIQUE constraint.
-    content_hash: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, unique=True
-    )
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
 
     # Blocks entry mutations for non-admins
     is_read_only: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -102,9 +86,7 @@ class Dataset(Base):
     # Built by the Platform Health from production (#8257): owned by no user,
     # visible to administrators; its entries' sources are in
     # ``concierge_dataset_entry_sources``. Set only by server code.
-    concierge_built: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=sa.false()
-    )
+    concierge_built: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
 
     # Where an imported dataset came from, ``None`` for any other: a GitHub import
     # (#3420) records ``{kind: "github", repository, ref, commit, paths, license,
@@ -113,13 +95,9 @@ class Dataset(Base):
 
     # The latest ``DatasetVersion`` (``services/evaluation/dataset_versioning.py``);
     # 0 = never versioned.
-    current_version: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    current_version: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -132,13 +110,9 @@ class DatasetEntry(Base):
 
     __tablename__ = "dataset_entries"
     # An evaluation package names an entry by its position.
-    __table_args__ = (
-        Index("uq_dataset_entries_position", "dataset_id", "position", unique=True),
-    )
+    __table_args__ = (Index("uq_dataset_entries_position", "dataset_id", "position", unique=True),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     dataset_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("datasets.id", ondelete="CASCADE"),
@@ -157,9 +131,7 @@ class DatasetEntry(Base):
     # then dataset version, then none; never from the evaluation.
     output_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class EvaluationDataset(Base):
@@ -172,9 +144,7 @@ class EvaluationDataset(Base):
         Index("uq_evaluation_datasets_position", "evaluation_id", "position", unique=True),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     evaluation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluations.id", ondelete="CASCADE"),
@@ -189,6 +159,4 @@ class EvaluationDataset(Base):
     )
     # Display order when multiple datasets are linked to one evaluation
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

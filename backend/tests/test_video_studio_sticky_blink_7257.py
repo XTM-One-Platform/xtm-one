@@ -39,14 +39,18 @@ def test_a_band_one_keyframe_of_the_pair_missed_is_held_from_the_one_pinning_it(
 
 def test_a_band_both_keyframes_pin_is_held_once():
     bands = _bands(4, 300, (0, 30), missed=set())
-    held = scroll_pacing._held_bands(bands, {}, 1, 50.0, [0.0, 40.0, 80.0, 120.0], {j: bands[j].copy() for j in range(4)})
+    held = scroll_pacing._held_bands(
+        bands, {}, 1, 50.0, [0.0, 40.0, 80.0, 120.0], {j: bands[j].copy() for j in range(4)}
+    )
     assert held == [(0, 30, 1)]
 
 
 def test_a_band_no_keyframe_after_the_pair_pins_is_not_held():
     # Let go for good (the header scrolled away with its section): nothing pins it after k, it rides the content.
     bands = _bands(4, 300, (0, 30), missed={2, 3})
-    held = scroll_pacing._held_bands(bands, {}, 1, 50.0, [0.0, 40.0, 80.0, 120.0], {j: bands[j].copy() for j in range(4)})
+    held = scroll_pacing._held_bands(
+        bands, {}, 1, 50.0, [0.0, 40.0, 80.0, 120.0], {j: bands[j].copy() for j in range(4)}
+    )
     assert held == []
 
 
@@ -58,7 +62,9 @@ def test_the_self_check_names_a_band_that_moved_and_came_back():
     times = [1.0, 1.033, 1.067, 1.1, 1.133]
     assert scroll_pacing.band_blinks(strips, times) == [1.067]
     # Changed and stayed changed (a hover lit it): no blink.
-    assert scroll_pacing.band_blinks([header, header, pushed, pushed, pushed, pushed, pushed], [*times, 1.167, 1.2]) == []
+    assert (
+        scroll_pacing.band_blinks([header, header, pushed, pushed, pushed, pushed, pushed], [*times, 1.167, 1.2]) == []
+    )
     assert scroll_pacing.band_blinks([header] * 5, times) == []
 
 

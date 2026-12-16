@@ -117,7 +117,7 @@ def outline(spec: dict) -> str:
     for tab in tabs:
         layout = layouts.get(tab["layoutId"]) or {}
         if len(tabs) > 1:
-            lines.append(f"  Tab {tab['layoutId']} \"{tab['label']}\" ({layout.get('type', 'grid')}):")
+            lines.append(f'  Tab {tab["layoutId"]} "{tab["label"]}" ({layout.get("type", "grid")}):')
         entries = sorted(layout.get("structure") or [], key=lambda e: _where(e["position"])[0])
         for entry in entries:
             place = _where(entry["position"])[1]
@@ -135,7 +135,9 @@ def outline(spec: dict) -> str:
             lines.append(f"  - {entry['item']} [{kind}, {place}] {heading}".rstrip())
     inputs = definition.get("inputs") or {}
     if inputs:
-        lines.append("  Inputs: " + ", ".join(f"{iid} ({i.get('type')}, ${i.get('token')}$)" for iid, i in inputs.items()))
+        lines.append(
+            "  Inputs: " + ", ".join(f"{iid} ({i.get('type')}, ${i.get('token')}$)" for iid, i in inputs.items())
+        )
     return "\n".join(lines) or "  (empty)"
 
 

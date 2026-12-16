@@ -138,9 +138,7 @@ def build_tools(
     ``account_name`` (the Purview governance account) enables the Data Map
     (catalog) tools; without it those tools return an actionable error.
     """
-    client = PurviewClient(
-        token, token_acquirer=token_acquirer, account_name=account_name
-    )
+    client = PurviewClient(token, token_acquirer=token_acquirer, account_name=account_name)
 
     tools: list[ToolDefinition] = []
     tools += register_ediscovery(client, executor)

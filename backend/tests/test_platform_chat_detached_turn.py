@@ -147,7 +147,9 @@ def _patch_turn_session(monkeypatch, user, agent) -> list:
 
 async def _send(user, *, wait: bool):
     return await platform_api.send_platform_chat_message(
-        platform_api.PlatformChatRequest(content="Summarise.", agent_slug="cti-stix-transformer", stream=False, wait=wait),
+        platform_api.PlatformChatRequest(
+            content="Summarise.", agent_slug="cti-stix-transformer", stream=False, wait=wait
+        ),
         request=_request(),
         db=_DB(),  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]

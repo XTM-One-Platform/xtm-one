@@ -381,7 +381,9 @@ def test_tools_listing_hides_the_credential_parameter(api):
 async def test_runtime_tools_call_the_api_with_the_credential(api, monkeypatch):
     created = _create(api)
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={"id": 7, "name": "Rex"}))
-    defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     names = {d.name for d in defs}
     assert "petstore_get_pet_by_id" in names
     assert all(d.source == "integration:openapi" and d.entity_id == created["id"] for d in defs)
@@ -395,9 +397,13 @@ async def test_runtime_tools_call_the_api_with_the_credential(api, monkeypatch):
 
 
 async def test_public_operations_do_not_carry_the_credential(api, monkeypatch):
-    created = _create(api, openapi={"content": PETSTORE_V3, "auth_option": "api_key", "selected_operations": ["GET /user/logout"]})
+    created = _create(
+        api, openapi={"content": PETSTORE_V3, "auth_option": "api_key", "selected_operations": ["GET /user/logout"]}
+    )
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={}))
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     await executor.execute_tool(ToolCall(id="1", name="petstore_logout_user", arguments={}))
     assert "api_key" not in seen[0].headers
 
@@ -414,7 +420,9 @@ async def test_two_openapi_integrations_on_one_agent_keep_their_own_account(api,
         extra_config={"base_url": "https://staging.petstore.test/api/v3"},
     )
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={"id": 7}))
-    defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": [prod["id"], staging["id"]]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": [prod["id"], staging["id"]]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     by_entity: dict[str, set[str]] = {}
     for d in defs:
         by_entity.setdefault(d.entity_id, set()).add(d.name)
@@ -439,9 +447,7 @@ async def test_two_openapi_integrations_on_one_agent_keep_their_own_account(api,
     # leaves staging's tools alone.
     from app.services.builtin_tools.filtering import filter_integration_tools, instance_scope_key
 
-    scoped = filter_integration_tools(
-        defs, {instance_scope_key("openapi", prod["id"]): ["petstore_get_pet_by_id"]}
-    )
+    scoped = filter_integration_tools(defs, {instance_scope_key("openapi", prod["id"]): ["petstore_get_pet_by_id"]})
     assert {d.name for d in scoped if d.entity_id == prod["id"]} == {get_pet_tool(prod["id"])}
     assert {d.name for d in scoped if d.entity_id == staging["id"]} == by_entity[staging["id"]]
 
@@ -466,11 +472,11 @@ async def test_client_credentials_runtime(api, monkeypatch):
         return httpx.Response(200, json={"tree": []})
 
     seen = _mock_api(monkeypatch, handler)
-    _defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    _defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     for _ in range(2):
-        result = await executor.execute_tool(
-            ToolCall(id="1", name="acme_inventory_get_category_tree", arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id="1", name="acme_inventory_get_category_tree", arguments={}))
         assert not result.is_error, result.content
     api_calls = [r for r in seen if r.url.path != "/oauth/token"]
     assert len(seen) - len(api_calls) == 1  # one token for both calls
@@ -541,7 +547,9 @@ def test_connectivity_probe_reports_http_failures(api, monkeypatch):
 
 
 def test_connectivity_probe_without_a_safe_operation(api):
-    created = _create(api, openapi={"content": PETSTORE_V3, "auth_option": "api_key", "selected_operations": ["DELETE /pet/{petId}"]})
+    created = _create(
+        api, openapi={"content": PETSTORE_V3, "auth_option": "api_key", "selected_operations": ["DELETE /pet/{petId}"]}
+    )
     resp = api.client.post(f"/api/v1/integrations/{created['id']}/test")
     assert resp.json()["status"] == "info"
 
@@ -580,7 +588,9 @@ async def test_the_api_key_is_optional(api, monkeypatch):
     created = _create(api, api_key=None)
     assert created["status"] == "connected"
     seen = _mock_api(monkeypatch, lambda r: httpx.Response(200, json={"id": 1}))
-    defs, executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    defs, executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     assert "petstore_get_pet_by_id" in {d.name for d in defs}
     result = await executor.execute_tool(ToolCall(id="1", name="petstore_get_pet_by_id", arguments={"petId": 1}))
     assert not result.is_error, result.content
@@ -610,7 +620,9 @@ async def test_tools_can_be_renamed_and_described_at_creation(api):
     assert set(tools) == {"find_pet", "petstore_get_inventory"}
     assert tools["find_pet"]["description"] == "Look up one pet by its id."
     assert tools["petstore_get_inventory"]["description"] == "Stock per pet status."
-    defs, _executor = await build_integration_tools(api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test"))
+    defs, _executor = await build_integration_tools(
+        api.db, ToolBindings({"openapi": created["id"]}, basis=BindingBasis.CALLER_CHECKED, reason="test")
+    )
     assert {d.name for d in defs} == {"find_pet", "petstore_get_inventory"}
 
     spec = api.client.get(f"/api/v1/integrations/{created['id']}/openapi").json()
@@ -657,7 +669,9 @@ def test_selection_updates_keep_or_replace_the_overrides(api):
     spec = api.db.specs[created["id"]]
     assert [t["name"] for t in spec.active_tools] == ["find_pet", "petstore_get_inventory"]
 
-    resp = api.client.put(url, json={"selected_operations": keys, "tool_overrides": {"GET /store/inventory": {"name": "stock"}}})
+    resp = api.client.put(
+        url, json={"selected_operations": keys, "tool_overrides": {"GET /store/inventory": {"name": "stock"}}}
+    )
     assert resp.status_code == 200, resp.text
     assert [t["name"] for t in spec.active_tools] == ["petstore_get_pet_by_id", "stock"]
 
@@ -712,7 +726,10 @@ async def test_a_provider_wide_openapi_allow_list_is_split_per_integration(api):
 
     narrowed = await per_integration_tool_scopes(
         api.db,
-        {"openapi": ["petstore_get_pet_by_id", "petstore_get_inventory"], f"openapi@{pets['id']}": ["petstore_get_inventory"]},
+        {
+            "openapi": ["petstore_get_pet_by_id", "petstore_get_inventory"],
+            f"openapi@{pets['id']}": ["petstore_get_inventory"],
+        },
         ids,
     )
     assert narrowed == {f"openapi@{pets['id']}": ["petstore_get_inventory"]}
@@ -789,7 +806,10 @@ def test_replace_attaches_a_first_spec_to_a_spec_less_integration(api):
     from app.core.security import encrypt_value
 
     integration = Integration(
-        provider="openapi", auth_type="api_key", name="Legacy", user_id=api.user.id,
+        provider="openapi",
+        auth_type="api_key",
+        name="Legacy",
+        user_id=api.user.id,
         api_key_enc=encrypt_value("kept-key"),
         extra_config_enc=encrypt_value('{"base_url": "https://petstore3.swagger.io/api/v3"}'),
     )
@@ -820,7 +840,10 @@ def test_the_edit_authority_is_checked_again_after_the_lock(api, monkeypatch):
     from app.core.security import encrypt_value
 
     integration = Integration(
-        provider="openapi", auth_type="api_key", name="Legacy", user_id=api.user.id,
+        provider="openapi",
+        auth_type="api_key",
+        name="Legacy",
+        user_id=api.user.id,
         extra_config_enc=encrypt_value('{"base_url": "https://petstore3.swagger.io/api/v3"}'),
     )
     api.db.add(integration)
@@ -848,7 +871,10 @@ def test_a_first_spec_refuses_a_malformed_legacy_base_url(api, base_url):
     from app.core.security import encrypt_value
 
     integration = Integration(
-        provider="openapi", auth_type="api_key", name="Legacy", user_id=api.user.id,
+        provider="openapi",
+        auth_type="api_key",
+        name="Legacy",
+        user_id=api.user.id,
         api_key_enc=encrypt_value("kept-key"),
         extra_config_enc=encrypt_value(_json.dumps({"base_url": base_url})),
     )
@@ -867,8 +893,13 @@ def test_a_first_spec_completes_a_token_grant_integration(api):
     from app.core.security import encrypt_value
 
     integration = Integration(
-        provider="openapi", auth_type="client_credentials", name="Legacy", user_id=api.user.id,
-        status="disconnected", client_id_enc=encrypt_value("cid"), client_secret_enc=encrypt_value("cs"),
+        provider="openapi",
+        auth_type="client_credentials",
+        name="Legacy",
+        user_id=api.user.id,
+        status="disconnected",
+        client_id_enc=encrypt_value("cid"),
+        client_secret_enc=encrypt_value("cs"),
         extra_config_enc=encrypt_value('{"base_url": "https://inventory.acme.test/v2"}'),
     )
     api.db.add(integration)
@@ -920,14 +951,11 @@ def test_per_user_resolution_never_picks_an_openapi_integration():
 
     for acting_user in (uuid.uuid4(), None):
         compiled = (
-            select(Integration.id)
-            .where(template_candidate_clause(acting_user))
-            .compile(dialect=postgresql.dialect())
+            select(Integration.id).where(template_candidate_clause(acting_user)).compile(dialect=postgresql.dialect())
         )
         assert "integrations.provider NOT IN" in str(compiled)
         assert any(
-            isinstance(v, list | tuple | set | frozenset) and set(v) == {"openapi"}
-            for v in compiled.params.values()
+            isinstance(v, list | tuple | set | frozenset) and set(v) == {"openapi"} for v in compiled.params.values()
         )
 
 
@@ -942,4 +970,3 @@ def test_agents_cannot_bind_openapi_per_user(model):
     with pytest.raises(ValidationError, match="Bind the specific integration instead"):
         cls(**base, integration_template_bindings=["opencti", "openapi"])
     assert cls(**base, integration_template_bindings=["opencti"]).integration_template_bindings == ["opencti"]
-

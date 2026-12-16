@@ -19,9 +19,7 @@ from app.core.database import Base
 class LangfuseConfig(Base):
     __tablename__ = "langfuse_config"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
@@ -30,13 +28,9 @@ class LangfuseConfig(Base):
     secret_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Langfuse host (defaults to cloud, can be self-hosted)
-    host: Mapped[str] = mapped_column(
-        String(500), nullable=False, default="https://cloud.langfuse.com"
-    )
+    host: Mapped[str] = mapped_column(String(500), nullable=False, default="https://cloud.langfuse.com")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

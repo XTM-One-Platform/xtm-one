@@ -430,6 +430,7 @@ async def ui_tenant_id(headers: Any) -> str:
         return ""
     return "" if scope.error else (scope.tenant_id or "")
 
+
 # ---------------------------------------------------------------------------
 # Scenario / payload enums (matching OpenAEV API constants)
 # ---------------------------------------------------------------------------
@@ -556,10 +557,7 @@ def _resolve_output_types(values: list[str]) -> tuple[list[str], str]:
         lowered = v.strip().lower()
         canonical = _CONTRACT_OUTPUT_TYPE_ALIASES.get(lowered, lowered)
         if canonical not in CONTRACT_OUTPUT_TYPES:
-            return [], (
-                "output_types must be drawn from: "
-                f"{', '.join(CONTRACT_OUTPUT_TYPES)} (got '{v}')."
-            )
+            return [], (f"output_types must be drawn from: {', '.join(CONTRACT_OUTPUT_TYPES)} (got '{v}').")
         if canonical not in resolved:
             resolved.append(canonical)
     return resolved, ""
@@ -1300,9 +1298,7 @@ def _lift_flat_parser_element(parser: dict) -> dict | None:
     ``name`` / ``key`` are derived downstream. Returns ``None`` when there is not
     even a rule + type to build from, so the caller can reject with guidance.
     """
-    rule = parser.get("output_parser_regex") or parser.get(
-        "contract_output_element_rule"
-    )
+    rule = parser.get("output_parser_regex") or parser.get("contract_output_element_rule")
     etype = parser.get("contract_output_element_type")
     if not (isinstance(rule, str) and rule.strip()):
         return None
@@ -1324,9 +1320,7 @@ def _lift_flat_parser_element(parser: dict) -> dict | None:
                         "regex_group_index_values": _fmt_group_index(gindex),
                     }
                 )
-    raw_groups = parser.get("contract_output_element_regex_groups") or parser.get(
-        "regex_groups"
-    )
+    raw_groups = parser.get("contract_output_element_regex_groups") or parser.get("regex_groups")
     if isinstance(raw_groups, list):
         for grp in raw_groups:
             if isinstance(grp, dict) and str(grp.get("regex_group_field") or "").strip():
@@ -1334,9 +1328,7 @@ def _lift_flat_parser_element(parser: dict) -> dict | None:
                     {
                         "regex_group_field": str(grp["regex_group_field"]).strip(),
                         "regex_group_index_values": _fmt_group_index(
-                            grp.get("regex_group_index_values")
-                            or grp.get("index")
-                            or 1
+                            grp.get("regex_group_index_values") or grp.get("index") or 1
                         ),
                     }
                 )
@@ -1397,7 +1389,7 @@ def _normalize_output_parsers(body: dict) -> str | None:
                         "param instead - it builds the nested DTO for you: "
                         'findings=[{"type": "credentials", "regex": '
                         '"([^:]+):(.+)", "fields": {"username": 1, "password": '
-                        '2}}]. Allowed finding types: '
+                        "2}}]. Allowed finding types: "
                         f"{', '.join(CONTRACT_OUTPUT_TYPES)}."
                     )
                 elements = [lifted]
@@ -1414,10 +1406,7 @@ def _normalize_output_parsers(body: dict) -> str | None:
             if isinstance(mode, str) and mode.strip():
                 canonical = _PARSER_MODE_ALIASES.get(mode.strip().upper())
                 if canonical is None:
-                    return (
-                        "output_parser_mode must be one of: "
-                        f"{', '.join(PARSER_MODES)} (got '{mode}')."
-                    )
+                    return f"output_parser_mode must be one of: {', '.join(PARSER_MODES)} (got '{mode}')."
                 parser["output_parser_mode"] = canonical
             else:
                 parser["output_parser_mode"] = "STDOUT"
@@ -1535,9 +1524,7 @@ def _normalize_output_parsers(body: dict) -> str | None:
                             )
                         grp["regex_group_field"] = gfield.strip()
                         gidx = grp.get("regex_group_index_values")
-                        if gidx is None or (
-                            isinstance(gidx, str) and not gidx.strip()
-                        ):
+                        if gidx is None or (isinstance(gidx, str) and not gidx.strip()):
                             return (
                                 "output parser regex group is missing the required "
                                 "'regex_group_index_values' (the capture-group "
@@ -1563,9 +1550,7 @@ def _normalize_output_parsers(body: dict) -> str | None:
                     element.get("contract_output_element_is_finding") is not False
                 ):
                     key = (
-                        element.get("contract_output_element_key")
-                        or element.get("contract_output_element_name")
-                        or ""
+                        element.get("contract_output_element_key") or element.get("contract_output_element_name") or ""
                     )
                     candidate_names = [str(key)]
                     groups = element.get("contract_output_element_regex_groups")
@@ -1684,9 +1669,7 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
                         {
                             "regex_group_field": str(grp["regex_group_field"]).strip(),
                             "regex_group_index_values": _fmt_group_index(
-                                grp.get("regex_group_index_values")
-                                or grp.get("index")
-                                or 1
+                                grp.get("regex_group_index_values") or grp.get("index") or 1
                             ),
                         }
                     )
@@ -1847,6 +1830,7 @@ def inject_content_expectations_refusal(content: Any) -> str | None:
             return f"{head} Item {index} has expectation_type {json.dumps(expectation_type)}.{tail}"
     return None
 
+
 #: ``SecurityPlatform.SECURITY_PLATFORM_TYPE`` - the product families an
 #: expectation can be scoped to. Empty scope for a given expectation means
 #: "any security platform" (the legacy default).
@@ -1915,13 +1899,9 @@ _EXPECTATION_LABELS: dict[str, dict[str, str]] = {
 #: agent cannot flatten "detected" into "blocked", or read a vulnerability
 #: SUCCESS as "the scanner found something".
 _EXPECTATION_MEANING: dict[str, str] = {
-    "PREVENTION": (
-        "SUCCESS means the attack was BLOCKED by a security control; FAILED "
-        "means it was allowed to run"
-    ),
+    "PREVENTION": ("SUCCESS means the attack was BLOCKED by a security control; FAILED means it was allowed to run"),
     "DETECTION": (
-        "SUCCESS means the attack was SEEN (an alert was raised) - it still "
-        "executed; FAILED means it ran unnoticed"
+        "SUCCESS means the attack was SEEN (an alert was raised) - it still executed; FAILED means it ran unnoticed"
     ),
     "VULNERABILITY": (
         "INVERTED polarity: SUCCESS means the target is NOT vulnerable, FAILED "
@@ -2181,18 +2161,14 @@ def _contains_filter(key: str, value: str) -> dict:
 def _multi_contains_filter(keys: list[str], value: str) -> dict:
     return {
         "mode": "or",
-        "filters": [
-            {"key": k, "operator": "contains", "values": [value]} for k in keys
-        ],
+        "filters": [{"key": k, "operator": "contains", "values": [value]} for k in keys],
     }
 
 
 def _require_response(resp: httpx.Response | None) -> httpx.Response:
     """Return a non-null response or raise on an unexpected integration state."""
     if resp is None:
-        raise RuntimeError(
-            "OpenAEV request unexpectedly returned no response after a successful safe_request call."
-        )
+        raise RuntimeError("OpenAEV request unexpectedly returned no response after a successful safe_request call.")
     return resp
 
 
@@ -2213,7 +2189,7 @@ def _tenant_path(path: str, tenant_id: str) -> str:
         return path
     if path.startswith("/api/tenants/"):
         return path
-    return f"/api/tenants/{quote(tenant_id, safe='')}{path[len('/api'):]}"
+    return f"/api/tenants/{quote(tenant_id, safe='')}{path[len('/api') :]}"
 
 
 # Stay on the base path: no tenant twin (settings, which is also how the tenant
@@ -2232,9 +2208,7 @@ _UNSCOPED_PREFIXES = (
 
 
 def _is_unscoped(path: str) -> bool:
-    return any(
-        path == p or path.startswith((f"{p}/", f"{p}?")) for p in _UNSCOPED_PREFIXES
-    )
+    return any(path == p or path.startswith((f"{p}/", f"{p}?")) for p in _UNSCOPED_PREFIXES)
 
 
 #: Errors the tenant choice can cause; the tenant hints are only relevant to these.
@@ -2266,10 +2240,7 @@ def _chosen_tenant_hint(scope: TenantScope) -> str:
         )
     else:
         origin = "chosen automatically; set the integration's Tenant field to use another one"
-    return (
-        f"{_CHOSEN_TENANT_LEAD}{scope.tenant_id} ({origin}); "
-        "the integration's account must belong to it."
-    )
+    return f"{_CHOSEN_TENANT_LEAD}{scope.tenant_id} ({origin}); the integration's account must belong to it."
 
 
 #: The ``source`` of the organization inventory's rows synced from OpenAEV.
@@ -2338,12 +2309,7 @@ async def _scope_path(headers: dict[str, str], path: str) -> tuple[str, str]:
     ``ctem_metrics_collector``) are unscoped.
     """
     resolver = getattr(headers, "tenant_scope", None)
-    if (
-        resolver is None
-        or not path.startswith("/api/")
-        or path.startswith("/api/tenants/")
-        or _is_unscoped(path)
-    ):
+    if resolver is None or not path.startswith("/api/") or path.startswith("/api/tenants/") or _is_unscoped(path):
         return path, ""
     scope = await resolver.tenant_scope()
     if scope.error:
@@ -2418,9 +2384,7 @@ async def _api(
         if client is not None:
             c = client
         elif refresh_fn is not None:
-            c = await stack.enter_async_context(
-                AutoRefreshClient(headers, refresh_fn, timeout=30)
-            )
+            c = await stack.enter_async_context(AutoRefreshClient(headers, refresh_fn, timeout=30))
         else:
             c = await stack.enter_async_context(egress_client(timeout=30))
         resp, err = await safe_request(
@@ -2432,9 +2396,7 @@ async def _api(
             headers=headers,
             json=json,
             params=params,
-            retry_statuses=(
-                _OPENAEV_TRANSIENT_RETRY_STATUSES if retry_transient else None
-            ),
+            retry_statuses=(_OPENAEV_TRANSIENT_RETRY_STATUSES if retry_transient else None),
             # An empty set opts in to the failed response, so a 5xx can be quoted.
             expected_statuses=set() if quote_server_error else None,
         )
@@ -2899,9 +2861,7 @@ class PlatformCapabilities:
 
     _FEATURE_FLAG_ALL_TOKENS = frozenset({"*", "FEATURE_FLAG_ALL"})
 
-    def __init__(
-        self, base_url: str, headers: dict[str, str], *, configured_tenant_id: str = ""
-    ) -> None:
+    def __init__(self, base_url: str, headers: dict[str, str], *, configured_tenant_id: str = "") -> None:
         self._base_url = base_url
         self._headers = headers
         # The integration's Tenant field: wins over the automatic choice, without lookup.
@@ -2943,9 +2903,7 @@ class PlatformCapabilities:
                     if default_tenant_id and not self._configured_tenant_id:
                         members = await self._member_tenant_ids()
                         self._memberships_unknown = members is None
-                        self._tenant_id, self._tenant_error = _select_tenant(
-                            default_tenant_id, members
-                        )
+                        self._tenant_id, self._tenant_error = _select_tenant(default_tenant_id, members)
                     logger.debug("OpenAEV tenant: %s", self._tenant_id or "none")
             except Exception as exc:  # e.g. a 200 with a non-JSON proxy page
                 # Every tool depends on this probe: report, never raise.
@@ -2973,9 +2931,7 @@ class PlatformCapabilities:
             return None
         if not isinstance(data, list):
             return None
-        return [
-            str(t["tenant_id"]) for t in data if isinstance(t, dict) and t.get("tenant_id")
-        ]
+        return [str(t["tenant_id"]) for t in data if isinstance(t, dict) and t.get("tenant_id")]
 
     @property
     def base_url(self) -> str:
@@ -3519,10 +3475,7 @@ def _fmt_team(t: dict, base_url: str = "") -> str:
 
 
 def _fmt_player(p: dict, base_url: str = "") -> str:
-    name = (
-        f"{p.get('user_firstname', '')} {p.get('user_lastname', '')}".strip()
-        or p.get("user_email", "?")
-    )
+    name = f"{p.get('user_firstname', '')} {p.get('user_lastname', '')}".strip() or p.get("user_email", "?")
     user_id = p.get("user_id", "N/A")
     lines = [f"[Player] {name}"]
     lines.append(f"  ID: {user_id}")
@@ -3756,10 +3709,7 @@ def _collect_attack_pattern_ids(raw: object) -> list[str]:
             value = item.strip()
         elif isinstance(item, dict):
             value = str(
-                item.get("attack_pattern_external_id")
-                or item.get("external_id")
-                or item.get("attack_pattern_id")
-                or ""
+                item.get("attack_pattern_external_id") or item.get("external_id") or item.get("attack_pattern_id") or ""
             ).strip()
         if value and value not in seen:
             seen.add(value)
@@ -3793,9 +3743,7 @@ def _fmt_injector_contract(c: dict) -> str:
         lines.append(f"  Injector type: {c['injector_contract_injector_type']}")
     if c.get("injector_name"):
         lines.append(f"  Injector: {c['injector_name']}")
-    attack_ids = _collect_attack_pattern_ids(
-        c.get("injector_contract_attack_patterns_external_id")
-    )
+    attack_ids = _collect_attack_pattern_ids(c.get("injector_contract_attack_patterns_external_id"))
     for extra in _collect_attack_pattern_ids(c.get("injector_contract_attack_patterns")):
         if extra not in attack_ids:
             attack_ids.append(extra)
@@ -4211,8 +4159,7 @@ def _fmt_expectation_results_by_type(results: Any, *, subject: str = "", execute
         lines.append(f"[{family}] {status} - {label}")
         if total:
             lines.append(
-                f"  Targets: {success} success, {failed} failed, {partial} partial, "
-                f"{pending} pending (of {total})"
+                f"  Targets: {success} success, {failed} failed, {partial} partial, {pending} pending (of {total})"
             )
             rate = (success / total) * 100 if total else 0.0
             lines.append(f"  Success rate: {rate:.0f}% (pending counted as not-yet-successful)")
@@ -4273,11 +4220,7 @@ def _fmt_expectation_row(e: dict) -> str:
         lines.append(f"  Score: {score} / expected {expected} (SUCCESS needs score >= expected)")
 
     if e.get("inject_expectation_group") is not None:
-        mode = (
-            "at least one target must validate"
-            if e.get("inject_expectation_group")
-            else "all targets must validate"
-        )
+        mode = "at least one target must validate" if e.get("inject_expectation_group") else "all targets must validate"
         lines.append(f"  Validation mode: {mode}")
 
     platforms = e.get("inject_expectation_expected_security_platforms") or []
@@ -4333,11 +4276,7 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
     if isinstance(labels, dict):
         name = labels.get("en") or next(iter(labels.values()), None) or "?"
     else:
-        name = (
-            a.get("action_name")
-            or (a.get("injector_contract_labels") or {}).get("en")
-            or "?"
-        )
+        name = a.get("action_name") or (a.get("injector_contract_labels") or {}).get("en") or "?"
     action_id = a.get("injector_contract_id") or a.get("action_id") or "N/A"
     lines = [f"[Action] {name}"]
     lines.append(f"  action_id: {action_id}")
@@ -4382,9 +4321,7 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
             "executing it proves nothing about the security controls."
         )
     if a.get("action_author_name"):
-        lines.append(
-            f"  Author: {a['action_author_name']} ({a.get('action_author_type', '?')})"
-        )
+        lines.append(f"  Author: {a['action_author_name']} ({a.get('action_author_type', '?')})")
     # Producible finding/output types (action_providing on the FULL 'get' output).
     # Empty list: payload-based is a FORK CANDIDATE; native injectors cannot be
     # duplicated - reuse the id.
@@ -4427,9 +4364,7 @@ def _fmt_reporting(r: dict) -> str:
         lines.append(f"  Time range: {r['reporting_time_range']}")
     modules = r.get("reporting_modules") or []
     if modules:
-        types = [
-            m.get("module_type", "?") if isinstance(m, dict) else str(m) for m in modules
-        ]
+        types = [m.get("module_type", "?") if isinstance(m, dict) else str(m) for m in modules]
         lines.append(f"  Modules ({len(types)}): {', '.join(types)}")
     schedules = r.get("reporting_schedules") or []
     if schedules:
@@ -4453,9 +4388,7 @@ def _fmt_reporting_generation(g: dict) -> str:
     if g.get("reporting_generation_error"):
         lines.append(f"  Error: {str(g['reporting_generation_error'])[:300]}")
     if status == "SUCCESS":
-        lines.append(
-            f"  Download: use action='download' with generation_id={gen_id}"
-        )
+        lines.append(f"  Download: use action='download' with generation_id={gen_id}")
     return "\n".join(lines)
 
 

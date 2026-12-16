@@ -114,13 +114,16 @@ async def test_stale_ref_counter_not_incremented_within_same_run():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis()
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (
             None,
@@ -158,13 +161,16 @@ async def test_same_id_probed_as_multiple_types_counts_once_per_run():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis()
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (
             None,
@@ -200,9 +206,7 @@ async def test_sustained_stale_warning_emitted_at_threshold(caplog):
             await _one_run_404(ctx, url)
 
     warning_records = [r for r in caplog.records if r.levelname == "WARNING"]
-    stale_warnings = [
-        r for r in warning_records if "sustained stale reference" in r.message.lower()
-    ]
+    stale_warnings = [r for r in warning_records if "sustained stale reference" in r.message.lower()]
     assert stale_warnings, "Expected a sustained-stale-reference WARNING at threshold"
     assert "3118fce1" in stale_warnings[0].message
     assert integration_id in stale_warnings[0].message
@@ -226,9 +230,7 @@ async def test_no_warning_below_threshold(caplog):
             await _one_run_404(ctx, url)
 
     stale_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "sustained stale reference" in r.message.lower()
+        r for r in caplog.records if r.levelname == "WARNING" and "sustained stale reference" in r.message.lower()
     ]
     assert not stale_warnings, "No sustained-stale WARNING expected below threshold"
 
@@ -239,13 +241,16 @@ async def test_no_counter_without_integration_id():
     url = "https://api.notion.com/v1/databases/3118fce1-7f2a-803b-acb2-000be1f827c2"
     fake_redis = _make_fake_redis()
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (
             None,
@@ -269,12 +274,15 @@ async def test_redis_failure_does_not_raise():
     async def _broken_redis():
         raise ConnectionError("Redis unavailable")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        side_effect=_broken_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            side_effect=_broken_redis,
+        ),
     ):
         mock_request.return_value = (
             None,
@@ -360,16 +368,12 @@ async def test_request_meta_fires_stale_ref_counter(caplog):
         with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
             async with ctx.client() as client:
                 with patch.object(client, "get", return_value=fake_resp):
-                    _, _, status_code, _ = await ctx.request_meta(
-                        client, "get", url, "Notion", "resolve data source"
-                    )
+                    _, _, status_code, _ = await ctx.request_meta(client, "get", url, "Notion", "resolve data source")
             await asyncio.sleep(0)
 
     assert status_code == 404
     stale_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "sustained stale reference" in r.message.lower()
+        r for r in caplog.records if r.levelname == "WARNING" and "sustained stale reference" in r.message.lower()
     ]
     assert stale_warnings, "request_meta() should trigger the stale-ref WARNING too"
 
@@ -413,13 +417,16 @@ async def test_api_call_suppressed_when_counter_at_threshold():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -438,13 +445,16 @@ async def test_api_call_suppressed_when_counter_above_threshold():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD + 5)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -461,13 +471,16 @@ async def test_api_call_proceeds_when_counter_below_threshold():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD - 1)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -491,12 +504,15 @@ async def test_api_call_proceeds_when_redis_unavailable_during_pre_check():
     async def _broken_redis():
         raise ConnectionError("Redis unavailable")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        side_effect=_broken_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            side_effect=_broken_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -518,13 +534,16 @@ async def test_in_run_cache_populated_on_first_stale_skip():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -554,13 +573,16 @@ async def test_same_id_different_types_uses_per_run_check_cache():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -587,22 +609,20 @@ async def test_concurrent_probes_share_single_redis_get():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
-            results = await asyncio.gather(
-                *[
-                    ctx.request(client, "get", url, "Notion", "probe")
-                    for _ in range(5)
-                ]
-            )
+            results = await asyncio.gather(*[ctx.request(client, "get", url, "Notion", "probe") for _ in range(5)])
 
     mock_request.assert_not_called()
     assert fake_redis._pipe.execute.call_count == 1
@@ -622,13 +642,16 @@ async def test_suppression_honours_expected_statuses_contract():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -683,13 +706,16 @@ async def test_suppression_warning_logged(caplog):
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ), patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         with caplog.at_level(logging.WARNING, logger="app.integrations.providers.notion"):
@@ -697,9 +723,7 @@ async def test_suppression_warning_logged(caplog):
                 await ctx.request(client, "get", url, "Notion", "retrieve data source")
 
     suppression_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "cross-run-stale" in r.message.lower()
+        r for r in caplog.records if r.levelname == "WARNING" and "cross-run-stale" in r.message.lower()
     ]
     assert suppression_warnings, "Expected a cross-run-stale suppression WARNING"
 
@@ -718,17 +742,18 @@ async def test_recovery_probe_allowed_after_recheck_window():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     # Remaining TTL small enough that age >= recheck window.
     stale_age_ttl = _STALE_REF_REDIS_TTL_SECS - _STALE_REF_RECHECK_SECS
-    fake_redis = _make_fake_redis_at_count(
-        _STALE_REF_WARN_THRESHOLD, ttl=stale_age_ttl
-    )
+    fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=stale_age_ttl)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -748,13 +773,16 @@ async def test_suppressed_when_bump_is_fresh_within_recheck_window():
     fresh_ttl = _STALE_REF_REDIS_TTL_SECS - _STALE_REF_RECHECK_SECS + 60
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=fresh_ttl)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
@@ -772,13 +800,16 @@ async def test_fail_open_when_ttl_unreadable():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=-2)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -798,18 +829,10 @@ def test_unambiguous_resource_path_children_is_blocks_only():
     cached as a missing resource).
     """
     rid = "2468fce1-7f2a-8051-b06a-dd7b6a9c3898"
-    assert NotionContext._is_unambiguous_resource_path(
-        f"https://api.notion.com/v1/blocks/{rid}/children"
-    )
-    assert NotionContext._is_unambiguous_resource_path(
-        f"https://api.notion.com/v1/databases/{rid}"
-    )
-    assert not NotionContext._is_unambiguous_resource_path(
-        f"https://api.notion.com/v1/pages/{rid}/children"
-    )
-    assert not NotionContext._is_unambiguous_resource_path(
-        f"https://api.notion.com/v1/data_sources/{rid}/children"
-    )
+    assert NotionContext._is_unambiguous_resource_path(f"https://api.notion.com/v1/blocks/{rid}/children")
+    assert NotionContext._is_unambiguous_resource_path(f"https://api.notion.com/v1/databases/{rid}")
+    assert not NotionContext._is_unambiguous_resource_path(f"https://api.notion.com/v1/pages/{rid}/children")
+    assert not NotionContext._is_unambiguous_resource_path(f"https://api.notion.com/v1/data_sources/{rid}/children")
     assert not NotionContext._is_unambiguous_resource_path(
         f"https://api.notion.com/v1/pages/{rid}/properties/some_prop"
     )
@@ -830,13 +853,16 @@ async def test_success_clears_stale_counter_below_threshold():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD - 1)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -860,13 +886,16 @@ async def test_recovery_probe_success_clears_counter():
     stale_age_ttl = _STALE_REF_REDIS_TTL_SECS - _STALE_REF_RECHECK_SECS
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=stale_age_ttl)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {}), None)
         ctx = NotionContext("token", integration_id=integration_id)
@@ -886,13 +915,16 @@ async def test_failed_probe_does_not_clear_counter():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD - 1)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (
             None,
@@ -924,9 +956,7 @@ async def test_request_meta_success_clears_stale_counter():
         ctx = NotionContext("token", integration_id=integration_id)
         async with ctx.client() as client:
             with patch.object(client, "get", return_value=ok_resp):
-                resp, err, _, _ = await ctx.request_meta(
-                    client, "get", url, "Notion", "retrieve database"
-                )
+                resp, err, _, _ = await ctx.request_meta(client, "get", url, "Notion", "retrieve database")
         await asyncio.sleep(0)
 
     assert err is None
@@ -1024,13 +1054,16 @@ async def test_pre_check_not_applied_to_post_requests():
     integration_id = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD + 10)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request",
-        new_callable=AsyncMock,
-    ) as mock_request, patch(
-        "app.core.redis.redis_client",
-        new_callable=AsyncMock,
-        return_value=fake_redis,
+    with (
+        patch(
+            "app.integrations.providers.notion._common.safe_request",
+            new_callable=AsyncMock,
+        ) as mock_request,
+        patch(
+            "app.core.redis.redis_client",
+            new_callable=AsyncMock,
+            return_value=fake_redis,
+        ),
     ):
         mock_request.return_value = (MagicMock(is_success=True, json=lambda: {"results": []}), None)
         ctx = NotionContext("token", integration_id=integration_id)

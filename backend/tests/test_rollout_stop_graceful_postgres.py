@@ -50,12 +50,19 @@ async def test_the_hold_repair_keeps_a_leased_rows_updated_at_through_the_flush(
     async with _temp_database() as sessions:
         async with sessions() as db:
             leased = OrchestrationExecution(
-                adapter="sub_agent", state="running", payload=_held(now), lease_owner="worker-old",
-                lease_expires_at=now + timedelta(seconds=50), deadline_at=now - timedelta(minutes=5),
+                adapter="sub_agent",
+                state="running",
+                payload=_held(now),
+                lease_owner="worker-old",
+                lease_expires_at=now + timedelta(seconds=50),
+                deadline_at=now - timedelta(minutes=5),
                 updated_at=heard,
             )
             unleased = OrchestrationExecution(
-                adapter="sub_agent", state="pending", payload=_held(now), deadline_at=now - timedelta(minutes=5),
+                adapter="sub_agent",
+                state="pending",
+                payload=_held(now),
+                deadline_at=now - timedelta(minutes=5),
                 updated_at=heard,
             )
             db.add_all([leased, unleased])
@@ -84,13 +91,22 @@ async def test_a_gone_workers_row_past_its_deadline_is_left_to_the_deadline_swee
     async with _temp_database() as sessions:
         async with sessions() as db:
             overdue = OrchestrationExecution(
-                adapter="sub_agent", state="running", payload={}, lease_owner="worker-old",
-                lease_expires_at=now - timedelta(seconds=10), deadline_at=now - timedelta(minutes=1),
+                adapter="sub_agent",
+                state="running",
+                payload={},
+                lease_owner="worker-old",
+                lease_expires_at=now - timedelta(seconds=10),
+                deadline_at=now - timedelta(minutes=1),
             )
             on_time = OrchestrationExecution(
-                adapter="sub_agent", state="running", payload={}, lease_owner="worker-old",
-                lease_expires_at=now - timedelta(seconds=10), deadline_at=now + timedelta(minutes=30),
-                attempt_count=1, max_attempts=4,
+                adapter="sub_agent",
+                state="running",
+                payload={},
+                lease_owner="worker-old",
+                lease_expires_at=now - timedelta(seconds=10),
+                deadline_at=now + timedelta(minutes=30),
+                attempt_count=1,
+                max_attempts=4,
             )
             db.add_all([overdue, on_time])
             await db.commit()

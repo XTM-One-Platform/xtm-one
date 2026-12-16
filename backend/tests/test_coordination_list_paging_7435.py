@@ -145,9 +145,7 @@ async def test_page_fits_the_tool_result_cap_and_names_the_rows_shown(monkeypatc
 
 @pytest.mark.asyncio
 async def test_shared_state_page_fits_the_tool_result_cap(monkeypatch):
-    rows = [
-        {"key": f"k-{i:03d}", "label": "x" * 200, "status": "active", "is_stale": False} for i in range(200)
-    ]
+    rows = [{"key": f"k-{i:03d}", "label": "x" * 200, "status": "active", "is_stale": False} for i in range(200)]
 
     async def _list(**kwargs):
         start, size = kwargs["offset"], kwargs["limit"]
@@ -206,9 +204,7 @@ def test_status_schema_accepts_several_statuses():
 
 @pytest.mark.asyncio
 async def test_list_shared_state_pages_and_states_the_cut(monkeypatch):
-    rows = [
-        {"key": f"k-{i:03d}", "label": None, "status": "active", "is_stale": False} for i in range(70)
-    ]
+    rows = [{"key": f"k-{i:03d}", "label": None, "status": "active", "is_stale": False} for i in range(70)]
     counted: list[dict] = []
 
     async def _list(**kwargs):
@@ -228,9 +224,7 @@ async def test_list_shared_state_pages_and_states_the_cut(monkeypatch):
         "showing 1-50 of 70 active shared state entries, offset=50 for the next page."
     )
     second = await _call(executor, "list_shared_state", offset=50)
-    assert second.content.splitlines()[0].startswith(
-        "showing 51-70 of 70 active shared state entries, the last page."
-    )
+    assert second.content.splitlines()[0].startswith("showing 51-70 of 70 active shared state entries, the last page.")
     keys = re.findall(r"`(k-\d+)`", first.content) + re.findall(r"`(k-\d+)`", second.content)
     assert keys == [r["key"] for r in rows]
     assert counted[0]["status"] == "active"

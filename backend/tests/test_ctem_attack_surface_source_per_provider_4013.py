@@ -26,4 +26,3 @@ def test_a_host_no_provider_is_named_for_falls_back_to_the_pass_providers() -> N
     source, keys = surface.signal_source([], "shodan")
     assert source == "shodan"
     assert keys == {ctem_signals.SOURCE_KEY_EVIDENCE: "shodan:pass"}
-

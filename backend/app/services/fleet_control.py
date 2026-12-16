@@ -69,9 +69,7 @@ from app.services.assignment_pause import (
 )
 from app.services.fleets import FleetActionRefusedError, fleet_members
 
-RESUME_REFUSED_DURING_STOP = (
-    "An emergency stop is in effect. Lift it (profile menu or banner) before resuming a fleet."
-)
+RESUME_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resuming a fleet."
 ENABLE_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before enabling a fleet."
 ENABLE_NOTHING_TO_ENABLE = "Every automation of this fleet is already on."
 
@@ -190,7 +188,9 @@ async def resume_fleet(
         if not a.enabled and a.paused_reason == FLEET_PAUSE_REASON
     ]
     for assignment in resumed:
-        await resume_assignment(db, assignment=assignment, user=actor, request=request, note=f"Fleet '{fleet.name}' resumed")
+        await resume_assignment(
+            db, assignment=assignment, user=actor, request=request, note=f"Fleet '{fleet.name}' resumed"
+        )
     return FleetControlOutcome(changed=len(resumed), names=tuple(a.name for a in resumed))
 
 

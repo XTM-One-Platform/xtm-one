@@ -60,9 +60,7 @@ from app.tools import agent_loop as al
 # backticks, no Markdown) so it only matches actual Python ``except``
 # statements — not the new explanatory comment blocks that mention
 # ``except BaseException`` in prose to document what the fix replaced.
-_HAS_BASEEXCEPTION_CATCH = re.compile(
-    r"(?m)^[ \t]+except[ \t]+BaseException(?:[ \t]+as[ \t]+\w+)?[ \t]*:"
-)
+_HAS_BASEEXCEPTION_CATCH = re.compile(r"(?m)^[ \t]+except[ \t]+BaseException(?:[ \t]+as[ \t]+\w+)?[ \t]*:")
 
 
 def _assert_split_convention(body: str, *, where: str) -> None:
@@ -142,8 +140,7 @@ def test_streaming_path_llm_call_uses_split_handlers():
     # ``_iter_error``).
     anchor = "_end_aborted_generation(_gen_ctx, _gen_exc, _usage_sink, _merge_usage)"
     assert anchor in source, (
-        "expected to find the streaming-path generation close call "
-        f"({anchor!r}) inside run_agent_loop"
+        f"expected to find the streaming-path generation close call ({anchor!r}) inside run_agent_loop"
     )
     # Carve a sliding window of source around the anchor — 1500 chars
     # either side covers the full ``except asyncio.CancelledError`` +
@@ -151,9 +148,7 @@ def test_streaming_path_llm_call_uses_split_handlers():
     # the ``raise`` statements.
     idx = source.find(anchor)
     window = source[max(0, idx - 1500) : idx + 1500]
-    _assert_split_convention(
-        window, where="run_agent_loop streaming-path LLM-call error handler"
-    )
+    _assert_split_convention(window, where="run_agent_loop streaming-path LLM-call error handler")
 
 
 def test_non_streaming_path_llm_call_uses_split_handlers():
@@ -174,9 +169,7 @@ def test_non_streaming_path_llm_call_uses_split_handlers():
     )
     idx = source.find(anchor)
     window = source[max(0, idx - 1500) : idx + 1500]
-    _assert_split_convention(
-        window, where="run_agent_loop non-streaming-path LLM-call error handler"
-    )
+    _assert_split_convention(window, where="run_agent_loop non-streaming-path LLM-call error handler")
 
 
 def test_iteration_span_finally_uses_split_handlers():
@@ -191,12 +184,7 @@ def test_iteration_span_finally_uses_split_handlers():
     # Anchor on the iteration-span error capture (the variable name is
     # unique to this site).
     anchor = "_iter_error = _exc"
-    assert anchor in source, (
-        "expected to find the iteration-span error capture "
-        f"({anchor!r}) inside run_agent_loop"
-    )
+    assert anchor in source, f"expected to find the iteration-span error capture ({anchor!r}) inside run_agent_loop"
     idx = source.find(anchor)
     window = source[max(0, idx - 1500) : idx + 1500]
-    _assert_split_convention(
-        window, where="run_agent_loop iteration-span error handler"
-    )
+    _assert_split_convention(window, where="run_agent_loop iteration-span error handler")

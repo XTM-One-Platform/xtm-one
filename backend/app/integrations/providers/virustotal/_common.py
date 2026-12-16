@@ -248,8 +248,7 @@ def format_common_attributes(attrs: dict[str, Any]) -> list[str]:
     votes = attrs.get("total_votes")
     if isinstance(votes, dict) and (votes.get("harmless") or votes.get("malicious")):
         lines.append(
-            f"Community votes: {as_int(votes.get('harmless'))} harmless / "
-            f"{as_int(votes.get('malicious'))} malicious"
+            f"Community votes: {as_int(votes.get('harmless'))} harmless / {as_int(votes.get('malicious'))} malicious"
         )
     tags = attrs.get("tags")
     if isinstance(tags, list) and tags:

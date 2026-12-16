@@ -131,7 +131,11 @@ class Stabilised:
             CAMERA_MOTION: self.camera_motion,
             RESIDUAL_CAMERA_MOTION: self.residual_camera_motion,
         }
-        record = {key: (round(value, 4) if isinstance(value, float) else value) for key, value in values.items() if value is not None}
+        record = {
+            key: (round(value, 4) if isinstance(value, float) else value)
+            for key, value in values.items()
+            if value is not None
+        }
         if self.maps:
             record[MAPS] = self.maps
         return record
@@ -201,7 +205,9 @@ def drift(homographies: list[Any], size: tuple[int, int]) -> float:
     from app.services.video_studio.tracking import project
 
     corners = _corners(size)
-    largest = max((float(np.linalg.norm(project(h, corners) - corners, axis=1).max()) for h in homographies), default=0.0)
+    largest = max(
+        (float(np.linalg.norm(project(h, corners) - corners, axis=1).max()) for h in homographies), default=0.0
+    )
     return largest / math.hypot(*size)
 
 
@@ -326,7 +332,9 @@ def _drawn(rgb: Any, matrix: Any, size: tuple[int, int]) -> Any:
     from PIL import Image
 
     picture = Image.fromarray(rgb)
-    return picture.transform(size, Image.Transform.PERSPECTIVE, _coefficients(matrix), resample=Image.Resampling.BICUBIC)
+    return picture.transform(
+        size, Image.Transform.PERSPECTIVE, _coefficients(matrix), resample=Image.Resampling.BICUBIC
+    )
 
 
 def _motion(first: Any, last: Any) -> float:
@@ -371,7 +379,9 @@ def _camera_step(tracker: Any, grey: Any) -> Any:
         return TrackStep(None, proposal.best, proposal.followed, proposal.followed)
     corners = _corners(tracker.size)
     were = project(tracker.homography, corners)
-    moved = [float(np.linalg.norm(project(plane.homography, corners) - were, axis=1).max()) for plane in proposal.planes]
+    moved = [
+        float(np.linalg.norm(project(plane.homography, corners) - were, axis=1).max()) for plane in proposal.planes
+    ]
     return tracker.adopt(proposal, int(np.argmin(moved)))
 
 
@@ -393,7 +403,9 @@ def background_motion(first: Any, last: Any) -> float | None:
     return camera_share(step.homography, tracker.size) if step.found else None
 
 
-async def estimate(video_path: str, *, size: tuple[int, int], fps: float) -> tuple[list[Any], Any, Any, Stabilised | None]:
+async def estimate(
+    video_path: str, *, size: tuple[int, int], fps: float
+) -> tuple[list[Any], Any, Any, Stabilised | None]:
     """Each frame's homography against frame 0 at *size* (the small frames), the first and last small frames.
 
     The last item is a :class:`Stabilised` saying why the camera could not be
@@ -437,7 +449,12 @@ async def estimate(video_path: str, *, size: tuple[int, int], fps: float) -> tup
                 homographies.append(step.homography)
             last = rgb
     if len(homographies) < 2:
-        return homographies, first, last, Stabilised(False, frames=len(homographies), reason="the take has a single frame")
+        return (
+            homographies,
+            first,
+            last,
+            Stabilised(False, frames=len(homographies), reason="the take has a single frame"),
+        )
     return homographies, first, last, None
 
 
@@ -487,7 +504,9 @@ async def stabilise(video_path: str, out_path: str, *, keep: list[Any] | None = 
                 f"(a window holding the whole screen keeps only {kept:.0%} of the frame)"
             )
             return outcome
-        outcome.reason = f"its camera drifted {drifted:.1%} of the frame: locking it would keep only {kept:.0%} of the frame"
+        outcome.reason = (
+            f"its camera drifted {drifted:.1%} of the frame: locking it would keep only {kept:.0%} of the frame"
+        )
         return outcome
     outcome.kept_share = round(window.share, 4)
     # The residual, on the small frames: the first and the last drawn as the stabilised take draws them.
@@ -498,7 +517,9 @@ async def stabilise(video_path: str, out_path: str, *, keep: list[Any] | None = 
     outcome.residual_motion = residual
     outcome.residual_camera_motion = await asyncio.to_thread(background_motion, steady_first, steady_last)
     if raw_motion is not None and residual > raw_motion - MIN_GAIN:
-        outcome.reason = f"locking its camera would not make it steadier (its motion {raw_motion:.2f} -> {residual:.2f})"
+        outcome.reason = (
+            f"locking its camera would not make it steadier (its motion {raw_motion:.2f} -> {residual:.2f})"
+        )
         return outcome
     maps = [h @ window.to_frame() for h in full]
 
@@ -533,7 +554,9 @@ async def measure_camera(video_path: str) -> tuple[float | None, str | None]:
         return None, "the take's size could not be read"
     scale = min(1.0, ESTIMATE_SIDE / max(width, height))
     small = (max(16, round(width * scale / 2) * 2), max(16, round(height * scale / 2) * 2))
-    homographies, _first, _last, lost = await estimate(video_path, size=small, fps=float(getattr(info, "fps", None) or 24.0))
+    homographies, _first, _last, lost = await estimate(
+        video_path, size=small, fps=float(getattr(info, "fps", None) or 24.0)
+    )
     if lost is not None:
         return None, lost.reason
     return camera_share(homographies[-1], small), None

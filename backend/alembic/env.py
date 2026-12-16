@@ -49,9 +49,7 @@ def do_run_migrations(connection):
         # Read before the first pending migration moves ``alembic_version``: a
         # contract migration needs the release this run STARTED from, the one
         # the replicas being replaced still run (``applied_before_this_run``).
-        config.attributes[STARTING_HEADS_ATTRIBUTE] = tuple(
-            context.get_context().get_current_heads()
-        )
+        config.attributes[STARTING_HEADS_ATTRIBUTE] = tuple(context.get_context().get_current_heads())
         context.run_migrations()
 
 

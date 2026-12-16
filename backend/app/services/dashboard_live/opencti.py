@@ -490,7 +490,9 @@ def _distribution_items(native: dict, items: list[dict], base_url: str) -> list[
                     "entityType": entity.get("entity_type"),
                     "key": raw if raw != label and isinstance(raw, str) else None,
                     # A restricted entity is not opened, as OpenCTI's bars do not.
-                    "link": link(base_url, f"/dashboard/id/{quote(str(node_id), safe='')}") if node_id and label != "Restricted" else None,
+                    "link": link(base_url, f"/dashboard/id/{quote(str(node_id), safe='')}")
+                    if node_id and label != "Restricted"
+                    else None,
                 },
             )
         )
@@ -515,7 +517,12 @@ def _chart_preset(native: dict) -> dict | None:
     interval = parameters.get("interval") or "day"
     legend = "bottom" if parameters.get("legend") else "off"
     stack = {"stackMode": "stacked"} if parameters.get("stacked") else {}
-    axes = {"dateFormat": _DATE_FORMATS.get(interval, "date"), "hideAxisLines": True, "gridLines": "horizontal", "xAxisFontSize": 12}
+    axes = {
+        "dateFormat": _DATE_FORMATS.get(interval, "date"),
+        "hideAxisLines": True,
+        "gridLines": "horizontal",
+        "xAxisFontSize": 12,
+    }
     if widget_type in ("line", "area"):
         options = {
             **_CHART, **axes, "yAxisFontSize": 14, "legendDisplay": legend, "lineWidth": 2, "markerDisplay": "off",
@@ -530,7 +537,15 @@ def _chart_preset(native: dict) -> dict | None:
         # the column width is the chart library's default (70%).
         return {
             "view": "xtm.column",
-            "options": {**_CHART, **axes, **stack, "legendDisplay": legend, "barRadius": 4, "barSize": 70, "crowdedLabels": "rotate"},
+            "options": {
+                **_CHART,
+                **axes,
+                **stack,
+                "legendDisplay": legend,
+                "barRadius": 4,
+                "barSize": 70,
+                "crowdedLabels": "rotate",
+            },
         }
     if widget_type == "horizontal-bar":
         options = {
@@ -775,7 +790,9 @@ def _cell(node: dict, attribute: str) -> object:
     if attribute == "createdBy":
         return (node.get("createdBy") or {}).get("name") if isinstance(node.get("createdBy"), dict) else None
     if attribute == "creators":
-        return ", ".join(str(c.get("name")) for c in node.get("creators") or [] if isinstance(c, dict) and c.get("name"))
+        return ", ".join(
+            str(c.get("name")) for c in node.get("creators") or [] if isinstance(c, dict) and c.get("name")
+        )
     if attribute == "x_opencti_workflow_id":
         # ``ItemStatus``: the status' template, else "Disabled" when the type has no workflow, else "Unknown".
         template = (node.get("status") or {}).get("template") if isinstance(node.get("status"), dict) else None
@@ -783,7 +800,11 @@ def _cell(node: dict, attribute: str) -> object:
             return {"label": template.get("name"), "color": template.get("color")}
         return {"label": "Disabled" if node.get("workflowEnabled") is not True else "Unknown"}
     if attribute == "objectLabel":
-        return [{"label": lab.get("value"), "color": lab.get("color")} for lab in node.get("objectLabel") or [] if isinstance(lab, dict)]
+        return [
+            {"label": lab.get("value"), "color": lab.get("color")}
+            for lab in node.get("objectLabel") or []
+            if isinstance(lab, dict)
+        ]
     if attribute == "objectMarking":
         return [c for c in (marking_chip(m) for m in node.get("objectMarking") or []) if c]
     if attribute == "killChainPhases":
@@ -794,8 +815,13 @@ def _cell(node: dict, attribute: str) -> object:
             for p in node.get("killChainPhases") or []
             if isinstance(p, dict) and p.get("phase_name")
         }
-        ordered = sorted(phases.items(), key=lambda item: (str(item[0][1] or ""), item[1] if isinstance(item[1], int) else 1_000))
-        return [{"label": name, "group": chain, "rank": rank if isinstance(rank, int) else None} for (name, chain), rank in ordered]
+        ordered = sorted(
+            phases.items(), key=lambda item: (str(item[0][1] or ""), item[1] if isinstance(item[1], int) else 1_000)
+        )
+        return [
+            {"label": name, "group": chain, "rank": rank if isinstance(rank, int) else None}
+            for (name, chain), rank in ordered
+        ]
     value = node.get(attribute)
     if isinstance(value, list):
         return ", ".join(str(v) for v in value if isinstance(v, str | int | float))
@@ -806,7 +832,11 @@ def _columns(native: dict, relationships: bool) -> list[tuple[str, str, str]]:
     """The list's columns: its own (``selection.columns``) or OpenCTI's defaults, at most :data:`MAX_COLUMNS`."""
     configured = native["dataSelection"][0].get("columns") or []
     defaults = dict(_RELATIONSHIP_COLUMNS if relationships else _ENTITY_COLUMNS)
-    pairs = [(c["attribute"], c.get("label") or defaults.get(c["attribute"]) or c["attribute"]) for c in configured if c.get("attribute")]
+    pairs = [
+        (c["attribute"], c.get("label") or defaults.get(c["attribute"]) or c["attribute"])
+        for c in configured
+        if c.get("attribute")
+    ]
     chosen = list(dict(pairs or (_RELATIONSHIP_COLUMNS if relationships else _ENTITY_COLUMNS)).items())
     return [(key, label, _kind(key)) for key, label in chosen[:MAX_COLUMNS]]
 
@@ -919,7 +949,10 @@ def _preset(native: dict) -> dict | None:
         # type ("Entities number"), its own title written in the body beside the difference.
         header = _NUMBER_TITLES.get(str(native.get("perspective")), "Entities number")
         label = ((native.get("parameters") or {}).get("title") or "").strip() or header
-        return {"view": "xtm.singlevalue", "options": {"valueStyle": "difference", "headerTitle": header, "topLabel": label[:120]}}
+        return {
+            "view": "xtm.singlevalue",
+            "options": {"valueStyle": "difference", "headerTitle": header, "topLabel": label[:120]},
+        }
     if widget_type == "list":
         # The DataTable's widget variant: a 42 px header, 48 px rows, an arrow column (a tertiary icon button,
         # in the primary colour).
@@ -953,7 +986,6 @@ def _preset(native: dict) -> dict | None:
     return _chart_preset(native)
 
 
-
 def presentation(native: dict) -> dict | None:
     """OpenCTI's look of a widget type as a visualization's options (``dashboard_live.presentation_of``), its
     title written as OpenCTI writes it: each word's first letter up (``CardTitle``)."""
@@ -969,14 +1001,20 @@ def presentation(native: dict) -> dict | None:
         if view is None:
             return None
         preset = {"view": view, "options": {}}
-    return {**preset, "options": {**preset["options"], "titleStyle": "capitalize", "emptyMessage": "found", "accentColor": "brand"}}
+    return {
+        **preset,
+        "options": {**preset["options"], "titleStyle": "capitalize", "emptyMessage": "found", "accentColor": "brand"},
+    }
+
 
 _SAVED_FILTER = "query XtmOneSavedFilter($id: ID!) { savedFilter(id: $id) { filters } }"
 #: A selection's saved filter ids, and the filters each stands for.
 _SAVED_FILTERS = (("filters_id", "filters"), ("dynamicFrom_id", "dynamicFrom"), ("dynamicTo_id", "dynamicTo"))
 
 
-async def resolve_saved_filters(client, native: dict, cache: dict[str, dict] | None = None, *, keep_unreadable: bool = False) -> dict:
+async def resolve_saved_filters(
+    client, native: dict, cache: dict[str, dict] | None = None, *, keep_unreadable: bool = False
+) -> dict:
     """*native* with each saved filter it names read and put in its place (``resolveSavedFiltersInDataSelection``),
     through *client* - the viewer's own access. A saved filter they cannot read stops the widget (``access_denied``);
     one OpenCTI answers unreadably, or with filters a widget may not hold, is an ``upstream_error``. *cache* keeps
@@ -1006,7 +1044,9 @@ async def resolve_saved_filters(client, native: dict, cache: dict[str, dict] | N
             if not isinstance(record, dict) or not isinstance(record.get("filters"), str):
                 raise LiveError("access_denied")
             try:
-                found[saved_id] = check_filter_group(json.loads(record["filters"][:100_000]), style="opencti", operators=OPERATORS, where="savedFilter")
+                found[saved_id] = check_filter_group(
+                    json.loads(record["filters"][:100_000]), style="opencti", operators=OPERATORS, where="savedFilter"
+                )
             except (ValueError, NativeError):
                 raise LiveError("upstream_error") from None
         except LiveError:
@@ -1052,7 +1092,11 @@ def under_ceiling(native: dict, excluded: list[str]) -> dict:
     for selection in limited.get("dataSelection") or []:
         if not isinstance(selection, dict):
             continue
-        group = selection.get("filters") if isinstance(selection.get("filters"), dict) else {"mode": "and", "filters": [], "filterGroups": []}
+        group = (
+            selection.get("filters")
+            if isinstance(selection.get("filters"), dict)
+            else {"mode": "and", "filters": [], "filterGroups": []}
+        )
         selection["filters"] = {
             "mode": "and",
             "filters": [{"key": ["objectMarking"], "values": excluded, "operator": "not_eq", "mode": "and"}],
@@ -1076,7 +1120,9 @@ def mask_restricted(answer: object, excluded: set[str]) -> object:
 
     def marked(value: object) -> bool:
         markings = value.get("objectMarking") if isinstance(value, dict) else None
-        return isinstance(markings, list) and any(isinstance(m, dict) and str(m.get("id")) in excluded for m in markings)
+        return isinstance(markings, list) and any(
+            isinstance(m, dict) and str(m.get("id")) in excluded for m in markings
+        )
 
     def walk(value: object) -> object:
         if isinstance(value, list):
@@ -1084,14 +1130,21 @@ def mask_restricted(answer: object, excluded: set[str]) -> object:
         if not isinstance(value, dict):
             return value
         out = {
-            key: dict(_RESTRICTED, name="Restricted") if key in ("from", "to", "entity", "createdBy") and marked(item) else walk(item)
+            key: dict(_RESTRICTED, name="Restricted")
+            if key in ("from", "to", "entity", "createdBy") and marked(item)
+            else walk(item)
             for key, item in value.items()
         }
         ends = [out.get("from"), out.get("to")]
-        masked = [isinstance(end, dict) and end.get("id") is None and end.get("entity_type") == "Restricted" for end in ends]
+        masked = [
+            isinstance(end, dict) and end.get("id") is None and end.get("entity_type") == "Restricted" for end in ends
+        ]
         if any(masked) and isinstance(out.get("representative"), dict):
             names = [(end.get("representative") or {}).get("main") if isinstance(end, dict) else None for end in ends]
-            out["representative"] = {"main": f"{names[0] or 'Restricted'} \u27a1\ufe0f {names[1] or 'Restricted'}", "secondary": None}
+            out["representative"] = {
+                "main": f"{names[0] or 'Restricted'} \u27a1\ufe0f {names[1] or 'Restricted'}",
+                "secondary": None,
+            }
         return out
 
     return walk(answer)
@@ -1099,9 +1152,15 @@ def mask_restricted(answer: object, excluded: set[str]) -> object:
 
 async def _excluded_markings(client, ceiling: tuple[str, ...]) -> list[str]:
     """The markings to leave out under *ceiling*, read from the platform; every one when they cannot be read."""
-    answer = await request_json("POST", f"{client.base_url}/graphql", client.headers, json_body={"query": _MARKINGS}, what="OpenCTI")
+    answer = await request_json(
+        "POST", f"{client.base_url}/graphql", client.headers, json_body={"query": _MARKINGS}, what="OpenCTI"
+    )
     data = answer.get("data") if isinstance(answer, dict) and isinstance(answer.get("data"), dict) else {}
-    edges = (data.get("markingDefinitions") or {}).get("edges") if isinstance(data.get("markingDefinitions"), dict) else None
+    edges = (
+        (data.get("markingDefinitions") or {}).get("edges")
+        if isinstance(data.get("markingDefinitions"), dict)
+        else None
+    )
     if not isinstance(edges, list):
         # Never more than the ceiling allows: without the list, nothing marked is read.
         raise LiveError("upstream_error")

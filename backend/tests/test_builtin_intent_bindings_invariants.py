@@ -47,13 +47,10 @@ class TestEditingIntentExpansion:
         rows = _expand_editing_intent_bindings()
         by_intent: dict[str, set[str]] = {}
         for row in rows:
-            by_intent.setdefault(row["intent_name"], set()).add(
-                row["intent_description"]
-            )
+            by_intent.setdefault(row["intent_name"], set()).add(row["intent_description"])
         for intent_name, descriptions in by_intent.items():
             assert len(descriptions) == 1, (
-                f"editing intent {intent_name!r} has divergent "
-                f"descriptions across verticals: {sorted(descriptions)}"
+                f"editing intent {intent_name!r} has divergent descriptions across verticals: {sorted(descriptions)}"
             )
 
     @pytest.mark.parametrize(
@@ -65,14 +62,8 @@ class TestEditingIntentExpansion:
         assistant declared in ``_EDITING_INTENT_AGENTS`` exactly once
         (CTI, AEV, FIMI today).
         """
-        rows = [
-            row
-            for row in BUILTIN_INTENT_BINDINGS
-            if row["intent_name"] == intent_name
-        ]
-        slugs_verticals = {
-            (row["agent_slug"], row["vertical"]) for row in rows
-        }
+        rows = [row for row in BUILTIN_INTENT_BINDINGS if row["intent_name"] == intent_name]
+        slugs_verticals = {(row["agent_slug"], row["vertical"]) for row in rows}
         expected = set(_EDITING_INTENT_AGENTS)
         assert slugs_verticals == expected, (
             f"editing intent {intent_name!r} must be wired against "
@@ -86,11 +77,7 @@ class TestEditingIntentExpansion:
         duplication would inflate the seed transaction and confuse the
         stale-binding cleanup.
         """
-        fingerprints = [
-            (row["intent_name"], row["agent_slug"], row["vertical"])
-            for row in BUILTIN_INTENT_BINDINGS
-        ]
+        fingerprints = [(row["intent_name"], row["agent_slug"], row["vertical"]) for row in BUILTIN_INTENT_BINDINGS]
         assert len(fingerprints) == len(set(fingerprints)), (
-            f"duplicates in BUILTIN_INTENT_BINDINGS: "
-            f"{[fp for fp in fingerprints if fingerprints.count(fp) > 1]}"
+            f"duplicates in BUILTIN_INTENT_BINDINGS: {[fp for fp in fingerprints if fingerprints.count(fp) > 1]}"
         )

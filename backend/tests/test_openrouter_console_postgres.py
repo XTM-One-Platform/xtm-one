@@ -168,7 +168,9 @@ async def _status(coro) -> int:
 async def test_the_console_follows_the_manage_rule_and_keys_the_account_holder(monkeypatch):
     fake = _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         owner, admin = _user("owner"), _user("admin", role="admin")
@@ -204,9 +206,14 @@ async def test_the_console_follows_the_manage_rule_and_keys_the_account_holder(m
 
         body = CreateKeyRequest(name="CI runner", limit=5, limit_reset="daily")
         for user in (editor, group_editor):
-            assert await _status(
-                console.create_key(str(integration.id), body, None, Response(), user=user, db=session, _ai_gate=None)
-            ) == 403
+            assert (
+                await _status(
+                    console.create_key(
+                        str(integration.id), body, None, Response(), user=user, db=session, _ai_gate=None
+                    )
+                )
+                == 403
+            )
         assert fake.made("create_key") == []
 
         created = await console.create_key(
@@ -214,11 +221,13 @@ async def test_the_console_follows_the_manage_rule_and_keys_the_account_holder(m
         )
         assert created.secret == "sk-or-v1-fresh-secret"
         assert fake.made("create_key") == [
-            ("create_key", _MANAGEMENT_KEY, {"name": "CI runner", "include_byok_in_limit": False, "limit": 5.0, "limit_reset": "daily"})
+            (
+                "create_key",
+                _MANAGEMENT_KEY,
+                {"name": "CI runner", "include_byok_in_limit": False, "limit": 5.0, "limit_reset": "daily"},
+            )
         ]
-        [audit] = (
-            await session.execute(select(AuditLog).where(AuditLog.entity_id == integration.id))
-        ).scalars().all()
+        [audit] = (await session.execute(select(AuditLog).where(AuditLog.entity_id == integration.id))).scalars().all()
         assert audit.user_id == owner.id
         assert audit.details["key_hash"] == _OTHER_HASH
         assert "fresh-secret" not in json.dumps(audit.details) + audit.summary
@@ -233,7 +242,9 @@ async def test_the_console_follows_the_manage_rule_and_keys_the_account_holder(m
 async def test_a_company_managed_integration_is_an_admins_console(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         member, admin = _user("member"), _user("admin", role="admin")
@@ -243,9 +254,10 @@ async def test_a_company_managed_integration_is_an_admins_console(monkeypatch):
         await session.commit()
 
         assert await _status(_overview(member, integration, session)) == 403
-        assert await _status(
-            console.get_models(str(integration.id), kind="chat", user=member, db=session, _ai_gate=None)
-        ) == 403
+        assert (
+            await _status(console.get_models(str(integration.id), kind="chat", user=member, db=session, _ai_gate=None))
+            == 403
+        )
         overview = await _overview(admin, integration, session)
         assert (overview.can_manage_keys, overview.can_link_provider, overview.link_refusal) == (True, True, None)
 
@@ -253,7 +265,9 @@ async def test_a_company_managed_integration_is_an_admins_console(monkeypatch):
 async def test_a_key_the_platform_runs_on_is_neither_disabled_nor_deleted(monkeypatch):
     fake = _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -274,16 +288,24 @@ async def test_a_key_the_platform_runs_on_is_neither_disabled_nor_deleted(monkey
 
         # Renaming the integration's own key is fine; disabling another key too.
         await console.update_key(
-            str(integration.id), client.key_hash(_API_KEY), UpdateKeyRequest(name="Renamed"), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            client.key_hash(_API_KEY),
+            UpdateKeyRequest(name="Renamed"),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         await console.delete_key(str(integration.id), _OTHER_HASH, None, user=admin, db=session, _ai_gate=None)
         assert fake.made("update_key") == [("update_key", client.key_hash(_API_KEY), {"name": "Renamed"})]
         assert fake.made("delete_key") == [("delete_key", _OTHER_HASH)]
         # A malformed hash names no key: the unknown key's 404, nothing sent.
-        assert await _status(
-            console.delete_key(str(integration.id), "../credits", None, user=admin, db=session, _ai_gate=None)
-        ) == 404
+        assert (
+            await _status(
+                console.delete_key(str(integration.id), "../credits", None, user=admin, db=session, _ai_gate=None)
+            )
+            == 404
+        )
         assert len(fake.made("delete_key")) == 1
 
 
@@ -295,7 +317,9 @@ async def test_a_key_the_platform_runs_on_is_neither_disabled_nor_deleted(monkey
 async def test_an_admin_feeds_the_platform_provider_from_a_company_managed_integration(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         owner, admin = _user("owner"), _user("admin", role="admin")
@@ -311,14 +335,18 @@ async def test_an_admin_feeds_the_platform_provider_from_a_company_managed_integ
             default_model="anthropic/claude-sonnet-5",
         )
         # A personal integration's key is its owner's, even an admin's.
-        assert await _status(
-            console.link_provider(str(personal.id), selection, None, user=admin, db=session, _ai_gate=None)
-        ) == 409
+        assert (
+            await _status(
+                console.link_provider(str(personal.id), selection, None, user=admin, db=session, _ai_gate=None)
+            )
+            == 409
+        )
         # A model the catalog does not list is refused before anything is written.
         unknown = LinkProviderRequest(available_models=["mistralai/not-a-model"])
-        assert await _status(
-            console.link_provider(str(company.id), unknown, None, user=admin, db=session, _ai_gate=None)
-        ) == 422
+        assert (
+            await _status(console.link_provider(str(company.id), unknown, None, user=admin, db=session, _ai_gate=None))
+            == 422
+        )
         assert (await session.execute(select(LLMProviderConfig))).scalars().all() == []
 
         created = await console.link_provider(str(company.id), selection, None, user=admin, db=session, _ai_gate=None)
@@ -331,18 +359,25 @@ async def test_an_admin_feeds_the_platform_provider_from_a_company_managed_integ
         assert config.context_windows == {"anthropic/claude-sonnet-5": 200_000, "openai/gpt-4o": 128_000}
 
         # One provider per integration.
-        assert await _status(
-            console.link_provider(str(company.id), selection, None, user=admin, db=session, _ai_gate=None)
-        ) == 409
+        assert (
+            await _status(
+                console.link_provider(str(company.id), selection, None, user=admin, db=session, _ai_gate=None)
+            )
+            == 409
+        )
 
         # Picking models: an admin's window is kept, a new model gets
         # OpenRouter's, and the default follows the selection.
         config.context_windows = {**config.context_windows, "openai/gpt-4o": 64_000}
         await session.commit()
         updated = await console.update_provider_models(
-            str(company.id), created.id,
+            str(company.id),
+            created.id,
             ProviderModelsRequest(available_models=["openai/gpt-4o", "google/gemini-3.8-flash"]),
-            None, user=admin, db=session, _ai_gate=None,
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         assert updated.available_models == ["openai/gpt-4o", "google/gemini-3.8-flash"]
         assert updated.default_model == "openai/gpt-4o"
@@ -357,17 +392,29 @@ async def test_an_admin_feeds_the_platform_provider_from_a_company_managed_integ
         retired.available_models = [*retired.available_models, "retired/old-model"]
         await session.commit()
         kept = await console.update_provider_models(
-            str(company.id), created.id,
+            str(company.id),
+            created.id,
             ProviderModelsRequest(available_models=["openai/gpt-4o", "retired/old-model"]),
-            None, user=admin, db=session, _ai_gate=None,
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         assert kept.available_models == ["openai/gpt-4o", "retired/old-model"]
-        assert await _status(
-            console.update_provider_models(
-                str(company.id), created.id, ProviderModelsRequest(available_models=["openai/gpt-4o", "brand/new-unknown"]),
-                None, user=admin, db=session, _ai_gate=None,
+        assert (
+            await _status(
+                console.update_provider_models(
+                    str(company.id),
+                    created.id,
+                    ProviderModelsRequest(available_models=["openai/gpt-4o", "brand/new-unknown"]),
+                    None,
+                    user=admin,
+                    db=session,
+                    _ai_gate=None,
+                )
             )
-        ) == 422
+            == 422
+        )
 
         # Unlinking keeps the provider running on the key it holds.
         await console.unlink_provider(str(company.id), created.id, None, user=admin, db=session, _ai_gate=None)
@@ -378,7 +425,9 @@ async def test_an_admin_feeds_the_platform_provider_from_a_company_managed_integ
 async def test_a_settings_provider_is_adopted_unless_the_environment_owns_it(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -394,16 +443,27 @@ async def test_a_settings_provider_is_adopted_unless_the_environment_owns_it(mon
         overview = await _overview(admin, integration, session)
         assert [p.id for p in overview.adoptable_providers] == [str(made_in_settings.id)]
         for refused in (from_env, not_openrouter):
-            assert await _status(
-                console.link_provider(
-                    str(integration.id), LinkProviderRequest(provider_config_id=refused.id), None,
-                    user=admin, db=session, _ai_gate=None,
+            assert (
+                await _status(
+                    console.link_provider(
+                        str(integration.id),
+                        LinkProviderRequest(provider_config_id=refused.id),
+                        None,
+                        user=admin,
+                        db=session,
+                        _ai_gate=None,
+                    )
                 )
-            ) == 409
+                == 409
+            )
 
         adopted = await console.link_provider(
-            str(integration.id), LinkProviderRequest(provider_config_id=made_in_settings.id), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            LinkProviderRequest(provider_config_id=made_in_settings.id),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         await session.refresh(made_in_settings)
         assert adopted.source_integration_id == str(integration.id)
@@ -415,7 +475,9 @@ async def test_a_settings_provider_is_adopted_unless_the_environment_owns_it(mon
 async def test_an_adopted_provider_saves_with_the_models_it_had_in_settings(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -430,34 +492,52 @@ async def test_an_adopted_provider_saves_with_the_models_it_had_in_settings(monk
         session.add_all([admin, integration, made_in_settings])
         await session.commit()
         await console.link_provider(
-            str(integration.id), LinkProviderRequest(provider_config_id=made_in_settings.id), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            LinkProviderRequest(provider_config_id=made_in_settings.id),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
 
         # The console sends the saved models back with the one picked.
         saved = await console.update_provider_models(
-            str(integration.id), str(made_in_settings.id),
+            str(integration.id),
+            str(made_in_settings.id),
             ProviderModelsRequest(
                 available_models=["openai/gpt-4o", "~google/gemini-pro-latest", "gpt-4o", "anthropic/claude-sonnet-5"],
                 default_model="~google/gemini-pro-latest",
             ),
-            None, user=admin, db=session, _ai_gate=None,
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
 
         await session.refresh(made_in_settings)
         assert made_in_settings.available_models == [
-            "openai/gpt-4o", "~google/gemini-pro-latest", "gpt-4o", "anthropic/claude-sonnet-5",
+            "openai/gpt-4o",
+            "~google/gemini-pro-latest",
+            "gpt-4o",
+            "anthropic/claude-sonnet-5",
         ]
         assert made_in_settings.default_model == "~google/gemini-pro-latest"
         assert saved.available_models == made_in_settings.available_models
         # A model the save adds still comes from the catalog.
-        assert await _status(
-            console.update_provider_models(
-                str(integration.id), str(made_in_settings.id),
-                ProviderModelsRequest(available_models=["openai/gpt-4o", "gpt-5-typed"]),
-                None, user=admin, db=session, _ai_gate=None,
+        assert (
+            await _status(
+                console.update_provider_models(
+                    str(integration.id),
+                    str(made_in_settings.id),
+                    ProviderModelsRequest(available_models=["openai/gpt-4o", "gpt-5-typed"]),
+                    None,
+                    user=admin,
+                    db=session,
+                    _ai_gate=None,
+                )
             )
-        ) == 422
+            == 422
+        )
         await session.refresh(made_in_settings)
         assert "gpt-5-typed" not in made_in_settings.available_models
 
@@ -465,7 +545,9 @@ async def test_an_adopted_provider_saves_with_the_models_it_had_in_settings(monk
 async def test_an_edit_of_the_integration_reaches_the_provider_it_feeds(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -473,8 +555,12 @@ async def test_an_edit_of_the_integration_reaches_the_provider_it_feeds(monkeypa
         session.add_all([admin, integration])
         await session.commit()
         created = await console.link_provider(
-            str(integration.id), LinkProviderRequest(available_models=["openai/gpt-4o"]), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            LinkProviderRequest(available_models=["openai/gpt-4o"]),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         config_id = uuid.UUID(created.id)
 
@@ -484,18 +570,29 @@ async def test_an_edit_of_the_integration_reaches_the_provider_it_feeds(monkeypa
         dropped: list[bool] = []
         monkeypatch.setattr("app.llm.router.invalidate_provider_cache", lambda: dropped.append(True))
         await integrations_mod.update_integration(
-            str(integration.id), UpdateIntegrationRequest(api_key="sk-or-v1-rotated"), None,
-            user=admin, db=session, after_commit=after_commit,
+            str(integration.id),
+            UpdateIntegrationRequest(api_key="sk-or-v1-rotated"),
+            None,
+            user=admin,
+            db=session,
+            after_commit=after_commit,
         )
         config = await session.get(LLMProviderConfig, config_id)
         await session.refresh(config)
         assert decrypt_value(config.api_key_enc) == "sk-or-v1-rotated"
         [audit] = (
-            await session.execute(
-                select(AuditLog).where(AuditLog.entity_type == "llm_provider", AuditLog.entity_id == config_id,
-                                       AuditLog.summary.like("Replaced the API key%"))
+            (
+                await session.execute(
+                    select(AuditLog).where(
+                        AuditLog.entity_type == "llm_provider",
+                        AuditLog.entity_id == config_id,
+                        AuditLog.summary.like("Replaced the API key%"),
+                    )
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert audit.user_id == admin.id
         assert dropped == []
         await after_commit.run()
@@ -504,8 +601,12 @@ async def test_an_edit_of_the_integration_reaches_the_provider_it_feeds(monkeypa
         # An edit that changes no key replaces nothing and drops nothing.
         quiet = AfterCommit()
         await integrations_mod.update_integration(
-            str(integration.id), UpdateIntegrationRequest(description="Billing account"), None,
-            user=admin, db=session, after_commit=quiet,
+            str(integration.id),
+            UpdateIntegrationRequest(description="Billing account"),
+            None,
+            user=admin,
+            db=session,
+            after_commit=quiet,
         )
         await quiet.run()
         assert dropped == [True]
@@ -513,8 +614,12 @@ async def test_an_edit_of_the_integration_reaches_the_provider_it_feeds(monkeypa
         # Made private again, the integration stops feeding the provider,
         # which keeps the key it holds.
         await integrations_mod.update_integration(
-            str(integration.id), UpdateIntegrationRequest(is_company_managed=False), None,
-            user=admin, db=session, after_commit=AfterCommit(),
+            str(integration.id),
+            UpdateIntegrationRequest(is_company_managed=False),
+            None,
+            user=admin,
+            db=session,
+            after_commit=AfterCommit(),
         )
         await session.refresh(config)
         assert config.source_integration_id is None
@@ -556,7 +661,9 @@ async def test_the_in_use_check_and_the_upstream_delete_hold_the_locks_that_chan
 
     monkeypatch.setattr(client, "delete_api_key", _delete)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -574,7 +681,9 @@ async def test_the_in_use_check_and_the_upstream_delete_hold_the_locks_that_chan
 async def test_a_second_link_is_refused_by_the_database_too(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         from sqlalchemy.exc import IntegrityError
@@ -588,8 +697,12 @@ async def test_a_second_link_is_refused_by_the_database_too(monkeypatch):
         # The refused create rolls the session back, which expires the rows.
         integration_id = integration.id
         first = await console.link_provider(
-            str(integration_id), LinkProviderRequest(available_models=["openai/gpt-4o"]), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration_id),
+            LinkProviderRequest(available_models=["openai/gpt-4o"]),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
 
         # Two creations racing: the second one's check saw no linked config.
@@ -599,8 +712,12 @@ async def test_a_second_link_is_refused_by_the_database_too(monkeypatch):
         monkeypatch.setattr(llm_link, "linked_configs", _raced)
         with pytest.raises(HTTPException) as refused:
             await console.link_provider(
-                str(integration_id), LinkProviderRequest(available_models=["openai/gpt-4o"]), None,
-                user=admin, db=session, _ai_gate=None,
+                str(integration_id),
+                LinkProviderRequest(available_models=["openai/gpt-4o"]),
+                None,
+                user=admin,
+                db=session,
+                _ai_gate=None,
             )
         assert refused.value.status_code == 409
         configs = (await session.execute(select(LLMProviderConfig))).scalars().all()
@@ -620,7 +737,9 @@ async def test_a_second_link_is_refused_by_the_database_too(monkeypatch):
 async def test_an_update_hook_that_fails_fails_the_edit(monkeypatch):
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         from app.integrations import lifecycle
@@ -630,8 +749,12 @@ async def test_an_update_hook_that_fails_fails_the_edit(monkeypatch):
         session.add_all([admin, integration])
         await session.commit()
         created = await console.link_provider(
-            str(integration.id), LinkProviderRequest(available_models=["openai/gpt-4o"]), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            LinkProviderRequest(available_models=["openai/gpt-4o"]),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
 
         integration_id, config_id = integration.id, uuid.UUID(created.id)
@@ -642,8 +765,12 @@ async def test_an_update_hook_that_fails_fails_the_edit(monkeypatch):
         monkeypatch.setitem(lifecycle._ON_UPDATE, "openrouter", _broken)
         with pytest.raises(HTTPException) as refused:
             await integrations_mod.update_integration(
-                str(integration_id), UpdateIntegrationRequest(api_key="sk-or-v1-rotated"), None,
-                user=admin, db=session, after_commit=AfterCommit(),
+                str(integration_id),
+                UpdateIntegrationRequest(api_key="sk-or-v1-rotated"),
+                None,
+                user=admin,
+                db=session,
+                after_commit=AfterCommit(),
             )
         assert refused.value.status_code == 409
         assert "nothing was saved" in refused.value.detail
@@ -659,7 +786,9 @@ async def test_an_unreadable_linked_key_is_replaced_by_the_edit_not_refused(monk
     """A fed config whose stored key no longer decrypts takes the integration's new key."""
     _FakeOpenRouter().install(monkeypatch)
     async with (
-        scratch_database("openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        scratch_database(
+            "openrouterconsole", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+        ) as db,
         db.sessions() as session,
     ):
         admin = _user("admin", role="admin")
@@ -667,8 +796,12 @@ async def test_an_unreadable_linked_key_is_replaced_by_the_edit_not_refused(monk
         session.add_all([admin, integration])
         await session.commit()
         created = await console.link_provider(
-            str(integration.id), LinkProviderRequest(available_models=["openai/gpt-4o"]), None,
-            user=admin, db=session, _ai_gate=None,
+            str(integration.id),
+            LinkProviderRequest(available_models=["openai/gpt-4o"]),
+            None,
+            user=admin,
+            db=session,
+            _ai_gate=None,
         )
         integration_id, config_id = integration.id, uuid.UUID(created.id)
         # A row encrypted under another Fernet key (a rotated key, a corrupted row).
@@ -680,8 +813,12 @@ async def test_an_unreadable_linked_key_is_replaced_by_the_edit_not_refused(monk
         dropped: list[bool] = []
         monkeypatch.setattr("app.llm.router.invalidate_provider_cache", lambda: dropped.append(True))
         await integrations_mod.update_integration(
-            str(integration_id), UpdateIntegrationRequest(api_key="sk-or-v1-rotated"), None,
-            user=admin, db=session, after_commit=after_commit,
+            str(integration_id),
+            UpdateIntegrationRequest(api_key="sk-or-v1-rotated"),
+            None,
+            user=admin,
+            db=session,
+            after_commit=after_commit,
         )
         await session.commit()
 
@@ -693,11 +830,18 @@ async def test_an_unreadable_linked_key_is_replaced_by_the_edit_not_refused(monk
         assert decrypt_value(config.api_key_enc) == "sk-or-v1-rotated"
         assert config.source_integration_id == integration_id
         audits = (
-            await session.execute(
-                select(AuditLog).where(AuditLog.entity_type == "llm_provider", AuditLog.entity_id == config_id,
-                                       AuditLog.summary.like("Replaced the API key%"))
+            (
+                await session.execute(
+                    select(AuditLog).where(
+                        AuditLog.entity_type == "llm_provider",
+                        AuditLog.entity_id == config_id,
+                        AuditLog.summary.like("Replaced the API key%"),
+                    )
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(audits) == 1
         assert audits[0].user_id == admin.id
         await after_commit.run()

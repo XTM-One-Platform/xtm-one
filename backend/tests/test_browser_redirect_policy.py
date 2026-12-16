@@ -195,9 +195,7 @@ async def test_a_hop_the_policy_refuses_is_never_sent_and_is_named(policy):
     [("C4523CFFE0E0B7E1B7E6A27D3E1F2C41", "Document"), (MAIN_FRAME, "Image"), (MAIN_FRAME, "XHR")],
     ids=["iframe", "image", "xhr"],
 )
-async def test_a_refused_hop_that_is_not_the_page_navigation_is_refused_without_naming_it(
-    policy, frame, resource_type
-):
+async def test_a_refused_hop_that_is_not_the_page_navigation_is_refused_without_naming_it(policy, frame, resource_type):
     cdp = FakeCDPSession()
     guard = await _attached(cdp)
 
@@ -355,7 +353,11 @@ async def test_closing_the_guard_cancels_the_checks_in_flight(monkeypatch):
     cdp = FakeCDPSession()
     guard = await _attached(cdp)
     cdp.handlers["Fetch.requestPaused"](
-        {"requestId": "interception-job-1.1", "redirectedRequestId": "interception-job-1.0", "request": {"url": PUBLIC_URL}}
+        {
+            "requestId": "interception-job-1.1",
+            "redirectedRequestId": "interception-job-1.0",
+            "request": {"url": PUBLIC_URL},
+        }
     )
     await started.wait()
     (decision,) = guard._decisions
@@ -411,7 +413,9 @@ def _refuse_during(session: browser_tool.BrowserSession, error: BaseException | 
 async def test_a_navigate_stopped_at_a_refused_hop_is_refused_like_a_direct_navigate(monkeypatch, policy):
     page = _page()
     session = _session_with(page)
-    page.goto = AsyncMock(side_effect=_refuse_during(session, PlaywrightError(f"Page.goto: net::ERR_ABORTED at {PUBLIC_URL}")))
+    page.goto = AsyncMock(
+        side_effect=_refuse_during(session, PlaywrightError(f"Page.goto: net::ERR_ABORTED at {PUBLIC_URL}"))
+    )
     monkeypatch.setattr(browser_tool, "_get_or_create_session", AsyncMock(return_value=session))
 
     result = await browser_tool.browser_navigate("agent:conv", PUBLIC_URL)
@@ -438,7 +442,9 @@ async def test_a_failed_navigate_without_a_refused_hop_fails_as_before(monkeypat
 async def test_a_navigate_that_raises_something_else_is_not_read_as_a_refusal(monkeypatch, policy):
     page = _page()
     session = _session_with(page)
-    page.goto = AsyncMock(side_effect=_refuse_during(session, RuntimeError("Target page, context or browser has been closed")))
+    page.goto = AsyncMock(
+        side_effect=_refuse_during(session, RuntimeError("Target page, context or browser has been closed"))
+    )
     monkeypatch.setattr(browser_tool, "_get_or_create_session", AsyncMock(return_value=session))
 
     with pytest.raises(RuntimeError, match="has been closed"):

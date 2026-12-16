@@ -227,8 +227,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -274,10 +273,7 @@ def _merge_agent_binding(conn, agent_id, integration_id: str) -> None:
     bound.append(integration_id)
     bindings[_ENTRA_PROVIDER] = bound
     conn.execute(
-        sa.text(
-            "UPDATE agents SET integration_bindings = CAST(:b AS json) "
-            "WHERE id = :id"
-        ),
+        sa.text("UPDATE agents SET integration_bindings = CAST(:b AS json) WHERE id = :id"),
         {"b": json.dumps(bindings), "id": str(agent_id)},
     )
 
@@ -293,17 +289,8 @@ def _move_entra_pins_to_integrations(conn) -> None:
         terminate_lock_holders(conn, "a2a_exposures")
         set_lock_timeout(conn)
         conn.execute(sa.text(f"DROP INDEX IF EXISTS {_OLD_CUT_INDEX}"))
-        conn.execute(
-            sa.text(
-                f"ALTER TABLE a2a_exposures DROP CONSTRAINT IF EXISTS {_OLD_CUT_FK}"
-            )
-        )
-        conn.execute(
-            sa.text(
-                "ALTER TABLE a2a_exposures "
-                "DROP COLUMN IF EXISTS entra_integration_id"
-            )
-        )
+        conn.execute(sa.text(f"ALTER TABLE a2a_exposures DROP CONSTRAINT IF EXISTS {_OLD_CUT_FK}"))
+        conn.execute(sa.text("ALTER TABLE a2a_exposures DROP COLUMN IF EXISTS entra_integration_id"))
 
     # Backfill and drop both run only while the legacy columns still exist, so
     # a re-run (CI's idempotency job, a crashed replica retrying) is a no-op.
@@ -362,8 +349,7 @@ def _move_entra_pins_to_integrations(conn) -> None:
             )
         except Exception:
             logger.warning(
-                "Backfill: existing %s integration %s has no readable pins; "
-                "it will not participate in deduplication",
+                "Backfill: existing %s integration %s has no readable pins; it will not participate in deduplication",
                 _ENTRA_PROVIDER,
                 existing["id"],
             )
@@ -423,10 +409,7 @@ def _move_entra_pins_to_integrations(conn) -> None:
                     "provider": _ENTRA_PROVIDER,
                     # The tenant prefix keeps two migrated partner configs
                     # tellable apart in a picker; nothing is unique on name.
-                    "name": (
-                        "Microsoft Entra A2A federation "
-                        f"({str(row['entra_tenant_id'])[:8]}, migrated)"
-                    ),
+                    "name": (f"Microsoft Entra A2A federation ({str(row['entra_tenant_id'])[:8]}, migrated)"),
                     "description": (
                         "Created automatically when per-agent A2A Entra "
                         "federation pins moved into integrations. Bound to "
@@ -442,9 +425,7 @@ def _move_entra_pins_to_integrations(conn) -> None:
     for legacy in _LEGACY_COLUMNS:
         terminate_lock_holders(conn, "a2a_exposures")
         set_lock_timeout(conn)
-        conn.execute(
-            sa.text(f"ALTER TABLE a2a_exposures DROP COLUMN IF EXISTS {legacy}")
-        )
+        conn.execute(sa.text(f"ALTER TABLE a2a_exposures DROP COLUMN IF EXISTS {legacy}"))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -459,12 +440,7 @@ def _add_client_integration_column(conn) -> None:
         # deploy (backend/AGENTS.md > "Database migrations (safety)").
         terminate_lock_holders(conn, _CLIENTS_TABLE)
         set_lock_timeout(conn)
-        conn.execute(
-            sa.text(
-                f"ALTER TABLE {_CLIENTS_TABLE} "
-                f"ADD COLUMN IF NOT EXISTS {_CLIENTS_COLUMN} UUID"
-            )
-        )
+        conn.execute(sa.text(f"ALTER TABLE {_CLIENTS_TABLE} ADD COLUMN IF NOT EXISTS {_CLIENTS_COLUMN} UUID"))
 
     # Guarded separately from the column: the startup safety net
     # (``_ensure_model_columns``) adds model columns WITHOUT constraints, so a
@@ -481,12 +457,7 @@ def _add_client_integration_column(conn) -> None:
             )
         )
 
-    conn.execute(
-        sa.text(
-            f"CREATE INDEX IF NOT EXISTS {_CLIENTS_INDEX} "
-            f"ON {_CLIENTS_TABLE} ({_CLIENTS_COLUMN})"
-        )
-    )
+    conn.execute(sa.text(f"CREATE INDEX IF NOT EXISTS {_CLIENTS_INDEX} ON {_CLIENTS_TABLE} ({_CLIENTS_COLUMN})"))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -537,8 +508,7 @@ def _revoke_unbound_exposures(conn) -> None:
         # Worth an operator's attention: each row was a reachable agent whose
         # partner (if any) stops resolving at the next request.
         print(  # noqa: T201 - migrations report through stdout
-            f"a2a: revoked {result.rowcount} exposure(s) with no A2A "
-            "integration binding"
+            f"a2a: revoked {result.rowcount} exposure(s) with no A2A integration binding"
         )
 
 
@@ -578,12 +548,7 @@ def downgrade() -> None:
         conn.execute(sa.text(f"DROP INDEX IF EXISTS {_CLIENTS_INDEX}"))
         terminate_lock_holders(conn, _CLIENTS_TABLE)
         set_lock_timeout(conn)
-        conn.execute(
-            sa.text(
-                f"ALTER TABLE {_CLIENTS_TABLE} "
-                f"DROP CONSTRAINT IF EXISTS {_CLIENTS_FK}"
-            )
-        )
+        conn.execute(sa.text(f"ALTER TABLE {_CLIENTS_TABLE} DROP CONSTRAINT IF EXISTS {_CLIENTS_FK}"))
         # Identifiers below are module constants, never input.
         conn.execute(
             sa.text(
@@ -591,12 +556,7 @@ def downgrade() -> None:
                 f"WHERE {_CLIENTS_COLUMN} IS NOT NULL"
             )
         )
-        conn.execute(
-            sa.text(
-                f"ALTER TABLE {_CLIENTS_TABLE} "
-                f"DROP COLUMN IF EXISTS {_CLIENTS_COLUMN}"
-            )
-        )
+        conn.execute(sa.text(f"ALTER TABLE {_CLIENTS_TABLE} DROP COLUMN IF EXISTS {_CLIENTS_COLUMN}"))
 
     # Step 1 rebuilds the prior shape: pins back onto the live exposure rows,
     # decrypted from the FIRST usable config bound to each exposure's agent
@@ -612,12 +572,7 @@ def downgrade() -> None:
         if not _has_column(conn, "a2a_exposures", column):
             terminate_lock_holders(conn, "a2a_exposures")
             set_lock_timeout(conn)
-            conn.execute(
-                sa.text(
-                    f"ALTER TABLE a2a_exposures "
-                    f"ADD COLUMN IF NOT EXISTS {column} {type_}"
-                )
-            )
+            conn.execute(sa.text(f"ALTER TABLE a2a_exposures ADD COLUMN IF NOT EXISTS {column} {type_}"))
 
     from app.core.security import decrypt_json
 
@@ -639,10 +594,7 @@ def downgrade() -> None:
         pins = None
         for integration_id in bindings.get(_ENTRA_PROVIDER) or []:
             enc = conn.execute(
-                sa.text(
-                    "SELECT extra_config_enc FROM integrations "
-                    "WHERE id = :id AND provider = :p"
-                ),
+                sa.text("SELECT extra_config_enc FROM integrations WHERE id = :id AND provider = :p"),
                 {"id": str(integration_id), "p": _ENTRA_PROVIDER},
             ).scalar()
             try:
@@ -655,8 +607,7 @@ def downgrade() -> None:
                 break
             except Exception:
                 logger.warning(
-                    "Downgrade: binding %s on exposure %s did not yield "
-                    "usable pins; trying the next one",
+                    "Downgrade: binding %s on exposure %s did not yield usable pins; trying the next one",
                     integration_id,
                     row["id"],
                 )

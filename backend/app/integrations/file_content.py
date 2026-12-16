@@ -98,10 +98,7 @@ def cut_inline(text: str, limit: int, rest_hint: str) -> str:
     """*text* up to *limit* characters, with a footer that says so when cut."""
     if len(text) <= limit:
         return text
-    return (
-        f"{text[:limit]}\n\n[... truncated: the first {limit:,} of {len(text):,} "
-        f"characters are shown. {rest_hint}]"
-    )
+    return f"{text[:limit]}\n\n[... truncated: the first {limit:,} of {len(text):,} characters are shown. {rest_hint}]"
 
 
 def kilobytes(size: Any) -> str:
@@ -114,11 +111,7 @@ def kilobytes(size: Any) -> str:
 def _email_text(data: bytes) -> str:
     """Headers and the text body of an RFC 822 message (an attached email)."""
     message = message_from_bytes(data, policy=_default_policy)
-    lines = [
-        f"{header}: {message[header]}"
-        for header in ("From", "To", "Cc", "Date", "Subject")
-        if message[header]
-    ]
+    lines = [f"{header}: {message[header]}" for header in ("From", "To", "Cc", "Date", "Subject") if message[header]]
     body = message.get_body(preferencelist=("plain", "html"))
     text = ""
     if body is not None:
@@ -131,9 +124,7 @@ def _email_text(data: bytes) -> str:
     return "\n".join(lines) + ("\n\n" + text.strip() if text.strip() else "")
 
 
-async def readable_text(
-    data: bytes, filename: str, content_type: str
-) -> tuple[str | None, int, str]:
+async def readable_text(data: bytes, filename: str, content_type: str) -> tuple[str | None, int, str]:
     """``(text, limit, reason)`` for the content a tool result can show inline.
 
     ``text`` is ``None`` when the file is not readable as text, and ``reason``

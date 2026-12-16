@@ -478,7 +478,9 @@ async def hearing_for(db: Any, user: Any, effective: dict, *, origin: str) -> He
     except Exception as exc:
         return Hearing(None, effective, f"no speech-to-text can hear it back ({format_exception_message(exc)[:200]})")
     lexicon = await lexicon_store.for_voiceover(db, spec.voiceover)
-    return Hearing(voice_check.Speaker(target, spec.voiceover, transcriber, None, lexicon=lexicon, origin=origin), effective)
+    return Hearing(
+        voice_check.Speaker(target, spec.voiceover, transcriber, None, lexicon=lexicon, origin=origin), effective
+    )
 
 
 def _spoken_as(speaker: Any, voiceover: Any) -> str:

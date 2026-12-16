@@ -126,9 +126,7 @@ def test_no_shared_thread_for_telegram_private():
 
 def test_returns_none_when_no_thread_id():
     db = _FakeSession([])
-    result = asyncio.run(
-        _find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, None)
-    )
+    result = asyncio.run(_find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, None))
     assert result is None
 
 
@@ -136,20 +134,14 @@ def test_returns_user_scoped_match_directly():
     user_id = uuid.uuid4()
     conv = _make_conv(user_id=user_id)
     db = _FakeSession([_ScalarResult(conv)])
-    result = asyncio.run(
-        _find_existing_external_conversation(
-            db, user_id, ChannelType.SLACK, "T001"
-        )
-    )
+    result = asyncio.run(_find_existing_external_conversation(db, user_id, ChannelType.SLACK, "T001"))
     assert result is conv
 
 
 def test_returns_none_when_no_match_and_shared_disabled():
     db = _FakeSession([_ScalarResult(None)])
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=False
-        )
+        _find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=False)
     )
     assert result is None
 
@@ -160,14 +152,14 @@ def test_returns_none_when_no_match_and_shared_disabled():
 def test_secondary_participant_joins_existing_group_thread():
     """User B (different user_id) finds User A's existing conversation."""
     user_a_conv = _make_conv()
-    db = _FakeSession([
-        _ScalarResult(None),       # user B's scoped lookup → no match
-        _ScalarResult(user_a_conv),  # shared fallback → User A's conv
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # user B's scoped lookup → no match
+            _ScalarResult(user_a_conv),  # shared fallback → User A's conv
+        ]
+    )
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=True
-        )
+        _find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=True)
     )
     assert result is user_a_conv
 
@@ -176,9 +168,7 @@ def test_dm_does_not_leak_to_secondary_participant():
     """With allow_shared_thread=False (DM), only one query is issued."""
     db = _FakeSession([_ScalarResult(None)])
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=False
-        )
+        _find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=False)
     )
     assert result is None
     # All queued results consumed — exactly one execute was issued.
@@ -187,14 +177,14 @@ def test_dm_does_not_leak_to_secondary_participant():
 
 def test_archived_thread_not_resurrected_by_shared_fallback():
     """Archived conversations are excluded from the shared-thread fallback."""
-    db = _FakeSession([
-        _ScalarResult(None),  # user-scoped → miss
-        _ScalarResult(None),  # shared fallback → no non-archived match
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # user-scoped → miss
+            _ScalarResult(None),  # shared fallback → no non-archived match
+        ]
+    )
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=True
-        )
+        _find_existing_external_conversation(db, uuid.uuid4(), ChannelType.SLACK, "T001", allow_shared_thread=True)
     )
     assert result is None
 
@@ -202,14 +192,14 @@ def test_archived_thread_not_resurrected_by_shared_fallback():
 def test_anonymous_user_falls_back_to_shared_thread():
     """Anonymous lookup (user_id=None) also uses the shared fallback."""
     conv = _make_conv()
-    db = _FakeSession([
-        _ScalarResult(None),  # anonymous-scoped lookup → miss
-        _ScalarResult(conv),   # shared fallback → hit
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # anonymous-scoped lookup → miss
+            _ScalarResult(conv),  # shared fallback → hit
+        ]
+    )
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, None, ChannelType.SLACK, "T001", allow_shared_thread=True
-        )
+        _find_existing_external_conversation(db, None, ChannelType.SLACK, "T001", allow_shared_thread=True)
     )
     assert result is conv
 
@@ -219,9 +209,7 @@ def test_anonymous_owns_thread_no_fallback_needed():
     conv = _make_conv()
     db = _FakeSession([_ScalarResult(conv)])
     result = asyncio.run(
-        _find_existing_external_conversation(
-            db, None, ChannelType.SLACK, "T001", allow_shared_thread=True
-        )
+        _find_existing_external_conversation(db, None, ChannelType.SLACK, "T001", allow_shared_thread=True)
     )
     assert result is conv
     assert len(db._execute_results) == 0  # only one execute issued
@@ -239,10 +227,12 @@ def test_agent_id_forwarded_to_shared_fallback():
     """
     agent_id = uuid.uuid4()
     agent_conv = _make_conv(agent_id=agent_id)
-    db = _FakeSession([
-        _ScalarResult(None),        # user-scoped miss
-        _ScalarResult(agent_conv),  # shared fallback (scoped to agent_id)
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # user-scoped miss
+            _ScalarResult(agent_conv),  # shared fallback (scoped to agent_id)
+        ]
+    )
     result = asyncio.run(
         _find_existing_external_conversation(
             db,
@@ -258,10 +248,12 @@ def test_agent_id_forwarded_to_shared_fallback():
 
 def test_different_agent_id_returns_none():
     """If the only shared conv belongs to a different agent, fallback returns None."""
-    db = _FakeSession([
-        _ScalarResult(None),  # user-scoped miss
-        _ScalarResult(None),  # shared fallback filtered by agent_id → no match
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # user-scoped miss
+            _ScalarResult(None),  # shared fallback filtered by agent_id → no match
+        ]
+    )
     result = asyncio.run(
         _find_existing_external_conversation(
             db,
@@ -278,10 +270,12 @@ def test_different_agent_id_returns_none():
 def test_no_agent_id_still_falls_back():
     """Without agent_id, the shared fallback still works (backward compat)."""
     conv = _make_conv()
-    db = _FakeSession([
-        _ScalarResult(None),  # user-scoped miss
-        _ScalarResult(conv),   # shared fallback (no agent filter)
-    ])
+    db = _FakeSession(
+        [
+            _ScalarResult(None),  # user-scoped miss
+            _ScalarResult(conv),  # shared fallback (no agent filter)
+        ]
+    )
     result = asyncio.run(
         _find_existing_external_conversation(
             db,

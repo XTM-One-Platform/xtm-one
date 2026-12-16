@@ -246,7 +246,11 @@ class EarlierSend:
             parts.append(f"message id {self.message_id}")
         if self.web_link:
             parts.append(self.web_link)
-        origin = "recorded by an earlier send from this mailbox" if self.source == "record" else "found in the mailbox's Sent Items"
+        origin = (
+            "recorded by an earlier send from this mailbox"
+            if self.source == "record"
+            else "found in the mailbox's Sent Items"
+        )
         return (", ".join(parts) or "an earlier message") + f" ({origin})"
 
     def to_json(self) -> str:
@@ -384,7 +388,9 @@ class SendGuard:
             redis = await redis_client()
             claimed = await redis.set(self.lock_key, "1", nx=True, ex=LOCK_TTL_SECONDS)
         except Exception as exc:
-            logger.warning("Mail send guard: could not take the thread lock (sending unguarded): %s", format_exception_message(exc))
+            logger.warning(
+                "Mail send guard: could not take the thread lock (sending unguarded): %s", format_exception_message(exc)
+            )
             return True
         self._held = bool(claimed)
         return self._held
@@ -397,7 +403,9 @@ class SendGuard:
             redis = await redis_client()
             raw = await redis.get(self.record_key)
         except Exception as exc:
-            logger.warning("Mail send guard: could not read the thread's send record: %s", format_exception_message(exc))
+            logger.warning(
+                "Mail send guard: could not read the thread's send record: %s", format_exception_message(exc)
+            )
             return None
         return EarlierSend.from_json(raw)
 
@@ -426,7 +434,9 @@ class SendGuard:
             redis = await redis_client()
             await redis.set(self.record_key, record.to_json(), ex=self.window)
         except Exception as exc:
-            logger.warning("Mail send guard: could not record a send (a duplicate may follow): %s", format_exception_message(exc))
+            logger.warning(
+                "Mail send guard: could not record a send (a duplicate may follow): %s", format_exception_message(exc)
+            )
         await self.release()
 
     async def release(self) -> None:
@@ -438,4 +448,6 @@ class SendGuard:
             redis = await redis_client()
             await redis.delete(self.lock_key)
         except Exception as exc:
-            logger.debug("Mail send guard: could not release the thread lock (it expires): %s", format_exception_message(exc))
+            logger.debug(
+                "Mail send guard: could not release the thread lock (it expires): %s", format_exception_message(exc)
+            )

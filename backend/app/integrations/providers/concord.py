@@ -135,15 +135,11 @@ def _fmt_agreement(a: dict) -> str:
     if a.get("modifiedAt"):
         lines.append(f"  Modified: {a['modifiedAt']}")
     if a.get("parties"):
-        parties = ", ".join(
-            p.get("name", "?") for p in a["parties"] if isinstance(p, dict)
-        )
+        parties = ", ".join(p.get("name", "?") for p in a["parties"] if isinstance(p, dict))
         if parties:
             lines.append(f"  Parties: {parties}")
     if a.get("tags"):
-        tags = ", ".join(
-            t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in a["tags"]
-        )
+        tags = ", ".join(t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in a["tags"])
         if tags:
             lines.append(f"  Tags: {tags}")
     return "\n".join(lines)
@@ -216,9 +212,7 @@ def _upload_mode(filename: str, content_type: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Concord integration tools.
 
     ``token`` may be either a plain API key or a compound
@@ -307,9 +301,7 @@ def build_tools(
             return resp.json(), None
         return resp.text or "OK", None
 
-    async def _delete(
-        client: httpx.AsyncClient, path: str
-    ) -> tuple[str | None, str | None]:
+    async def _delete(client: httpx.AsyncClient, path: str) -> tuple[str | None, str | None]:
         _, err = await safe_request(
             client,
             "delete",
@@ -415,9 +407,7 @@ def build_tools(
                 if summary.get("parties"):
                     for p in summary["parties"]:
                         if isinstance(p, dict):
-                            s_lines.append(
-                                f"  Party: {p.get('name', '?')} ({p.get('type', '?')})"
-                            )
+                            s_lines.append(f"  Party: {p.get('name', '?')} ({p.get('type', '?')})")
                 if summary.get("clauses"):
                     s_lines.append(f"  Clauses: {len(summary['clauses'])}")
                 if s_lines:
@@ -434,10 +424,7 @@ def build_tools(
                 if meta.get("description"):
                     m_lines.append(f"  Description: {meta['description']}")
                 if meta.get("tags"):
-                    tags = ", ".join(
-                        t.get("name", str(t)) if isinstance(t, dict) else str(t)
-                        for t in meta["tags"]
-                    )
+                    tags = ", ".join(t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in meta["tags"])
                     if tags:
                         m_lines.append(f"  Tags: {tags}")
                 if m_lines:
@@ -557,9 +544,7 @@ def build_tools(
 
     # ── 9. Send for signature ─────────────────────────────────────────────
 
-    async def send_for_concord_signature(
-        organization_id: int, agreement_uid: str
-    ) -> str:
+    async def send_for_concord_signature(organization_id: int, agreement_uid: str) -> str:
         """Send an agreement out for e-signature (triggers the signature assignment)."""
         async with egress_client(timeout=30) as client:
             _, err = await _post(
@@ -629,20 +614,14 @@ def build_tools(
         lines = [f"**Comments** (Agreement: {agreement_uid})"]
         for c in comments[:30]:
             if isinstance(c, dict):
-                author = (
-                    c.get("author", {}).get("fullName", "?")
-                    if isinstance(c.get("author"), dict)
-                    else "?"
-                )
+                author = c.get("author", {}).get("fullName", "?") if isinstance(c.get("author"), dict) else "?"
                 text = c.get("content") or c.get("text", "")
                 lines.append(f"  - {author}: {text[:200]}")
         return "\n".join(lines)
 
     # ── 13. Get activity log ──────────────────────────────────────────────
 
-    async def get_concord_agreement_activities(
-        organization_id: int, agreement_uid: str
-    ) -> str:
+    async def get_concord_agreement_activities(organization_id: int, agreement_uid: str) -> str:
         """Get the activity log for an agreement."""
         async with egress_client(timeout=30) as client:
             data, err = await _get(
@@ -658,11 +637,7 @@ def build_tools(
         for act in activities[:30]:
             if isinstance(act, dict):
                 action = act.get("action") or act.get("type", "?")
-                user = (
-                    act.get("user", {}).get("fullName", "?")
-                    if isinstance(act.get("user"), dict)
-                    else "?"
-                )
+                user = act.get("user", {}).get("fullName", "?") if isinstance(act.get("user"), dict) else "?"
                 date = act.get("createdAt") or act.get("date", "")
                 lines.append(f"  - [{date}] {user}: {action}")
         return "\n".join(lines)
@@ -672,9 +647,7 @@ def build_tools(
     async def list_concord_templates(organization_id: int) -> str:
         """List automated templates available in the organisation."""
         async with egress_client(timeout=30) as client:
-            data, err = await _get(
-                client, f"organizations/{organization_id}/templates/automated"
-            )
+            data, err = await _get(client, f"organizations/{organization_id}/templates/automated")
             if err:
                 return err
         templates = data if isinstance(data, list) else data.get("templates", [])
@@ -690,9 +663,7 @@ def build_tools(
 
     # ── 15. Create agreement from template ────────────────────────────────
 
-    async def create_concord_from_template(
-        organization_id: int, template_uid: str
-    ) -> str:
+    async def create_concord_from_template(organization_id: int, template_uid: str) -> str:
         """Create a new agreement from an automated template."""
         async with egress_client(timeout=30) as client:
             data, err = await _post(
@@ -810,9 +781,7 @@ def build_tools(
     async def _attachments(
         client: httpx.AsyncClient, organization_id: int, agreement_uid: str
     ) -> tuple[list[dict], str | None]:
-        data, err = await _get(
-            client, f"organizations/{organization_id}/agreements/{agreement_uid}/attachments"
-        )
+        data, err = await _get(client, f"organizations/{organization_id}/agreements/{agreement_uid}/attachments")
         if err:
             return [], err
         items = data.get("attachments", []) if isinstance(data, dict) else data or []
@@ -821,9 +790,7 @@ def build_tools(
     async def list_concord_agreement_files(organization_id: int, agreement_uid: str) -> str:
         """List an agreement's document versions and attachments with their links."""
         async with egress_client(timeout=30) as client:
-            versions, v_err = await _get(
-                client, f"organizations/{organization_id}/agreements/{agreement_uid}/versions"
-            )
+            versions, v_err = await _get(client, f"organizations/{organization_id}/agreements/{agreement_uid}/versions")
             attachments, a_err = await _attachments(client, organization_id, agreement_uid)
         if v_err and a_err:
             return v_err
@@ -841,9 +808,7 @@ def build_tools(
             lines.append(f"Attachments not read: {a_err.splitlines()[0]}")
         elif attachments:
             lines.append(f"Attachments ({len(attachments)}):")
-            lines.extend(
-                f"  {_fmt_attachment(organization_id, agreement_uid, a)}" for a in attachments
-            )
+            lines.extend(f"  {_fmt_attachment(organization_id, agreement_uid, a)}" for a in attachments)
         else:
             lines.append("No attachments.")
         lines.append(
@@ -894,14 +859,11 @@ def build_tools(
             attachments, err = await _attachments(client, organization_id, agreement_uid)
             if err:
                 return err
-            attachment = next(
-                (a for a in attachments if str(a.get("id")) == str(attachment_id).strip()), None
-            )
+            attachment = next((a for a in attachments if str(a.get("id")) == str(attachment_id).strip()), None)
             if attachment is None:
                 listed = ", ".join(f"{a.get('name') or a.get('fileName')} (id: {a.get('id')})" for a in attachments)
-                return (
-                    f"Error: no attachment '{attachment_id}' on agreement {agreement_uid}."
-                    + (f" Attachments: {listed}." if listed else "")
+                return f"Error: no attachment '{attachment_id}' on agreement {agreement_uid}." + (
+                    f" Attachments: {listed}." if listed else ""
                 )
             url = _attachment_url(organization_id, agreement_uid, attachment)
             fetched = await fetch_file(
@@ -917,9 +879,7 @@ def build_tools(
         if isinstance(fetched, str):
             return f"{fetched}\nDownload URL: {url}"
         filename = (
-            str(attachment.get("fileName") or "").strip()
-            or fetched.filename
-            or f"concord-attachment-{attachment_id}"
+            str(attachment.get("fileName") or "").strip() or fetched.filename or f"concord-attachment-{attachment_id}"
         )
         return await deliver_file(
             data=fetched.data,
@@ -938,9 +898,7 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Upload a PDF or Word file of the run as the agreement's new version."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="Concord"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="Concord")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, content_type = piped
@@ -989,9 +947,7 @@ def build_tools(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Attach a file of the run to an agreement."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="Concord"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="Concord")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, content_type = piped
@@ -1027,21 +983,15 @@ def build_tools(
     executor.register("list_concord_organizations", list_concord_organizations)
     executor.register("list_concord_agreements", list_concord_agreements)
     executor.register("get_concord_agreement", get_concord_agreement)
-    executor.register(
-        "update_concord_agreement_metadata", update_concord_agreement_metadata
-    )
+    executor.register("update_concord_agreement_metadata", update_concord_agreement_metadata)
     executor.register("count_concord_agreements", count_concord_agreements)
     executor.register("get_concord_signature", get_concord_signature)
-    executor.register(
-        "configure_concord_signature_slots", configure_concord_signature_slots
-    )
+    executor.register("configure_concord_signature_slots", configure_concord_signature_slots)
     executor.register("send_for_concord_signature", send_for_concord_signature)
     executor.register("invite_concord_member", invite_concord_member)
     executor.register("list_concord_members", list_concord_members)
     executor.register("list_concord_comments", list_concord_comments)
-    executor.register(
-        "get_concord_agreement_activities", get_concord_agreement_activities
-    )
+    executor.register("get_concord_agreement_activities", get_concord_agreement_activities)
     executor.register("list_concord_templates", list_concord_templates)
     executor.register("create_concord_from_template", create_concord_from_template)
     executor.register("delete_concord_agreement", delete_concord_agreement)
@@ -1151,7 +1101,11 @@ def build_tools(
                 "properties": {
                     **agreement_properties,
                     "file_id": {"type": "string", "description": "file_id of a file of this conversation"},
-                    "name": {"type": "string", "description": "Attachment name (default: the file name)", "default": ""},
+                    "name": {
+                        "type": "string",
+                        "description": "Attachment name (default: the file name)",
+                        "default": "",
+                    },
                     "description": {"type": "string", "description": "Attachment description", "default": ""},
                     "is_signed_contract": {
                         "type": "boolean",

@@ -147,9 +147,7 @@ def _enforce_size(format_: ImportFormat, size: int) -> None:
         )
 
 
-def prepare_agent_import(
-    raw: bytes, *, filename: str | None = None
-) -> PreparedImport:
+def prepare_agent_import(raw: bytes, *, filename: str | None = None) -> PreparedImport:
     """Parse, detect, validate and normalize an agent import upload.
 
     The whole verification loop, in order: safe parse -> format detection ->
@@ -171,9 +169,7 @@ def prepare_agent_import(
     document, spec_notes = validate_import_document(parsed.data)
     notes.extend(spec_notes)
     bundle, warnings = agentschema_to_native_bundle(document)
-    return PreparedImport(
-        format=detected, bundle=bundle, notes=notes, warnings=warnings
-    )
+    return PreparedImport(format=detected, bundle=bundle, notes=notes, warnings=warnings)
 
 
 #: The verification stages :func:`check_agent_import` reports, in the order
@@ -229,17 +225,9 @@ def check_agent_import(raw: bytes, *, filename: str | None = None) -> ImportChec
     stages: list[ImportCheckStage] = []
 
     def _failed(key: str, err: AgentSchemaError) -> ImportCheck:
-        stages.append(
-            ImportCheckStage(
-                key=key, status="failed", problems=[err.message, *err.problems[:20]]
-            )
-        )
+        stages.append(ImportCheckStage(key=key, status="failed", problems=[err.message, *err.problems[:20]]))
         done = {stage.key for stage in stages}
-        stages.extend(
-            ImportCheckStage(key=k, status="skipped")
-            for k in IMPORT_CHECK_STAGES
-            if k not in done
-        )
+        stages.extend(ImportCheckStage(key=k, status="skipped") for k in IMPORT_CHECK_STAGES if k not in done)
         return ImportCheck(ok=False, stages=stages, format=detected)
 
     detected: ImportFormat | None = None
@@ -264,9 +252,7 @@ def check_agent_import(raw: bytes, *, filename: str | None = None) -> ImportChec
             return _failed("schema", err)
         stages.append(ImportCheckStage(key="schema", status="passed"))
         stages.append(ImportCheckStage(key="references", status="passed"))
-        return ImportCheck(
-            ok=True, stages=stages, format=detected, bundle=parsed.data, notes=notes
-        )
+        return ImportCheck(ok=True, stages=stages, format=detected, bundle=parsed.data, notes=notes)
 
     try:
         document, spec_notes = validate_import_document(parsed.data)

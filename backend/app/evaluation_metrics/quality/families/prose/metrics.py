@@ -149,9 +149,7 @@ def _resolve_reference(reference: object, meta: MetricMetadata) -> str | ScoreRe
     if reference is None:
         return _skipped(meta, "reference_not_configured")
     if not isinstance(reference, str):
-        raise ConfigurationError(
-            f"prose reference must be str or None, got {type(reference).__name__}"
-        )
+        raise ConfigurationError(f"prose reference must be str or None, got {type(reference).__name__}")
     if not reference.strip():
         # An empty expected answer is a draft, a configuration problem: never a score
         # for the agent, whatever it answers.
@@ -159,9 +157,7 @@ def _resolve_reference(reference: object, meta: MetricMetadata) -> str | ScoreRe
     return reference
 
 
-def prose_exact_match(
-    reference: object, prediction: object, policy: ProseNormalizationPolicy
-) -> ScoreResult:
+def prose_exact_match(reference: object, prediction: object, policy: ProseNormalizationPolicy) -> ScoreResult:
     """Score whether ``prediction`` equals ``reference`` after normalization.
 
     Args:
@@ -201,9 +197,7 @@ def prose_exact_match(
     )
 
 
-def prose_token_prf(
-    reference: object, prediction: object, policy: ProseNormalizationPolicy
-) -> ScoreResult:
+def prose_token_prf(reference: object, prediction: object, policy: ProseNormalizationPolicy) -> ScoreResult:
     """Score token-level precision, recall and F1 as a multiset overlap.
 
     Args:
@@ -233,9 +227,7 @@ def prose_token_prf(
         return _skipped(_TOKEN_PRF_META, "no_tokens_on_either_side")
 
     diagnostics = multiset_diagnostics(reference_tokens, prediction_tokens)
-    precision, recall, f1 = precision_recall_f1(
-        diagnostics.tp, diagnostics.fp, diagnostics.fn
-    )
+    precision, recall, f1 = precision_recall_f1(diagnostics.tp, diagnostics.fp, diagnostics.fn)
     detail: dict[str, JSONValue] = {
         "precision": precision * 100.0,
         "recall": recall * 100.0,
@@ -295,9 +287,7 @@ def _rouge_l_too_large(reference_tokens: int, prediction_tokens: int) -> ScoreRe
     )
 
 
-def prose_rouge_l(
-    reference: object, prediction: object, policy: ProseNormalizationPolicy
-) -> ScoreResult:
+def prose_rouge_l(reference: object, prediction: object, policy: ProseNormalizationPolicy) -> ScoreResult:
     """Score lexical, order-sensitive token overlap as ROUGE-L.
 
     The longest common subsequence ``L`` of the two normalized token sequences, reported
@@ -358,9 +348,7 @@ def prose_rouge_l(
     )
 
 
-def _phrase_breakdown(
-    prepared: PreparedPhrases, prediction_tokens: tuple[str, ...]
-) -> tuple[list[str], list[str]]:
+def _phrase_breakdown(prepared: PreparedPhrases, prediction_tokens: tuple[str, ...]) -> tuple[list[str], list[str]]:
     matched: list[str] = []
     unmatched: list[str] = []
     for phrase, tokens in zip(prepared.phrases, prepared.tokens, strict=True):
@@ -436,9 +424,7 @@ def prose_required_phrase_coverage(
         ConfigurationError: If an element is not ``str``, or a phrase is empty or
             normalizes to zero tokens under ``policy``.
     """
-    return _score_phrases(
-        _REQUIRED_META, prediction, phrases, policy, "required_phrases", True
-    )
+    return _score_phrases(_REQUIRED_META, prediction, phrases, policy, "required_phrases", True)
 
 
 def prose_forbidden_phrase_absence(
@@ -464,9 +450,7 @@ def prose_forbidden_phrase_absence(
         ConfigurationError: If an element is not ``str``, or a phrase is empty or
             normalizes to zero tokens under ``policy``.
     """
-    return _score_phrases(
-        _FORBIDDEN_META, prediction, phrases, policy, "forbidden_phrases", False
-    )
+    return _score_phrases(_FORBIDDEN_META, prediction, phrases, policy, "forbidden_phrases", False)
 
 
 __all__ = [

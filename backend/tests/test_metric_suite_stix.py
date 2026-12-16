@@ -108,9 +108,7 @@ def test_same_value_different_raw_id_canonicalizes_identically(offline: None) ->
     objects[1]["id"] = "ipv4-addr--99999999-9999-4999-8999-999999999999"
     a = _objects(OpenCtiCanonicalizer().canonicalize(_bundle()))
     b = _objects(OpenCtiCanonicalizer().canonicalize(other))
-    assert next(o for o in a if o["type"] == "ipv4-addr")["id"] == next(
-        o for o in b if o["type"] == "ipv4-addr"
-    )["id"]
+    assert next(o for o in a if o["type"] == "ipv4-addr")["id"] == next(o for o in b if o["type"] == "ipv4-addr")["id"]
 
 
 def test_relationship_references_are_rewritten(offline: None) -> None:
@@ -155,10 +153,13 @@ def test_an_unknown_type_is_identified_by_its_content(offline: None) -> None:
 
     first = canonical_id({"id": "x-custom-thing--1", "name": "a", "created": "2026-01-01T00:00:00Z"})
     assert first.startswith("x-custom-thing--")
-    assert canonical_id(
-        {"id": "x-custom-thing--2", "name": "a", "created": "2026-02-02T00:00:00Z"},
-        malware_id="malware--00000000-0000-4000-8000-000000000999",
-    ) == first
+    assert (
+        canonical_id(
+            {"id": "x-custom-thing--2", "name": "a", "created": "2026-02-02T00:00:00Z"},
+            malware_id="malware--00000000-0000-4000-8000-000000000999",
+        )
+        == first
+    )
     assert canonical_id({"id": "x-custom-thing--1", "name": "b"}) != first
 
 
@@ -169,19 +170,34 @@ def test_objects_opencti_merges_on_import_get_one_identifier(offline: None) -> N
     are a country with and without its type. Another technique or country stays apart."""
 
     def canonical_id(obj: dict[str, object]) -> str:
-        bundle = {"type": "bundle", "id": "bundle--00000000-0000-4000-8000-000000000001",
-                  "objects": [{"id": f"{obj['type']}--44444444-4444-4444-8444-444444444444", **obj}]}
+        bundle = {
+            "type": "bundle",
+            "id": "bundle--00000000-0000-4000-8000-000000000001",
+            "objects": [{"id": f"{obj['type']}--44444444-4444-4444-8444-444444444444", **obj}],
+        }
         return str(_objects(OpenCtiCanonicalizer().canonicalize(bundle))[0]["id"])
 
     mitre = lambda tid: [{"source_name": "mitre-attack", "external_id": tid}]  # noqa: E731
-    keylogging = canonical_id({"type": "attack-pattern", "name": "Keylogging", "external_references": mitre("T1056.001")})
-    assert keylogging == canonical_id({"type": "attack-pattern", "name": "Input Capture: Keylogging",
-                                       "x_mitre_id": "T1056.001", "external_references": mitre("T1056.001")})
-    assert keylogging != canonical_id({"type": "attack-pattern", "name": "Keylogging", "external_references": mitre("T1056")})
+    keylogging = canonical_id(
+        {"type": "attack-pattern", "name": "Keylogging", "external_references": mitre("T1056.001")}
+    )
+    assert keylogging == canonical_id(
+        {
+            "type": "attack-pattern",
+            "name": "Input Capture: Keylogging",
+            "x_mitre_id": "T1056.001",
+            "external_references": mitre("T1056.001"),
+        }
+    )
+    assert keylogging != canonical_id(
+        {"type": "attack-pattern", "name": "Keylogging", "external_references": mitre("T1056")}
+    )
     assert canonical_id({"type": "attack-pattern", "name": "Keylogging"}) != keylogging
 
     russia = canonical_id({"type": "location", "name": "Russia", "country": "RU"})
-    assert russia == canonical_id({"type": "location", "name": "Russia", "country": "RU", "x_opencti_location_type": "Country"})
+    assert russia == canonical_id(
+        {"type": "location", "name": "Russia", "country": "RU", "x_opencti_location_type": "Country"}
+    )
     assert russia != canonical_id({"type": "location", "name": "Russia", "region": "eastern-europe"})
 
 
@@ -218,9 +234,7 @@ def test_scores_perfectly_against_itself_through_the_metric(offline: None) -> No
     ("module", "dependency"),
     [
         pytest.param("app.evaluation_metrics.quality.backends.stix_opencti", "pycti", id="pycti"),
-        pytest.param(
-            "app.evaluation_metrics.quality.backends.stix_validator", "stix2", id="stix2"
-        ),
+        pytest.param("app.evaluation_metrics.quality.backends.stix_validator", "stix2", id="stix2"),
     ],
 )
 def test_import_without_the_dependency_raises_actionable_error(
@@ -243,6 +257,7 @@ def test_import_without_the_dependency_raises_actionable_error(
 # ── standards validator backend (stix2) ──
 # Complete STIX 2.1 semantic validation via `stix2.parse(..., allow_custom=True,
 # version="2.1")`, structured `invalid` reports on parsing failures, no network access.
+
 
 def _valid_bundle() -> dict[str, object]:
     return {
@@ -365,6 +380,7 @@ def test_metric_reports_scored_zero_through_the_validator(offline: None) -> None
 # One source of truth: a bundle rejected by `stix.envelope_validity` can never be scored by
 # the entity/relationship metrics.
 
+
 class _IdentityCanonicalizer:
     """Returns the bundle unchanged (ids already canonical)."""
 
@@ -419,9 +435,7 @@ _MALFORMED: list[tuple[str, object, tuple[str, ...]]] = [
     [(bundle, locations) for _name, bundle, locations in _MALFORMED],
     ids=[name for name, _bundle, _locations in _MALFORMED],
 )
-def test_malformed_rejected_by_envelope_and_by_metrics(
-    bundle: object, locations: tuple[str, ...]
-) -> None:
+def test_malformed_rejected_by_envelope_and_by_metrics(bundle: object, locations: tuple[str, ...]) -> None:
     """Envelope validity and the scoring metrics agree on what is malformed, and where.
 
     A malformed prediction scores 0 on every path, not `invalid`, which the run aggregate
@@ -474,6 +488,7 @@ def test_extract_reports_offending_location() -> None:
 # The default entity selection (SROs, sightings and administrative objects excluded),
 # per-type breakdowns, relationship triple matching, and a canonicalizer always supplied and
 # applied identically to both bundles.
+
 
 class _LowercaseCanonicalizer:
     """Canonicalizes by lowercasing every id and relationship reference.
@@ -544,9 +559,7 @@ def _prediction() -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize(
-    "metric", [stix_entity_scores, stix_relationship_scores], ids=["entity", "relationship"]
-)
+@pytest.mark.parametrize("metric", [stix_entity_scores, stix_relationship_scores], ids=["entity", "relationship"])
 @pytest.mark.parametrize("passed", ["none", "omitted"])
 def test_a_missing_canonicalizer_raises(metric: Callable[..., object], passed: str) -> None:
     """The canonicalizer is optional at the type level, so the documented error must be
@@ -559,9 +572,7 @@ def test_a_missing_canonicalizer_raises(metric: Callable[..., object], passed: s
 
 
 def test_entity_scores_default_selection() -> None:
-    results = stix_entity_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer()
-    )
+    results = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())
     entity = results["stix.entity_prf"]
     assert entity.status is MetricStatus.scored
     assert entity.value == pytest.approx(200 / 3)
@@ -573,9 +584,7 @@ def test_entity_scores_default_selection() -> None:
 
 
 def test_entity_by_type_macro_breakdown() -> None:
-    results = stix_entity_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer()
-    )
+    results = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())
     by_type = results["stix.entity_prf.by_type"]
     assert by_type.metadata.key == "stix.entity_prf.by_type"
     assert by_type.status is MetricStatus.scored
@@ -587,17 +596,13 @@ def test_entity_by_type_macro_breakdown() -> None:
 
 
 def test_relationship_scores_over_canonical_triples() -> None:
-    result = stix_relationship_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer()
-    )
+    result = stix_relationship_scores(_reference(), _prediction(), _IdentityCanonicalizer())
     assert result.status is MetricStatus.scored
     assert result.metadata.key == "stix.relationship_prf"
     # The reference's sighting, which names no place, is a triple too.
     assert result.value == pytest.approx(50.0)
     assert (result.detail["tp"], result.detail["fp"], result.detail["fn"]) == (1, 1, 1)
-    assert result.detail["spurious"] == (
-        ("indicator--a1", "uses", "ipv4-addr--c2"),
-    )
+    assert result.detail["spurious"] == (("indicator--a1", "uses", "ipv4-addr--c2"),)
     assert result.detail["missing"] == (("indicator--a1", "sighting", ""),)
 
 
@@ -614,9 +619,7 @@ def test_same_canonicalizer_applied_to_both_sides() -> None:
         "id": "bundle--p",
         "objects": [{"type": "indicator", "id": "indicator--a1"}],
     }
-    results = stix_entity_scores(
-        reference, prediction, _LowercaseCanonicalizer()
-    )
+    results = stix_entity_scores(reference, prediction, _LowercaseCanonicalizer())
     entity = results["stix.entity_prf"]
     assert entity.value == 100.0
     assert entity.detail["tp"] == 1
@@ -663,9 +666,7 @@ def test_a_malformed_relationship_scores_zero_at_its_field_location(
 
 def test_selection_allowlist_override() -> None:
     selection = StixObjectTypeSelection(allowlist=frozenset({"indicator"}))
-    results = stix_entity_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer(), selection
-    )
+    results = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer(), selection)
     entity = results["stix.entity_prf"]
     # Only indicator entities are considered -> a single shared TP, no FP/FN.
     assert entity.detail["tp"] == 1
@@ -688,9 +689,7 @@ def test_selection_excludelist_override() -> None:
             }
         )
     )
-    results = stix_entity_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer(), selection
-    )
+    results = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer(), selection)
     entity = results["stix.entity_prf"]
     assert entity.detail["tp"] == 2
     assert entity.detail["fp"] == 0
@@ -727,9 +726,7 @@ def test_selection_allowlist_applied_before_exclusions() -> None:
     # A type in neither list is still outside the allowlist.
     assert selection.includes("ipv4-addr") is False
 
-    results = stix_entity_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer(), selection
-    )
+    results = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer(), selection)
     entity = results["stix.entity_prf"]
     # Only malware survives: one shared TP, nothing else scored.
     assert entity.detail["tp"] == 1
@@ -759,12 +756,8 @@ def test_default_selection_includes_sdo_sco_and_excludes_sro_and_meta() -> None:
 
 
 def test_flat_prf_detail_shape_is_stable() -> None:
-    entity = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())[
-        "stix.entity_prf"
-    ]
-    relationship = stix_relationship_scores(
-        _reference(), _prediction(), _IdentityCanonicalizer()
-    )
+    entity = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())["stix.entity_prf"]
+    relationship = stix_relationship_scores(_reference(), _prediction(), _IdentityCanonicalizer())
     for result in (entity, relationship):
         detail = result.detail
         assert isinstance(detail, Mapping)
@@ -779,9 +772,7 @@ def test_flat_prf_detail_shape_is_stable() -> None:
 
 
 def test_by_type_prf_detail_shape_is_stable() -> None:
-    by_type = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())[
-        "stix.entity_prf.by_type"
-    ]
+    by_type = stix_entity_scores(_reference(), _prediction(), _IdentityCanonicalizer())["stix.entity_prf.by_type"]
     detail = by_type.detail
     assert isinstance(detail, Mapping)
     for percentage in ("precision", "recall", "f1"):
@@ -820,6 +811,7 @@ def test_a_malformed_prediction_scores_zero_and_is_distinguishable_from_prf() ->
 # With no backend the metric is `unavailable` with a structured reason, never `invalid`; with
 # a backend, findings keep their own code/message/locations and come in a deterministic
 # order whatever order the backend emits them in.
+
 
 class _ValidValidator:
     """A validator backend that reports every bundle as valid."""
@@ -921,9 +913,7 @@ def test_findings_retain_their_own_code_message_and_locations() -> None:
 def test_findings_and_locations_are_deterministically_ordered() -> None:
     # The backend emits findings in the opposite order; the result must not change.
     forward = stix_semantic_validity(_bundle_empty(), validator=_MultiFindingValidator())
-    reversed_ = stix_semantic_validity(
-        _bundle_empty(), validator=_MultiFindingValidator(reverse=True)
-    )
+    reversed_ = stix_semantic_validity(_bundle_empty(), validator=_MultiFindingValidator(reverse=True))
     assert forward.to_json() == reversed_.to_json()
     assert forward.detail["locations"] == (
         "/objects/0",
@@ -946,6 +936,7 @@ def test_report_is_frozen() -> None:
 
 
 # ── envelope validity: shallow, never presented as complete STIX 2.1 validity ──
+
 
 def _bundle_indicator() -> dict[str, object]:
     return {
@@ -1056,9 +1047,7 @@ def test_entity_scores_golden() -> None:
 
 
 def test_relationship_scores_golden() -> None:
-    result = stix_relationship_scores(
-        _golden_reference(), _golden_prediction(), _IdentityCanonicalizer()
-    )
+    result = stix_relationship_scores(_golden_reference(), _golden_prediction(), _IdentityCanonicalizer())
     # indicates triple and the sighting of the indicator shared (TP=2); uses
     # triple spurious (FP=1).
     assert result.value == pytest.approx(80.0)

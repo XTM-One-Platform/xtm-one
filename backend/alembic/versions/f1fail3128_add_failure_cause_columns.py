@@ -98,8 +98,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -126,11 +125,7 @@ def upgrade() -> None:
         # instead of wedging the queue. The startup runner retries.
         terminate_lock_holders(conn, table)
         set_lock_timeout(conn)
-        op.execute(
-            sa.text(
-                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}"
-            )
-        )
+        op.execute(sa.text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {coltype}"))
 
     # CONCURRENTLY must run outside a transaction and must NOT inherit the
     # lock_timeout belt above (the build waits on snapshots, not on a lock

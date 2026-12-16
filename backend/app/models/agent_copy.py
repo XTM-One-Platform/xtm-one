@@ -195,8 +195,7 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         # --- Ownership and visibility: the copy is private to its creator ---
         "user_id": "The copy is owned by whoever asked for it, not by the source's owner.",
         "is_company_managed": (
-            "A copy is always personal: promoting it to company-managed is an "
-            "explicit, admin-gated action."
+            "A copy is always personal: promoting it to company-managed is an explicit, admin-gated action."
         ),
         "is_sandbox": "A duplicate is an ordinary agent; only the sandbox sets it, on its own copies (#8255).",
         "hide_activity_from_non_admins": (
@@ -214,31 +213,23 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "who decides about their own."
         ),
         "integration_lending": "The former opt-in lending record, no longer read.",
-        "access_restricted": (
-            "Only meaningful on a company-managed agent, which a copy never is."
-        ),
+        "access_restricted": ("Only meaningful on a company-managed agent, which a copy never is."),
         # --- Platform-managed state ---
         "is_builtin": (
-            "Built-in agents are seeded and fully re-synced on every boot; a copy "
-            "must stay a normal, editable agent."
+            "Built-in agents are seeded and fully re-synced on every boot; a copy must stay a normal, editable agent."
         ),
         "is_public_catalog": (
-            "Publication to the Filigran AI Catalog is an explicit action on a "
-            "company-managed agent."
+            "Publication to the Filigran AI Catalog is an explicit action on a company-managed agent."
         ),
         "catalog_include_personal_tools": (
-            "A publishing choice, paired with is_public_catalog, which a copy "
-            "does not carry either."
+            "A publishing choice, paired with is_public_catalog, which a copy does not carry either."
         ),
         # --- Activation state: a copy starts in the safe position ---
         "enabled": "A freshly created copy starts enabled (the model default).",
         "web_enabled": "Public web exposure must be re-enabled explicitly on the copy.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly on the copy.",
         "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly on the copy.",
-        "web_token": (
-            "Live credential in public embed URLs — regenerated when web exposure "
-            "is enabled on the copy."
-        ),
+        "web_token": ("Live credential in public embed URLs — regenerated when web exposure is enabled on the copy."),
     }
 )
 
@@ -253,9 +244,7 @@ def assignment_mapped_columns() -> tuple[str, ...]:
     return tuple(attr.key for attr in inspect(Assignment).mapper.column_attrs)
 
 
-def _reject_unknown_columns(
-    overrides: Mapping[str, Any], columns: tuple[str, ...], model: str
-) -> None:
+def _reject_unknown_columns(overrides: Mapping[str, Any], columns: tuple[str, ...], model: str) -> None:
     """Fail on an override that does not name a column of ``model``.
 
     A mistyped override is the one way a caller can still lose a field silently:
@@ -264,9 +253,7 @@ def _reject_unknown_columns(
     """
     unknown = set(overrides) - set(columns)
     if unknown:
-        raise ValueError(
-            f"Unknown {model} column(s) in copy overrides: {sorted(unknown)}"
-        )
+        raise ValueError(f"Unknown {model} column(s) in copy overrides: {sorted(unknown)}")
 
 
 #: Tags the platform writes to mark an agent it manages: ``builtin`` (a seeded
@@ -279,9 +266,7 @@ RESERVED_AGENT_TAG_PREFIXES: tuple[str, ...] = ("org-fill:",)
 
 def is_reserved_agent_tag(tag: object) -> bool:
     """Whether *tag* is one the platform alone writes on an agent."""
-    return isinstance(tag, str) and (
-        tag in RESERVED_AGENT_TAGS or tag.startswith(RESERVED_AGENT_TAG_PREFIXES)
-    )
+    return isinstance(tag, str) and (tag in RESERVED_AGENT_TAGS or tag.startswith(RESERVED_AGENT_TAG_PREFIXES))
 
 
 def split_reserved_agent_tags(tags: Any) -> tuple[list[Any] | None, list[str]]:
@@ -315,9 +300,7 @@ def build_agent_copy_kwargs(source: Agent, **overrides: Any) -> dict[str, Any]:
     not the platform's agent.
     """
     _reject_unknown_columns(overrides, agent_mapped_columns(), "Agent")
-    kwargs: dict[str, Any] = {
-        name: deepcopy(getattr(source, name)) for name in AGENT_COPY_FIELDS
-    }
+    kwargs: dict[str, Any] = {name: deepcopy(getattr(source, name)) for name in AGENT_COPY_FIELDS}
     kwargs["tags"], _dropped = split_reserved_agent_tags(kwargs.get("tags"))
     kwargs.update(overrides)
     return kwargs
@@ -416,12 +399,10 @@ AGENT_BUNDLE_EXPORT_ONLY_FIELDS: Mapping[str, str] = MappingProxyType(
             "here and would dangle, so the roster is cleared on import."
         ),
         "trace_supervision_target_agent_ids": (
-            "Target agent UUIDs from the source instance; cleared on import "
-            "for the same reason."
+            "Target agent UUIDs from the source instance; cleared on import for the same reason."
         ),
         "approve_tool_calls": (
-            "Feeds the AgentSchema approvalMode; the importing install's own "
-            "approval posture applies."
+            "Feeds the AgentSchema approvalMode; the importing install's own approval posture applies."
         ),
     }
 )
@@ -477,8 +458,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "bound integration for it to narrow."
         ),
         "integration_withholding": (
-            "Integration UUIDs and a user id of the source instance, and the "
-            "exporting owner's choice: never travels."
+            "Integration UUIDs and a user id of the source instance, and the exporting owner's choice: never travels."
         ),
         "integration_lending": "The former opt-in lending record, no longer read: never travels.",
         "integration_signatures": (
@@ -500,9 +480,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "LLMConfig UUID of the source instance; the portable "
             "``llm_provider``/``llm_model`` pair is carried instead."
         ),
-        "knowledge_base_ids": (
-            "Knowledge bases are not exported (see ``knowledge_base_notes``)."
-        ),
+        "knowledge_base_ids": ("Knowledge bases are not exported (see ``knowledge_base_notes``)."),
         "knowledge_base_permissions": "Keyed by knowledge base UUID, which is not carried.",
         "handover_agent_ids": "Peer agent UUIDs of the source instance do not resolve here.",
         "channel_config": (
@@ -514,8 +492,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "agent starts web-only so external channels stay opt-in."
         ),
         "prepare_tool_ref": (
-            "Pipeline refs identify a tool by id/provider on the source "
-            "instance and do not resolve here."
+            "Pipeline refs identify a tool by id/provider on the source instance and do not resolve here."
         ),
         "finalize_tool_ref": "Same as prepare_tool_ref.",
         "skip_llm": (
@@ -535,17 +512,14 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         ),
         "skill_ids": "The ``skills`` section is recreated; new ids are bound.",
         "skill_load_modes": (
-            "Travels as ``load_mode`` inside each ``skills`` entry and is "
-            "re-keyed onto the newly created skill ids."
+            "Travels as ``load_mode`` inside each ``skills`` entry and is re-keyed onto the newly created skill ids."
         ),
         "prompt_ids": "The ``prompts`` section is recreated; new ids are bound.",
     }
 )
 
 
-def build_agent_import_kwargs(
-    agent_data: dict[str, Any], **overrides: Any
-) -> dict[str, Any]:
+def build_agent_import_kwargs(agent_data: dict[str, Any], **overrides: Any) -> dict[str, Any]:
     """``Agent(...)`` kwargs for the portable fields present in ``agent_data``.
 
     A key that is absent or ``null`` is left out entirely so the column default
@@ -556,9 +530,7 @@ def build_agent_import_kwargs(
     """
     _reject_unknown_columns(overrides, agent_mapped_columns(), "Agent")
     kwargs: dict[str, Any] = {
-        name: agent_data[name]
-        for name in AGENT_BUNDLE_PORTABLE_FIELDS
-        if agent_data.get(name) is not None
+        name: agent_data[name] for name in AGENT_BUNDLE_PORTABLE_FIELDS if agent_data.get(name) is not None
     }
     kwargs.update(overrides)
     return kwargs
@@ -640,8 +612,7 @@ ASSIGNMENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "owner rather than inherited."
         ),
         "run_as_all_users": (
-            "Fan-out to one run per active user — same admin-only, "
-            "company-managed-only concept as run_as_user_id."
+            "Fan-out to one run per active user — same admin-only, company-managed-only concept as run_as_user_id."
         ),
         "trigger_config": (
             "Copied by the caller after stripping the source's webhook signing "
@@ -669,10 +640,7 @@ ASSIGNMENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "personal agent, whose assignments are its own anyway."
         ),
         "paused_details": "Pause provenance describes the source's pause, not the copy's.",
-        "last_paused_at": (
-            "Streak boundary over the source's run history; the copy "
-            "has no runs of its own."
-        ),
+        "last_paused_at": ("Streak boundary over the source's run history; the copy has no runs of its own."),
         "execution_count": "Run history belongs to the source.",
         "events_filtered_count": "Run history belongs to the source.",
         "last_triggered_at": "Run history belongs to the source.",
@@ -681,9 +649,7 @@ ASSIGNMENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
 )
 
 
-def build_assignment_copy_kwargs(
-    source: Assignment, **overrides: Any
-) -> dict[str, Any]:
+def build_assignment_copy_kwargs(source: Assignment, **overrides: Any) -> dict[str, Any]:
     """Return ``Assignment(...)`` kwargs that copy ``source``, plus overrides.
 
     Same contract as :func:`build_agent_copy_kwargs`: deep-copied values, NULL
@@ -691,9 +657,7 @@ def build_assignment_copy_kwargs(
     refinement columns), and overrides validated against the real columns.
     """
     _reject_unknown_columns(overrides, assignment_mapped_columns(), "Assignment")
-    kwargs: dict[str, Any] = {
-        name: deepcopy(getattr(source, name)) for name in ASSIGNMENT_COPY_FIELDS
-    }
+    kwargs: dict[str, Any] = {name: deepcopy(getattr(source, name)) for name in ASSIGNMENT_COPY_FIELDS}
     kwargs.update(overrides)
     return kwargs
 
@@ -879,8 +843,7 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         ),
         "browser_profile_read_only": "Paired with browser_profile_ids, which a clone does not carry.",
         "knowledge_base_ids": (
-            "Re-keyed: bindable KBs are bound, any other recreated as an empty "
-            "KB owned by the installer."
+            "Re-keyed: bindable KBs are bound, any other recreated as an empty KB owned by the installer."
         ),
         "knowledge_base_permissions": (
             "Re-keyed onto the recreated KBs only. A write grant onto a bound "
@@ -897,27 +860,19 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "widen MCP tool access to everything the server offers."
         ),
         "custom_tool_ids": "Re-keyed: bindable custom tools are bound, any other skipped.",
-        "skill_ids": (
-            "Re-keyed: bindable skills are bound, a private one cloned, a "
-            "narrowed one left out."
-        ),
+        "skill_ids": ("Re-keyed: bindable skills are bound, a private one cloned, a narrowed one left out."),
         "skill_load_modes": "Re-keyed onto the bound / cloned skill ids.",
-        "prompt_ids": (
-            "Re-keyed: bindable prompts are bound, a private one cloned, a "
-            "narrowed one left out."
-        ),
+        "prompt_ids": ("Re-keyed: bindable prompts are bound, a private one cloned, a narrowed one left out."),
         # --- Reach into the publisher's other agents: dropped ---
         "handover_agent_ids": (
-            "The publisher's peer agents: a clone must not delegate into agents "
-            "that are not the installer's."
+            "The publisher's peer agents: a clone must not delegate into agents that are not the installer's."
         ),
         "handover_types": "Keyed by handover_agent_ids, which is dropped.",
         "handover_conditions": "Keyed by handover_agent_ids, which is dropped.",
         "deprecated_handover_agent_ids": "Keyed by handover_agent_ids, which is dropped.",
         "work_item_owner_agent_ids": "The publisher's agents; the roster is cleared.",
         "trace_supervision_target_agent_ids": (
-            "Would let the clone inspect the traces of the publisher's agents; "
-            "cleared."
+            "Would let the clone inspect the traces of the publisher's agents; cleared."
         ),
         "coordination_access": (
             "Re-keyed by the route: the scopes are kept, the agents it lists "
@@ -927,8 +882,7 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "prepare_tool_ref": "Names a tool of the publisher by id/provider.",
         "finalize_tool_ref": "Same as prepare_tool_ref.",
         "skip_llm": (
-            "Tied to the pipeline refs above: skip_llm=True without them would "
-            "install an agent that answers nothing."
+            "Tied to the pipeline refs above: skip_llm=True without them would install an agent that answers nothing."
         ),
     }
 )
@@ -1023,10 +977,7 @@ ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "personal agent, whose assignments are its own anyway."
         ),
         "paused_details": "Pause provenance describes the source's pause, not the clone's.",
-        "last_paused_at": (
-            "Streak boundary over the source's run history; the clone "
-            "has no runs of its own."
-        ),
+        "last_paused_at": ("Streak boundary over the source's run history; the clone has no runs of its own."),
         "execution_count": "Run history belongs to the source.",
         "events_filtered_count": "Run history belongs to the source.",
         "last_triggered_at": "Run history belongs to the source.",
@@ -1035,9 +986,7 @@ ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
 )
 
 
-def build_agent_catalog_clone_kwargs(
-    source: Agent, **overrides: Any
-) -> dict[str, Any]:
+def build_agent_catalog_clone_kwargs(source: Agent, **overrides: Any) -> dict[str, Any]:
     """Return ``Agent(...)`` kwargs for a catalog clone of ``source``.
 
     Same contract as :func:`build_agent_copy_kwargs` (deep copies, NULL kept as
@@ -1045,22 +994,15 @@ def build_agent_catalog_clone_kwargs(
     manifest. The caller supplies identity, ownership and every re-keyed field.
     """
     _reject_unknown_columns(overrides, agent_mapped_columns(), "Agent")
-    kwargs: dict[str, Any] = {
-        name: deepcopy(getattr(source, name)) for name in AGENT_CATALOG_CLONE_FIELDS
-    }
+    kwargs: dict[str, Any] = {name: deepcopy(getattr(source, name)) for name in AGENT_CATALOG_CLONE_FIELDS}
     kwargs.update(overrides)
     return kwargs
 
 
-def build_assignment_catalog_clone_kwargs(
-    source: Assignment, **overrides: Any
-) -> dict[str, Any]:
+def build_assignment_catalog_clone_kwargs(source: Assignment, **overrides: Any) -> dict[str, Any]:
     """Return ``Assignment(...)`` kwargs for a catalog clone's assignment."""
     _reject_unknown_columns(overrides, assignment_mapped_columns(), "Assignment")
-    kwargs: dict[str, Any] = {
-        name: deepcopy(getattr(source, name))
-        for name in ASSIGNMENT_CATALOG_CLONE_FIELDS
-    }
+    kwargs: dict[str, Any] = {name: deepcopy(getattr(source, name)) for name in ASSIGNMENT_CATALOG_CLONE_FIELDS}
     kwargs.update(overrides)
     return kwargs
 
@@ -1070,11 +1012,7 @@ def rekey_id_map(value: Any, id_map: Mapping[str, str]) -> dict[str, Any] | None
     through ``id_map``; entries whose key is not in the map are dropped."""
     if not isinstance(value, Mapping):
         return None
-    out = {
-        id_map[str(key)]: deepcopy(item)
-        for key, item in value.items()
-        if str(key) in id_map
-    }
+    out = {id_map[str(key)]: deepcopy(item) for key, item in value.items() if str(key) in id_map}
     return out or None
 
 
@@ -1369,12 +1307,10 @@ PUBLIC_DOWNLOAD_DROPPED_AGENT_FIELDS: Mapping[str, str] = MappingProxyType(
     {
         "approve_tool_calls": "The downloading install's approval posture applies.",
         "work_item_owner_agent_ids": (
-            "The publisher's peer agents, which resolve on this instance; the "
-            "import clears the roster anyway."
+            "The publisher's peer agents, which resolve on this instance; the import clears the roster anyway."
         ),
         "trace_supervision_target_agent_ids": (
-            "The publisher's agents whose traces the source inspects; cleared "
-            "on import anyway."
+            "The publisher's agents whose traces the source inspects; cleared on import anyway."
         ),
         "handover_types": (
             "Keyed by the publisher's peer-agent ids, which resolve on this "
@@ -1492,9 +1428,7 @@ def _redact_runner_ids(value: Any) -> Any:
 def _redact_tool_source_ids(value: Any) -> Any:
     if not isinstance(value, list):
         return value
-    return [
-        REDACTED_MCP_SERVER_ID if is_valid_uuid(str(entry)) else entry for entry in value
-    ]
+    return [REDACTED_MCP_SERVER_ID if is_valid_uuid(str(entry)) else entry for entry in value]
 
 
 def _project(entry: Any, fields: Iterable[str]) -> dict[str, Any] | None:
@@ -1512,9 +1446,7 @@ def strip_internal_ids_for_public_download(bundle: dict[str, Any]) -> dict[str, 
     input is not mutated.
     """
     source = deepcopy(bundle)
-    out: dict[str, Any] = {
-        key: source[key] for key in PUBLIC_DOWNLOAD_BUNDLE_KEYS if key in source
-    }
+    out: dict[str, Any] = {key: source[key] for key in PUBLIC_DOWNLOAD_BUNDLE_KEYS if key in source}
 
     if "agent" in out:
         agent = _project(out["agent"], PUBLIC_DOWNLOAD_AGENT_FIELDS)
@@ -1529,9 +1461,7 @@ def strip_internal_ids_for_public_download(bundle: dict[str, Any]) -> dict[str, 
                     portable_coordination_access,
                 )
 
-                agent["coordination_access"] = portable_coordination_access(
-                    agent["coordination_access"]
-                )
+                agent["coordination_access"] = portable_coordination_access(agent["coordination_access"])
             out["agent"] = agent
 
     if isinstance(out.get("assignments"), list):
@@ -1541,25 +1471,17 @@ def strip_internal_ids_for_public_download(bundle: dict[str, Any]) -> dict[str, 
             if assignment is None:
                 continue
             if "trigger_config" in assignment:
-                assignment["trigger_config"] = strip_trigger_config_internal_ids(
-                    assignment["trigger_config"]
-                )
+                assignment["trigger_config"] = strip_trigger_config_internal_ids(assignment["trigger_config"])
             if "runner_ids" in assignment:
                 assignment["runner_ids"] = _redact_runner_ids(assignment["runner_ids"])
             if "tool_sources" in assignment:
-                assignment["tool_sources"] = _redact_tool_source_ids(
-                    assignment["tool_sources"]
-                )
+                assignment["tool_sources"] = _redact_tool_source_ids(assignment["tool_sources"])
             assignments.append(assignment)
         out["assignments"] = assignments
 
     for section, fields in PUBLIC_DOWNLOAD_ENTRY_FIELDS.items():
         if isinstance(out.get(section), list):
-            out[section] = [
-                projected
-                for entry in out[section]
-                if (projected := _project(entry, fields)) is not None
-            ]
+            out[section] = [projected for entry in out[section] if (projected := _project(entry, fields)) is not None]
     if isinstance(out.get("mcp_servers"), list):
         for server in out["mcp_servers"]:
             if "args" in server:

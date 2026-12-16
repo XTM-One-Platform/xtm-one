@@ -166,7 +166,11 @@ def _render(planted: dict[float, float] | None = None) -> tuple[np.ndarray, np.n
         tone = _tone(frequency, 0.4)
         voice[round(start * RATE) : round(start * RATE) + len(tone)] += tone
     t = np.arange(len(voice)) / RATE
-    bed = 0.08 * (np.sin(2 * np.pi * 196.0 * t) + np.sin(2 * np.pi * 247.0 * t)) * (0.7 + 0.3 * np.sin(2 * np.pi * 0.2 * t))
+    bed = (
+        0.08
+        * (np.sin(2 * np.pi * 196.0 * t) + np.sin(2 * np.pi * 247.0 * t))
+        * (0.7 + 0.3 * np.sin(2 * np.pi * 0.2 * t))
+    )
     return voice, (voice + bed).astype(np.float32), spans
 
 
@@ -221,7 +225,9 @@ def test_music_only_before_and_after_each_line_passes_the_gate_with_no_transcrip
     assert render_checks.open_findings(_graded(whole).as_dict(), same_quality=True) == []
     # Each scene's preview too, from its transition in to past the next one's start.
     for scene, (start, end) in spans.items():
-        preview = _check(monkeypatch, tmp_path, voice, mix, spans, span=(max(0.0, start - 1.0), end - start + 2.0), scene_id=scene)
+        preview = _check(
+            monkeypatch, tmp_path, voice, mix, spans, span=(max(0.0, start - 1.0), end - start + 2.0), scene_id=scene
+        )
         assert preview.findings == [] and [s["scene_id"] for s in preview.summary["scenes"]] == [scene]
         assert preview.summary["scenes"][0]["wer"] == 0.0 and "hallucinated" not in preview.summary
 
@@ -237,7 +243,11 @@ def test_a_welsh_segment_planted_at_a_music_only_moment_is_dropped_as_hallucinat
     hallucinated = check.summary["hallucinated"]
     assert (hallucinated["segments"], hallucinated["words"]) == (1, 4)
     (dropped,) = hallucinated["dropped"]
-    assert dropped["scene_id"] == "s2" and dropped["text"] == WELSH and dropped["why"].startswith("what its speech-to-text")
+    assert (
+        dropped["scene_id"] == "s2"
+        and dropped["text"] == WELSH
+        and dropped["why"].startswith("what its speech-to-text")
+    )
     assert line_end + 0.75 <= dropped["at"] < dropped["end"] <= line_end + 1.25
     # 1.6 s after: a window of its own, heard in Welsh - dropped by its language alone, a phrase no list knows.
     voice, mix, spans = _render({line_end + 1.55: 3400.0})
@@ -273,7 +283,10 @@ def test_scene_windows_offset_by_one_scene_score_every_narration_at_zero(monkeyp
     monkeypatch.setattr(frame_freeze, "check_frames", watched)
     scenes = list(SAID)
     # Each scene on screen one narration late: under s1's narration the picture is s2's, and so on.
-    document = {"scenes": [{"id": scenes[0], "start": 0.0}] + [{"id": scenes[i + 1], "start": spans[scenes[i]][0]} for i in range(len(scenes) - 1)]}
+    document = {
+        "scenes": [{"id": scenes[0], "start": 0.0}]
+        + [{"id": scenes[i + 1], "start": spans[scenes[i]][0]} for i in range(len(scenes) - 1)]
+    }
     assert render_checks.scene_at(document, spans["s1"][0] + 1.0)["id"] == "s2"
     stem = stitch.Stem(
         "stem.wav",
@@ -299,16 +312,23 @@ def test_scene_windows_offset_by_one_scene_score_every_narration_at_zero(monkeyp
         media.spoken.append(voice_check.SpokenSegment(scene, take.path, end - start, voice_check.PASSED, [take]))
         media.voice_paths[scene] = take.path
     checks = asyncio.run(
-        render.check_render(final_path="final.mp4", stem=stem, plan=plan, media=media, size=(640, 360), fps=30, workdir=tmp_path)
+        render.check_render(
+            final_path="final.mp4", stem=stem, plan=plan, media=media, size=(640, 360), fps=30, workdir=tmp_path
+        )
     )
     assert [(s["scene_id"], s["wer"]) for s in checks.audio["scenes"]] == [(s, 0.0) for s in scenes]
-    assert [(s["at"], s["end"]) for s in checks.audio["scenes"]] == [(round(a, 3), round(b, 3)) for a, b in spans.values()]
+    assert [(s["at"], s["end"]) for s in checks.audio["scenes"]] == [
+        (round(a, 3), round(b, 3)) for a, b in spans.values()
+    ]
     assert checks.audio["wer"] == 0.0 and checks.audio["language"] == "english" and checks.findings == []
     assert not checks.failed and checks.audio["transcribed_parts"] == len(SAID)
 
 
 LEXICON = lex.merge(lex.load_seed())
-BRAND = [audio_qc.Narration("s1", "We ship it with Filigran.", 0.5, 2.5), audio_qc.Narration("s2", "Available now.", 3.0, 6.0)]
+BRAND = [
+    audio_qc.Narration("s1", "We ship it with Filigran.", 0.5, 2.5),
+    audio_qc.Narration("s2", "Available now.", 3.0, 6.0),
+]
 
 
 def _planned() -> float:
@@ -347,7 +367,12 @@ def test_a_brand_term_its_neighbour_says_and_hears_is_never_taken_for_a_missed_o
     planned = _planned()
     heard = {
         "s1": [("we", 0.5, 0.7), ("ship", 0.7, 1.0), ("it", 1.0, 1.1), ("with", 1.1, 1.4)],
-        "s2": [("Filigran", planned + 1.5, planned + 1.9), ("is", 4.0, 4.2), ("available", 4.2, 4.6), ("now", 4.6, 4.9)],
+        "s2": [
+            ("Filigran", planned + 1.5, planned + 1.9),
+            ("is", 4.0, 4.2),
+            ("available", 4.2, 4.6),
+            ("now", 4.6, 4.9),
+        ],
     }
     hearing = audio_qc.hear_narrations(heard, narrations, LEXICON)
     assert [(t.owner, t.passed) for t in hearing.terms] == [(0, False), (1, True)] and hearing.found_nearby == 0
@@ -355,7 +380,12 @@ def test_a_brand_term_its_neighbour_says_and_hears_is_never_taken_for_a_missed_o
 
 def test_a_scenes_word_error_rate_is_at_most_all_its_words():
     narrations = [audio_qc.Narration("s3", "Available now.", 0.5, 2.0)]
-    heard = {"s3": [(w, 0.5 + 0.1 * i, 0.6 + 0.1 * i) for i, w in enumerate(["diolch", "am", "wylio'r", "fideo", "available", "now", "and", "more", "words"])]}
+    heard = {
+        "s3": [
+            (w, 0.5 + 0.1 * i, 0.6 + 0.1 * i)
+            for i, w in enumerate(["diolch", "am", "wylio'r", "fideo", "available", "now", "and", "more", "words"])
+        ]
+    }
     wer, scenes, (finding,) = audio_qc.transcript_findings(heard, narrations)
     assert scenes[0]["wer"] == 1.0 and wer == 1.0 and finding.message.startswith("100% of its narration's words")
 
@@ -366,8 +396,16 @@ def test_a_scene_its_own_check_passed_is_an_advisory_naming_both_transcripts():
     own = {"s1": audio_qc.OwnCheck(True, "What to fix first.", "english")}
     _wer, _scenes, (finding,) = audio_qc.transcript_findings(heard, narrations, own=own)
     assert finding.severity == render_checks.WARN and finding.kind == render_checks.TRANSCRIPT
-    assert 'heard "what the fix thirst"' in finding.message and 'its own check heard "What to fix first."' in finding.message
-    assert finding.data == {"wer": 0.5, "advisory": True, "heard": "what the fix thirst", "own_transcript": "What to fix first."}
+    assert (
+        'heard "what the fix thirst"' in finding.message
+        and 'its own check heard "What to fix first."' in finding.message
+    )
+    assert finding.data == {
+        "wer": 0.5,
+        "advisory": True,
+        "heard": "what the fix thirst",
+        "own_transcript": "What to fix first.",
+    }
     checks = render_checks.Checks(findings=[finding])
     assert not checks.failed and render_checks.open_findings(checks.as_dict(), same_quality=True) == []
     # A narration its own check did not pass (never heard, or failed) is held to the render's hearing.
@@ -392,10 +430,16 @@ def test_a_transcript_keeps_its_segments_and_the_model_declares_what_it_writes_o
         "text": "Available now. Diolch am wylio'r fideo.",
         "language": "english",
         "words": [{"word": "Available", "start": 0.0, "end": 0.4}, {"word": "now", "start": 0.4, "end": 0.6}],
-        "segments": [{"text": " Available now.", "start": 0.0, "end": 0.6}, {"text": " Diolch am wylio'r fideo.", "start": 1.0, "end": 2.0}],
+        "segments": [
+            {"text": " Available now.", "start": 0.0, "end": 0.6},
+            {"text": " Diolch am wylio'r fideo.", "start": 1.0, "end": 2.0},
+        ],
     }
     transcript = transcription._transcript(result, transcription.TRANSCRIPTION_MODEL)
-    assert transcript.segments == (TranscribedSegment("Available now.", 0.0, 0.6), TranscribedSegment("Diolch am wylio'r fideo.", 1.0, 2.0))
+    assert transcript.segments == (
+        TranscribedSegment("Available now.", 0.0, 0.6),
+        TranscribedSegment("Diolch am wylio'r fideo.", 1.0, 2.0),
+    )
     assert transcript.language == "english" and len(transcript.words) == 2
     assert WELSH in transcription.known_hallucinations(transcription.TRANSCRIPTION_MODEL)
     assert transcription.known_hallucinations("another-model") == ()
@@ -403,8 +447,13 @@ def test_a_transcript_keeps_its_segments_and_the_model_declares_what_it_writes_o
 
 def test_a_known_phrase_the_narration_writes_itself_is_heard_as_said():
     narration = audio_qc.Narration("s9", "Thanks for watching, see you soon.", 0.0, 3.0)
-    words = tuple(audio_qc.HeardWord(w, 0.3 * i, 0.3 * i + 0.25) for i, w in enumerate(["thanks", "for", "watching", "see", "you", "soon"]))
-    window = audio_qc.HeardWindow("s9", 0.0, 3.0, "english", (("Thanks for watching, see you soon.", words),), transcription.TRANSCRIPTION_MODEL)
+    words = tuple(
+        audio_qc.HeardWord(w, 0.3 * i, 0.3 * i + 0.25)
+        for i, w in enumerate(["thanks", "for", "watching", "see", "you", "soon"])
+    )
+    window = audio_qc.HeardWindow(
+        "s9", 0.0, 3.0, "english", (("Thanks for watching, see you soon.", words),), transcription.TRANSCRIPTION_MODEL
+    )
     kept = audio_qc.kept_words([window], [narration], {})
     assert kept.hallucinated == [] and [w.text for w in kept.heard["s9"]] == [w.text for w in words]
     # Said by a narration that does not write it: dropped from its first word to the end of its segment.

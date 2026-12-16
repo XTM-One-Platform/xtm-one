@@ -91,11 +91,7 @@ def replace_oauth_client_id(integration: Integration, client_id: str) -> bool:
     Returns whether the integration now needs an OAuth authorization.
     """
     try:
-        stored = (
-            decrypt_value(integration.client_id_enc)
-            if integration.client_id_enc
-            else ""
-        )
+        stored = decrypt_value(integration.client_id_enc) if integration.client_id_enc else ""
     except Exception:
         # An unreadable stored id cannot match: storing the new one is asked.
         stored = None
@@ -118,9 +114,7 @@ def replace_oauth_client_id(integration: Integration, client_id: str) -> bool:
 UNREADABLE_ADMIN_CLIENT_ID = object()
 
 
-def uses_admin_oauth_app(
-    recorded: bool | None, client_id_enc: str | None, admin_client_id: object
-) -> bool | None:
+def uses_admin_oauth_app(recorded: bool | None, client_id_enc: str | None, admin_client_id: object) -> bool | None:
     """Whether an integration runs on its provider's admin OAuth app.
 
     The recorded ``uses_admin_oauth_credentials`` when there is one. A row created
@@ -156,9 +150,7 @@ class AdminOAuthApp:
     extra_config: dict | None
 
 
-def takes_admin_oauth_app(
-    auth_type: str | None, *, client_id_given: bool, is_company_managed: bool
-) -> bool:
+def takes_admin_oauth_app(auth_type: str | None, *, client_id_given: bool, is_company_managed: bool) -> bool:
     """Whether a new integration falls back to its provider's admin OAuth app.
 
     An OAuth integration created without its own client id, unless it is
@@ -173,16 +165,12 @@ async def admin_oauth_app(db: AsyncSession, provider: str) -> AdminOAuthApp | No
 
     from app.models.oauth_default import OAuthDefault
 
-    row = (
-        await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
-    ).scalar_one_or_none()
+    row = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
     if not isinstance(row, OAuthDefault) or not row.client_id_enc:
         return None
     try:
         client_id = decrypt_value(row.client_id_enc)
-        client_secret = (
-            decrypt_stored_value(row.client_secret_enc) if row.client_secret_enc else None
-        )
+        client_secret = decrypt_stored_value(row.client_secret_enc) if row.client_secret_enc else None
         extra = json.loads(decrypt_value(row.extra_config_enc)) if row.extra_config_enc else None
     except Exception:
         logger.warning("The admin OAuth default of %s cannot be read: not applied", provider)
@@ -209,9 +197,7 @@ def put_on_admin_oauth_app(integration: Integration, app: AdminOAuthApp) -> None
         integration.extra_config_enc = encrypt_value(json.dumps(app.extra_config))
     integration.uses_admin_oauth_credentials = True
     integration.status = "configured"
-    logger.info(
-        "Auto-filled OAuth credentials from admin defaults for %s", integration.provider
-    )
+    logger.info("Auto-filled OAuth credentials from admin defaults for %s", integration.provider)
 
 
 #: The auth types whose stored secret is the credential: an API key or a bot
@@ -316,9 +302,7 @@ def api_key_binding_of(integration: Integration) -> str | None:
     return value.strip().rstrip("/") or default
 
 
-def forget_key_bound_elsewhere(
-    integration: Integration, binding_before: str | None, *, new_key_given: bool
-) -> bool:
+def forget_key_bound_elsewhere(integration: Integration, binding_before: str | None, *, new_key_given: bool) -> bool:
     """Forget an API key whose bound address changed; ``True`` if it was.
 
     The key acts as its user at the address it was made for. Someone who may

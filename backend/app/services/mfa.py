@@ -144,9 +144,9 @@ def provisioning_uri(secret: str, *, account_name: str, issuer: str | None = Non
         from app.services.branding import get_cached_branding
 
         issuer = get_cached_branding().name or "XTM One"
-    return pyotp.TOTP(
-        secret, digits=TOTP_DIGITS, interval=TOTP_PERIOD_SECONDS
-    ).provisioning_uri(name=account_name, issuer_name=issuer)
+    return pyotp.TOTP(secret, digits=TOTP_DIGITS, interval=TOTP_PERIOD_SECONDS).provisioning_uri(
+        name=account_name, issuer_name=issuer
+    )
 
 
 def qr_data_uri(uri: str) -> str:
@@ -239,8 +239,7 @@ def verify_totp(
 def _format_recovery_code() -> str:
     """Generate one grouped recovery code, e.g. ``A3KP-9WTM-2XQ7-BHND``."""
     groups = [
-        "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(_RECOVERY_GROUP_LEN))
-        for _ in range(_RECOVERY_GROUPS)
+        "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(_RECOVERY_GROUP_LEN)) for _ in range(_RECOVERY_GROUPS)
     ]
     return "-".join(groups)
 
@@ -268,16 +267,11 @@ def generate_recovery_codes(
     deliberately impossible, which is why regeneration replaces the whole set.
     """
     plaintext = [_format_recovery_code() for _ in range(count)]
-    stored = [
-        {"hash": hash_token(normalize_recovery_code(code)), "used_at": None}
-        for code in plaintext
-    ]
+    stored = [{"hash": hash_token(normalize_recovery_code(code)), "used_at": None} for code in plaintext]
     return plaintext, stored
 
 
-def consume_recovery_code(
-    stored: list[dict[str, Any]] | None, code: str
-) -> list[dict[str, Any]] | None:
+def consume_recovery_code(stored: list[dict[str, Any]] | None, code: str) -> list[dict[str, Any]] | None:
     """Spend *code* against *stored*, returning the updated list, or ``None``.
 
     ``None`` means the code does not match any unused entry — the caller treats
@@ -297,11 +291,7 @@ def consume_recovery_code(
     consumed = False
     for entry in stored:
         entry_hash = entry.get("hash") or ""
-        if (
-            not consumed
-            and entry.get("used_at") is None
-            and hmac.compare_digest(entry_hash, candidate)
-        ):
+        if not consumed and entry.get("used_at") is None and hmac.compare_digest(entry_hash, candidate):
             consumed = True
             updated.append({**entry, "used_at": datetime.now(UTC).isoformat()})
         else:
@@ -321,9 +311,7 @@ def count_unused_recovery_codes(stored: list[dict[str, Any]] | None) -> int:
 # ---------------------------------------------------------------------------
 
 
-def create_challenge_token(
-    user_id: uuid.UUID | str, *, method: str = "local"
-) -> str:
+def create_challenge_token(user_id: uuid.UUID | str, *, method: str = "local") -> str:
     """Mint the short-lived token that stands in for "first factor already proven".
 
     Deliberately NOT built with ``create_access_token``: this token must never
@@ -407,6 +395,4 @@ def challenge_required(user: object) -> bool:
     challenge no code on earth could answer, which is a lockout, not a
     protection.
     """
-    return bool(
-        getattr(user, "mfa_enabled", False) and getattr(user, "mfa_secret", None)
-    )
+    return bool(getattr(user, "mfa_enabled", False) and getattr(user, "mfa_secret", None))

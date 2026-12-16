@@ -112,9 +112,7 @@ def test_unregistered_tool_truncates_long_tool_lists():
 
     assert result.is_error
     match = re.search(r"\.\.\. and (\d+) more", result.content)
-    assert match is not None, (
-        f"Expected truncation marker in error content: {result.content!r}"
-    )
+    assert match is not None, f"Expected truncation marker in error content: {result.content!r}"
     truncated_count = int(match.group(1))
     assert 0 < truncated_count < total_tools
     assert sorted(tool_names)[0] in result.content

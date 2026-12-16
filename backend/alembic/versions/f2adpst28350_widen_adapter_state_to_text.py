@@ -84,7 +84,4 @@ def downgrade() -> None:
     set_lock_timeout(conn)
     # left(...) guards against rows that already exceed 50 chars (the very
     # overflow this migration exists to allow); a plain cast would error.
-    op.execute(
-        f"ALTER TABLE {_TABLE} ALTER COLUMN {_COLUMN} TYPE VARCHAR(50) "
-        f"USING left({_COLUMN}, 50)"
-    )
+    op.execute(f"ALTER TABLE {_TABLE} ALTER COLUMN {_COLUMN} TYPE VARCHAR(50) USING left({_COLUMN}, 50)")

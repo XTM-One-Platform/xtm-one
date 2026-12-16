@@ -145,7 +145,6 @@ def record_push_abandoned() -> None:
     a2a_push_abandoned.inc()
 
 
-
 # --- Outbound (A2A client) ------------------------------------------------
 # Separate series from the inbound ones above, not a label on them. Load this
 # platform SENDS and load it RECEIVES answer different operational questions

@@ -37,9 +37,7 @@ class _RecordingDB:
         self._rowcount = rowcount
 
     async def execute(self, statement):
-        self.statements.append(
-            str(statement.compile(compile_kwargs={"literal_binds": True}))
-        )
+        self.statements.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
         return _Result(self._rowcount)
 
 
@@ -119,9 +117,7 @@ async def test_reassign_skips_tables_with_no_rows():
     from app.api.v1.helpers import reassign_company_managed_entities
 
     db = _RecordingDB(rowcount=0)
-    reassigned = await reassign_company_managed_entities(
-        db, uuid.uuid4(), uuid.uuid4()
-    )
+    reassigned = await reassign_company_managed_entities(db, uuid.uuid4(), uuid.uuid4())
     assert reassigned == {}
     # Statements are still issued (we just don't know rowcount up front).
     assert db.statements
@@ -170,9 +166,7 @@ async def test_revert_clears_run_as_override_on_assignments():
     db = _RecordingDB()
     await revert_company_managed_to_private(db, uuid.uuid4(), uuid.uuid4())
 
-    assignments_sql = next(
-        s for s in db.statements if _update_table(s) == "assignments"
-    )
+    assignments_sql = next(s for s in db.statements if _update_table(s) == "assignments")
     lowered = assignments_sql.lower()
     assert "run_as_user_id" in lowered
     assert "is_company_managed" in lowered

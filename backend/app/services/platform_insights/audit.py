@@ -141,14 +141,18 @@ async def query_audit_log(db: AsyncSession, scope: InsightScope, args: dict[str,
 
     total = int(await db.scalar(select(func.count(AuditLog.id)).where(*clauses)) or 0)
     rows = (
-        await db.execute(
-            select(AuditLog)
-            .where(*clauses)
-            .order_by(AuditLog.created_at.desc(), AuditLog.id)
-            .offset(offset)
-            .limit(limit)
+        (
+            await db.execute(
+                select(AuditLog)
+                .where(*clauses)
+                .order_by(AuditLog.created_at.desc(), AuditLog.id)
+                .offset(offset)
+                .limit(limit)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     entries = []
     for row in rows:
         details, cut = _details(row.details)

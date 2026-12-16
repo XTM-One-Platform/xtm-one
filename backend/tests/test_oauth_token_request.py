@@ -126,9 +126,7 @@ def test_apply_oauth_token_expiry_uses_provider_lifetime():
     apply_oauth_token_expiry(target, {"expires_in": 7200})
     after = datetime.now(UTC)
     assert target.token_expires_at is not None
-    assert timedelta(seconds=7190) <= (target.token_expires_at - before) <= timedelta(
-        seconds=7200
-    ) + (after - before)
+    assert timedelta(seconds=7190) <= (target.token_expires_at - before) <= timedelta(seconds=7200) + (after - before)
 
 
 def test_apply_oauth_token_expiry_stamps_synthetic_ttl_when_omitted():
@@ -147,8 +145,8 @@ def test_apply_oauth_token_expiry_stamps_synthetic_ttl_when_omitted():
     apply_oauth_token_expiry(target, {"access_token": "nt", "refresh_token": "rt"})
     assert target.token_expires_at is not None
     delta = target.token_expires_at - before
-    assert timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 5) <= delta <= timedelta(
-        seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5
+    assert (
+        timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS - 5) <= delta <= timedelta(seconds=UNKNOWN_EXPIRY_TTL_SECONDS + 5)
     )
 
 

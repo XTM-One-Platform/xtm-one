@@ -89,13 +89,11 @@ def _header_for_platform_pem(pem: str) -> str:
         product = (extract_license_product(pem) or "").strip().lower()
     except Exception:
         logger.warning(
-            "Filigran AI: could not read product from connected platform PEM; "
-            "defaulting to XTM One header",
+            "Filigran AI: could not read product from connected platform PEM; defaulting to XTM One header",
             exc_info=True,
         )
         return _PLATFORM_HEADER
     return _PRODUCT_CERT_HEADERS.get(product, _PLATFORM_HEADER)
-
 
 
 class _PemResolution(NamedTuple):
@@ -157,9 +155,7 @@ async def _resolve_pem() -> _PemResolution | None:
                     "Filigran AI: using connected EE platform PEM (header=%s)",
                     header,
                 )
-                return _PemResolution(
-                    _encode_pem(platform_pem), header, "platform"
-                )
+                return _PemResolution(_encode_pem(platform_pem), header, "platform")
     except Exception:
         logger.warning(
             "Filigran AI: failed to load licence PEM from DB",
@@ -273,8 +269,7 @@ async def _call_api(
         return _refusal(
             tool_name,
             "no files attached and no usable text input",
-            "No files attached to the conversation. "
-            "Please attach one or more documents.",
+            "No files attached to the conversation. Please attach one or more documents.",
         )
 
     resolution = await _resolve_pem()
@@ -283,8 +278,7 @@ async def _call_api(
         # settings, or any connected EE platform.
         return _refusal(
             tool_name,
-            "no enterprise licence available "
-            "(env / platform settings / connected EE platform)",
+            "no enterprise licence available (env / platform settings / connected EE platform)",
             "No enterprise licence configured. "
             "The Filigran AI tools require a valid Filigran licence PEM, "
             "or a connected Enterprise Edition OpenCTI/OpenAEV platform. "
@@ -296,8 +290,7 @@ async def _call_api(
         return _refusal(
             tool_name,
             "no API base URL configured",
-            f"No API base URL configured for {tool_name}. "
-            "Edit the integration and set the appropriate base URL.",
+            f"No API base URL configured for {tool_name}. Edit the integration and set the appropriate base URL.",
         )
 
     url = f"{base_url}{endpoint}"
@@ -679,9 +672,7 @@ def _parse_token(token: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Filigran AI tools.
 
     ``token`` compound format:
@@ -770,7 +761,7 @@ def build_tools(
                 "and deduplicated. Returns: "
                 "'relations' — array of {id, type, from_id, to_id}; "
                 "'metadata.span_based_entities' — array of {id, label, "
-                "type (\"entity\" or \"observable\"), text}. "
+                'type ("entity" or "observable"), text}. '
                 "Entities include threat actors, malware, indicators, "
                 "observables, etc. Relationships link entities by ID."
             ),

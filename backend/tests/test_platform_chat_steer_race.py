@@ -88,11 +88,7 @@ class _SteerDB:
 
 
 def _events(chunks: list[str]) -> list[dict]:
-    return [
-        json.loads(line[len("data: ") :])
-        for line in "".join(chunks).split("\n")
-        if line.startswith("data: ")
-    ]
+    return [json.loads(line[len("data: ") :]) for line in "".join(chunks).split("\n") if line.startswith("data: ")]
 
 
 @pytest.fixture
@@ -183,7 +179,7 @@ async def test_a_steer_queued_after_the_last_poll_is_answered_in_a_fold_in_segme
 
     events = await _stream(wired, user, _run)
 
-    (response, db), = steered
+    ((response, db),) = steered
     assert response == {"status": "steered", "conversation_id": response["conversation_id"]}
     assert (db.commits, db.rollbacks) == (1, 0)
     assert contents == ["find campaigns", "also check APT29"]

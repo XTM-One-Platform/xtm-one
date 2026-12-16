@@ -190,9 +190,7 @@ async def _admin(session):
 
 async def _create(session, admin, **kwargs):
     body = CreateEvaluationRequest(name="Eval", **kwargs)
-    return await evaluations_api.create_evaluation(
-        body=body, user=admin, db=session, _agentic_gate=None
-    )
+    return await evaluations_api.create_evaluation(body=body, user=admin, db=session, _agentic_gate=None)
 
 
 _DECLARED_FAMILIES = ("STIX_BUNDLE", "STRUCTURED_JSON", "CLASSIFICATION", "PROSE")
@@ -233,9 +231,7 @@ async def test_create_rejects_an_unknown_or_removed_family(family, judge):
         async with sm() as s:
             admin = await _admin(s)
             with pytest.raises(HTTPException) as exc:
-                await _create(
-                    s, admin, family=family, scorer_selection=None if judge else []
-                )
+                await _create(s, admin, family=family, scorer_selection=None if judge else [])
             assert exc.value.status_code == 400
     finally:
         await cleanup()
@@ -311,9 +307,7 @@ async def test_list_families_is_readable_by_non_admin(monkeypatch):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             anonymous = await client.get("/api/v1/evaluations/families")
-            resp = await client.get(
-                "/api/v1/evaluations/families", headers={"Authorization": f"Bearer {token}"}
-            )
+            resp = await client.get("/api/v1/evaluations/families", headers={"Authorization": f"Bearer {token}"})
     finally:
         await cleanup()
 
@@ -357,9 +351,7 @@ def _eval(family=None, scorer_selection=None):
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("selection", [[], None, ["judge"]], ids=["no_scorer", "unset", "judge"])
-@pytest.mark.parametrize(
-    "family", [None, "", "NOPE", "DETECTION_RULE"], ids=["null", "blank", "unknown", "removed"]
-)
+@pytest.mark.parametrize("family", [None, "", "NOPE", "DETECTION_RULE"], ids=["null", "blank", "unknown", "removed"])
 async def test_guard_refuses_a_missing_or_unrecognised_family(family, selection):
     """No family, a blank one, an unknown one or a retired one is refused, Judge or not.
 
@@ -378,9 +370,7 @@ async def test_guard_refuses_a_missing_or_unrecognised_family(family, selection)
 async def test_guard_allows_every_declared_family_without_the_judge():
     """No declared family depends on the Judge to be runnable."""
     for family in ("STIX_BUNDLE", "STRUCTURED_JSON", "CLASSIFICATION", "PROSE"):
-        evaluations_api._require_runnable_family(
-            _eval(family=family, scorer_selection=[])
-        )
+        evaluations_api._require_runnable_family(_eval(family=family, scorer_selection=[]))
 
 
 # --- Endpoint integration (admin-gated) ------------------------------------------------
@@ -407,9 +397,7 @@ async def test_trigger_refused_without_family():
             admin = await _admin(s)
             created = await _create(s, admin, family=None)
             with pytest.raises(HTTPException) as exc:
-                await evaluations_api.trigger_evaluation(
-                    evaluation_id=created["id"], body=None, user=admin, db=s
-                )
+                await evaluations_api.trigger_evaluation(evaluation_id=created["id"], body=None, user=admin, db=s)
             assert exc.value.status_code == 400
             assert "family" in exc.value.detail.lower()
     finally:
@@ -428,9 +416,7 @@ async def test_trigger_proceeds_past_family_gate_once_set():
             admin = await _admin(s)
             created = await _create(s, admin, family="STIX_BUNDLE")
             with pytest.raises(HTTPException) as exc:
-                await evaluations_api.trigger_evaluation(
-                    evaluation_id=created["id"], body=None, user=admin, db=s
-                )
+                await evaluations_api.trigger_evaluation(evaluation_id=created["id"], body=None, user=admin, db=s)
             assert exc.value.status_code == 400
             assert "agent" in exc.value.detail.lower()
             assert "family" not in exc.value.detail.lower()
@@ -470,9 +456,7 @@ async def test_historical_run_readable_without_family():
             s.add(run)
             await s.commit()
 
-            detail = await evaluations_api.get_evaluation(
-                evaluation_id=created["id"], user=admin, db=s
-            )
+            detail = await evaluations_api.get_evaluation(evaluation_id=created["id"], user=admin, db=s)
             assert detail["family"] is None
 
             runs = await evaluations_api.list_runs(
@@ -484,9 +468,7 @@ async def test_historical_run_readable_without_family():
                 user=admin,
                 db=s,
             )
-            assert [(r["id"], r["status"], r["completed_entries"]) for r in runs] == [
-                (str(run.id), "completed", 3)
-            ]
+            assert [(r["id"], r["status"], r["completed_entries"]) for r in runs] == [(str(run.id), "completed", 3)]
     finally:
         await cleanup()
 

@@ -63,7 +63,8 @@ def test_read_none_inherits_all_agent_kbs() -> None:
 def test_read_subset_is_refined_and_drops_stale() -> None:
     agent = _agent([KB_A, KB_B])
     read, _ = resolve_assignment_kb_access(
-        agent, _assignment(read=[KB_B, KB_C])  # KB_C not bound -> dropped
+        agent,
+        _assignment(read=[KB_B, KB_C]),  # KB_C not bound -> dropped
     )
     assert read == [KB_B]
 
@@ -102,9 +103,7 @@ def test_write_none_with_no_writable_is_empty() -> None:
 def test_write_subset_cannot_exceed_agent_writable() -> None:
     agent = _agent([KB_A, KB_B], {KB_A: "write"})
     # Assignment asks to write KB_A + KB_B, but only KB_A is agent-writable.
-    _, write = resolve_assignment_kb_access(
-        agent, _assignment(write=[KB_A, KB_B])
-    )
+    _, write = resolve_assignment_kb_access(agent, _assignment(write=[KB_A, KB_B]))
     assert write == [KB_A]
 
 

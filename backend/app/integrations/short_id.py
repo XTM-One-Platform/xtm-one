@@ -35,9 +35,7 @@ def _prefix_values(value: Any) -> list[str]:
     return [v for v in values if isinstance(v, str) and _PREFIX_RE.fullmatch(v.strip())]
 
 
-def short_id_refusal(
-    arguments: dict[str, Any], *, platform: str, full_id: str = "a full id (its UUID)"
-) -> str | None:
+def short_id_refusal(arguments: dict[str, Any], *, platform: str, full_id: str = "a full id (its UUID)") -> str | None:
     """The refusal naming every id argument that holds a short prefix, else None."""
     found = [
         f"{name}={', '.join(repr(v) for v in prefixes)}"

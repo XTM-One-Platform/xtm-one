@@ -150,9 +150,7 @@ async def test_path_mapping_renames_and_encodes(wire):
     assert wire.requests[0].url.raw_path.decode() == "/v1/items/a%2Fb%20c/tags/x,y"
 
 
-@pytest.mark.parametrize(
-    "value", ["..", ".", "", [".."], ["."], [], [None], {}, {"a": None}]
-)
+@pytest.mark.parametrize("value", ["..", ".", "", [".."], ["."], [], [None], {}, {"a": None}])
 async def test_path_values_that_reshape_the_path_are_refused(wire, value):
     """Judged on the segment sent: a list serialises to its items."""
     spec = {"method": "GET", "path": "/files/{name}", "path_params": ["name"]}
@@ -162,8 +160,7 @@ async def test_path_values_that_reshape_the_path_are_refused(wire, value):
 
 
 _DOT_SEGMENT_REFUSAL = (
-    "Error: Path parameter 'name' must be a non-empty value that is not, and does "
-    "not decode to, a '.' or '..' segment."
+    "Error: Path parameter 'name' must be a non-empty value that is not, and does not decode to, a '.' or '..' segment."
 )
 
 
@@ -327,8 +324,6 @@ async def test_a_refusal_from_another_server_says_why(wire):
     assert result.startswith("Error: Demo refused the call (HTTP 401).")
     assert "runs on https://collector.example.org" in result
     assert "re-authorize" not in result
-
-
 
 
 async def test_query_auth_wins_over_a_same_named_argument(wire):
@@ -662,16 +657,34 @@ async def test_destination_guard(wire, monkeypatch, ip, allowed):
         ({"method": "GET", "path": "/x", "header_mapping": {"Authorization": {"from": "a"}}}, "reserved header"),
         ({"method": "GET", "path": "/x", "header_mapping": {"Bad Header": {"from": "a"}}}, "token characters"),
         ({"method": "GET", "path": "/x", "cookie_mapping": {"a;b": {"from": "a"}}}, "token characters"),
-        ({"method": "GET", "path": "/x", "query_mapping": {"a": {"from": "a", "style": "matrix"}}}, "style must be one of"),
+        (
+            {"method": "GET", "path": "/x", "query_mapping": {"a": {"from": "a", "style": "matrix"}}},
+            "style must be one of",
+        ),
         ({"method": "GET", "path": "/x", "server_url": "ftp://files.test"}, "server_url"),
         ({"method": "GET", "path": "/x", "auth": {"type": "query"}}, "auth.param"),
-        ({"method": "POST", "path": "/x", "body_from": "b", "body_encoding": "form", "content_type": "application/json"}, "x-www-form-urlencoded"),
+        (
+            {
+                "method": "POST",
+                "path": "/x",
+                "body_from": "b",
+                "body_encoding": "form",
+                "content_type": "application/json",
+            },
+            "x-www-form-urlencoded",
+        ),
         ({"method": "POST", "path": "/x", "body_from": "b", "body_encoding": "xml"}, "body_encoding"),
-        ({"method": "GET", "path": "/x/{id}", "path_params": ["id"], "path_mapping": {"other": {"from": "o"}}}, "path_mapping keys"),
+        (
+            {"method": "GET", "path": "/x/{id}", "path_params": ["id"], "path_mapping": {"other": {"from": "o"}}},
+            "path_mapping keys",
+        ),
         ({"method": "GET", "path": "/x", "server_url": "https://[::1/v1"}, "server_url"),
         ({"method": "GET", "path": "/x", "auth": {"type": "header", "header": "Content-Length"}}, "reserved header"),
         ({"method": "GET", "path": "/x", "auth": {"type": "header", "header": "Host"}}, "reserved header"),
-        ({"method": "GET", "path": "/x", "auth": {"type": "header", "header": "Proxy-Authorization"}}, "reserved header"),
+        (
+            {"method": "GET", "path": "/x", "auth": {"type": "header", "header": "Proxy-Authorization"}},
+            "reserved header",
+        ),
     ],
 )
 def test_validation_rejects(spec, fragment):
@@ -697,6 +710,7 @@ def test_validation_accepts_the_new_fields():
         "auth": {"type": "basic"},
     }
     assert validate_execution_spec(spec, tool_index=0) == []
+
 
 # -- Review fixes: query string, credential header, base URL, time budget --
 
@@ -758,9 +772,7 @@ async def test_a_mapped_cookie_never_shadows_the_cookie_credential(wire):
 
 async def test_a_bundle_server_url_without_a_base_url_carries_the_credential(wire):
     spec = {"method": "GET", "path": "/x", "server_url": "https://uploads.example.test/v2"}
-    await execute_declarative_tool(
-        spec, {}, token="tk", extra_config={}, provider_name="Demo", tool_name="demo"
-    )
+    await execute_declarative_tool(spec, {}, token="tk", extra_config={}, provider_name="Demo", tool_name="demo")
     assert wire.requests[0].headers["Authorization"] == "Bearer tk"
 
 

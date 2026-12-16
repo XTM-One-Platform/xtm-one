@@ -224,7 +224,11 @@ async def _account(db, mode: str, *, provider: str = "fake", kind: str = "chat",
     db.add(owner)
     await db.flush()
     integration = Integration(
-        user_id=owner.id, provider="microsoft", auth_type="oauth", name="ms", status="connected",
+        user_id=owner.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="ms",
+        status="connected",
         access_token_enc=encrypt_value("t"),
     )
     agent = Agent(name="Helper", slug=f"h-{uuid.uuid4().hex[:8]}", user_id=owner.id)
@@ -243,8 +247,15 @@ async def _account(db, mode: str, *, provider: str = "fake", kind: str = "chat",
     }
     values.update(fields)
     account = AgentAccount(
-        user_id=owner.id, name="Sam's Teams", provider=provider, integration_id=integration.id, agent_id=agent.id,
-        mode=mode, account_display_name="Sam Example", account_external_id="me", **values,
+        user_id=owner.id,
+        name="Sam's Teams",
+        provider=provider,
+        integration_id=integration.id,
+        agent_id=agent.id,
+        mode=mode,
+        account_display_name="Sam Example",
+        account_external_id="me",
+        **values,
     )
     db.add(account)
     await db.commit()
@@ -609,7 +620,9 @@ async def test_a_rules_access_holds_the_turn_to_a_subset_of_the_agents_capabilit
     rules = normalize_rules(
         [
             {
-                "id": "general", "conversation_types": ["channel"], "trigger": "mention",
+                "id": "general",
+                "conversation_types": ["channel"],
+                "trigger": "mention",
                 "access": {
                     "knowledge_base_ids": ["kb-public", "kb-the-agent-never-had"],
                     "integrations": ["opencti", "jira"],
@@ -637,7 +650,12 @@ async def test_a_rules_access_holds_the_turn_to_a_subset_of_the_agents_capabilit
         assert public["allowed_integration_providers"] == {"opencti"}
         assert public["session_builtin_tool_ids"] == []
         assert "session_mcp_server_ids" not in public
-        assert public["memory_overrides"] == {"short_term": False, "medium_term": False, "persistent": False, "user": False}
+        assert public["memory_overrides"] == {
+            "short_term": False,
+            "medium_term": False,
+            "persistent": False,
+            "user": False,
+        }
 
         # A rule without access: the agent's whole set, as before.
         await pipeline.process_event(str(account.id), _event())
@@ -657,10 +675,18 @@ async def test_a_group_rule_answers_its_members_and_leaves_everyone_else(harness
             former = User(email="eve@example.com", hashed_password="x", full_name="Eve", is_active=False)
             db.add_all([board, member, former])
             await db.flush()
-            db.add_all([GroupMember(group_id=board.id, user_id=member.id), GroupMember(group_id=board.id, user_id=former.id)])
+            db.add_all(
+                [GroupMember(group_id=board.id, user_id=member.id), GroupMember(group_id=board.id, user_id=former.id)]
+            )
             rules = normalize_rules(
-                [{"id": "board", "conversation_types": ["direct"], "trigger": "any",
-                  "groups": [{"id": str(board.id), "name": board.name}]}]
+                [
+                    {
+                        "id": "board",
+                        "conversation_types": ["direct"],
+                        "trigger": "any",
+                        "groups": [{"id": str(board.id), "name": board.name}],
+                    }
+                ]
             )
             in_board = [{"id": str(board.id), "name": board.name}]
             await db.commit()
@@ -729,8 +755,13 @@ def mailbox(harness, monkeypatch):
 
 def _email(**overrides) -> AccountEvent:
     return _event(
-        provider="fake_mail", conversation_id="conv-1", thread_id="conv-1", route=MAIL_ROUTE,
-        conversation_name="Q4 budget", mentions_account=True, **overrides,
+        provider="fake_mail",
+        conversation_id="conv-1",
+        thread_id="conv-1",
+        route=MAIL_ROUTE,
+        conversation_name="Q4 budget",
+        mentions_account=True,
+        **overrides,
     )
 
 
@@ -772,7 +803,9 @@ async def test_an_email_the_agent_cannot_answer_is_flagged_and_its_owner_told_wh
         async with scratch.sessions() as db:
             notice = (await db.execute(select(Activity).where(Activity.user_id == account.user_id))).scalar_one()
         assert notice.extra_data == {
-            "notification_source": "agent_account", "notification_kind": "flagged", "account_id": str(account.id),
+            "notification_source": "agent_account",
+            "notification_kind": "flagged",
+            "account_id": str(account.id),
         }
         assert notice.title == "Sam's Teams: Alice needs you"
         assert notice.summary == "Q4 budget - It asks for a discount only you can grant."
@@ -1024,7 +1057,10 @@ def signed(harness, monkeypatch):
     _chat, _memory, turn = harness
     provider = FakeSignedMailbox()
     monkeypatch.setattr(provider_registry, "_PROVIDERS", {"fake_mail": provider})
-    service: dict[str, Any] = {"answer": EmailSignature(html="<p>New</p>", reply_html="<p>Reply banner</p>"), "asked": []}
+    service: dict[str, Any] = {
+        "answer": EmailSignature(html="<p>New</p>", reply_html="<p>Reply banner</p>"),
+        "asked": [],
+    }
 
     async def _read(credential: str, address: str):
         service["asked"].append((credential, address))
@@ -1042,8 +1078,12 @@ async def _signed_account(db, source: str, *, with_integration: bool = True) -> 
     account = await _mailbox_account(db, account_email="sam@example.com", signature_source=source)
     if source == "integration" and with_integration:
         integration = Integration(
-            user_id=account.user_id, provider="fake_signatures", auth_type="api_key", name="Signatures",
-            status="connected", api_key_enc=encrypt_value("sig-key"),
+            user_id=account.user_id,
+            provider="fake_signatures",
+            auth_type="api_key",
+            name="Signatures",
+            status="connected",
+            api_key_enc=encrypt_value("sig-key"),
         )
         db.add(integration)
         await db.flush()
@@ -1071,7 +1111,10 @@ async def test_a_reply_carries_the_signature_read_from_the_owners_signature_inte
 @pytest.mark.parametrize(
     ("answer", "words"),
     [
-        (SignatureUnavailableError("The service refused the key."), "could not be read, so the reply carried the account's own signature: The service refused the key."),
+        (
+            SignatureUnavailableError("The service refused the key."),
+            "could not be read, so the reply carried the account's own signature: The service refused the key.",
+        ),
         (None, "holds no signature for sam@example.com, so the reply carried the account's own signature."),
     ],
 )

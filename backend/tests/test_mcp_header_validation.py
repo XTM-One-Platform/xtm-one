@@ -112,9 +112,7 @@ class _FakeDb:
 
 
 def _client(monkeypatch):
-    user = SimpleNamespace(
-        id=uuid.uuid4(), email="owner@example.com", full_name="Owner", role="user", is_admin=False
-    )
+    user = SimpleNamespace(id=uuid.uuid4(), email="owner@example.com", full_name="Owner", role="user", is_admin=False)
     db = _FakeDb()
 
     async def _log_audit(_db, **_kwargs):

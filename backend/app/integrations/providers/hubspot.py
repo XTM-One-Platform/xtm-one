@@ -135,6 +135,7 @@ def _engagement_label(engagement_type: str, engagement: dict) -> str:
         label += f" ({props['hs_timestamp']})"
     return label
 
+
 # Default properties to request for each CRM object type
 _CONTACT_PROPS = (
     "firstname,lastname,email,phone,company,jobtitle,lifecyclestage,hs_lead_status,hubspot_owner_id,country,"
@@ -233,6 +234,7 @@ def _scope_error(resp: httpx.Response, action: str, err: str) -> str:
         return f"{err} ({tool} uses the private app scopes {', '.join(dict.fromkeys(declared))}.)"
     return err
 
+
 # ── Rate limiting (see build_tools) ─────────────────────────────────────────
 # HubSpot's CRM Search API is capped at 5 requests/second per ACCOUNT — shared
 # across every user and integration in the portal — which is far stricter than
@@ -247,18 +249,16 @@ def _scope_error(resp: httpx.Response, action: str, err: str) -> str:
 # Pacing non-search calls too keeps the limiter simple and also respects the
 # looser burst limit; the cost is negligible for agentic workloads (sequential
 # calls are network-latency-bound and rarely reach the cap on their own).
-_HUBSPOT_MAX_RPS = 4.0      # sustained requests/second (under the 5/s search cap)
-_HUBSPOT_BURST = 1.0        # token bucket capacity (max instantaneous burst)
-_HUBSPOT_CONCURRENCY = 4    # max in-flight requests per account
+_HUBSPOT_MAX_RPS = 4.0  # sustained requests/second (under the 5/s search cap)
+_HUBSPOT_BURST = 1.0  # token bucket capacity (max instantaneous burst)
+_HUBSPOT_CONCURRENCY = 4  # max in-flight requests per account
 
 
 class HubSpotIntegration(BaseIntegration):
     provider_name = "hubspot"
     display_name = "HubSpot"
     icon = "Users"
-    description = (
-        "Connect HubSpot for CRM — contacts, companies, deals, and marketing campaigns."
-    )
+    description = "Connect HubSpot for CRM — contacts, companies, deals, and marketing campaigns."
     auth_types = ["api_key"]
 
     def get_oauth_defaults(self) -> OAuthDefaults | None:
@@ -430,9 +430,7 @@ def _normalize_filter(flt: Any) -> dict | None:
         values = [s for s in (_coerce_scalar_str(v) for v in raw) if s is not None]
         if not values:
             return None
-        out["operator"] = (
-            "NOT_IN" if operator in _HUBSPOT_NEGATED_SCALAR_OPERATORS else "IN"
-        )
+        out["operator"] = "NOT_IN" if operator in _HUBSPOT_NEGATED_SCALAR_OPERATORS else "IN"
         out["values"] = values
         return out
     scalar = _coerce_scalar_str(raw)
@@ -459,11 +457,7 @@ def _normalize_filter_groups(parsed: Any) -> list[dict]:
         return {"filters": filters} if filters else None
 
     groups: list[dict] = []
-    if (
-        isinstance(parsed, list)
-        and parsed
-        and all(isinstance(g, dict) and "filters" in g for g in parsed)
-    ):
+    if isinstance(parsed, list) and parsed and all(isinstance(g, dict) and "filters" in g for g in parsed):
         # Already fully-qualified filterGroups list.
         for g in parsed:
             ng = _norm_group(g)
@@ -540,20 +534,14 @@ def _build_search_body(
                         continue
                     property_name = item.get("propertyName")
                     direction = item.get("direction")
-                    normalized_direction = (
-                        direction.upper() if isinstance(direction, str) else ""
-                    )
-                    has_valid_property = (
-                        isinstance(property_name, str) and bool(property_name.strip())
-                    )
+                    normalized_direction = direction.upper() if isinstance(direction, str) else ""
+                    has_valid_property = isinstance(property_name, str) and bool(property_name.strip())
                     has_valid_direction = normalized_direction in (
                         "ASCENDING",
                         "DESCENDING",
                     )
                     if not (has_valid_property and has_valid_direction):
-                        logger.warning(
-                            "hubspot sorts_json: skipping invalid sort item: %r", item
-                        )
+                        logger.warning("hubspot sorts_json: skipping invalid sort item: %r", item)
                         continue
                     valid_sorts.append(
                         {
@@ -569,9 +557,7 @@ def _build_search_body(
         sort_by_str = _coerce_scalar_str(sort_by)
         if sort_by_str:
             direction_str = _coerce_scalar_str(sort_direction) or "DESCENDING"
-            body["sorts"] = [
-                {"propertyName": sort_by_str, "direction": direction_str.upper()}
-            ]
+            body["sorts"] = [{"propertyName": sort_by_str, "direction": direction_str.upper()}]
     after_str = _coerce_scalar_str(after)
     if after_str:
         body["after"] = after_str
@@ -594,10 +580,7 @@ def _redact_search_body(body: dict) -> dict:
         redacted["filterGroups"] = [
             {
                 "filters": [
-                    {
-                        k: "<redacted>" if k in ("value", "values", "highValue") else v
-                        for k, v in f.items()
-                    }
+                    {k: "<redacted>" if k in ("value", "values", "highValue") else v for k, v in f.items()}
                     for f in g.get("filters", [])
                     if isinstance(f, dict)
                 ]
@@ -608,9 +591,7 @@ def _redact_search_body(body: dict) -> dict:
     return redacted
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     # A multipart upload sets its own Content-Type (with the boundary).
     upload_headers = {"Authorization": f"Bearer {token}"}
@@ -782,7 +763,9 @@ def build_tools(
         ):
             if p.get(name):
                 lines.append(f"{label}: {p[name]}")
-        lines.extend(f"{name}: {show(name)}" for name in extra if p.get(name) and name not in _CONTACT_DETAIL_PROPS.split(","))
+        lines.extend(
+            f"{name}: {show(name)}" for name in extra if p.get(name) and name not in _CONTACT_DETAIL_PROPS.split(",")
+        )
         note = "" if raw_values else activity.labels_note("contacts")
         return "\n".join(lines) + assoc_text + (f"\n{note}" if note else "")
 
@@ -1210,11 +1193,7 @@ def build_tools(
             if p.get("hubspot_owner_id"):
                 line += f" | Owner: {_shown('deals', p, 'hubspot_owner_id', raw_values)}"
             # Append any extra properties beyond the default set
-            extras = {
-                k: v
-                for k, v in p.items()
-                if k not in _DEAL_DEFAULT_KEYS and v is not None and v != ""
-            }
+            extras = {k: v for k, v in p.items() if k not in _DEAL_DEFAULT_KEYS and v is not None and v != ""}
             if extras:
                 line += " | " + " | ".join(f"{k}: {_shown('deals', p, k, raw_values)}" for k in extras)
             return line
@@ -1378,13 +1357,9 @@ def build_tools(
                 return f"No pipelines found for {object_type}."
             lines = []
             for pipeline in results:
-                lines.append(
-                    f"Pipeline: {pipeline.get('label', 'Unnamed')} (ID: {pipeline.get('id', '')})"
-                )
+                lines.append(f"Pipeline: {pipeline.get('label', 'Unnamed')} (ID: {pipeline.get('id', '')})")
                 for stage in pipeline.get("stages", []):
-                    lines.append(
-                        f"  └─ {stage.get('label', '')} (ID: {stage.get('id', '')})"
-                    )
+                    lines.append(f"  └─ {stage.get('label', '')} (ID: {stage.get('id', '')})")
             return "\n".join(lines)
 
     # ── Owners ───────────────────────────────────────────────────────────
@@ -1434,25 +1409,16 @@ def build_tools(
         ql = q.lower()
 
         def _fmt(o: dict) -> str:
-            name = (
-                f"{o.get('firstName', '')} {o.get('lastName', '')}".strip()
-                or "Unnamed"
-            )
-            return (
-                f"{name} | Email: {o.get('email', 'N/A')} | ID: {o.get('id', '')}"
-            )
+            name = f"{o.get('firstName', '')} {o.get('lastName', '')}".strip() or "Unnamed"
+            return f"{name} | Email: {o.get('email', 'N/A')} | ID: {o.get('id', '')}"
 
         def _matches(o: dict) -> bool:
             if not q:
                 return True
-            haystack = " ".join(
-                str(o.get(k, "") or "") for k in ("firstName", "lastName", "email")
-            ).lower()
+            haystack = " ".join(str(o.get(k, "") or "") for k in ("firstName", "lastName", "email")).lower()
             return ql in haystack
 
-        empty_msg = (
-            f"No HubSpot owners found matching '{q}'." if q else "No owners found."
-        )
+        empty_msg = f"No HubSpot owners found matching '{q}'." if q else "No owners found."
 
         async with egress_client(timeout=30) as client:
             # Fast path: a full email maps to the owners API's exact ``email``
@@ -1506,9 +1472,7 @@ def build_tools(
                 if not after:
                     break
 
-            return format_entity_list(
-                collected[:want], _fmt, noun="owner", empty_msg=empty_msg
-            )
+            return format_entity_list(collected[:want], _fmt, noun="owner", empty_msg=empty_msg)
 
     async def get_hubspot_owner(owner_id: str) -> str:
         """Get a single HubSpot owner (team member) by ID."""
@@ -1541,9 +1505,7 @@ def build_tools(
             if err:
                 return err
             o = resp.json()
-            name = (
-                f"{o.get('firstName', '')} {o.get('lastName', '')}".strip() or "Unnamed"
-            )
+            name = f"{o.get('firstName', '')} {o.get('lastName', '')}".strip() or "Unnamed"
             lines = [
                 f"Owner ID: {o.get('id', owner_id)}",
                 f"Name: {name}",
@@ -1558,7 +1520,8 @@ def build_tools(
                     key=lambda t: not t.get("primary"),
                 )
                 team_names = ", ".join(
-                    t["name"] + (f" (team id {t['id']}{', primary' if t.get('primary') else ''})" if t.get("id") else "")
+                    t["name"]
+                    + (f" (team id {t['id']}{', primary' if t.get('primary') else ''})" if t.get("id") else "")
                     for t in named
                 )
                 if team_names:
@@ -1944,9 +1907,7 @@ def build_tools(
 
     # ── Files and record attachments ─────────────────────────────
 
-    async def _file_metadata(
-        client: httpx.AsyncClient, file_id: str
-    ) -> tuple[dict | None, str | None]:
+    async def _file_metadata(client: httpx.AsyncClient, file_id: str) -> tuple[dict | None, str | None]:
         resp, err = await _throttled(
             client,
             "get",
@@ -2001,7 +1962,10 @@ def build_tools(
                     json={
                         "properties": list(
                             dict.fromkeys(
-                                [_ENGAGEMENT_TITLE_PROPERTIES[engagement_type], *ENGAGEMENT_SPECS[engagement_type].properties]
+                                [
+                                    _ENGAGEMENT_TITLE_PROPERTIES[engagement_type],
+                                    *ENGAGEMENT_SPECS[engagement_type].properties,
+                                ]
                             )
                         ),
                         "inputs": [{"id": i} for i in ids[start : start + 100]],
@@ -2054,10 +2018,7 @@ def build_tools(
         lines = [f"Files ({len(files)}):"]
         lines.extend(f"  {_format_file(f)}" for f in files)
         next_after = ((data.get("paging") or {}).get("next") or {}).get("after")
-        lines.append(
-            "\nTip: download_hubspot_file(file_id) stores one as a file."
-            + format_pagination_hint(next_after)
-        )
+        lines.append("\nTip: download_hubspot_file(file_id) stores one as a file." + format_pagination_hint(next_after))
         return "\n".join(lines)
 
     async def list_hubspot_attachments(object_type: str, record_id: str) -> str:
@@ -2078,9 +2039,7 @@ def build_tools(
                     described += 1
                     meta, meta_err = await _file_metadata(client, fid)
                     lines.append(
-                        f"    {_format_file(meta)}"
-                        if meta
-                        else f"    file id: {fid} ({meta_err.splitlines()[0]})"
+                        f"    {_format_file(meta)}" if meta else f"    file id: {fid} ({meta_err.splitlines()[0]})"
                     )
         count = sum(len(ids) for _, _, ids in found)
         text = (
@@ -2091,9 +2050,7 @@ def build_tools(
         if warnings:
             text += "\nNot read: " + "; ".join(w.splitlines()[0] for w in warnings)
         if found:
-            text += (
-                "\n\nTip: download_hubspot_file(file_id, object_type, record_id) stores one as a file."
-            )
+            text += "\n\nTip: download_hubspot_file(file_id, object_type, record_id) stores one as a file."
         return text
 
     async def _carrying_engagement(
@@ -2279,9 +2236,7 @@ def build_tools(
                 content=f"Error: access must be one of {', '.join(_FILE_ACCESS)}.",
                 is_error=True,
             )
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="HubSpot"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="HubSpot")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, content_type = piped
@@ -2316,9 +2271,7 @@ def build_tools(
     ) -> str | ToolResult:
         """Attach a file of the run to a CRM record through a new note."""
         object_type = api_object_type(object_type)
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="HubSpot"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="HubSpot")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, content_type = piped
@@ -3006,10 +2959,7 @@ def build_tools(
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": (
-                            "Name or email (or substring) to match. "
-                            "Empty lists all owners."
-                        ),
+                        "description": ("Name or email (or substring) to match. Empty lists all owners."),
                         "default": "",
                     },
                     "count": {

@@ -43,9 +43,7 @@ async def test_both_gates_refuse_with_the_same_payload(monkeypatch, gate):
     ],
 )
 @pytest.mark.asyncio
-async def test_ai_disabled_is_checked_before_the_licence(
-    monkeypatch, gate, licence_check
-):
+async def test_ai_disabled_is_checked_before_the_licence(monkeypatch, gate, licence_check):
     """Ordering is the substance: "an admin switched this off" is the more
     actionable answer than "buy a licence", and it is deterministic."""
     monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _false)

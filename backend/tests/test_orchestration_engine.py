@@ -192,9 +192,7 @@ async def test_fail_retryable_with_attempts_goes_pending_with_backoff():
 async def test_fail_non_retryable_goes_failed():
     ex = _exec(state="running")
     db = _FakeDb(scalar=ex)
-    out = await engine.fail(
-        db, execution_id=ex.id, worker_id="w1", error="nope", retryable=False
-    )
+    out = await engine.fail(db, execution_id=ex.id, worker_id="w1", error="nope", retryable=False)
     assert out.state == "failed"
 
 
@@ -223,9 +221,7 @@ async def test_fail_past_deadline_dead_letters_even_with_attempts():
 async def test_await_event_releases_lease_and_keeps_running():
     ex = _exec(state="running", lease_owner="w1")
     db = _FakeDb(scalar=ex)
-    out = await engine.await_event(
-        db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting_human"
-    )
+    out = await engine.await_event(db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting_human")
     assert out.state == "running"
     assert out.adapter_state == "awaiting_human"
     assert out.lease_owner is None
@@ -317,9 +313,7 @@ async def test_await_event_clears_existing_deadline():
         deadline_at=datetime.now(UTC) + timedelta(minutes=5),
     )
     db = _FakeDb(scalar=ex)
-    out = await engine.await_event(
-        db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting_human"
-    )
+    out = await engine.await_event(db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting_human")
     assert out.deadline_at is None
 
 
@@ -352,9 +346,7 @@ async def test_sweep_deadlines_dead_letters_all():
 async def test_claim_due_leases_and_increments_attempt():
     pending = _exec(state="pending", lease_owner=None, attempt_count=0)
     db = _FakeDb(items=[pending])
-    claimed = await engine.claim_due(
-        db, adapter="assignment", worker_id="w1", limit=5
-    )
+    claimed = await engine.claim_due(db, adapter="assignment", worker_id="w1", limit=5)
     assert claimed == [pending]
     assert pending.state == "running"
     assert pending.lease_owner == "w1"
@@ -368,9 +360,7 @@ async def test_claim_due_leases_and_increments_attempt():
 @pytest.mark.asyncio
 async def test_create_execution_without_dedup_adds_pending_row():
     db = _FakeDb()
-    out = await engine.create_execution(
-        db, adapter="assignment", payload={"run_id": "r1"}
-    )
+    out = await engine.create_execution(db, adapter="assignment", payload={"run_id": "r1"})
     assert out.state == "pending"
     assert out.adapter == "assignment"
     assert out.payload == {"run_id": "r1"}
@@ -419,9 +409,7 @@ async def test_reset_execution_reengages_from_terminal_state():
 @pytest.mark.asyncio
 async def test_reset_execution_missing_returns_none():
     db = _FakeDb(scalar=None)
-    out = await engine.reset_execution(
-        db, execution_id=uuid.uuid4(), payload={}, deadline_at=None
-    )
+    out = await engine.reset_execution(db, execution_id=uuid.uuid4(), payload={}, deadline_at=None)
     assert out is None
 
 
@@ -506,9 +494,7 @@ async def test_cancel_executions_for_runs_cancels_pending_and_running():
         lease_expires_at=None,
         payload={"run_id": str(run_id)},
     )
-    running = _exec(
-        state="running", lease_owner="w1", payload={"parent_run_id": str(run_id)}
-    )
+    running = _exec(state="running", lease_owner="w1", payload={"parent_run_id": str(run_id)})
     db = _SeqDb(
         [
             _FakeResult(items=[pending.id, running.id]),  # SELECT matched ids
@@ -546,9 +532,7 @@ async def test_cancel_executions_for_runs_batches_large_id_lists(monkeypatch):
     monkeypatch.setattr(engine, "_RUN_ID_QUERY_CHUNK", 2)
     run_ids = [uuid.uuid4() for _ in range(3)]
     e1 = _exec(state="pending", lease_owner=None, payload={"run_id": str(run_ids[0])})
-    e2 = _exec(
-        state="running", lease_owner="w1", payload={"parent_run_id": str(run_ids[2])}
-    )
+    e2 = _exec(state="running", lease_owner="w1", payload={"parent_run_id": str(run_ids[2])})
     db = _SeqDb(
         [
             _FakeResult(items=[e1.id]),  # batch 1 (run_ids[0:2]) SELECT
@@ -642,9 +626,7 @@ async def test_locked_get_defaults_to_no_populate_existing():
 _TRANSITIONS_ON_A_HELD_ROW = {
     "complete": lambda db, ex: engine.complete(db, execution_id=ex.id, worker_id="w1"),
     "fail": lambda db, ex: engine.fail(db, execution_id=ex.id, worker_id="w1", error="boom"),
-    "await_event": lambda db, ex: engine.await_event(
-        db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting"
-    ),
+    "await_event": lambda db, ex: engine.await_event(db, execution_id=ex.id, worker_id="w1", adapter_state="awaiting"),
     "rearm_for_resume": lambda db, ex: engine.rearm_for_resume(db, execution_id=ex.id),
     "cancel_execution": lambda db, ex: engine.cancel_execution(db, execution_id=ex.id),
 }
@@ -664,9 +646,7 @@ async def test_transitions_on_a_held_row_lock_with_refresh(transition):
 async def test_checkpoint_adapter_state_locks_with_refresh():
     execution = _exec(state="running", lease_owner="w1")
     db = _StatementCaptureDb(scalar=execution)
-    await engine.checkpoint_adapter_state(
-        db, execution_id=execution.id, worker_id="w1", adapter_state='{"cycle": 7}'
-    )
+    await engine.checkpoint_adapter_state(db, execution_id=execution.id, worker_id="w1", adapter_state='{"cycle": 7}')
     assert execution.adapter_state == '{"cycle": 7}'
     assert db.flushes == 1
     # Re-asserting ownership is the point, and it is only meaningful against the
@@ -679,9 +659,7 @@ async def test_checkpoint_adapter_state_raises_when_lease_stolen():
     execution = _exec(state="running", lease_owner="w2")
     db = _StatementCaptureDb(scalar=execution)
     with pytest.raises(engine.LeaseLostError):
-        await engine.checkpoint_adapter_state(
-            db, execution_id=execution.id, worker_id="w1", adapter_state="{}"
-        )
+        await engine.checkpoint_adapter_state(db, execution_id=execution.id, worker_id="w1", adapter_state="{}")
 
 
 @pytest.mark.asyncio
@@ -689,6 +667,4 @@ async def test_checkpoint_adapter_state_raises_when_row_went_terminal():
     execution = _exec(state="cancelled", lease_owner="w1")
     db = _StatementCaptureDb(scalar=execution)
     with pytest.raises(engine.LeaseLostError):
-        await engine.checkpoint_adapter_state(
-            db, execution_id=execution.id, worker_id="w1", adapter_state="{}"
-        )
+        await engine.checkpoint_adapter_state(db, execution_id=execution.id, worker_id="w1", adapter_state="{}")

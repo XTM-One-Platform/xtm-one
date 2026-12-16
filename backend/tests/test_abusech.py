@@ -150,13 +150,9 @@ async def test_validate_connection_blank_key_short_circuits():
 
 @pytest.mark.asyncio
 async def test_body_status_not_found_is_benign(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u, k: {"query_status": "hash_not_found"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u, k: {"query_status": "hash_not_found"})
     result = await executor.execute_tool(
-        ToolCall(
-            id="c1", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}
-        )
+        ToolCall(id="c1", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256})
     )
     assert not result.is_error
     assert "not known to MalwareBazaar" in result.content
@@ -167,9 +163,7 @@ async def test_body_status_not_found_is_benign(monkeypatch):
 async def test_body_status_no_api_key_surfaces_auth_guidance(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u, k: {"query_status": "no_api_key"})
     result = await executor.execute_tool(
-        ToolCall(
-            id="c2", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}
-        )
+        ToolCall(id="c2", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256})
     )
     assert "Auth-Key" in result.content
     assert "auth.abuse.ch" in result.content
@@ -180,13 +174,9 @@ async def test_non_json_response_returns_readable_error(monkeypatch):
     # safe_request only validates the HTTP status - an HTML/empty body makes
     # resp.json() raise. Every parse path must map that to a readable error
     # instead of crashing the tool.
-    executor, _ = _build(
-        monkeypatch, lambda m, u, k: ValueError("Expecting value: line 1")
-    )
+    executor, _ = _build(monkeypatch, lambda m, u, k: ValueError("Expecting value: line 1"))
     for call in (
-        ToolCall(
-            id="j1", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}
-        ),
+        ToolCall(id="j1", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}),
         ToolCall(
             id="j2",
             name="lookup_abusech_url",
@@ -242,13 +232,9 @@ async def test_unexpected_data_shape_degrades_to_empty_result(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_body_status_unknown_error_is_reported(monkeypatch):
-    executor, _ = _build(
-        monkeypatch, lambda m, u, k: {"query_status": "illegal_hash"}
-    )
+    executor, _ = _build(monkeypatch, lambda m, u, k: {"query_status": "illegal_hash"})
     result = await executor.execute_tool(
-        ToolCall(
-            id="c3", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}
-        )
+        ToolCall(id="c3", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256})
     )
     assert "Error:" in result.content
     assert "illegal_hash" in result.content
@@ -298,9 +284,7 @@ async def test_lookup_malware_hash_formats_dossier(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
-        ToolCall(
-            id="c4", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256}
-        )
+        ToolCall(id="c4", name="lookup_abusech_malware_hash", arguments={"hash": _SHA256})
     )
     assert not result.is_error
     assert "AgentTesla" in result.content
@@ -334,9 +318,7 @@ async def test_list_recent_malware_selectors(monkeypatch):
         return {"query_status": "ok", "data": [{"sha256_hash": _SHA256}]}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c6", name="list_abusech_recent_malware", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c6", name="list_abusech_recent_malware", arguments={}))
     assert not result.is_error
     assert recorder.calls[-1]["data"] == {"query": "get_recent", "selector": "time"}
 
@@ -531,30 +513,22 @@ async def test_lookup_payload_selects_hash_param_and_rejects_sha1(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    ok = await executor.execute_tool(
-        ToolCall(id="c15", name="lookup_abusech_payload", arguments={"hash": _MD5})
-    )
+    ok = await executor.execute_tool(ToolCall(id="c15", name="lookup_abusech_payload", arguments={"hash": _MD5}))
     assert not ok.is_error
     assert recorder.calls[-1]["data"] == {"md5_hash": _MD5}
 
-    ok = await executor.execute_tool(
-        ToolCall(id="c16", name="lookup_abusech_payload", arguments={"hash": _SHA256})
-    )
+    ok = await executor.execute_tool(ToolCall(id="c16", name="lookup_abusech_payload", arguments={"hash": _SHA256}))
     assert not ok.is_error
     assert recorder.calls[-1]["data"] == {"sha256_hash": _SHA256}
 
     # URLhaus payload lookups accept MD5/SHA256 only - SHA1 short-circuits.
-    bad = await executor.execute_tool(
-        ToolCall(id="c17", name="lookup_abusech_payload", arguments={"hash": _SHA1})
-    )
+    bad = await executor.execute_tool(ToolCall(id="c17", name="lookup_abusech_payload", arguments={"hash": _SHA1}))
     assert "MD5 or SHA256" in bad.content
 
     # A blank hash short-circuits with an explicit required-parameter error
     # (not the confusing "'' is not a valid ... hash" message).
     calls_before = len(recorder.calls)
-    blank = await executor.execute_tool(
-        ToolCall(id="c17b", name="lookup_abusech_payload", arguments={"hash": "  "})
-    )
+    blank = await executor.execute_tool(ToolCall(id="c17b", name="lookup_abusech_payload", arguments={"hash": "  "}))
     assert "hash is required" in blank.content
     assert len(recorder.calls) == calls_before
 
@@ -591,18 +565,14 @@ async def test_recent_urls_and_payloads_use_get_with_limit_path(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    urls = await executor.execute_tool(
-        ToolCall(id="c18", name="list_abusech_recent_urls", arguments={"limit": 3})
-    )
+    urls = await executor.execute_tool(ToolCall(id="c18", name="list_abusech_recent_urls", arguments={"limit": 3}))
     assert not urls.is_error
     assert "mirai" in urls.content
     call = recorder.calls[-1]
     assert call["method"] == "get"
     assert call["url"] == f"{URLHAUS_API}/urls/recent/limit/3/"
 
-    payloads = await executor.execute_tool(
-        ToolCall(id="c19", name="list_abusech_recent_payloads", arguments={})
-    )
+    payloads = await executor.execute_tool(ToolCall(id="c19", name="list_abusech_recent_payloads", arguments={}))
     assert not payloads.is_error
     assert _SHA256 in payloads.content
     assert recorder.calls[-1]["url"] == f"{URLHAUS_API}/payloads/recent/limit/25/"
@@ -792,26 +762,20 @@ async def test_get_ioc_formats_detail_with_samples(monkeypatch):
                     "first_seen": "2026-07-08 13:36:27 UTC",
                     "reporter": "abuse_ch",
                     "tags": ["exe"],
-                    "malware_samples": [
-                        {"time_stamp": "2026-07-08 08:18:06 UTC", "sha256_hash": _SHA256}
-                    ],
+                    "malware_samples": [{"time_stamp": "2026-07-08 08:18:06 UTC", "sha256_hash": _SHA256}],
                 }
             ],
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c27", name="get_abusech_ioc", arguments={"ioc_id": "#41"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c27", name="get_abusech_ioc", arguments={"ioc_id": "#41"}))
     assert not result.is_error
     assert "gaga.com" in result.content
     assert "Dridex" in result.content
     assert _SHA256 in result.content
     assert recorder.calls[-1]["json"] == {"query": "ioc", "id": 41}
 
-    bad = await executor.execute_tool(
-        ToolCall(id="c28", name="get_abusech_ioc", arguments={"ioc_id": "abc"})
-    )
+    bad = await executor.execute_tool(ToolCall(id="c28", name="get_abusech_ioc", arguments={"ioc_id": "abc"}))
     assert "numeric ThreatFox IOC id" in bad.content
 
 
@@ -821,9 +785,7 @@ async def test_recent_iocs_clamps_days(monkeypatch):
         return {"query_status": "ok", "data": []}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c29", name="list_abusech_recent_iocs", arguments={"days": 30})
-    )
+    result = await executor.execute_tool(ToolCall(id="c29", name="list_abusech_recent_iocs", arguments={"days": 30}))
     assert not result.is_error
     # The API caps the window at 7 days.
     assert recorder.calls[-1]["json"] == {"query": "get_iocs", "days": 7}

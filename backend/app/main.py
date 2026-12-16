@@ -236,9 +236,7 @@ from app.services.vault.errors import SecretUnavailableError
 if TYPE_CHECKING:
     from app.llm.env_listing import SeedListing
 
-setup_logging(
-    debug=settings.debug, log_level=settings.log_level, log_format=settings.log_format
-)
+setup_logging(debug=settings.debug, log_level=settings.log_level, log_format=settings.log_format)
 logger = logging.getLogger(__name__)
 
 # Must run after ``setup_logging()`` above — ``settings`` is
@@ -476,8 +474,7 @@ async def _a2a_client_sweep_loop() -> None:
                 collected = await collect_overdue(db)
                 if collected:
                     logger.info(
-                        "A2A client: collected %d outstanding partner task(s) "
-                        "nobody had asked about",
+                        "A2A client: collected %d outstanding partner task(s) nobody had asked about",
                         collected,
                     )
             if verified:
@@ -540,8 +537,7 @@ async def _a2a_owed_cancel_loop() -> None:
                 reissued = await reissue_owed_cancels(db)
             if reissued:
                 logger.info(
-                    "A2A client: re-sent %d partner cancel(s) a restart had "
-                    "interrupted",
+                    "A2A client: re-sent %d partner cancel(s) a restart had interrupted",
                     reissued,
                 )
         except Exception as e:
@@ -608,9 +604,7 @@ async def _a2a_reaper_loop() -> None:
                     _spawn_task_run(handed_back_task)
                 tasks: list = []
                 cancelled_runs: list = []
-                reaped = await reap_stale_tasks(
-                    db, reaped_out=tasks, cancelled_out=cancelled_runs
-                )
+                reaped = await reap_stale_tasks(db, reaped_out=tasks, cancelled_out=cancelled_runs)
                 await db.commit()
                 spawn_run_cancel(cancelled_runs)
                 for task in tasks:
@@ -620,14 +614,12 @@ async def _a2a_reaper_loop() -> None:
                 missed = await announce_missed(db)
             if reaped:
                 logger.info(
-                    "A2A reaper: drove %d abandoned external task(s) to a "
-                    "terminal state",
+                    "A2A reaper: drove %d abandoned external task(s) to a terminal state",
                     reaped,
                 )
             if missed:
                 logger.info(
-                    "A2A reaper: announced %d terminal task(s) whose "
-                    "transition nothing was executing to see",
+                    "A2A reaper: announced %d terminal task(s) whose transition nothing was executing to see",
                     missed,
                 )
         except Exception as e:
@@ -650,9 +642,7 @@ def _env_pinned_model_owner(configs: list, model: str):
     from app.llm.router import _resolve_model_owner_config
 
     env_seeded = [c for c in configs if c.is_from_env]
-    return _resolve_model_owner_config(
-        env_seeded, model
-    ) or _resolve_model_owner_config(configs, model)
+    return _resolve_model_owner_config(env_seeded, model) or _resolve_model_owner_config(configs, model)
 
 
 def _load_dotenv_files() -> None:
@@ -783,9 +773,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
         # Also runs when AI is re-enabled at runtime, next to an admin's delete:
         # it edits catalogs and pins defaults to configs, a catalog edit.
         await _lock_provider_configs(db)
-        result = await db.execute(
-            _sel(LLMProviderConfig).where(LLMProviderConfig.user_id.is_(None))
-        )
+        result = await db.execute(_sel(LLMProviderConfig).where(LLMProviderConfig.user_id.is_(None)))
         existing_by_name = {c.provider: c for c in result.scalars().all()}
 
         from app.api.v1.platform_settings_helpers import (
@@ -848,9 +836,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
                             env_models,
                         )
                         existing.available_models = merged or None
-                        existing.default_model = resolve_default_model(
-                            existing.default_model, merged
-                        )
+                        existing.default_model = resolve_default_model(existing.default_model, merged)
                     else:
                         # Pinned regime: the env list IS the catalog.
                         existing.available_models = env_models
@@ -870,9 +856,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
                     if retired and not listed:
                         # Scoped to this config: a model another config
                         # also serves stays on the choices pinned to it.
-                        await _cleanup_orphaned_model_references(
-                            db, provider_name, retired, provider_id=existing.id
-                        )
+                        await _cleanup_orphaned_model_references(db, provider_name, retired, provider_id=existing.id)
                 elif provider_name not in SEED_LISTED_PROVIDERS or existing.available_models != existing.env_models:
                     # Kept while the catalog still equals it: a failed listing is no
                     # catalog change, and the next boot refreshes it again.
@@ -967,11 +951,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
                 cfg.is_from_env = True
                 # Update only the base_url portion of an existing compound key.
                 existing_key = _dec(cfg.api_key_enc)
-                api_part = (
-                    existing_key.split("||")[0]
-                    if "||" in existing_key
-                    else existing_key
-                )
+                api_part = existing_key.split("||")[0] if "||" in existing_key else existing_key
                 cfg.api_key_enc = encrypt_value(f"{api_part}||{base_url}")
 
         # ── BYOLLM: the environment furnishes an install, once ──
@@ -1068,9 +1048,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
             # than asserting anything about the env state.
             if matched_env_provider is None:
                 fallback_result = await db.execute(
-                    _sel(LLMProviderConfig).order_by(
-                        LLMProviderConfig.created_at.desc()
-                    )
+                    _sel(LLMProviderConfig).order_by(LLMProviderConfig.created_at.desc())
                 )
                 matched_cfg: LLMProviderConfig | None = None
                 for cfg in fallback_result.scalars().all():
@@ -1138,12 +1116,8 @@ async def _seed_llm_providers_from_env() -> set[str]:
                     ga_default_model,
                 )
             else:
-                all_provider_configs = list(
-                    (await db.execute(_sel(LLMProviderConfig))).scalars().all()
-                )
-                ga_owner = _env_pinned_model_owner(
-                    all_provider_configs, ga_default_model
-                )
+                all_provider_configs = list((await db.execute(_sel(LLMProviderConfig))).scalars().all())
+                ga_owner = _env_pinned_model_owner(all_provider_configs, ga_default_model)
                 if ga_owner is None:
                     logger.warning(
                         "DEFAULT_GENERAL_ASSISTANT_MODEL=%s does not resolve to "
@@ -1172,8 +1146,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
                         ga_row.llm_provider_id = ga_owner.id
                         ga_row.llm_model = ga_default_model
                     logger.info(
-                        "DEFAULT_GENERAL_ASSISTANT_MODEL=%s applied to the "
-                        "General Assistant (provider %s).",
+                        "DEFAULT_GENERAL_ASSISTANT_MODEL=%s applied to the General Assistant (provider %s).",
                         ga_default_model,
                         ga_owner.provider,
                     )
@@ -1186,9 +1159,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
             # owner when one resolves — clearing alone left the env path on
             # newest-config-first.
             routing_result = await db.execute(_sel(LLMProviderConfig))
-            routing_owner = _env_pinned_model_owner(
-                list(routing_result.scalars().all()), routing_default_model
-            )
+            routing_owner = _env_pinned_model_owner(list(routing_result.scalars().all()), routing_default_model)
             ps.routing_provider_id = routing_owner.id if routing_owner else None
 
         # ``DEFAULT_FALLBACK_MODEL`` is re-applied on every boot (env always
@@ -1232,9 +1203,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
                 )
             else:
                 fb_result = await db.execute(_sel(LLMProviderConfig))
-                fb_owner = _env_pinned_model_owner(
-                    list(fb_result.scalars().all()), fallback_default_model
-                )
+                fb_owner = _env_pinned_model_owner(list(fb_result.scalars().all()), fallback_default_model)
                 if fb_owner is not None:
                     ps.fallback_model = fallback_default_model
                     # Keep the owner that was just resolved: discarding it left
@@ -1280,12 +1249,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
         # row from ``active_env_providers``, so the next
         # ``_prune_orphaned_env_providers`` would delete the provider the
         # admin's own embedding model may still be served by.
-        if (
-            emb_provider
-            and emb_model
-            and emb_provider in compound_url_providers
-            and emb_base_url
-        ):
+        if emb_provider and emb_model and emb_provider in compound_url_providers and emb_base_url:
             await _sync_compound_provider_base_url(
                 provider=emb_provider,
                 base_url=emb_base_url,
@@ -1313,11 +1277,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
             cfg = result.scalar_one_or_none()
             ps.embedding_provider_id = cfg.id if cfg else None
             ps.embedding_model = emb_model
-        elif (
-            emb_model
-            and not emb_provider
-            and _env_may_seed("DEFAULT_EMBEDDING_MODEL")
-        ):
+        elif emb_model and not emb_provider and _env_may_seed("DEFAULT_EMBEDDING_MODEL"):
             ps.embedding_model = emb_model
         # ``DEFAULT_EMBEDDING_DIMENSIONS`` is re-applied on every boot (env
         # always wins), exactly like the provider/model seeding above and the
@@ -1332,9 +1292,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
         # path overwrites the configured value only — re-embedding stays an
         # operator responsibility. Under BYOLLM the admin changes it through
         # that UI path instead, which does run the re-embedding reset.
-        if settings.default_embedding_dimensions is not None and _env_may_seed(
-            "DEFAULT_EMBEDDING_DIMENSIONS"
-        ):
+        if settings.default_embedding_dimensions is not None and _env_may_seed("DEFAULT_EMBEDDING_DIMENSIONS"):
             ps.embedding_dimensions = settings.default_embedding_dimensions
         # Strip the image env values for the same reason as the embedding block
         # above — keep seeding/truthiness consistent with the ``.strip()`` lock
@@ -1349,12 +1307,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
         # the seed-once gate for the same reason as the embedding block above:
         # it provisions a provider credential, and the row must stay in
         # ``active_env_providers`` so the prune spares it.
-        if (
-            img_provider
-            and img_model
-            and img_provider in compound_url_providers
-            and img_base_url
-        ):
+        if img_provider and img_model and img_provider in compound_url_providers and img_base_url:
             await _sync_compound_provider_base_url(
                 provider=img_provider,
                 base_url=img_base_url,
@@ -1382,9 +1335,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
         elif img_model and not img_provider and _env_may_seed("DEFAULT_IMAGE_MODEL"):
             ps.image_model = img_model
 
-        await env_capability_defaults.seed_env_capability_defaults(
-            db, ps, may_seed=_env_may_seed
-        )
+        await env_capability_defaults.seed_env_capability_defaults(db, ps, may_seed=_env_may_seed)
 
         if byollm_skipped:
             # One line per boot rather than one per variable: on a configured
@@ -1411,19 +1362,9 @@ async def _seed_llm_providers_from_env() -> set[str]:
         # doesn't delete the row this boot just created. A whitespace-padded
         # provider name would also miss the ``compound_url_providers`` membership
         # check if the raw value were used.
-        if (
-            emb_provider
-            and emb_model
-            and emb_provider in compound_url_providers
-            and emb_base_url
-        ):
+        if emb_provider and emb_model and emb_provider in compound_url_providers and emb_base_url:
             active_env_providers.add(emb_provider)
-        if (
-            img_provider
-            and img_model
-            and img_provider in compound_url_providers
-            and img_base_url
-        ):
+        if img_provider and img_model and img_provider in compound_url_providers and img_base_url:
             active_env_providers.add(img_provider)
 
         return active_env_providers
@@ -1485,9 +1426,7 @@ async def _byollm_install_configured(db) -> bool:
     return ga is not None and bool(ga.llm_model or ga.llm_provider_id)
 
 
-async def _seed_xtm_one_embedding_server_from_env(
-    *, fill_embedding_default: bool = True
-) -> set[str]:
+async def _seed_xtm_one_embedding_server_from_env(*, fill_embedding_default: bool = True) -> set[str]:
     """Seed a built-in embedding endpoint provider in XTM One mode.
 
     Uses ``BUILTIN_EMBEDDING_SERVER_*`` env vars to create/update a platform
@@ -1518,8 +1457,7 @@ async def _seed_xtm_one_embedding_server_from_env(
 
     if not base_url.startswith(("http://", "https://")):
         logger.warning(
-            "XTM embedding seed skipped: BUILTIN_EMBEDDING_SERVER_BASE_URL "
-            "must start with http:// or https://"
+            "XTM embedding seed skipped: BUILTIN_EMBEDDING_SERVER_BASE_URL must start with http:// or https://"
         )
         return set()
 
@@ -1571,19 +1509,13 @@ async def _seed_xtm_one_embedding_server_from_env(
             logger.info("XTM embedding seed: provisioned tei provider from env")
 
         ps = await _load_ps(db)
-        if (
-            fill_embedding_default
-            and not ps.embedding_provider
-            and not ps.embedding_model
-        ):
+        if fill_embedding_default and not ps.embedding_provider and not ps.embedding_model:
             ps.embedding_provider = "tei"
             ps.embedding_provider_id = config.id
             ps.embedding_model = model
             if settings.builtin_embedding_server_dimensions is not None:
                 ps.embedding_dimensions = settings.builtin_embedding_server_dimensions
-            logger.info(
-                "XTM embedding seed: applied tei provider as platform embedding default"
-            )
+            logger.info("XTM embedding seed: applied tei provider as platform embedding default")
 
         await db.commit()
 
@@ -1646,9 +1578,7 @@ async def _seed_langfuse_from_env() -> None:
 
         reset_langfuse_client()
     except Exception:
-        logger.exception(
-            "Langfuse env seed failed — tracing will not be pre-provisioned"
-        )
+        logger.exception("Langfuse env seed failed — tracing will not be pre-provisioned")
 
 
 async def _prune_orphaned_env_providers(active_providers: set[str]) -> None:
@@ -1691,8 +1621,7 @@ async def _prune_orphaned_env_providers(active_providers: set[str]) -> None:
 
                 if any(cleanup.values()):
                     logger.info(
-                        "Pruned orphaned env provider '%s' — reset %d agent(s), "
-                        "%d user pref(s), %d GA config field(s)",
+                        "Pruned orphaned env provider '%s' — reset %d agent(s), %d user pref(s), %d GA config field(s)",
                         provider_name,
                         cleanup["agents"],
                         cleanup["users"],
@@ -1704,6 +1633,7 @@ async def _prune_orphaned_env_providers(active_providers: set[str]) -> None:
         if deleted_count > 0:
             await db.commit()
             invalidate_provider_cache()
+
 
 async def _bootstrap_platform_data() -> None:
     """Single-writer DB bootstrap: seeding, env provisioning, admin upsert.
@@ -1743,11 +1673,7 @@ async def _bootstrap_platform_data() -> None:
         from app.models.user import User as _UserAdmin
 
         _admin_existing = (
-            await db.execute(
-                _sel_admin(_UserAdmin).where(
-                    func.lower(_UserAdmin.email) == settings.admin_email
-                )
-            )
+            await db.execute(_sel_admin(_UserAdmin).where(func.lower(_UserAdmin.email) == settings.admin_email))
         ).scalar_one_or_none()
         if _admin_existing is None:
             db.add(
@@ -1760,9 +1686,7 @@ async def _bootstrap_platform_data() -> None:
                 )
             )
             await db.commit()
-            logger.info(
-                "Admin user pre-provisioned for seeding: %s", settings.admin_email
-            )
+            logger.info("Admin user pre-provisioned for seeding: %s", settings.admin_email)
 
     # Integrations the deployment declares (XTM_INTEGRATIONS, #3943): owned by
     # the admin resolved above, applied before anything reads them (the CTEM
@@ -1890,9 +1814,7 @@ async def _bootstrap_platform_data() -> None:
         from sqlalchemy import func
         from sqlalchemy import select as _sel
 
-        result = await db.execute(
-            _sel(_User).where(func.lower(_User.email) == settings.admin_email)
-        )
+        result = await db.execute(_sel(_User).where(func.lower(_User.email) == settings.admin_email))
         existing = result.scalar_one_or_none()
         if existing:
             existing.email = settings.admin_email
@@ -1964,7 +1886,9 @@ async def _bootstrap_platform_data() -> None:
                 logger.info("Admin env token provisioned")
                 await db.commit()
             else:
-                if env_token.key_prefix != prefix or not await bcrypt_checkpw_async(token_val.encode("utf-8"), env_token.key_hash.encode("utf-8")):
+                if env_token.key_prefix != prefix or not await bcrypt_checkpw_async(
+                    token_val.encode("utf-8"), env_token.key_hash.encode("utf-8")
+                ):
                     env_token.key_hash = hashed
                     env_token.key_prefix = prefix
                     logger.info("Admin env token rotated")
@@ -1997,9 +1921,7 @@ async def _bootstrap_platform_data() -> None:
             from app.models.llm_config import LLMProviderConfig as _LLMProviderConfig
 
             async with async_session() as db:
-                _llm_configs = list(
-                    (await db.execute(_sel_llm(_LLMProviderConfig))).scalars().all()
-                )
+                _llm_configs = list((await db.execute(_sel_llm(_LLMProviderConfig))).scalars().all())
                 _ps = await _gps(db)
             validate_chat_provider_configs(_llm_configs)
             # Also validate the admin-configured explicit fallback model:
@@ -2221,9 +2143,7 @@ async def _do_all_startup_work() -> None:
         _ = file_storage.client  # triggers lazy init + bucket creation
         logger.info("S3 file storage initialized (bucket: %s)", settings.s3_bucket)
     except Exception as s3_err:
-        logger.warning(
-            "S3 file storage not available: %s (file uploads will fail)", format_exception_message(s3_err)
-        )
+        logger.warning("S3 file storage not available: %s (file uploads will fail)", format_exception_message(s3_err))
 
     # Probe and log the custom-tool sandbox mode.  Must happen early so that
     # production monitoring sees the security notice immediately on startup
@@ -2243,9 +2163,7 @@ async def _do_all_startup_work() -> None:
         # (mirrors ``release_db_connection_before_loop`` in core/database.py).
         raise
     except Exception:
-        logger.warning(
-            "Custom tool sandbox startup check failed; continuing.", exc_info=True
-        )
+        logger.warning("Custom tool sandbox startup check failed; continuing.", exc_info=True)
 
     try:
         from app.services._sandbox_selector import log_pooled_egress_at_startup
@@ -2787,18 +2705,14 @@ async def lifespan(app: FastAPI):
         _own_run_ids = get_tracked_in_process_runs()
         if _own_run_ids:
             async with _async_session() as _sd:
-                _finalized_on_shutdown = await fail_orphaned_in_process_runs(
-                    _sd, _own_run_ids
-                )
+                _finalized_on_shutdown = await fail_orphaned_in_process_runs(_sd, _own_run_ids)
             if _finalized_on_shutdown:
                 logger.info(
                     "Shutdown: finalized %d orphaned in-process tracing run(s)",
                     _finalized_on_shutdown,
                 )
     except Exception:
-        logger.warning(
-            "Shutdown: in-process tracing run cleanup failed", exc_info=True
-        )
+        logger.warning("Shutdown: in-process tracing run cleanup failed", exc_info=True)
 
     # Cancel an in-flight background ANN index build (asyncpg cancels the
     # server-side CREATE INDEX, which rolls back cleanly; next boot retries).
@@ -3007,8 +2921,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "auth",
-        "description": "Authentication endpoints — register, login, current user, "
-        "and auth configuration.",
+        "description": "Authentication endpoints — register, login, current user, and auth configuration.",
     },
     {
         "name": "api-keys",
@@ -3039,13 +2952,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "users",
-        "description": "User management (admin only). Create, update, and manage "
-        "platform users.",
+        "description": "User management (admin only). Create, update, and manage platform users.",
     },
     {
         "name": "groups",
-        "description": "Group management (admin only). Create groups and manage "
-        "memberships for entity sharing.",
+        "description": "Group management (admin only). Create groups and manage memberships for entity sharing.",
     },
     {
         "name": "login-history",
@@ -3059,13 +2970,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "hooks",
-        "description": "Platform event hook registration. Subscribe to internal "
-        "events for external notifications.",
+        "description": "Platform event hook registration. Subscribe to internal events for external notifications.",
     },
     {
         "name": "security-audit",
-        "description": "Security configuration audit. Review platform security "
-        "posture and get recommendations.",
+        "description": "Security configuration audit. Review platform security posture and get recommendations.",
     },
     {
         "name": "activity",
@@ -3074,8 +2983,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "tasks",
-        "description": "View task history — sub-agent background tasks delegated "
-        "between agents.",
+        "description": "View task history — sub-agent background tasks delegated between agents.",
     },
     {
         "name": "webhooks",
@@ -3095,13 +3003,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "public-chat",
-        "description": "Public chat widget for web-embedded agents. "
-        "Wide CORS, no authentication required.",
+        "description": "Public chat widget for web-embedded agents. Wide CORS, no authentication required.",
     },
     {
         "name": "ai",
-        "description": "AI utility endpoints for prompt generation and "
-        "other AI-assisted operations.",
+        "description": "AI utility endpoints for prompt generation and other AI-assisted operations.",
     },
     {
         "name": "ai-adoption",
@@ -3114,8 +3020,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "admin-objects",
-        "description": "Admin object management — bulk operations on "
-        "platform entities.",
+        "description": "Admin object management — bulk operations on platform entities.",
     },
     {"name": "oauth", "description": "OAuth redirect callback handler."},
     {"name": "sso", "description": "SSO authentication flows (OIDC + SAML 2.0)."},
@@ -3329,31 +3234,33 @@ register_page_policy(
 
 
 def _render_scalar_reference(title: str) -> HTMLResponse:
-    return _with_scalar_integrity(get_scalar_api_reference(
-        scalar_js_url=SCALAR_JS_URL,
-        telemetry=False,
-        # Both fetched by the browser, so they carry the public path prefix -
-        # a root-relative ``/api/openapi.json`` would leave it.
-        openapi_url=with_base_path(application.openapi_url or "/api/openapi.json"),
-        title=title,
-        scalar_favicon_url=with_base_path("/favicon-32x32.png"),
-        layout=Layout.MODERN,
-        theme=Theme.NONE,
-        with_default_fonts=False,
-        dark_mode=True,
-        force_dark_mode_state="dark",
-        hide_dark_mode_toggle=True,
-        custom_css=SCALAR_CUSTOM_CSS,
-        default_open_all_tags=True,
-        authentication={
-            "preferredSecurityScheme": "bearerAuth",
-            "http": {
-                "bearer": {
-                    "token": "",
+    return _with_scalar_integrity(
+        get_scalar_api_reference(
+            scalar_js_url=SCALAR_JS_URL,
+            telemetry=False,
+            # Both fetched by the browser, so they carry the public path prefix -
+            # a root-relative ``/api/openapi.json`` would leave it.
+            openapi_url=with_base_path(application.openapi_url or "/api/openapi.json"),
+            title=title,
+            scalar_favicon_url=with_base_path("/favicon-32x32.png"),
+            layout=Layout.MODERN,
+            theme=Theme.NONE,
+            with_default_fonts=False,
+            dark_mode=True,
+            force_dark_mode_state="dark",
+            hide_dark_mode_toggle=True,
+            custom_css=SCALAR_CUSTOM_CSS,
+            default_open_all_tags=True,
+            authentication={
+                "preferredSecurityScheme": "bearerAuth",
+                "http": {
+                    "bearer": {
+                        "token": "",
+                    },
                 },
             },
-        },
-    ))
+        )
+    )
 
 
 @functools.cache
@@ -3439,11 +3346,7 @@ class PublicCORSMiddleware:
             if message["type"] == "http.response.start" and not headers_injected:
                 headers_injected = True
                 # Remove any CORS headers set by the inner CORSMiddleware
-                headers = [
-                    (k, v)
-                    for k, v in message.get("headers", [])
-                    if not k.lower().startswith(_cors_prefix)
-                ]
+                headers = [(k, v) for k, v in message.get("headers", []) if not k.lower().startswith(_cors_prefix)]
                 # Add our permissive CORS headers
                 for key, value in self._CORS_HEADERS.items():
                     headers.append((key.lower().encode(), value.encode()))
@@ -3466,11 +3369,7 @@ class NoIndexMiddleware:
 
         async def send_with_robots_header(message: Message) -> None:
             if message["type"] == "http.response.start":
-                headers = [
-                    (k, v)
-                    for k, v in message.get("headers", [])
-                    if k.lower() != b"x-robots-tag"
-                ]
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"x-robots-tag"]
                 headers.append((b"x-robots-tag", ROBOTS_DIRECTIVES.encode()))
                 message = {**message, "headers": headers}
             await send(message)
@@ -3510,6 +3409,7 @@ HEALTH_API_PREFIX = "/api/v1/health"
 # ---------------------------------------------------------------------------
 
 _overload_logger = logging.getLogger("app.concurrency")
+
 
 class ConcurrencyLimitMiddleware:
     """Per-worker, health-exempt concurrency limiter with 429 backpressure."""
@@ -3559,8 +3459,7 @@ class ConcurrencyLimitMiddleware:
         now = _time.monotonic()
         if now - self._last_log >= self._LOG_THROTTLE_SECONDS:
             _overload_logger.warning(
-                "Concurrency limit reached (limit=%d): shed %d request(s) with "
-                "429 since last report (last path=%s)",
+                "Concurrency limit reached (limit=%d): shed %d request(s) with 429 since last report (last path=%s)",
                 self._limit,
                 self._shed_since_log,
                 path,
@@ -3611,11 +3510,7 @@ class ConcurrencyLimitMiddleware:
         # upgrade with an HTTP error), matching the pre-gate behaviour, where
         # uvicorn was not accepting connections at all yet.  Accepted
         # WebSockets are never counted against the concurrency limit.
-        if (
-            scope["type"] == "websocket"
-            and not _startup_done.is_set()
-            and not await _wait_for_startup()
-        ):
+        if scope["type"] == "websocket" and not _startup_done.is_set() and not await _wait_for_startup():
             message = await receive()  # consume the mandatory websocket.connect
             if message["type"] == "websocket.connect":
                 await send({"type": "websocket.close", "code": 1013})
@@ -3671,11 +3566,7 @@ class ConcurrencyLimitMiddleware:
         # /api/health (liveness) is already handled above.
         # /api/health/ready (readiness) passes through so it can return 503 with
         # detailed startup state (which check is pending / what errored).
-        if (
-            not _startup_done.is_set()
-            and not path.startswith("/api/health")
-            and not await _wait_for_startup()
-        ):
+        if not _startup_done.is_set() and not path.startswith("/api/health") and not await _wait_for_startup():
             response = StarletteResponse(
                 content='{"detail":"Server is initializing, please retry in a few seconds."}',
                 status_code=503,
@@ -3709,8 +3600,7 @@ class ConcurrencyLimitMiddleware:
         # method and stays subject to the limiter, so the bypass can't be used
         # to dodge overload shedding.
         if scope.get("method") == "OPTIONS" and any(
-            key == b"access-control-request-method"
-            for key, _ in scope.get("headers", [])
+            key == b"access-control-request-method" for key, _ in scope.get("headers", [])
         ):
             await self.app(scope, receive, send)
             return
@@ -3836,9 +3726,7 @@ class GracefulShutdownDrainMiddleware:
             nonlocal response_started, response_complete
             if message["type"] == "http.response.start":
                 response_started = True
-            elif message["type"] == "http.response.body" and not message.get(
-                "more_body", False
-            ):
+            elif message["type"] == "http.response.body" and not message.get("more_body", False):
                 response_complete = True
             await send(message)
 
@@ -3938,8 +3826,7 @@ class GracefulShutdownDrainMiddleware:
             )
         else:
             _drain_logger.debug(
-                "Graceful shutdown drain: completed cancelled request %s "
-                "(started=%s)",
+                "Graceful shutdown drain: completed cancelled request %s (started=%s)",
                 path,
                 response_started,
             )
@@ -4012,8 +3899,7 @@ class LicenseGateMiddleware:
         now = _time.monotonic()
         if (
             LicenseGateMiddleware._cache_valid is not None
-            and (now - LicenseGateMiddleware._cache_ts)
-            < LicenseGateMiddleware._CACHE_TTL
+            and (now - LicenseGateMiddleware._cache_ts) < LicenseGateMiddleware._CACHE_TTL
         ):
             if LicenseGateMiddleware._cache_valid:
                 await self.app(scope, receive, send)
@@ -4030,10 +3916,7 @@ class LicenseGateMiddleware:
                 async with _async_engine.connect() as conn:
                     row = (
                         await conn.execute(
-                            _text(
-                                "SELECT enterprise_license, created_at "
-                                "FROM platform_settings LIMIT 1"
-                            )
+                            _text("SELECT enterprise_license, created_at FROM platform_settings LIMIT 1")
                         )
                     ).first()
                     if row:
@@ -4048,11 +3931,7 @@ class LicenseGateMiddleware:
             # Stale-while-revalidate: if the DB is temporarily unreachable
             # but we previously validated the license, extend the cache
             # instead of falsely blocking all requests.
-            if (
-                db_error
-                and not settings.enterprise_license
-                and LicenseGateMiddleware._cache_valid
-            ):
+            if db_error and not settings.enterprise_license and LicenseGateMiddleware._cache_valid:
                 LicenseGateMiddleware._cache_ts = now
                 await self.app(scope, receive, send)
                 return
@@ -4141,9 +4020,7 @@ def _is_quiet_path(path: str) -> bool:
     # sibling route such as ``/api/healthz`` or ``/metrics-export`` is NOT
     # swept into the quiet set by a raw prefix test, while genuine probe
     # sub-paths like ``/api/health/ready`` still qualify.
-    return any(
-        path == quiet or path.startswith(quiet + "/") for quiet in _ACCESS_LOG_QUIET_PATHS
-    )
+    return any(path == quiet or path.startswith(quiet + "/") for quiet in _ACCESS_LOG_QUIET_PATHS)
 
 
 def _access_log_level(path: str, status: int, *, error: bool, cancelled: bool) -> int:
@@ -4269,18 +4146,14 @@ class AccessLogMiddleware:
             # Client disconnected (or the server cancelled the task) before the
             # response completed. These otherwise vanish from the logs entirely.
             code = state["code"] if state["started"] else 499
-            self._emit(
-                method, scope, code, start, client_ip, forwarded_for, cancelled=True
-            )
+            self._emit(method, scope, code, start, client_ip, forwarded_for, cancelled=True)
             raise
         except Exception:
             # If the response had already started (e.g. a streaming body failed
             # mid-flight) log the status actually sent to the client; otherwise
             # this becomes the 500 the outer ServerErrorMiddleware will send.
             code = state["code"] if state["started"] else 500
-            self._emit(
-                method, scope, code, start, client_ip, forwarded_for, error=True
-            )
+            self._emit(method, scope, code, start, client_ip, forwarded_for, error=True)
             raise
         self._emit(method, scope, state["code"], start, client_ip, forwarded_for)
 
@@ -4334,9 +4207,7 @@ class AccessLogMiddleware:
 
 
 @application.exception_handler(RequestValidationError)
-async def _log_request_validation_error(
-    request: Request, exc: RequestValidationError
-) -> StarletteResponse:
+async def _log_request_validation_error(request: Request, exc: RequestValidationError) -> StarletteResponse:
     """Surface the *reason* for a 422 on the access line, then respond as usual.
 
     Binds the (redacted) validation errors into contextvars (read by
@@ -4351,16 +4222,12 @@ async def _log_request_validation_error(
         exc = RequestValidationError(encodable, body=exc.body, endpoint_ctx=exc.endpoint_ctx)
     # Redact FIRST, then json-encode only the surviving type/loc/msg fields —
     # never walk/encode the full submitted payload embedded in ``input``/``ctx``.
-    structlog.contextvars.bind_contextvars(
-        validation_errors=jsonable_encoder(_redact_validation_errors(exc.errors()))
-    )
+    structlog.contextvars.bind_contextvars(validation_errors=jsonable_encoder(_redact_validation_errors(exc.errors())))
     return await request_validation_exception_handler(request, exc)
 
 
 @application.exception_handler(StarletteHTTPException)
-async def _log_http_exception(
-    request: Request, exc: StarletteHTTPException
-) -> StarletteResponse:
+async def _log_http_exception(request: Request, exc: StarletteHTTPException) -> StarletteResponse:
     """Surface the HTTPException detail on the access line, then respond as usual."""
     if exc.detail:
         # Cap length; detail is developer-set and already returned to the client,
@@ -4404,9 +4271,7 @@ application.add_middleware(
 )
 # Runs just outside the routers/CORS stack, so overflow is shed before any
 # other middleware work. Health probes and WebSockets bypass it internally.
-application.add_middleware(
-    ConcurrencyLimitMiddleware, limit=settings.app_max_concurrency
-)
+application.add_middleware(ConcurrencyLimitMiddleware, limit=settings.app_max_concurrency)
 # Absorbs a bounded-drain cancellation no matter where in the stack it was
 # delivered, completing the response instead of erroring
 application.add_middleware(GracefulShutdownDrainMiddleware)
@@ -4425,95 +4290,45 @@ application.add_middleware(AccessLogMiddleware)
 application.add_middleware(BasePathMiddleware, base_path=settings.base_path)
 
 # --- API routers ---
-application.include_router(
-    platform.router, prefix="/api/v1/platform", tags=["platform"]
-)
+application.include_router(platform.router, prefix="/api/v1/platform", tags=["platform"])
 # Workspaces in the embedded chat, next to its sessions.
-application.include_router(
-    platform_chat_workspaces.router, prefix="/api/v1/platform", tags=["platform"]
-)
-application.include_router(
-    platform_access_notices.router, prefix="/api/v1/platform", tags=["platform"]
-)
-application.include_router(
-    flow_platform.router, prefix="/api/v1/platform", tags=["platform"]
-)
-application.include_router(
-    metrics.router
-)
+application.include_router(platform_chat_workspaces.router, prefix="/api/v1/platform", tags=["platform"])
+application.include_router(platform_access_notices.router, prefix="/api/v1/platform", tags=["platform"])
+application.include_router(flow_platform.router, prefix="/api/v1/platform", tags=["platform"])
+application.include_router(metrics.router)
 application.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
-application.include_router(
-    invitations.router, prefix="/api/v1/invitations", tags=["invitations"]
-)
-application.include_router(
-    settings_api.router, prefix="/api/v1/settings", tags=["settings"]
-)
-application.include_router(
-    settings_sso.router, prefix="/api/v1/settings", tags=["settings"]
-)
-application.include_router(
-    file_retention_router, prefix="/api/v1/settings/file-retention", tags=["settings"]
-)
-application.include_router(
-    model_announcements.router, prefix="/api/v1/settings/model-announcements", tags=["settings"]
-)
+application.include_router(invitations.router, prefix="/api/v1/invitations", tags=["invitations"])
+application.include_router(settings_api.router, prefix="/api/v1/settings", tags=["settings"])
+application.include_router(settings_sso.router, prefix="/api/v1/settings", tags=["settings"])
+application.include_router(file_retention_router, prefix="/api/v1/settings/file-retention", tags=["settings"])
+application.include_router(model_announcements.router, prefix="/api/v1/settings/model-announcements", tags=["settings"])
 # Who can use a lent resource, and through what: ``/api/v1/exposure/...``.
-application.include_router(
-    resource_exposure.router, prefix="/api/v1", tags=["sharing-exposure"]
-)
-application.include_router(
-    integrations.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(resource_exposure.router, prefix="/api/v1", tags=["sharing-exposure"])
+application.include_router(integrations.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The OpenCRQ version card: /api/v1/integrations/{id}/opencrq/compatibility
-application.include_router(
-    opencrq.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(opencrq.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The WhatsApp gateway Pairing card: /api/v1/integrations/{id}/whatsapp/pairing
-application.include_router(
-    whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The Abliteration console: /api/v1/integrations/{id}/abliteration/...
-application.include_router(
-    abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(abliteration.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The MeraGPT console: /api/v1/integrations/{id}/meragpt/...
-application.include_router(
-    meragpt.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(meragpt.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
-application.include_router(
-    openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(openrouter.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The OVHcloud AI Endpoints console: /api/v1/integrations/{id}/ovhcloud-ai-endpoints/...
-application.include_router(
-    ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The Supabase database access probe: /api/v1/integrations/{id}/supabase/probe
-application.include_router(
-    supabase_console.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(supabase_console.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The LM Studio console: /api/v1/integrations/{id}/lmstudio/...
-application.include_router(
-    lmstudio.router, prefix="/api/v1/integrations", tags=["integrations"]
-)
+application.include_router(lmstudio.router, prefix="/api/v1/integrations", tags=["integrations"])
 # The Email signature cards: /api/v1/integrations/{id}/email-signature
 # and /api/v1/agents/{id}/email-signatures.
-application.include_router(
-    email_signatures.integration_router, prefix="/api/v1/integrations", tags=["integrations"]
-)
-application.include_router(
-    email_signatures.agent_router, prefix="/api/v1/agents", tags=["agents"]
-)
-application.include_router(
-    channel_bots.router, prefix="/api/v1/channel-bots", tags=["channel-bots"]
-)
+application.include_router(email_signatures.integration_router, prefix="/api/v1/integrations", tags=["integrations"])
+application.include_router(email_signatures.agent_router, prefix="/api/v1/agents", tags=["agents"])
+application.include_router(channel_bots.router, prefix="/api/v1/channel-bots", tags=["channel-bots"])
 # The public push endpoint first: its literal path must win over ``/{account_id}``.
-application.include_router(
-    agent_accounts.notification_router, prefix="/api/v1/agent-accounts", tags=["agent-accounts"]
-)
-application.include_router(
-    agent_accounts.router, prefix="/api/v1/agent-accounts", tags=["agent-accounts"]
-)
+application.include_router(agent_accounts.notification_router, prefix="/api/v1/agent-accounts", tags=["agent-accounts"])
+application.include_router(agent_accounts.router, prefix="/api/v1/agent-accounts", tags=["agent-accounts"])
 application.include_router(
     integration_notifications.notification_router,
     prefix="/api/v1/integrations",
@@ -4539,12 +4354,8 @@ application.include_router(
     prefix="/api/v1/integrations",
     tags=["integrations"],
 )
-application.include_router(
-    agent_template_router, prefix="/api/v1/agents", tags=["agents"]
-)
-application.include_router(
-    agent_memory_router, prefix="/api/v1/agents", tags=["agents"]
-)
+application.include_router(agent_template_router, prefix="/api/v1/agents", tags=["agents"])
+application.include_router(agent_memory_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(memory_consolidations_agent_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(memory_consolidations_me_router, prefix="/api/v1/settings", tags=["settings"])
 application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["agents"])
@@ -4561,19 +4372,11 @@ for _health_router in (
 ):
     application.include_router(_health_router, prefix=HEALTH_API_PREFIX, tags=["health"])
 
-application.include_router(
-    assignments.router, prefix="/api/v1/assignments", tags=["assignments"]
-)
-application.include_router(
-    knowledge_bases.router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"]
-)
+application.include_router(assignments.router, prefix="/api/v1/assignments", tags=["assignments"])
+application.include_router(knowledge_bases.router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"])
 application.include_router(tasks.router, prefix="/api/v1/tasks", tags=["tasks"])
-application.include_router(
-    annotations.router, prefix="/api/v1/annotations", tags=["annotations"]
-)
-application.include_router(
-    feedback_criteria.router, prefix="/api/v1/feedback-criteria", tags=["annotations"]
-)
+application.include_router(annotations.router, prefix="/api/v1/annotations", tags=["annotations"])
+application.include_router(feedback_criteria.router, prefix="/api/v1/feedback-criteria", tags=["annotations"])
 # Improvement proposals (#8256): a person's persona rewrite stays behind
 # "EVALUATION" (its POST /persona route and its rows), what Platform Health filed
 # behind its availability; with both off the router is neither served nor published.
@@ -4584,54 +4387,26 @@ application.include_router(
     include_in_schema=any_proposal_surface_enabled(),
 )
 application.include_router(traces.router, prefix="/api/v1/traces", tags=["traces"])
-application.include_router(
-    hitl_whitelist.router, prefix="/api/v1/hitl-whitelist", tags=["hitl-whitelist"]
-)
-application.include_router(
-    tool_approvals.router, prefix="/api/v1/tool-approvals", tags=["tool-approvals"]
-)
-application.include_router(
-    work_items.router, prefix="/api/v1/work-items", tags=["work-items"]
-)
+application.include_router(hitl_whitelist.router, prefix="/api/v1/hitl-whitelist", tags=["hitl-whitelist"])
+application.include_router(tool_approvals.router, prefix="/api/v1/tool-approvals", tags=["tool-approvals"])
+application.include_router(work_items.router, prefix="/api/v1/work-items", tags=["work-items"])
 application.include_router(decisions.router, prefix="/api/v1/decisions", tags=["decisions"])
-application.include_router(
-    decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"]
-)
-application.include_router(
-    shared_state.router, prefix="/api/v1/shared-state", tags=["shared-state"]
-)
-application.include_router(
-    worksets.router, prefix="/api/v1/worksets", tags=["worksets"]
-)
-application.include_router(
-    workspaces.router, prefix="/api/v1/workspaces", tags=["workspaces"]
-)
-application.include_router(
-    fleets.router, prefix="/api/v1/fleets", tags=["fleets"]
-)
+application.include_router(decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"])
+application.include_router(shared_state.router, prefix="/api/v1/shared-state", tags=["shared-state"])
+application.include_router(worksets.router, prefix="/api/v1/worksets", tags=["worksets"])
+application.include_router(workspaces.router, prefix="/api/v1/workspaces", tags=["workspaces"])
+application.include_router(fleets.router, prefix="/api/v1/fleets", tags=["fleets"])
 application.include_router(
     fleet_member_presets.router,
     prefix="/api/v1/fleet-member-presets",
     tags=["fleets"],
 )
-application.include_router(
-    workspace_knowledge.router, prefix="/api/v1/workspaces", tags=["workspaces"]
-)
-application.include_router(
-    activity.router, prefix="/api/v1/activity", tags=["activity"]
-)
-application.include_router(
-    learning.router, prefix="/api/v1/learning", tags=["learning"]
-)
-application.include_router(
-    mcp_servers.router, prefix="/api/v1/mcp-servers", tags=["mcp-servers"]
-)
-application.include_router(
-    custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
-)
-application.include_router(
-    custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
-)
+application.include_router(workspace_knowledge.router, prefix="/api/v1/workspaces", tags=["workspaces"])
+application.include_router(activity.router, prefix="/api/v1/activity", tags=["activity"])
+application.include_router(learning.router, prefix="/api/v1/learning", tags=["learning"])
+application.include_router(mcp_servers.router, prefix="/api/v1/mcp-servers", tags=["mcp-servers"])
+application.include_router(custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"])
+application.include_router(custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"])
 application.include_router(
     custom_tool_sources.router,
     prefix="/api/v1/custom-tool-sources",
@@ -4658,17 +4433,11 @@ application.include_router(
     dependencies=[Depends(require_evaluation)],
     include_in_schema=evaluation_enabled(),
 )
-application.include_router(
-    variables.router, prefix="/api/v1/variables", tags=["variables"]
-)
+application.include_router(variables.router, prefix="/api/v1/variables", tags=["variables"])
 # Secret vaults: the administrators' providers under Settings, and the
 # secret picker every secret field opens.
-application.include_router(
-    secret_vaults.admin_router, prefix="/api/v1/settings/secret-vaults", tags=["secret-vaults"]
-)
-application.include_router(
-    secret_vaults.router, prefix="/api/v1/secret-vaults", tags=["secret-vaults"]
-)
+application.include_router(secret_vaults.admin_router, prefix="/api/v1/settings/secret-vaults", tags=["secret-vaults"])
+application.include_router(secret_vaults.router, prefix="/api/v1/secret-vaults", tags=["secret-vaults"])
 # Deliberately its own surface, NOT under /knowledge-bases: template
 # containers are structured, non-vectorized metadata and must never be reachable
 # through a Knowledge Base code path.
@@ -4828,9 +4597,7 @@ application.include_router(
     include_in_schema=_FLOWS_IN_SCHEMA,
 )
 
-application.include_router(
-    nova_rules.router, prefix="/api/v1/nova-rules", tags=["nova-rules"]
-)
+application.include_router(nova_rules.router, prefix="/api/v1/nova-rules", tags=["nova-rules"])
 application.include_router(intents.router, prefix="/api/v1", tags=["intents"])
 application.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 application.include_router(groups.router, prefix="/api/v1/groups", tags=["groups"])
@@ -4840,24 +4607,14 @@ application.include_router(roles.router, prefix="/api/v1/roles", tags=["roles"])
 application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["scim"])
 application.include_router(scim.tokens_router, prefix="/api/v1/scim/tokens", tags=["scim"])
 application.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
-application.include_router(
-    audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"]
-)
-application.include_router(
-    login_history.router, prefix="/api/v1/login-history", tags=["login-history"]
-)
-application.include_router(
-    admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"]
-)
+application.include_router(audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"])
+application.include_router(login_history.router, prefix="/api/v1/login-history", tags=["login-history"])
+application.include_router(admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"])
 application.include_router(hooks.router, prefix="/api/v1/hooks", tags=["hooks"])
 # This platform's registration with the XTM Hub (Settings > Platform, the
 # home dashboard pill); the heartbeat is step 14c of the autonomous tick.
-application.include_router(
-    xtm_hub_registration.router, prefix="/api/v1/xtm-hub", tags=["xtm-hub"]
-)
-application.include_router(
-    security_audit.router, prefix="/api/v1/security-audit", tags=["security-audit"]
-)
+application.include_router(xtm_hub_registration.router, prefix="/api/v1/xtm-hub", tags=["xtm-hub"])
+application.include_router(security_audit.router, prefix="/api/v1/security-audit", tags=["security-audit"])
 # Browser-sent Content-Security-Policy violation reports: no auth,
 # bounded, rate limited, logged aggregated (``services/csp_reports.py``).
 application.include_router(csp_reports.router, prefix=CSP_REPORT_PATH)
@@ -4887,22 +4644,12 @@ application.include_router(panic.router, prefix="/api/v1/panic", tags=["panic"])
 application.include_router(relays.router, prefix="/api/v1/relays", tags=["relays"])
 # XTM One Desktop browser sign-in handoff: runner-authenticated start /
 # exchange, user-authenticated complete.
-application.include_router(
-    desktop_login.router, prefix="/api/v1/desktop-login", tags=["runners"]
-)
+application.include_router(desktop_login.router, prefix="/api/v1/desktop-login", tags=["runners"])
 application.include_router(extension.router, prefix="/api/v1/extension", tags=["extension"])
-application.include_router(
-    api_keys.router, prefix="/api/v1/api-keys", tags=["api-keys"]
-)
-application.include_router(
-    api_keys.admin_router, prefix="/api/v1/admin/api-keys", tags=["api-keys"]
-)
-application.include_router(
-    ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"]
-)
-application.include_router(
-    ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"]
-)
+application.include_router(api_keys.router, prefix="/api/v1/api-keys", tags=["api-keys"])
+application.include_router(api_keys.admin_router, prefix="/api/v1/admin/api-keys", tags=["api-keys"])
+application.include_router(ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"])
+application.include_router(ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"])
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
 application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", tags=["ctem-signals"])
 application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
@@ -4935,9 +4682,7 @@ if settings.is_copilot_like:
 application.include_router(mcp_endpoint.router, prefix="/mcp", tags=["mcp-endpoint"])
 
 # --- Platform MCP servers (OpenCTI / OpenAEV business tools via MCP) ---
-application.include_router(
-    mcp_platform.router, prefix="/mcp", tags=["mcp-platform"]
-)
+application.include_router(mcp_platform.router, prefix="/mcp", tags=["mcp-platform"])
 
 # --- XTM One MCP server (this platform's own tools via MCP) ---
 # Always routed, gated at request time by the admin toggle: a disabled server
@@ -4985,12 +4730,8 @@ application.include_router(a2a_server.router, tags=["a2a"])
 # the same prefix depth so a deployment fronting ``/a2a`` covers both.
 application.include_router(a2a_callbacks.router, tags=["a2a"])
 application.include_router(a2a_admin.router, prefix="/api/v1", tags=["a2a-admin"])
-application.include_router(
-    a2a_client.router, prefix="/api/v1", tags=["a2a-client"]
-)
-application.include_router(
-    a2a_liaisons.router, prefix="/api/v1", tags=["a2a-liaisons"]
-)
+application.include_router(a2a_client.router, prefix="/api/v1", tags=["a2a-client"])
+application.include_router(a2a_liaisons.router, prefix="/api/v1", tags=["a2a-liaisons"])
 
 # --- MCP OAuth 2.1 (authorization flow for MCP endpoints) ---
 application.include_router(
@@ -5005,19 +4746,13 @@ application.include_router(xtm_auth.router, prefix="/xtm/auth", tags=["xtm-auth"
 
 # --- Internal catalog (shared resources library, all endpoints require auth) ---
 if settings.ai_catalog_enabled:
-    application.include_router(
-        public_catalog.router, prefix="/api/v1/public", tags=["catalog"]
-    )
+    application.include_router(public_catalog.router, prefix="/api/v1/public", tags=["catalog"])
 
 # --- Public chat (web-embedded agents, wide CORS, no auth) ---
-application.include_router(
-    public_chat.router, prefix="/api/v1/public", tags=["public-chat"]
-)
+application.include_router(public_chat.router, prefix="/api/v1/public", tags=["public-chat"])
 
 # --- Public presentation links: the token is the credential, no auth ---
-application.include_router(
-    presentation_public.router, prefix="/api/v1/public", tags=["presentations"]
-)
+application.include_router(presentation_public.router, prefix="/api/v1/public", tags=["presentations"])
 # A custom dashboard's published link: the token in the path is the credential.
 # With "DASHBOARD_STUDIO" off every link answers like an unknown one
 # (``dashboard_public_links.public_links_enabled``).
@@ -5041,24 +4776,12 @@ application.include_router(
 application.include_router(webhooks.router, prefix="/api/hooks", tags=["webhooks"])
 
 # --- Channel webhooks (external messaging platforms) ---
-application.include_router(
-    slack_channel.router, prefix="/api/channels", tags=["channels"]
-)
-application.include_router(
-    teams_channel.router, prefix="/api/channels", tags=["channels"]
-)
-application.include_router(
-    whatsapp_channel.router, prefix="/api/channels", tags=["channels"]
-)
-application.include_router(
-    telegram_channel.router, prefix="/api/channels", tags=["channels"]
-)
-application.include_router(
-    discord_channel.router, prefix="/api/channels", tags=["channels"]
-)
-application.include_router(
-    googlechat_channel.router, prefix="/api/channels", tags=["channels"]
-)
+application.include_router(slack_channel.router, prefix="/api/channels", tags=["channels"])
+application.include_router(teams_channel.router, prefix="/api/channels", tags=["channels"])
+application.include_router(whatsapp_channel.router, prefix="/api/channels", tags=["channels"])
+application.include_router(telegram_channel.router, prefix="/api/channels", tags=["channels"])
+application.include_router(discord_channel.router, prefix="/api/channels", tags=["channels"])
+application.include_router(googlechat_channel.router, prefix="/api/channels", tags=["channels"])
 
 
 # ---------------------------------------------------------------------------
@@ -5095,9 +4818,7 @@ def _get_s3_health_executor() -> ThreadPoolExecutor:
     """
     global _s3_health_executor
     if _s3_health_executor is None:
-        _s3_health_executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="s3-health-check"
-        )
+        _s3_health_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="s3-health-check")
     return _s3_health_executor
 
 
@@ -5187,9 +4908,7 @@ async def health_ready():
             def _bucket_exists() -> bool:
                 return file_storage.client.bucket_exists(file_storage._bucket)
 
-            exists = await asyncio.get_running_loop().run_in_executor(
-                _get_s3_health_executor(), _bucket_exists
-            )
+            exists = await asyncio.get_running_loop().run_in_executor(_get_s3_health_executor(), _bucket_exists)
             if not exists:
                 raise RuntimeError("bucket not found")
             return "ok"
@@ -5262,12 +4981,7 @@ async def health_ready():
 
 _OFFICE_ADDIN_DIR = Path(__file__).resolve().parent.parent / "office_addin_dist"
 if not _OFFICE_ADDIN_DIR.is_dir():
-    _OFFICE_ADDIN_DIR = (
-        Path(__file__).resolve().parent.parent.parent
-        / "apps"
-        / "microsoft-office"
-        / "dist"
-    )
+    _OFFICE_ADDIN_DIR = Path(__file__).resolve().parent.parent.parent / "apps" / "microsoft-office" / "dist"
 
 # The task pane loads Office.js from Microsoft's CDNs (which reports telemetry
 # to Microsoft) and its fonts from Google Fonts, is framed by Office on the web
@@ -5301,6 +5015,7 @@ if _OFFICE_ADDIN_DIR.is_dir():
     logger.info("Office Add-in mounted at /office/ from %s", _OFFICE_ADDIN_DIR)
 
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend_dist"
+
 
 def _refresh_index_html() -> None:
     """Re-patch the cached frontend index.html using current branding.

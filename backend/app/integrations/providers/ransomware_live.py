@@ -261,8 +261,7 @@ def _limit_victims(items: list[dict], limit: int, noun: str) -> str:
     )
     if total > len(shown):
         out += (
-            f"\n[Showing {len(shown)} of {total} - raise 'limit' (max "
-            f"{_MAX_LIMIT}) or narrow the filters to see more.]"
+            f"\n[Showing {len(shown)} of {total} - raise 'limit' (max {_MAX_LIMIT}) or narrow the filters to see more.]"
         )
     return out
 
@@ -300,18 +299,14 @@ class RansomwareLiveIntegration(BaseIntegration):
         """
         is_pro, api_key = resolve_tier(token)
         try:
-            async with egress_client(
-                timeout=_DEFAULT_TIMEOUT, follow_redirects=False
-            ) as client:
+            async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
                 if is_pro:
                     resp = await client.get(
                         f"{RANSOMLIVE_PRO_BASE}/validate",
                         headers=_pro_headers(api_key),
                     )
                 else:
-                    resp = await client.get(
-                        f"{RANSOMLIVE_FREE_BASE}/info", headers=_free_headers()
-                    )
+                    resp = await client.get(f"{RANSOMLIVE_FREE_BASE}/info", headers=_free_headers())
             return resp.status_code == 200
         except httpx.HTTPError:
             return False
@@ -322,19 +317,13 @@ class RansomwareLiveIntegration(BaseIntegration):
         if not is_pro:
             return {"tier": "free", "api": RANSOMLIVE_FREE_BASE}
         try:
-            async with egress_client(
-                timeout=_DEFAULT_TIMEOUT, follow_redirects=False
-            ) as client:
-                resp = await client.get(
-                    f"{RANSOMLIVE_PRO_BASE}/validate", headers=_pro_headers(api_key)
-                )
+            async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
+                resp = await client.get(f"{RANSOMLIVE_PRO_BASE}/validate", headers=_pro_headers(api_key))
             if resp.status_code == 200:
                 body = resp.json() if resp.content else {}
                 client_id = ""
                 if isinstance(body, dict):
-                    client_id = (
-                        body.get("client") or body.get("client_id") or body.get("id") or ""
-                    )
+                    client_id = body.get("client") or body.get("client_id") or body.get("id") or ""
                 return {"tier": "pro", "client": client_id, "api": RANSOMLIVE_PRO_BASE}
         except (httpx.HTTPError, ValueError):
             # Network / non-JSON hiccups are intentionally swallowed: this is
@@ -405,20 +394,13 @@ def build_tools(
             # response back in that case, so surface it as "no data" and let
             # the caller emit its friendly message instead of the generic
             # HTTP error string.
-            if (
-                resp is not None
-                and expected_statuses
-                and resp.status_code in expected_statuses
-            ):
+            if resp is not None and expected_statuses and resp.status_code in expected_statuses:
                 return None, None
             return None, err
         try:
             return resp.json(), None
         except ValueError:
-            return None, (
-                f"Error: {_PROVIDER} returned a non-JSON response while trying "
-                f"to {action}."
-            )
+            return None, (f"Error: {_PROVIDER} returned a non-JSON response while trying to {action}.")
 
     # ══════════════════════════════════════════════════════════════════════
     # VICTIMS
@@ -587,9 +569,7 @@ def build_tools(
                     # v2 responses carry the sector as 'activity' or 'sector'
                     # depending on the endpoint - check both (the formatter
                     # already falls back the same way).
-                    sector_hay = (
-                        f"{v.get('activity') or ''} {v.get('sector') or ''}"
-                    ).lower()
+                    sector_hay = (f"{v.get('activity') or ''} {v.get('sector') or ''}").lower()
                     if sector.lower() not in sector_hay:
                         return False
                 if country and (v.get("country") or "").upper() != country:
@@ -597,10 +577,7 @@ def build_tools(
                 if not _match_date(v):
                     return False
                 if query:
-                    hay = (
-                        f"{v.get('victim', '')} {v.get('domain', '')} "
-                        f"{v.get('website', '')}"
-                    ).lower()
+                    hay = (f"{v.get('victim', '')} {v.get('domain', '')} {v.get('website', '')}").lower()
                     if query.lower() not in hay:
                         return False
                 return True
@@ -648,8 +625,7 @@ def build_tools(
         lines = [
             f"Victim: {data.get('victim') or data.get('post_title') or '(unknown)'}",
             f"Group: {data.get('group') or data.get('group_name') or '?'}",
-            f"Country: {data.get('country') or 'N/A'} | Sector: "
-            f"{data.get('activity') or data.get('sector') or 'N/A'}",
+            f"Country: {data.get('country') or 'N/A'} | Sector: {data.get('activity') or data.get('sector') or 'N/A'}",
             f"Attack date: {_fmt_date(data.get('attackdate') or data.get('published')) or 'N/A'} | "
             f"Discovered: {_fmt_date(data.get('discovered')) or 'N/A'}",
         ]
@@ -739,11 +715,7 @@ def build_tools(
         # Leak site locations.
         locations = data.get("locations") or []
         if isinstance(locations, list) and locations:
-            live = [
-                loc.get("fqdn") or loc.get("slug") or ""
-                for loc in locations
-                if isinstance(loc, dict)
-            ]
+            live = [loc.get("fqdn") or loc.get("slug") or "" for loc in locations if isinstance(loc, dict)]
             live = [x for x in live if x][:8]
             if live:
                 lines.append("\nLeak sites: " + ", ".join(live))
@@ -774,18 +746,14 @@ def build_tools(
         # Tools / malware families.
         tools = data.get("tools") or []
         if isinstance(tools, list) and tools:
-            tnames = [
-                (t.get("name") if isinstance(t, dict) else str(t)) for t in tools[:12]
-            ]
+            tnames = [(t.get("name") if isinstance(t, dict) else str(t)) for t in tools[:12]]
             tnames = [t for t in tnames if t]
             if tnames:
                 lines.append("Tools/malware: " + ", ".join(tnames))
         # Artifact availability flags (PRO), so the agent knows to drill in.
         avail = []
         if data.get("has_negotiations") or data.get("negotiation_count"):
-            avail.append(
-                f"negotiations ({data.get('negotiation_count', 'available')})"
-            )
+            avail.append(f"negotiations ({data.get('negotiation_count', 'available')})")
         if data.get("has_ransomnote") or data.get("ransomnotes_count"):
             avail.append(f"ransom notes ({data.get('ransomnotes_count', 'available')})")
         if avail:
@@ -822,16 +790,12 @@ def build_tools(
                     params["month"] = month
                 if country:
                     params["country"] = country
-                data, err = await _get(
-                    "/press/all", "", "list press coverage", params_pro=params
-                )
+                data, err = await _get("/press/all", "", "list press coverage", params_pro=params)
             else:
                 params = {}
                 if country:
                     params["country"] = country
-                data, err = await _get(
-                    "/press/recent", "", "list recent press", params_pro=params
-                )
+                data, err = await _get("/press/recent", "", "list recent press", params_pro=params)
             if err:
                 return err
             items = data if isinstance(data, list) else []
@@ -839,13 +803,9 @@ def build_tools(
             # Free tier: /allcyberattacks when a date filter is requested (so we
             # can filter across the full set), else /recentcyberattacks.
             if year:
-                data, err = await _get(
-                    "", "/allcyberattacks", "list all cyberattacks"
-                )
+                data, err = await _get("", "/allcyberattacks", "list all cyberattacks")
             else:
-                data, err = await _get(
-                    "", "/recentcyberattacks", "list recent cyberattacks"
-                )
+                data, err = await _get("", "/recentcyberattacks", "list recent cyberattacks")
             if err:
                 return err
             items = data if isinstance(data, list) else []
@@ -945,12 +905,7 @@ def build_tools(
                 return err
             client_id = ""
             if isinstance(data, dict):
-                client_id = (
-                    data.get("client")
-                    or data.get("client_id")
-                    or data.get("id")
-                    or ""
-                )
+                client_id = data.get("client") or data.get("client_id") or data.get("id") or ""
             return (
                 "Connected to the Ransomware.live PRO API (X-API-KEY validated)."
                 + (f" Client: {client_id}." if client_id else "")
@@ -989,9 +944,7 @@ def build_tools(
             if inner is not None:
                 for s in inner:
                     if isinstance(s, dict):
-                        rows.append(
-                            (s.get("sector") or s.get("name") or "?", s.get("count") or s.get("victims"))
-                        )
+                        rows.append((s.get("sector") or s.get("name") or "?", s.get("count") or s.get("victims")))
                     else:
                         rows.append((str(s), None))
             else:
@@ -999,9 +952,7 @@ def build_tools(
         elif isinstance(data, list):
             for s in data:
                 if isinstance(s, dict):
-                    rows.append(
-                        (s.get("sector") or s.get("name") or "?", s.get("count") or s.get("victims"))
-                    )
+                    rows.append((s.get("sector") or s.get("name") or "?", s.get("count") or s.get("victims")))
                 else:
                     rows.append((str(s), None))
         if not rows:
@@ -1010,10 +961,7 @@ def build_tools(
         lines = [f"Ransomware.live victim sectors ({len(rows)}):"]
         for name, count in rows:
             lines.append(f"- {name}" + (f" ({count} victims)" if count is not None else ""))
-        lines.append(
-            "\nUse any of these values as the 'sector' filter in "
-            "search_ransomlive_victims."
-        )
+        lines.append("\nUse any of these values as the 'sector' filter in search_ransomlive_victims.")
         return "\n".join(lines)
 
     async def get_ransomlive_csirt_contacts(country: str = "") -> str:
@@ -1022,10 +970,7 @@ def build_tools(
             return _pro_only("get_ransomlive_csirt_contacts")
         country = (country or "").strip().upper()
         if not country:
-            return (
-                "Error: country is required - an ISO 3166-1 alpha-2 (e.g. FR) or "
-                "alpha-3 (e.g. FRA) country code."
-            )
+            return "Error: country is required - an ISO 3166-1 alpha-2 (e.g. FR) or alpha-3 (e.g. FRA) country code."
         data, err = await _get(
             f"/csirt/{_seg(country)}",
             "",
@@ -1108,11 +1053,7 @@ def build_tools(
             company = f.get("company") or f.get("name") or f.get("ticker") or "?"
             tkr = f.get("ticker") or ""
             date = _fmt_date(f.get("date") or f.get("filed") or f.get("filing_date"))
-            item = f.get("item") or (
-                "1.05"
-                if f.get("item105")
-                else ("8.01" if f.get("item801") else "")
-            )
+            item = f.get("item") or ("1.05" if f.get("item105") else ("8.01" if f.get("item801") else ""))
             head = f"- {company}" + (f" ({tkr})" if tkr and tkr != company else "")
             meta = []
             if date:
@@ -1160,9 +1101,7 @@ def build_tools(
             path = "/iocs"
             action = "list groups with IOCs"
         params = {"type": ioc_type} if ioc_type else None
-        data, err = await _get(
-            path, "", action, params_pro=params, expected_statuses={404}
-        )
+        data, err = await _get(path, "", action, params_pro=params, expected_statuses={404})
         if err:
             return err
         if not group:
@@ -1209,9 +1148,7 @@ def build_tools(
             for v in take:
                 lines.append(f"  {v if not isinstance(v, dict) else v.get('value', v)}")
         if shown_total == 0:
-            return f"No IOCs found for group '{group}'" + (
-                f" of type '{ioc_type}'." if ioc_type else "."
-            )
+            return f"No IOCs found for group '{group}'" + (f" of type '{ioc_type}'." if ioc_type else ".")
         return "\n".join(lines)
 
     async def get_ransomlive_yara(group: str = "") -> str:
@@ -1267,9 +1204,7 @@ def build_tools(
             return _pro_only("list_ransomlive_negotiations")
         group = (group or "").strip()
         if not group:
-            data, err = await _get(
-                "/negotiations", "", "list groups with negotiations"
-            )
+            data, err = await _get("/negotiations", "", "list groups with negotiations")
             if err:
                 return err
             items = _inventory_items(data)
@@ -1327,10 +1262,7 @@ def build_tools(
             noun="negotiation chat",
             empty_msg=f"No negotiation chats for {group}.",
         )
-        out += (
-            "\nUse get_ransomlive_negotiation_chat with the group and a chat_id "
-            "to read the full message thread."
-        )
+        out += "\nUse get_ransomlive_negotiation_chat with the group and a chat_id to read the full message thread."
         return out
 
     async def get_ransomlive_negotiation_chat(
@@ -1385,9 +1317,7 @@ def build_tools(
                 else:
                     lines.append(f"  {_trunc(m, 500)}")
             if len(messages) > len(take):
-                lines.append(
-                    f"  ... and {len(messages) - len(take)} more messages (raise 'limit')."
-                )
+                lines.append(f"  ... and {len(messages) - len(take)} more messages (raise 'limit').")
         return "\n".join(lines)
 
     async def list_ransomlive_ransomnotes(group: str = "") -> str:
@@ -1396,9 +1326,7 @@ def build_tools(
             return _pro_only("list_ransomlive_ransomnotes")
         group = (group or "").strip()
         if not group:
-            data, err = await _get(
-                "/ransomnotes", "", "list groups with ransom notes"
-            )
+            data, err = await _get("/ransomnotes", "", "list groups with ransom notes")
             if err:
                 return err
             items = _inventory_items(data)
@@ -1429,18 +1357,12 @@ def build_tools(
         notes = notes or []
         if not notes:
             return f"No ransom notes found for group '{group}'."
-        names = [
-            (n.get("name") or n.get("note_name") if isinstance(n, dict) else str(n))
-            for n in notes
-        ]
+        names = [(n.get("name") or n.get("note_name") if isinstance(n, dict) else str(n)) for n in notes]
         names = [n for n in names if n]
         lines = [f"Ransom notes for group '{group}' ({len(names)}):"]
         for n in names:
             lines.append(f"- {n}")
-        lines.append(
-            "\nUse get_ransomlive_ransomnote with the group and a note name to "
-            "read the full text."
-        )
+        lines.append("\nUse get_ransomlive_ransomnote with the group and a note name to read the full text.")
         return "\n".join(lines)
 
     async def get_ransomlive_ransomnote(group: str = "", note_name: str = "") -> str:
@@ -1480,9 +1402,7 @@ def build_tools(
     executor.register("get_ransomlive_iocs", get_ransomlive_iocs)
     executor.register("get_ransomlive_yara", get_ransomlive_yara)
     executor.register("list_ransomlive_negotiations", list_ransomlive_negotiations)
-    executor.register(
-        "get_ransomlive_negotiation_chat", get_ransomlive_negotiation_chat
-    )
+    executor.register("get_ransomlive_negotiation_chat", get_ransomlive_negotiation_chat)
     executor.register("list_ransomlive_ransomnotes", list_ransomlive_ransomnotes)
     executor.register("get_ransomlive_ransomnote", get_ransomlive_ransomnote)
     executor.register("get_ransomlive_csirt_contacts", get_ransomlive_csirt_contacts)
@@ -1517,9 +1437,7 @@ def build_tools(
                         "type": "string",
                         "enum": list(_ORDER_VALUES),
                         "default": "discovered",
-                        "description": (
-                            "Sort order: 'discovered' (default) or 'attacked'."
-                        ),
+                        "description": ("Sort order: 'discovered' (default) or 'attacked'."),
                     },
                     "limit": {
                         "type": "integer",
@@ -1550,10 +1468,7 @@ def build_tools(
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": (
-                            "Keyword matched against victim name / website "
-                            "(e.g. 'hospital', 'acme')."
-                        ),
+                        "description": ("Keyword matched against victim name / website (e.g. 'hospital', 'acme')."),
                     },
                     "group": {
                         "type": "string",
@@ -1562,8 +1477,7 @@ def build_tools(
                     "sector": {
                         "type": "string",
                         "description": (
-                            "Victim sector/industry, substring match (e.g. "
-                            "'Healthcare', 'Manufacturing')."
+                            "Victim sector/industry, substring match (e.g. 'Healthcare', 'Manufacturing')."
                         ),
                     },
                     "country": {
@@ -1606,10 +1520,7 @@ def build_tools(
                 "properties": {
                     "victim_id": {
                         "type": "string",
-                        "description": (
-                            "Base64-encoded victim id (the 'victim_id' field "
-                            "from a victim listing)."
-                        ),
+                        "description": ("Base64-encoded victim id (the 'victim_id' field from a victim listing)."),
                     },
                 },
                 "required": ["victim_id"],
@@ -1656,8 +1567,7 @@ def build_tools(
                     "group": {
                         "type": "string",
                         "description": (
-                            "Ransomware group name, case-insensitive (e.g. "
-                            "'lockbit3', 'blackcat', 'clop')."
+                            "Ransomware group name, case-insensitive (e.g. 'lockbit3', 'blackcat', 'clop')."
                         ),
                     },
                 },
@@ -1752,17 +1662,11 @@ def build_tools(
                 "properties": {
                     "group": {
                         "type": "string",
-                        "description": (
-                            "Ransomware group name (e.g. 'lockbit3'). Omit to "
-                            "list groups that have IOCs."
-                        ),
+                        "description": ("Ransomware group name (e.g. 'lockbit3'). Omit to list groups that have IOCs."),
                     },
                     "type": {
                         "type": "string",
-                        "description": (
-                            "Optional IOC type filter (e.g. md5, sha256, ip, "
-                            "domain, email, btc, url)."
-                        ),
+                        "description": ("Optional IOC type filter (e.g. md5, sha256, ip, domain, email, btc, url)."),
                     },
                     "limit": {
                         "type": "integer",
@@ -1789,8 +1693,7 @@ def build_tools(
                     "group": {
                         "type": "string",
                         "description": (
-                            "Ransomware group name (e.g. 'blackcat'). Omit to "
-                            "list groups that have YARA rules."
+                            "Ransomware group name (e.g. 'blackcat'). Omit to list groups that have YARA rules."
                         ),
                     },
                 },
@@ -1814,10 +1717,7 @@ def build_tools(
                 "properties": {
                     "group": {
                         "type": "string",
-                        "description": (
-                            "Ransomware group name. Omit to list groups that "
-                            "have negotiation chats."
-                        ),
+                        "description": ("Ransomware group name. Omit to list groups that have negotiation chats."),
                     },
                 },
                 "required": [],
@@ -1840,9 +1740,7 @@ def build_tools(
                     "group": {"type": "string", "description": "Ransomware group name."},
                     "chat_id": {
                         "type": "string",
-                        "description": (
-                            "Chat identifier from list_ransomlive_negotiations."
-                        ),
+                        "description": ("Chat identifier from list_ransomlive_negotiations."),
                     },
                     "limit": {
                         "type": "integer",
@@ -1868,10 +1766,7 @@ def build_tools(
                 "properties": {
                     "group": {
                         "type": "string",
-                        "description": (
-                            "Ransomware group name. Omit to list groups that "
-                            "have ransom notes."
-                        ),
+                        "description": ("Ransomware group name. Omit to list groups that have ransom notes."),
                     },
                 },
                 "required": [],
@@ -1893,9 +1788,7 @@ def build_tools(
                     "group": {"type": "string", "description": "Ransomware group name."},
                     "note_name": {
                         "type": "string",
-                        "description": (
-                            "Note identifier from list_ransomlive_ransomnotes."
-                        ),
+                        "description": ("Note identifier from list_ransomlive_ransomnotes."),
                     },
                 },
                 "required": ["group", "note_name"],
@@ -1917,9 +1810,7 @@ def build_tools(
                 "properties": {
                     "country": {
                         "type": "string",
-                        "description": (
-                            "ISO 3166-1 country code, alpha-2 (FR) or alpha-3 (FRA)."
-                        ),
+                        "description": ("ISO 3166-1 country code, alpha-2 (FR) or alpha-3 (FRA)."),
                     },
                 },
                 "required": ["country"],

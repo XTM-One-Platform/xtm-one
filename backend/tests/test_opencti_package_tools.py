@@ -289,9 +289,7 @@ SMOKE_CALLS = [
 async def test_consolidated_dispatch_smoke():
     executor, _ = _build()
     for idx, (name, args) in enumerate(SMOKE_CALLS):
-        result = await executor.execute_tool(
-            ToolCall(id=f"call-{idx}", name=name, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"call-{idx}", name=name, arguments=args))
         assert not result.is_error, f"{name} raised: {result.content}"
         assert isinstance(result.content, str) and result.content, name
 
@@ -322,9 +320,7 @@ class _RecordingGraphQL:
 
 
 async def _run(executor, name, arguments):
-    return await executor.execute_tool(
-        ToolCall(id=f"call-{name}", name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=f"call-{name}", name=name, arguments=arguments))
 
 
 async def test_manage_user_get_unwraps_connection_nodes(monkeypatch):
@@ -347,16 +343,12 @@ async def test_manage_user_get_unwraps_connection_nodes(monkeypatch):
                     "account_status": "Active",
                     "roles": [{"id": "r1", "name": "Analyst"}],
                     "groups": {"edges": [{"node": {"id": "g1", "name": "Engineering"}}]},
-                    "objectOrganization": {
-                        "edges": [{"node": {"id": "o1", "name": "Filigran"}}]
-                    },
+                    "objectOrganization": {"edges": [{"node": {"id": "o1", "name": "Filigran"}}]},
                 }
             }
         ),
     )
-    result = await _run(
-        executor, "manage_opencti_user", {"action": "get", "user_id": "u1"}
-    )
+    result = await _run(executor, "manage_opencti_user", {"action": "get", "user_id": "u1"})
     assert not result.is_error, result.content
     assert "Engineering" in result.content
     assert "Filigran" in result.content
@@ -378,17 +370,13 @@ async def test_manage_group_get_unwraps_role_nodes(monkeypatch):
                     "description": "Eng team",
                     "default_assignation": False,
                     "auto_new_marking": False,
-                    "roles": {
-                        "edges": [{"node": {"id": "r1", "name": "Administrator"}}]
-                    },
+                    "roles": {"edges": [{"node": {"id": "r1", "name": "Administrator"}}]},
                     "members": {"edges": [{"node": {"id": "u1", "name": "Alice"}}]},
                 }
             }
         ),
     )
-    result = await _run(
-        executor, "manage_opencti_group", {"action": "get", "group_id": "g1"}
-    )
+    result = await _run(executor, "manage_opencti_group", {"action": "get", "group_id": "g1"})
     assert not result.is_error, result.content
     assert "Administrator" in result.content
 
@@ -870,9 +858,7 @@ async def test_retention_rule_update_only_patches_provided_fields(monkeypatch):
     from app.integrations.providers.opencti import customization
 
     executor, _ = _build()
-    fake = _RecordingGraphQL(
-        {"retentionRuleEdit": {"fieldPatch": {"id": "r1", "name": "Renamed"}}}
-    )
+    fake = _RecordingGraphQL({"retentionRuleEdit": {"fieldPatch": {"id": "r1", "name": "Renamed"}}})
     monkeypatch.setattr(customization, "_graphql", fake)
     result = await _run(
         executor,
@@ -905,9 +891,7 @@ async def test_pir_create_accepts_native_filter_objects(monkeypatch):
     from app.integrations.providers.opencti import pir
 
     executor, _ = _build()
-    monkeypatch.setattr(
-        pir, "_graphql", _RecordingGraphQL({"pirAdd": {"id": "p1", "name": "APT PIR"}})
-    )
+    monkeypatch.setattr(pir, "_graphql", _RecordingGraphQL({"pirAdd": {"id": "p1", "name": "APT PIR"}}))
     filter_group = {"mode": "and", "filters": [], "filterGroups": []}
     criterion_group = {
         "mode": "and",
@@ -953,9 +937,7 @@ async def test_pir_entities_uses_stixdomainobjects_with_pirid(monkeypatch):
                             "entity_type": "Intrusion-Set",
                             "created_at": "2026-01-01T00:00:00.000Z",
                             "representative": {"main": "APT28"},
-                            "objectLabel": [
-                                {"id": "l1", "value": "apt", "color": "#fff"}
-                            ],
+                            "objectLabel": [{"id": "l1", "value": "apt", "color": "#fff"}],
                             "objectMarking": [],
                             "creators": [{"id": "c1", "name": "admin"}],
                             "createdBy": {"id": "a1", "name": "Acme"},
@@ -1223,9 +1205,7 @@ async def test_pir_create_accepts_json_string_filters(monkeypatch):
     # The JSON string is parsed to a native object before hitting the API.
     _, variables = fake.calls[-1]
     assert variables["input"]["pir_filters"] == filter_group
-    assert variables["input"]["pir_criteria"] == [
-        {"weight": 1, "filters": criterion_group}
-    ]
+    assert variables["input"]["pir_criteria"] == [{"weight": 1, "filters": criterion_group}]
 
 
 async def test_notifier_get_redacts_configuration(monkeypatch):
@@ -1434,12 +1414,17 @@ async def test_playbook_node_valid_configuration_forwarded(monkeypatch):
     from app.integrations.providers.opencti import playbooks
 
     executor, _ = _build()
-    fake = _RecordingGraphQL({
-        "playbookAddNode": "n1",
-        "playbookComponents": [
-            {"id": "comp-1", "configuration_schema": '{"type": "object", "properties": {"interval": {"type": "number"}}}'}
-        ],
-    })
+    fake = _RecordingGraphQL(
+        {
+            "playbookAddNode": "n1",
+            "playbookComponents": [
+                {
+                    "id": "comp-1",
+                    "configuration_schema": '{"type": "object", "properties": {"interval": {"type": "number"}}}',
+                }
+            ],
+        }
+    )
     monkeypatch.setattr(playbooks, "_graphql", fake)
     result = await _run(
         executor,
@@ -1465,9 +1450,7 @@ async def test_workspace_add_entities_message_is_workspace_neutral(monkeypatch):
     from app.integrations.providers.opencti import workspaces
 
     executor, _ = _build()
-    fake = _RecordingGraphQL(
-        {"workspaceFieldPatch": {"id": "w1", "investigated_entities_ids": ["e1", "e2"]}}
-    )
+    fake = _RecordingGraphQL({"workspaceFieldPatch": {"id": "w1", "investigated_entities_ids": ["e1", "e2"]}})
     monkeypatch.setattr(workspaces, "_graphql", fake)
     result = await _run(
         executor,
@@ -1556,9 +1539,7 @@ async def test_catalog_list_logs_unparseable_contract(monkeypatch, caplog):
             }
         ),
     )
-    with caplog.at_level(
-        logging.WARNING, logger="app.integrations.providers.opencti.connectors"
-    ):
+    with caplog.at_level(logging.WARNING, logger="app.integrations.providers.opencti.connectors"):
         result = await _run(executor, "query_opencti_catalog", {"action": "list"})
     assert not result.is_error, result.content
     # The parseable connector still loads (the bad one is skipped, not fatal).
@@ -1596,13 +1577,9 @@ async def test_catalog_get_surfaces_required_and_secret_params(monkeypatch):
     monkeypatch.setattr(
         connectors,
         "_graphql",
-        _RecordingGraphQL(
-            {"contract": {"catalog_id": "cat1", "contract": _json.dumps(contract)}}
-        ),
+        _RecordingGraphQL({"contract": {"catalog_id": "cat1", "contract": _json.dumps(contract)}}),
     )
-    result = await _run(
-        executor, "query_opencti_catalog", {"action": "get", "slug": "alienvault"}
-    )
+    result = await _run(executor, "query_opencti_catalog", {"action": "get", "slug": "alienvault"})
     assert not result.is_error, result.content
     assert "ALIENVAULT_API_KEY" in result.content
     assert "REQUIRED" in result.content
@@ -1616,9 +1593,7 @@ async def test_connector_deploy_builds_contract_configuration(monkeypatch):
     from app.integrations.providers.opencti import connectors
 
     executor, _ = _build()
-    fake = _RecordingGraphQL(
-        {"managedConnectorAdd": {"id": "conn1", "name": "AlienVault"}}
-    )
+    fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "conn1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", fake)
     result = await _run(
         executor,
@@ -1669,8 +1644,7 @@ async def test_connector_logs_returns_the_last_lines_oldest_first(monkeypatch):
     assert schema["properties"]["tail"]["maximum"] == 500
 
     logs = [f"line {i}" for i in range(30)] + [
-        "ValueError: Unable to read/access the entity, please check the "
-        "connector permissions"
+        "ValueError: Unable to read/access the entity, please check the connector permissions"
     ]
     fake = _RecordingGraphQL(_managed_connector(logs))
     monkeypatch.setattr(connectors, "_graphql", fake)
@@ -1686,9 +1660,7 @@ async def test_connector_logs_returns_the_last_lines_oldest_first(monkeypatch):
     assert "uptime: 1h 2m" in content
     assert "line 28" in content and "line 29" in content
     assert "line 27" not in content
-    assert content.index("line 28") < content.index("line 29") < content.index(
-        "Unable to read/access the entity"
-    )
+    assert content.index("line 28") < content.index("line 29") < content.index("Unable to read/access the entity")
     query, variables = fake.calls[-1]
     assert "manager_connector_logs" in query
     assert variables == {"id": "conn1"}
@@ -1702,9 +1674,7 @@ async def test_connector_logs_tail_bounds(monkeypatch):
     monkeypatch.setattr(connectors, "_graphql", fake)
 
     # Default tail is 50 lines.
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"}
-    )
+    result = await _run(executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"})
     assert "Last 50 log line(s)" in result.content
     assert "l750" in result.content and "l749\n" not in result.content
 
@@ -1756,26 +1726,16 @@ async def test_connector_logs_unmanaged_and_empty(monkeypatch):
     from app.integrations.providers.opencti import connectors
 
     executor, _ = _build()
-    monkeypatch.setattr(
-        connectors, "_graphql", _RecordingGraphQL(_managed_connector(None, managed=False))
-    )
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"}
-    )
+    monkeypatch.setattr(connectors, "_graphql", _RecordingGraphQL(_managed_connector(None, managed=False)))
+    result = await _run(executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"})
     assert "is not a managed (XTM Composer) connector" in result.content
 
-    monkeypatch.setattr(
-        connectors, "_graphql", _RecordingGraphQL(_managed_connector([]))
-    )
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"}
-    )
+    monkeypatch.setattr(connectors, "_graphql", _RecordingGraphQL(_managed_connector([])))
+    result = await _run(executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"})
     assert "No logs reported by the connector manager yet" in result.content
 
     monkeypatch.setattr(connectors, "_graphql", _RecordingGraphQL({"connector": None}))
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "logs", "connector_id": "nope"}
-    )
+    result = await _run(executor, "manage_opencti_connector", {"action": "logs", "connector_id": "nope"})
     assert "Connector nope not found" in result.content
 
 
@@ -1786,10 +1746,7 @@ async def test_connector_logs_on_an_opencti_without_the_field(monkeypatch):
 
     async def old_opencti(client, base_url, headers, query, variables=None):
         if "manager_connector_logs" in query:
-            return {}, (
-                'OpenCTI GraphQL error: Cannot query field "manager_connector_logs" '
-                'on type "Connector".'
-            )
+            return {}, ('OpenCTI GraphQL error: Cannot query field "manager_connector_logs" on type "Connector".')
         return {
             "connector": {
                 "id": "conn1",
@@ -1802,15 +1759,11 @@ async def test_connector_logs_on_an_opencti_without_the_field(monkeypatch):
         }, None
 
     monkeypatch.setattr(connectors, "_graphql", old_opencti)
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"}
-    )
+    result = await _run(executor, "manage_opencti_connector", {"action": "logs", "connector_id": "conn1"})
     assert "does not expose managed connector logs" in result.content
 
     # 'get' still answers, without the log excerpt.
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "get", "connector_id": "conn1"}
-    )
+    result = await _run(executor, "manage_opencti_connector", {"action": "get", "connector_id": "conn1"})
     assert not result.is_error, result.content
     assert "Connector 'AlienVault'" in result.content
     assert "log line" not in result.content
@@ -1823,9 +1776,7 @@ async def test_connector_get_shows_the_last_log_lines(monkeypatch):
     data = _managed_connector([f"entry {i}" for i in range(12)])
     data["connector"]["connector_type"] = "EXTERNAL_IMPORT"
     monkeypatch.setattr(connectors, "_graphql", _RecordingGraphQL(data))
-    result = await _run(
-        executor, "manage_opencti_connector", {"action": "get", "connector_id": "conn1"}
-    )
+    result = await _run(executor, "manage_opencti_connector", {"action": "get", "connector_id": "conn1"})
     assert not result.is_error, result.content
     assert "last 5 log line(s)" in result.content
     assert "entry 11" in result.content and "entry 7" in result.content
@@ -1845,9 +1796,7 @@ async def test_connector_deploy_sends_catalog_id(monkeypatch):
     schema = {t.name: t for t in tools}["manage_opencti_connector"].input_schema
     assert "catalog_id" in schema["properties"], schema
 
-    fake = _RecordingGraphQL(
-        {"managedConnectorAdd": {"id": "conn1", "name": "AlienVault"}}
-    )
+    fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "conn1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", fake)
     result = await _run(
         executor,
@@ -1940,9 +1889,7 @@ async def test_connector_deploy_forwards_string_confidence_level(monkeypatch):
 
     # A provided value (including 0) is forwarded as a STRING.
     for value in (80, 0):
-        fake = _RecordingGraphQL(
-            {"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}}
-        )
+        fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}})
         monkeypatch.setattr(connectors, "_graphql", fake)
         result = await _run(
             executor,
@@ -1964,9 +1911,7 @@ async def test_connector_deploy_forwards_string_confidence_level(monkeypatch):
         assert isinstance(inp["confidence_level"], str)
 
     # When omitted, the key is absent (not sent as an empty / null value).
-    fake = _RecordingGraphQL(
-        {"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}}
-    )
+    fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", fake)
     result = await _run(
         executor,
@@ -2056,9 +2001,7 @@ async def test_connector_deploy_explicit_confidence_overrides_contract_default(m
     from app.integrations.providers.opencti import connectors
 
     executor, _ = _build()
-    fake = _RecordingGraphQL(
-        {"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}}
-    )
+    fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", fake)
     result = await _run(
         executor,
@@ -2096,9 +2039,7 @@ async def test_connector_deploy_rejects_invalid_confidence_level(monkeypatch):
 
     executor, _ = _build()
     for bad in (150, -1, True, "abc"):
-        fake = _RecordingGraphQL(
-            {"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}}
-        )
+        fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}})
         monkeypatch.setattr(connectors, "_graphql", fake)
         result = await _run(
             executor,
@@ -2145,13 +2086,9 @@ async def test_catalog_get_surfaces_default_confidence_level(monkeypatch):
     monkeypatch.setattr(
         connectors,
         "_graphql",
-        _RecordingGraphQL(
-            {"contract": {"catalog_id": "cat1", "contract": _json.dumps(contract)}}
-        ),
+        _RecordingGraphQL({"contract": {"catalog_id": "cat1", "contract": _json.dumps(contract)}}),
     )
-    result = await _run(
-        executor, "query_opencti_catalog", {"action": "get", "slug": "alienvault"}
-    )
+    result = await _run(executor, "query_opencti_catalog", {"action": "get", "slug": "alienvault"})
     assert not result.is_error, result.content
     assert "default confidence level: 75" in result.content
 
@@ -2166,9 +2103,7 @@ async def test_connector_deploy_and_edit_declare_non_null_input(monkeypatch):
 
     executor, _ = _build()
 
-    deploy_fake = _RecordingGraphQL(
-        {"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}}
-    )
+    deploy_fake = _RecordingGraphQL({"managedConnectorAdd": {"id": "c1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", deploy_fake)
     deploy_result = await _run(
         executor,
@@ -2296,9 +2231,7 @@ async def test_connector_start_uses_requested_status(monkeypatch):
     from app.integrations.providers.opencti import connectors
 
     executor, _ = _build()
-    fake = _RecordingGraphQL(
-        {"updateConnectorRequestedStatus": {"id": "conn1", "name": "AlienVault"}}
-    )
+    fake = _RecordingGraphQL({"updateConnectorRequestedStatus": {"id": "conn1", "name": "AlienVault"}})
     monkeypatch.setattr(connectors, "_graphql", fake)
     result = await _run(
         executor,
@@ -2320,8 +2253,7 @@ async def test_connector_list_filters_managed_only(monkeypatch):
         _RecordingGraphQL(
             {
                 "connectors": [
-                    {"id": "c1", "name": "Managed", "is_managed": True,
-                     "manager_current_status": "started"},
+                    {"id": "c1", "name": "Managed", "is_managed": True, "manager_current_status": "started"},
                     {"id": "c2", "name": "External", "is_managed": False},
                 ]
             }
@@ -2565,9 +2497,7 @@ async def test_entity_history_selects_external_references(monkeypatch):
 
     monkeypatch.setattr(knowledge_mod, "_graphql", _fake)
     executor, _ = _build()
-    result = await _run(
-        executor, "get_opencti_entity_history", {"entity_id": "intrusion-set--x"}
-    )
+    result = await _run(executor, "get_opencti_entity_history", {"entity_id": "intrusion-set--x"})
     assert "external_references {" in sent[0]
     assert not re.search(r"(?<![A-Za-z_])references\s*\{", sent[0])
     assert "Analyst" in result.content
@@ -2625,9 +2555,7 @@ async def test_add_label_reuses_a_case_insensitive_match(monkeypatch):
     stub = _LabelGraphQL(existing=[{"id": "lbl-apt28", "value": "apt28"}])
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"})
     assert stub.sent("CreateLabel") == [], "an existing label must not be re-created"
     assert stub.sent("AddLabel")[0]["input"]["toId"] == "lbl-apt28"
     assert "Label 'apt28' added (the existing label matching 'APT28')" in result.content
@@ -2637,9 +2565,7 @@ async def test_add_label_reuses_a_case_insensitive_match(monkeypatch):
 async def test_add_label_prefers_the_exact_value(monkeypatch):
     import app.integrations.providers.opencti.knowledge as knowledge_mod
 
-    stub = _LabelGraphQL(
-        existing=[{"id": "lbl-a", "value": "apt28 "}, {"id": "lbl-b", "value": "APT28"}]
-    )
+    stub = _LabelGraphQL(existing=[{"id": "lbl-a", "value": "apt28 "}, {"id": "lbl-b", "value": "APT28"}])
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
     await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"})
@@ -2664,9 +2590,7 @@ async def test_add_label_explains_a_refused_create(monkeypatch):
     stub = _LabelGraphQL(create_error=_FORBIDDEN, near=[{"id": "l", "value": "apt-28"}])
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"})
     assert result.content.startswith("Failed to add label 'APT28'")
     assert "SETTINGS_SETLABELS" in result.content
     assert "apt-28" in result.content
@@ -2680,9 +2604,7 @@ async def test_add_label_creates_a_missing_label(monkeypatch):
     stub = _LabelGraphQL()
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": " triaged "}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": " triaged "})
     assert stub.sent("CreateLabel")[0]["input"]["value"] == "triaged"
     assert stub.sent("AddLabel")[0]["input"]["toId"] == "lbl-new"
     assert "Label 'triaged' added" in result.content
@@ -2694,9 +2616,7 @@ async def test_add_label_passes_other_create_errors_through(monkeypatch):
     stub = _LabelGraphQL(create_error="GraphQL error in 'CreateLabel': boom")
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": "x"}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "x"})
     assert result.content == "GraphQL error in 'CreateLabel': boom"
     assert stub.sent("NearLabels") == []
 
@@ -2726,9 +2646,7 @@ async def test_add_label_never_takes_an_accent_folded_candidate(monkeypatch):
         stub = _LabelGraphQL(existing=[{"id": "lbl-folded", "value": existing}])
         monkeypatch.setattr(knowledge_mod, "_graphql", stub)
         executor, _ = _build(scope_headers=_DRAFT)
-        result = await _run(
-            executor, "add_opencti_label", {"entity_id": "x", "label_name": asked}
-        )
+        result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": asked})
         assert [v["input"]["value"] for v in stub.sent("CreateLabel")] == [asked]
         assert stub.sent("AddLabel")[0]["input"]["toId"] == "lbl-new"
         assert f"Label '{asked}' added" in result.content
@@ -2745,9 +2663,7 @@ async def test_add_label_refused_create_names_the_folded_candidates(monkeypatch)
     )
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": "strasse"}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "strasse"})
     assert "Existing labels that look close: stra\u00dfe, strasse-2." in result.content
     assert stub.sent("AddLabel") == []
     assert result.is_error
@@ -2766,9 +2682,7 @@ async def test_add_label_reports_a_create_that_returned_nothing(monkeypatch):
     stub = _NullCreate()
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": "triaged"}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "triaged"})
     assert result.content == "Failed to create label 'triaged'."
     assert stub.sent("AddLabel") == []
     assert result.is_error
@@ -2780,9 +2694,7 @@ async def test_remove_label_never_removes_an_accent_folded_label(monkeypatch):
     stub = _LabelGraphQL(existing=[{"id": "lbl-folded", "value": "stra\u00dfe"}])
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "remove_opencti_label", {"entity_id": "x", "label_name": "strasse"}
-    )
+    result = await _run(executor, "remove_opencti_label", {"entity_id": "x", "label_name": "strasse"})
     assert stub.sent("RemoveLabel") == []
     assert result.content == "Label 'strasse' not found."
 
@@ -2793,9 +2705,7 @@ async def test_remove_label_matches_the_opencti_identity(monkeypatch):
     stub = _LabelGraphQL(existing=[{"id": "lbl-apt28", "value": "apt28"}])
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "remove_opencti_label", {"entity_id": "x", "label_name": " APT28 "}
-    )
+    result = await _run(executor, "remove_opencti_label", {"entity_id": "x", "label_name": " APT28 "})
     lookup = stub.sent("FindLabel")[0]["filters"]["filters"][0]["values"]
     assert lookup == ["APT28"]
     assert stub.sent("RemoveLabel")[0]["toId"] == "lbl-apt28"
@@ -2821,9 +2731,7 @@ async def test_add_label_resolves_the_name_before_the_folded_filter(monkeypatch)
     )
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "add_opencti_label", {"entity_id": "x", "label_name": " Cafe "}
-    )
+    result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": " Cafe "})
     assert stub.sent("LabelByName") == [{"id": "Cafe"}]
     assert stub.sent("FindLabel") == [], "the folded filter is only a fallback"
     assert stub.sent("CreateLabel") == []
@@ -2838,9 +2746,7 @@ async def test_remove_label_resolves_the_name_before_the_folded_filter(monkeypat
     stub = _LabelGraphQL(existing=_FOLDED_PAGE, by_name={"id": "lbl-cafe", "value": "cafe"})
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "remove_opencti_label", {"entity_id": "x", "label_name": "CAFE"}
-    )
+    result = await _run(executor, "remove_opencti_label", {"entity_id": "x", "label_name": "CAFE"})
     assert stub.sent("FindLabel") == []
     assert stub.sent("RemoveLabel")[0]["toId"] == "lbl-cafe"
     assert result.content == "Label 'cafe' removed from entity x."
@@ -2865,9 +2771,7 @@ async def test_label_lookup_ignores_another_label_found_by_id(monkeypatch):
     stub = _LabelGraphQL(by_name=other)
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
-    result = await _run(
-        executor, "remove_opencti_label", {"entity_id": "x", "label_name": id_shaped}
-    )
+    result = await _run(executor, "remove_opencti_label", {"entity_id": "x", "label_name": id_shaped})
     assert stub.sent("RemoveLabel") == []
     assert result.content == f"Label '{id_shaped}' not found."
 
@@ -2918,9 +2822,7 @@ async def test_entity_history_bounds_the_references_it_renders(monkeypatch):
 
     monkeypatch.setattr(knowledge_mod, "_graphql", _fake)
     executor, _ = _build()
-    result = await _run(
-        executor, "get_opencti_entity_history", {"entity_id": "intrusion-set--x"}
-    )
+    result = await _run(executor, "get_opencti_entity_history", {"entity_id": "intrusion-set--x"})
     lines = [line for line in result.content.splitlines() if "Analyst" in line]
     assert len(lines) == 1, result.content
     entry = lines[0]

@@ -34,9 +34,11 @@ VERSIONS_DIR = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 # so its ``op.create_table`` / ``op.create_index`` / ``op.drop_*`` statements
 # can never contend for locks with live traffic.  It is therefore exempt from
 # the lock-timeout belt requirement below.
-_BASELINE_REVISIONS: frozenset[str] = frozenset({
-    "d046bcdf345f_baseline_schema.py",
-})
+_BASELINE_REVISIONS: frozenset[str] = frozenset(
+    {
+        "d046bcdf345f_baseline_schema.py",
+    }
+)
 
 
 def _extract_assignments(filepath: Path) -> dict[str, ast.expr]:
@@ -49,11 +51,7 @@ def _extract_assignments(filepath: Path) -> dict[str, ast.expr]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     assignments[target.id] = node.value
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.value is not None
-        ):
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             assignments[node.target.id] = node.value
     return assignments
 
@@ -66,9 +64,7 @@ def _eval_literal(node: ast.expr) -> str | tuple | None:
     if isinstance(node, ast.Constant):
         if node.value is None or isinstance(node.value, str):
             return node.value
-        raise ValueError(
-            f"unsupported constant type {type(node.value).__name__} (expected str or None)"
-        )
+        raise ValueError(f"unsupported constant type {type(node.value).__name__} (expected str or None)")
     if isinstance(node, ast.Tuple):
         return tuple(_eval_literal(elt) for elt in node.elts)
     raise ValueError(f"unsupported AST node type {type(node).__name__}")
@@ -91,9 +87,7 @@ def parse_migration(filepath: Path) -> dict:
     elif isinstance(down_raw, tuple):
         for entry in down_raw:
             if not isinstance(entry, str):
-                raise ValueError(
-                    f"down_revision tuple contains non-string entry: {entry!r}"
-                )
+                raise ValueError(f"down_revision tuple contains non-string entry: {entry!r}")
         down_revisions = down_raw  # type: ignore[assignment]
     else:
         raise ValueError(f"down_revision is not str/tuple/None: {down_raw!r}")
@@ -127,16 +121,11 @@ def migrations():
         # silently slip past the DAG checks below — historically a
         # `continue` here hid that exact bug.
         if not isinstance(m["revision"], str) or not m["revision"]:
-            errors.append(
-                f"{f.name}: missing or non-string `revision = …` assignment"
-            )
+            errors.append(f"{f.name}: missing or non-string `revision = …` assignment")
             continue
         parsed.append(m)
 
-    assert not errors, (
-        f"{len(errors)} migration file(s) failed to parse:\n"
-        + "\n".join(f"  - {e}" for e in errors)
-    )
+    assert not errors, f"{len(errors)} migration file(s) failed to parse:\n" + "\n".join(f"  - {e}" for e in errors)
     return parsed
 
 
@@ -147,9 +136,7 @@ def test_no_duplicate_revisions(migrations):
     for m in migrations:
         rev = m["revision"]
         if rev in seen:
-            duplicates.append(
-                f"Duplicate '{rev}' in {m['file']} (already in {seen[rev]})"
-            )
+            duplicates.append(f"Duplicate '{rev}' in {m['file']} (already in {seen[rev]})")
         else:
             seen[rev] = m["file"]
     assert not duplicates, "\n".join(duplicates)
@@ -181,10 +168,7 @@ def test_single_head(migrations):
     if len(heads) > 1:
         seen = {m["revision"]: m["file"] for m in migrations}
         details = ", ".join(f"'{h}' ({seen.get(h, '?')})" for h in sorted(heads))
-        pytest.fail(
-            f"Multiple heads detected ({len(heads)}): {details}. "
-            f"Create a merge migration to resolve."
-        )
+        pytest.fail(f"Multiple heads detected ({len(heads)}): {details}. Create a merge migration to resolve.")
 
 
 def test_connected_dag(migrations):
@@ -268,9 +252,7 @@ def test_squash_metadata_matches_history(migrations):
         f"the Alembic history; found root(s) {sorted(roots)}. Update "
         "app/core/_pre_squash_revisions.py."
     )
-    assert PRE_SQUASH_FINAL_HEAD != BASELINE_REVISION, (
-        "PRE_SQUASH_FINAL_HEAD must differ from BASELINE_REVISION."
-    )
+    assert PRE_SQUASH_FINAL_HEAD != BASELINE_REVISION, "PRE_SQUASH_FINAL_HEAD must differ from BASELINE_REVISION."
     assert PRE_SQUASH_FINAL_HEAD not in all_revisions, (
         f"PRE_SQUASH_FINAL_HEAD '{PRE_SQUASH_FINAL_HEAD}' still exists in the "
         "current history; it must be a deleted pre-squash revision."
@@ -315,9 +297,7 @@ _LOCK_TAKING_RE = re.compile(
 )
 
 # Plain (non-CONCURRENTLY) index DDL also takes contended locks.
-_PLAIN_INDEX_RE = re.compile(
-    r"\b(CREATE|DROP)\s+(UNIQUE\s+)?INDEX\b(?!\s+CONCURRENTLY)", re.I
-)
+_PLAIN_INDEX_RE = re.compile(r"\b(CREATE|DROP)\s+(UNIQUE\s+)?INDEX\b(?!\s+CONCURRENTLY)", re.I)
 
 # Alembic index ops (``op.create_index`` / ``op.drop_index``) are handled
 # separately from ``_LOCK_TAKING_RE``: an in-place build takes a contended
@@ -326,9 +306,7 @@ _PLAIN_INDEX_RE = re.compile(
 # file-scoped on purpose — this guard is presence-based, and raw
 # ``CREATE/DROP INDEX`` SQL is still caught by ``_PLAIN_INDEX_RE`` regardless.
 _ALEMBIC_INDEX_OP_RE = re.compile(r"op\.(create_index|drop_index)\b")
-_ALEMBIC_CONCURRENT_KWARG_RE = re.compile(
-    r"postgresql_concurrently\s*=\s*True"
-)
+_ALEMBIC_CONCURRENT_KWARG_RE = re.compile(r"postgresql_concurrently\s*=\s*True")
 
 # A FOREIGN KEY takes a SHARE ROW EXCLUSIVE lock on the table it REFERENCES,
 # even when it is declared inline in a brand-new table: every writer of the
@@ -354,15 +332,11 @@ def _code_only(source: str) -> str:
     docstring_starts = {
         (node.value.lineno, node.value.col_offset)
         for node in ast.walk(tree)
-        if isinstance(node, ast.Expr)
-        and isinstance(node.value, ast.Constant)
-        and isinstance(node.value.value, str)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
     }
     rows = [list(line) for line in source.splitlines(keepends=True)]
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        is_prose = token.type == tokenize.COMMENT or (
-            token.type == tokenize.STRING and token.start in docstring_starts
-        )
+        is_prose = token.type == tokenize.COMMENT or (token.type == tokenize.STRING and token.start in docstring_starts)
         if not is_prose:
             continue
         (start_row, start_col), (end_row, end_col) = token.start, token.end
@@ -374,6 +348,7 @@ def _code_only(source: str) -> str:
                 if row[col] != "\n":
                     row[col] = " "
     return "".join("".join(row) for row in rows)
+
 
 # Migrations merged before the lock-safety rule became mandatory
 # (2026-07-05).  Frozen baseline: entries may only be removed, never added.
@@ -411,10 +386,7 @@ def _emits_lock_taking_ddl(source: str) -> bool:
         return True
     if _CREATE_TABLE_RE.search(code) and _FOREIGN_KEY_RE.search(code):
         return True
-    return bool(
-        _ALEMBIC_INDEX_OP_RE.search(code)
-        and not _ALEMBIC_CONCURRENT_KWARG_RE.search(code)
-    )
+    return bool(_ALEMBIC_INDEX_OP_RE.search(code) and not _ALEMBIC_CONCURRENT_KWARG_RE.search(code))
 
 
 def _sets_lock_timeout(source: str) -> bool:
@@ -441,11 +413,7 @@ def test_lock_taking_ddl_sets_lock_timeout():
     """
     offenders: list[str] = []
     for f in sorted(VERSIONS_DIR.glob("*.py")):
-        if (
-            f.name.startswith("__")
-            or f.name in _LOCK_SAFETY_GRANDFATHERED
-            or f.name in _BASELINE_REVISIONS
-        ):
+        if f.name.startswith("__") or f.name in _LOCK_SAFETY_GRANDFATHERED or f.name in _BASELINE_REVISIONS:
             continue
         source = f.read_text(encoding="utf-8")
         if _emits_lock_taking_ddl(source) and not _sets_lock_timeout(source):
@@ -482,41 +450,43 @@ def test_lock_taking_ddl_sets_lock_timeout():
 
 _CONCURRENT_INDEX_RE = re.compile(r"\bCONCURRENTLY\b|postgresql_concurrently\s*=\s*True", re.I)
 
-_CONCURRENT_INDEX_GRANDFATHERED: frozenset[str] = frozenset({
-    "a1paus3198_add_assignment_pause_provenance.py",
-    "a2a6delegidx_index_sub_agent_parent_run.py",
-    "a4732signin1_add_audit_log_sign_in_index.py",
-    "a7f3run0001_add_runners.py",
-    "a7f3run0002_add_runner_machine_id.py",
-    "b2r7rep2720_add_reports.py",
-    "c2f7sk1ll2628_add_skill_private_source_columns.py",
-    "d1f9flw1909_add_flows.py",
-    "d4e5ushr1881_add_per_user_sharing_columns.py",
-    "e2232seedslug1_add_builtin_slug_to_datasets_and_evaluations.py",
-    "e2c4flwrun2_add_flow_runs.py",
-    "e3a9shr0439_add_conversation_sharing.py",
-    "e3t9tpl2636_add_template_containers.py",
-    "e5f7flwevt1_add_flow_events.py",
-    "f1fail3128_add_failure_cause_columns.py",
-    "f1sha2dedup01_add_file_attachment_sha256.py",
-    "f2runix5258_index_file_attachments_assignment_run_id.py",
-    "f3nova00rule_add_nova_rules.py",
-    "f7p1res2637_add_presentations.py",
-    "g1novasrc00_add_nova_rule_sources.py",
-    "i7con1939005_investigation_continuation.py",
-    "j4p3358collab_add_presentation_collaboration.py",
-    "k5p3358studio_add_conversation_presentation_id.py",
-    "m1mem516001_add_flow_events_memory_id_index.py",
-    "m5688sup01_memory_supersession.py",
-    "o2oapi00001_add_integration_openapi_specs.py",
-    "r1rxn5511001_reaction_feedback.py",
-    "r4244gaveup01_add_runner_command_given_up_at.py",
-    "r5140relay01_add_relays.py",
-    "s5459swi001_add_scheduled_work_items.py",
-    "w2wsp3314002_workspace_conversations.py",
-    "w3wsp3314003_workspace_tool_scope.py",
-    "w4wsp3314004_workspace_shared_identity.py",
-})
+_CONCURRENT_INDEX_GRANDFATHERED: frozenset[str] = frozenset(
+    {
+        "a1paus3198_add_assignment_pause_provenance.py",
+        "a2a6delegidx_index_sub_agent_parent_run.py",
+        "a4732signin1_add_audit_log_sign_in_index.py",
+        "a7f3run0001_add_runners.py",
+        "a7f3run0002_add_runner_machine_id.py",
+        "b2r7rep2720_add_reports.py",
+        "c2f7sk1ll2628_add_skill_private_source_columns.py",
+        "d1f9flw1909_add_flows.py",
+        "d4e5ushr1881_add_per_user_sharing_columns.py",
+        "e2232seedslug1_add_builtin_slug_to_datasets_and_evaluations.py",
+        "e2c4flwrun2_add_flow_runs.py",
+        "e3a9shr0439_add_conversation_sharing.py",
+        "e3t9tpl2636_add_template_containers.py",
+        "e5f7flwevt1_add_flow_events.py",
+        "f1fail3128_add_failure_cause_columns.py",
+        "f1sha2dedup01_add_file_attachment_sha256.py",
+        "f2runix5258_index_file_attachments_assignment_run_id.py",
+        "f3nova00rule_add_nova_rules.py",
+        "f7p1res2637_add_presentations.py",
+        "g1novasrc00_add_nova_rule_sources.py",
+        "i7con1939005_investigation_continuation.py",
+        "j4p3358collab_add_presentation_collaboration.py",
+        "k5p3358studio_add_conversation_presentation_id.py",
+        "m1mem516001_add_flow_events_memory_id_index.py",
+        "m5688sup01_memory_supersession.py",
+        "o2oapi00001_add_integration_openapi_specs.py",
+        "r1rxn5511001_reaction_feedback.py",
+        "r4244gaveup01_add_runner_command_given_up_at.py",
+        "r5140relay01_add_relays.py",
+        "s5459swi001_add_scheduled_work_items.py",
+        "w2wsp3314002_workspace_conversations.py",
+        "w3wsp3314003_workspace_tool_scope.py",
+        "w4wsp3314004_workspace_shared_identity.py",
+    }
+)
 _CONCURRENT_INDEX_GRANDFATHER_MAX = 33
 
 
@@ -582,8 +552,7 @@ def test_lock_safety_grandfather_list_only_shrinks():
     stale = sorted(_LOCK_SAFETY_GRANDFATHERED - existing)
     assert not stale, (
         "Grandfather entries with no matching migration file (remove them "
-        "from _LOCK_SAFETY_GRANDFATHERED):\n"
-        + "\n".join(f"  - {s}" for s in stale)
+        "from _LOCK_SAFETY_GRANDFATHERED):\n" + "\n".join(f"  - {s}" for s in stale)
     )
     assert len(_LOCK_SAFETY_GRANDFATHERED) <= _LOCK_SAFETY_GRANDFATHER_MAX, (
         f"The lock-safety grandfather list grew "
@@ -600,37 +569,24 @@ def test_emits_lock_taking_ddl_heuristic():
     # Lock-taking: raw SQL and Alembic ops.
     assert _emits_lock_taking_ddl('op.execute("ALTER TABLE t ADD COLUMN c TEXT")')
     assert _emits_lock_taking_ddl("op.add_column('t', sa.Column('c', sa.Text()))")
-    assert _emits_lock_taking_ddl('op.execute("ALTER TYPE e ADD VALUE \'v\'")')
+    assert _emits_lock_taking_ddl("op.execute(\"ALTER TYPE e ADD VALUE 'v'\")")
     # Plain index DDL is lock-taking; CONCURRENTLY is exempt.
     assert _emits_lock_taking_ddl('op.execute("CREATE INDEX IF NOT EXISTS i ON t (c)")')
     assert _emits_lock_taking_ddl('op.execute("DROP INDEX IF EXISTS i")')
-    assert not _emits_lock_taking_ddl(
-        'op.execute("CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t (c)")'
-    )
-    assert not _emits_lock_taking_ddl(
-        'op.execute("DROP INDEX CONCURRENTLY IF EXISTS i")'
-    )
+    assert not _emits_lock_taking_ddl('op.execute("CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t (c)")')
+    assert not _emits_lock_taking_ddl('op.execute("DROP INDEX CONCURRENTLY IF EXISTS i")')
     # Alembic index ops: in-place builds are lock-taking, the
     # postgresql_concurrently=True variant is exempt.
     assert _emits_lock_taking_ddl("op.create_index('i', 't', ['c'])")
     assert _emits_lock_taking_ddl("op.drop_index('i', table_name='t')")
-    assert not _emits_lock_taking_ddl(
-        "op.create_index('i', 't', ['c'], postgresql_concurrently=True)"
-    )
+    assert not _emits_lock_taking_ddl("op.create_index('i', 't', ['c'], postgresql_concurrently=True)")
     # Data-only migrations take no contended lock.
     assert not _emits_lock_taking_ddl('op.execute("UPDATE t SET c = 1")')
     assert not _emits_lock_taking_ddl("op.bulk_insert(table, rows)")
     # A foreign key locks the table it references, inline in a new table too.
-    assert _emits_lock_taking_ddl(
-        "op.create_table('t', sa.Column('user_id', sa.Uuid(), "
-        "sa.ForeignKey('users.id')))"
-    )
-    assert _emits_lock_taking_ddl(
-        'op.execute("CREATE TABLE IF NOT EXISTS t (u UUID REFERENCES users(id))")'
-    )
-    assert not _emits_lock_taking_ddl(
-        "op.create_table('t', sa.Column('id', sa.Uuid(), primary_key=True))"
-    )
+    assert _emits_lock_taking_ddl("op.create_table('t', sa.Column('user_id', sa.Uuid(), sa.ForeignKey('users.id')))")
+    assert _emits_lock_taking_ddl('op.execute("CREATE TABLE IF NOT EXISTS t (u UUID REFERENCES users(id))")')
+    assert not _emits_lock_taking_ddl("op.create_table('t', sa.Column('id', sa.Uuid(), primary_key=True))")
     # Prose is not DDL.
     assert not _emits_lock_taking_ddl("# no ALTER TABLE here\nop.bulk_insert(t, rows)")
     assert not _emits_lock_taking_ddl('"""Unlike an ALTER TABLE, ..."""\nx = 1')
@@ -639,10 +595,8 @@ def test_emits_lock_taking_ddl_heuristic():
 def test_only_code_satisfies_the_lock_timeout_belt():
     """A comment or a docstring naming the belt is not the belt."""
     assert _sets_lock_timeout("set_lock_timeout(conn)")
-    assert _sets_lock_timeout('op.execute("SET LOCAL lock_timeout = \'5s\'")')
-    assert not _sets_lock_timeout(
-        "# No `terminate_lock_holders` / `set_lock_timeout` here\nop.create_table('t')"
-    )
+    assert _sets_lock_timeout("op.execute(\"SET LOCAL lock_timeout = '5s'\")")
+    assert not _sets_lock_timeout("# No `terminate_lock_holders` / `set_lock_timeout` here\nop.create_table('t')")
     assert not _sets_lock_timeout('"""Built outside the lock_timeout belt."""\nx = 1')
 
 

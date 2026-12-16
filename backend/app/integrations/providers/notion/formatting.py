@@ -54,30 +54,19 @@ def _format_database_schema(db: dict, *, is_data_source: bool = False) -> str:
         prop_type = prop.get("type", "unknown")
         detail = ""
         if prop_type == "select":
-            options = [
-                o.get("name", "") for o in prop.get("select", {}).get("options", [])
-            ]
+            options = [o.get("name", "") for o in prop.get("select", {}).get("options", [])]
             detail = f" (options: {', '.join(options)})" if options else ""
         elif prop_type == "multi_select":
-            options = [
-                o.get("name", "")
-                for o in prop.get("multi_select", {}).get("options", [])
-            ]
+            options = [o.get("name", "") for o in prop.get("multi_select", {}).get("options", [])]
             detail = f" (options: {', '.join(options)})" if options else ""
         elif prop_type == "status":
-            options = [
-                o.get("name", "") for o in prop.get("status", {}).get("options", [])
-            ]
+            options = [o.get("name", "") for o in prop.get("status", {}).get("options", [])]
             detail = f" (options: {', '.join(options)})" if options else ""
         elif prop_type == "relation":
             rel = prop.get("relation", {})
             ds_id = rel.get("data_source_id", "")
             db_id = rel.get("database_id", "?")
-            detail = (
-                f" (→ data_source {ds_id}, database {db_id})"
-                if ds_id
-                else f" (→ database {db_id})"
-            )
+            detail = f" (→ data_source {ds_id}, database {db_id})" if ds_id else f" (→ database {db_id})"
         lines.append(f"  • {name}: {prop_type}{detail} (id: {prop.get('id', '')})")
     return "\n".join(lines)
 
@@ -236,9 +225,7 @@ def _sanitize_blocks(blocks: list[dict], _depth: int = 0) -> list[dict]:
         # The body lives under a key named after the block type. Cover the
         # explicit ``type`` discriminator (append shape) AND any top-level key
         # that names a Notion block type (update shape, which omits ``type``).
-        body_keys = {block.get("type", "")} | {
-            k for k in block if k in _NOTION_BLOCK_TYPES
-        }
+        body_keys = {block.get("type", "")} | {k for k in block if k in _NOTION_BLOCK_TYPES}
         for body_key in body_keys:
             body = block.get(body_key) if body_key else None
             if isinstance(body, dict):
@@ -346,9 +333,7 @@ def _notion_icon(value: str) -> dict:
 
 # A trailing ``{color=...}`` (and, on a callout, ``icon=...``) on a text block,
 # the form ``_common._block_to_text`` writes a block's colour in.
-_BLOCK_ATTRS_RE = re.compile(
-    r"\s*\{\s*((?:(?:color|icon)\s*=\s*[^\s{}]+\s*)+)\}\s*\Z", re.IGNORECASE
-)
+_BLOCK_ATTRS_RE = re.compile(r"\s*\{\s*((?:(?:color|icon)\s*=\s*[^\s{}]+\s*)+)\}\s*\Z", re.IGNORECASE)
 _BLOCK_ATTR_PAIR_RE = re.compile(r"(color|icon)\s*=\s*([^\s{}]+)", re.IGNORECASE)
 
 
@@ -373,9 +358,7 @@ def _block_attrs_body(attrs: dict[str, str], *, allow_icon: bool) -> dict:
         body["color"] = _notion_color(attrs["color"])
     if "icon" in attrs:
         if not allow_icon:
-            raise MarkdownBlockError(
-                "`icon` is set on a callout only: write `> [!icon=EMOJI] text`"
-            )
+            raise MarkdownBlockError("`icon` is set on a callout only: write `> [!icon=EMOJI] text`")
         body["icon"] = _notion_icon(attrs["icon"])
     return body
 
@@ -405,26 +388,21 @@ def _parse_table_hint(spec: str) -> dict[str, bool]:
         flag = _TABLE_HINT_FLAGS.get(token.lower())
         if flag is None:
             raise MarkdownBlockError(
-                f"`{token}` is not a table flag in `<!-- table: {spec} -->`; use "
-                + ", ".join(_TABLE_HINT_FLAGS)
+                f"`{token}` is not a table flag in `<!-- table: {spec} -->`; use " + ", ".join(_TABLE_HINT_FLAGS)
             )
         name, value = flag
         if flags.get(name, value) != value:
             raise MarkdownBlockError(f"`<!-- table: {spec} -->` turns a header both on and off")
         flags[name] = value
     if not flags:
-        raise MarkdownBlockError(
-            "`<!-- table: -->` names no flag; use " + ", ".join(_TABLE_HINT_FLAGS)
-        )
+        raise MarkdownBlockError("`<!-- table: -->` names no flag; use " + ", ".join(_TABLE_HINT_FLAGS))
     return flags
 
 
 def _is_table_row(line: str) -> bool:
     """Return True if *line* looks like a markdown table row (``| … | … |``)."""
     stripped = line.strip()
-    return (
-        stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 3
-    )
+    return stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 3
 
 
 def _is_separator_row(line: str) -> bool:
@@ -517,9 +495,7 @@ _MD_BOLD_ITALIC_RE = re.compile(r"\*\*\*(.+?)\*\*\*", re.DOTALL)
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
 _MD_BOLD_ALT_RE = re.compile(r"(?<![A-Za-z0-9])__(.+?)__(?![A-Za-z0-9])", re.DOTALL)
 _MD_ITALIC_RE = re.compile(r"\*(\S(?:[^*]*?\S)?)\*", re.DOTALL)
-_MD_ITALIC_ALT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])_(\S(?:[^_]*?\S)?)_(?![A-Za-z0-9_])", re.DOTALL
-)
+_MD_ITALIC_ALT_RE = re.compile(r"(?<![A-Za-z0-9_])_(\S(?:[^_]*?\S)?)_(?![A-Za-z0-9_])", re.DOTALL)
 _MD_STRIKE_RE = re.compile(r"~~(.+?)~~", re.DOTALL)
 _MD_CODE_RE = re.compile(r"`([^`]+)`")
 # ``@[Name](user:<id>)``: a user mention, the form the read tools show one in
@@ -623,9 +599,7 @@ def _parse_inline_markdown(
                 mention["annotations"] = dict(annotations)
             out.append(mention)
         elif kind == "link":
-            out.extend(
-                _parse_inline_markdown(inner, annotations, match.group(2), _depth + 1)
-            )
+            out.extend(_parse_inline_markdown(inner, annotations, match.group(2), _depth + 1))
         else:
             new_ann = dict(annotations)
             for flag in _INLINE_ANNOTATIONS[kind]:
@@ -649,16 +623,77 @@ def _rich_text(text: str) -> list[dict]:
 # rejected with HTTP 400. Map common aliases and fall back to "plain text".
 _NOTION_CODE_LANGUAGES = frozenset(
     {
-        "abap", "arduino", "bash", "basic", "c", "clojure", "coffeescript",
-        "c++", "c#", "css", "dart", "diff", "docker", "elixir", "elm",
-        "erlang", "flow", "fortran", "f#", "gherkin", "glsl", "go", "graphql",
-        "groovy", "haskell", "html", "java", "javascript", "json", "julia",
-        "kotlin", "latex", "less", "lisp", "livescript", "lua", "makefile",
-        "markdown", "markup", "matlab", "mermaid", "nix", "objective-c",
-        "ocaml", "pascal", "perl", "php", "plain text", "powershell", "prolog",
-        "protobuf", "python", "r", "reason", "ruby", "rust", "sass", "scala",
-        "scheme", "scss", "shell", "sql", "swift", "typescript", "vb.net",
-        "verilog", "vhdl", "visual basic", "webassembly", "xml", "yaml",
+        "abap",
+        "arduino",
+        "bash",
+        "basic",
+        "c",
+        "clojure",
+        "coffeescript",
+        "c++",
+        "c#",
+        "css",
+        "dart",
+        "diff",
+        "docker",
+        "elixir",
+        "elm",
+        "erlang",
+        "flow",
+        "fortran",
+        "f#",
+        "gherkin",
+        "glsl",
+        "go",
+        "graphql",
+        "groovy",
+        "haskell",
+        "html",
+        "java",
+        "javascript",
+        "json",
+        "julia",
+        "kotlin",
+        "latex",
+        "less",
+        "lisp",
+        "livescript",
+        "lua",
+        "makefile",
+        "markdown",
+        "markup",
+        "matlab",
+        "mermaid",
+        "nix",
+        "objective-c",
+        "ocaml",
+        "pascal",
+        "perl",
+        "php",
+        "plain text",
+        "powershell",
+        "prolog",
+        "protobuf",
+        "python",
+        "r",
+        "reason",
+        "ruby",
+        "rust",
+        "sass",
+        "scala",
+        "scheme",
+        "scss",
+        "shell",
+        "sql",
+        "swift",
+        "typescript",
+        "vb.net",
+        "verilog",
+        "vhdl",
+        "visual basic",
+        "webassembly",
+        "xml",
+        "yaml",
     }
 )
 
@@ -845,9 +880,7 @@ def _text_to_blocks(text: str) -> list[dict]:
             continue
 
         if table_hint is not None and not _is_table_row(content):
-            raise MarkdownBlockError(
-                "`<!-- table: ... -->` must be followed by a Markdown table"
-            )
+            raise MarkdownBlockError("`<!-- table: ... -->` must be followed by a Markdown table")
 
         # --- Fenced code block ---
         if content.startswith("```"):
@@ -874,9 +907,7 @@ def _text_to_blocks(text: str) -> list[dict]:
             blocks.append(column_list)
             continue
         if content == ":::" or _COLUMN_SPLIT_RE.fullmatch(content):
-            raise MarkdownBlockError(
-                f"`{content}` is outside a column layout: open it with `::: columns`"
-            )
+            raise MarkdownBlockError(f"`{content}` is outside a column layout: open it with `::: columns`")
 
         # --- Table (consecutive pipe rows) ---
         if _is_table_row(content):
@@ -1043,9 +1074,7 @@ def _parse_callout_marker(spec: str) -> dict:
                 "(NOTE, TIP, IMPORTANT, WARNING, CAUTION)"
             )
     if kind is None and not attrs:
-        raise MarkdownBlockError(
-            "`[!]` names no callout: write `[!icon=EMOJI color=COLOUR]` or `[!NOTE]`"
-        )
+        raise MarkdownBlockError("`[!]` names no callout: write `[!icon=EMOJI color=COLOUR]` or `[!NOTE]`")
     merged = {**_CALLOUT_KINDS.get(kind or "callout", {}), **attrs}
     body: dict = {}
     if "icon" in merged:
@@ -1117,9 +1146,7 @@ def _column_list_block(lines: list[str], start: int) -> tuple[dict, int]:
                 i += 1
                 break
             if _COLUMNS_OPEN_RE.fullmatch(stripped):
-                raise MarkdownBlockError(
-                    "a column layout cannot hold another one: close it with `:::` first"
-                )
+                raise MarkdownBlockError("a column layout cannot hold another one: close it with `:::` first")
             if _COLUMN_SPLIT_RE.fullmatch(stripped):
                 if explicit or any(part.strip() for part in columns[-1]):
                     columns.append([])
@@ -1129,9 +1156,7 @@ def _column_list_block(lines: list[str], start: int) -> tuple[dict, int]:
         columns[-1].append(line)
         i += 1
     if len(columns) < 2:
-        raise MarkdownBlockError(
-            "a `::: columns` layout needs at least two columns: start each one with `::: column`"
-        )
+        raise MarkdownBlockError("a `::: columns` layout needs at least two columns: start each one with `::: column`")
     column_blocks = []
     for column_lines in columns:
         children = _text_to_blocks("\n".join(column_lines)) or [
@@ -1192,9 +1217,7 @@ def _property_text(
             return "(unsupported rollup)"
         if rtype == "array":
             items = [i for i in (rollup.get("array") or [])[:10] if isinstance(i, dict)]
-            return ", ".join(
-                text for text in (_property_text(i, in_rollup=True) for i in items) if text
-            )
+            return ", ".join(text for text in (_property_text(i, in_rollup=True) for i in items) if text)
     value = _property_value_json(prop)
     if prop_type == "checkbox":
         return "✓" if value else "✗"
@@ -1363,11 +1386,7 @@ def _page_row_json(page: dict) -> dict:
     """
     properties = page.get("properties") or {}
     with unnamed_people_not_collected():
-        values = {
-            name: _property_value_json(prop)
-            for name, prop in properties.items()
-            if isinstance(prop, dict)
-        }
+        values = {name: _property_value_json(prop) for name, prop in properties.items() if isinstance(prop, dict)}
     return {
         "id": page.get("id"),
         "url": page.get("url"),
@@ -1376,8 +1395,6 @@ def _page_row_json(page: dict) -> dict:
         "in_trash": bool(page.get("in_trash") or page.get("archived")),
         "properties": values,
         "truncated": sorted(
-            name
-            for name, prop in properties.items()
-            if isinstance(prop, dict) and prop.get("has_more")
+            name for name, prop in properties.items() if isinstance(prop, dict) and prop.get("has_more")
         ),
     }

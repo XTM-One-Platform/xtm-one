@@ -70,13 +70,9 @@ async def list_my_tool_approvals(
     # defensively: a missing settings row means the default (approvals on).
     from app.models.platform_settings import PlatformSettings
 
-    platform_enabled = await db.scalar(
-        select(PlatformSettings.tool_approvals_enabled)
-    )
+    platform_enabled = await db.scalar(select(PlatformSettings.tool_approvals_enabled))
     # What an agent with no setting of its own does, for the agent pages.
-    install_default = await db.scalar(
-        select(PlatformSettings.approve_tool_calls_default)
-    )
+    install_default = await db.scalar(select(PlatformSettings.approve_tool_calls_default))
     # Whether any tool call can pause on this platform: the screens show an
     # approval state only then, since a tool's place on the whitelist says
     # nothing while no agent asks.
@@ -93,9 +89,7 @@ async def list_my_tool_approvals(
                 "tool_key": p.tool_key,
                 "tool_source": p.tool_source,
                 "granted_at": p.granted_at.isoformat() if p.granted_at else None,
-                "granted_by_admin_id": (
-                    str(p.granted_by_admin_id) if p.granted_by_admin_id else None
-                ),
+                "granted_by_admin_id": (str(p.granted_by_admin_id) if p.granted_by_admin_id else None),
             }
             for p in preferences
         ],
@@ -168,9 +162,7 @@ async def count_approval_holders(
 
     from app.tools.approval import fingerprint
 
-    schema, _source, _entity_id = await _resolve_schema(
-        db, key, user_id=user.id, is_admin=user.role == "admin"
-    )
+    schema, _source, _entity_id = await _resolve_schema(db, key, user_id=user.id, is_admin=user.role == "admin")
 
     conditions = [
         ToolApprovalPreference.tool_key == key,
@@ -178,13 +170,9 @@ async def count_approval_holders(
         ToolApprovalPreference.user_id != user.id,
     ]
     if schema is not None:
-        conditions.append(
-            ToolApprovalPreference.schema_fingerprint == fingerprint(schema)
-        )
+        conditions.append(ToolApprovalPreference.schema_fingerprint == fingerprint(schema))
 
-    holders = await db.scalar(
-        select(func.count()).select_from(ToolApprovalPreference).where(*conditions)
-    )
+    holders = await db.scalar(select(func.count()).select_from(ToolApprovalPreference).where(*conditions))
     return {"tool_key": key, "others": int(holders or 0)}
 
 
@@ -297,9 +285,7 @@ async def _resolve_schema(
     ):
         for provider, builder in registry.items():
             try:
-                defs = builder(
-                    build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None
-                )
+                defs = builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
             except Exception:  # pragma: no cover - one that cannot introspect
                 logger.debug(
                     "Could not introspect %s while resolving %s",
@@ -321,11 +307,7 @@ async def _resolve_schema(
     from app.models.mcp_server import MCPServer
 
     group_ids = await get_user_group_ids(db, user_id)
-    servers = (
-        await db.execute(
-            user_visible_query(MCPServer, user_id, group_ids, is_admin=is_admin)
-        )
-    ).scalars().all()
+    servers = (await db.execute(user_visible_query(MCPServer, user_id, group_ids, is_admin=is_admin))).scalars().all()
     for server in servers:
         for tool in server.discovered_tools or []:
             if isinstance(tool, dict) and tool.get("name") == tool_key:
@@ -356,9 +338,7 @@ async def grant_my_tool_approval(
     if not tool_key:
         raise HTTPException(status_code=400, detail="Name a tool.")
 
-    schema, source, entity_id = await _resolve_schema(
-        db, tool_key, user_id=user.id, is_admin=user.role == "admin"
-    )
+    schema, source, entity_id = await _resolve_schema(db, tool_key, user_id=user.id, is_admin=user.role == "admin")
     if not source:
         raise HTTPException(
             status_code=400,

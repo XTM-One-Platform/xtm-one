@@ -129,10 +129,7 @@ async def _conversation(
 
 def _thread(count: int) -> list[dict]:
     """``count`` messages, user and assistant alternating, named m0, m1, ..."""
-    return [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
-        for i in range(count)
-    ]
+    return [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(count)]
 
 
 async def _history(sessionmaker, conversation_id: uuid.UUID, limit: int = 50) -> list[str]:
@@ -169,9 +166,9 @@ async def test_history_window_at_the_limit():
         for count in (0, 1, 5, 6):
             conv_id = await _conversation(sessionmaker, user, _thread(count))
             kept = min(count, 5)
-            assert await _history(sessionmaker, conv_id, limit=5) == [
-                f"m{i}" for i in range(count - kept, count)
-            ], count
+            assert await _history(sessionmaker, conv_id, limit=5) == [f"m{i}" for i in range(count - kept, count)], (
+                count
+            )
 
 
 async def test_history_gap_guard_counts_rows_tied_with_the_window(caplog):
@@ -226,9 +223,7 @@ async def test_history_list_counts_the_messages_a_restore_shows():
             minutes_ago=2,
         )
         await _conversation(sessionmaker, user, [], minutes_ago=3)
-        await _conversation(
-            sessionmaker, user, [{"role": "user", "content": "wake", "meta": _WAKE}], minutes_ago=4
-        )
+        await _conversation(sessionmaker, user, [{"role": "user", "content": "wake", "meta": _WAKE}], minutes_ago=4)
         await _conversation(sessionmaker, user, _thread(2), archived=True, minutes_ago=5)
 
         async with sessionmaker() as session:
@@ -265,9 +260,7 @@ async def test_a_page_leaves_a_run_of_hidden_wakes_out_in_one_query():
 
         async with sessionmaker() as session:
             with _statements(engine) as seen:
-                page, has_more = await read_visible_message_page(
-                    session, [Message.conversation_id == conv_id], 5
-                )
+                page, has_more = await read_visible_message_page(session, [Message.conversation_id == conv_id], 5)
             assert [m.sequence for m in page] == [16, 17, 18, 19, 20] and has_more is True
             assert len(seen) == 1
 
@@ -276,9 +269,7 @@ async def test_a_page_leaves_a_run_of_hidden_wakes_out_in_one_query():
             )
             assert [m.content for m in older] == ["m0", "m1", "m2"] and has_more is False
 
-            page, has_more = await read_visible_message_page(
-                session, [Message.conversation_id == only_wakes_before], 5
-            )
+            page, has_more = await read_visible_message_page(session, [Message.conversation_id == only_wakes_before], 5)
             assert len(page) == 5 and has_more is False
 
             page, _ = await read_visible_message_page(session, [Message.conversation_id == mentions], 5)

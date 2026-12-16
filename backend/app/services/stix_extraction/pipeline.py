@@ -159,10 +159,20 @@ PlatformNames = Callable[[list[tuple[str, str]]], Awaitable[dict[tuple[str, str]
 #: object's standard id is its name): only these can merge into a platform's object
 #: by being named as it is. An ATT&CK technique is identified by its id, an observable
 #: by its value.
-_PLATFORM_NAMED_KINDS = frozenset({
-    "intrusion-set", "threat-actor", "campaign", "malware", "tool",
-    "sector", "organization", "country", "region", "city",
-})
+_PLATFORM_NAMED_KINDS = frozenset(
+    {
+        "intrusion-set",
+        "threat-actor",
+        "campaign",
+        "malware",
+        "tool",
+        "sector",
+        "organization",
+        "country",
+        "region",
+        "city",
+    }
+)
 #: A technique verdict as a score (CTI2TTP's rubric: 0.7 is the lower bound of "strong").
 _SUPPORT_SCORES = {"explicit": 1.0, "strong": 0.8, "weak": 0.4, "none": 0.0}
 #: Technique checks per call.
@@ -185,13 +195,30 @@ _RELEVANCE_OPENING = 400
 _HUB_OPENING = 1500
 _HUB_OBJECTS = 150
 #: Kinds the activity hub may link to (observables are left to their threats).
-_HUB_TARGETS = frozenset({
-    "intrusion-set", "threat-actor", "malware", "tool", "attack-pattern", "attack-pattern-id", "infrastructure",
-    "channel", "vulnerability", "cve", "sector", "organization", "individual", "country", "region", "city",
-})
+_HUB_TARGETS = frozenset(
+    {
+        "intrusion-set",
+        "threat-actor",
+        "malware",
+        "tool",
+        "attack-pattern",
+        "attack-pattern-id",
+        "infrastructure",
+        "channel",
+        "vulnerability",
+        "cve",
+        "sector",
+        "organization",
+        "individual",
+        "country",
+        "region",
+        "city",
+    }
+)
 #: Values a report writes out: facts of the report, never reviewed for relevance.
-_WRITTEN_KINDS = frozenset({"cve", "attack-pattern-id", "md5", "sha1", "sha256", "sha512",
-                            "file-name", "windows-registry-key"})
+_WRITTEN_KINDS = frozenset(
+    {"cve", "attack-pattern-id", "md5", "sha1", "sha256", "sha512", "file-name", "windows-registry-key"}
+)
 #: Addresses a report writes out, reviewed like names: a public resolver, a registrar's abuse
 #: address or a vendor's server is written out too, and is no indicator.
 _ADDRESS_KINDS = frozenset({"ipv4-addr", "ipv6-addr", "email-addr"})
@@ -202,10 +229,24 @@ _VERIFICATION_WINDOW = 5
 _RETYPE_MIN_SCORE = 0.7
 #: The kinds the cross-chunk pass reads: who acts, with what, against whom and where. The
 #: observables and ATT&CK ids are left to the per-chunk steps and the page's layout.
-_CROSS_CHUNK_KINDS = frozenset({
-    "intrusion-set", "threat-actor", "campaign", "malware", "tool", "infrastructure", "sector", "organization",
-    "individual", "country", "region", "city", "vulnerability", "cve",
-})
+_CROSS_CHUNK_KINDS = frozenset(
+    {
+        "intrusion-set",
+        "threat-actor",
+        "campaign",
+        "malware",
+        "tool",
+        "infrastructure",
+        "sector",
+        "organization",
+        "individual",
+        "country",
+        "region",
+        "city",
+        "vulnerability",
+        "cve",
+    }
+)
 #: Pairs decided per cross-chunk call, pairs read per report (the first, a threat at one
 #: end, when there are more), sentences shown per entity and characters per sentence.
 _CROSS_CHUNK_BATCH = 40
@@ -402,7 +443,6 @@ class ExtractionOptions:
     max_chars: int = 400_000
 
 
-
 def _one_reading(kept: list[int], proposals: list, scores: dict[int, float], choice: str) -> list[int]:
     """The kept candidates of each behaviour (one quote span) that ``technique_choice`` keeps:
     "family" the best supported of each ATT&CK technique family (a tie goes to the one
@@ -423,6 +463,7 @@ def _one_reading(kept: list[int], proposals: list, scores: dict[int, float], cho
             families.setdefault(proposals[i][4].split(".")[0], i)
         result.update(families.values())
     return sorted(result)
+
 
 @dataclass
 class _Candidate:
@@ -541,8 +582,12 @@ class _Pipeline:
         prompts = [DETECTION_USER.format(chunk=_untrusted(chunk)) for chunk in chunks]
         answers = await asyncio.gather(
             *(
-                self.call(step=_sample_step("detection", sample), system=DETECTION_SYSTEM, user=prompt,
-                          schema=DETECTION_SCHEMA)
+                self.call(
+                    step=_sample_step("detection", sample),
+                    system=DETECTION_SYSTEM,
+                    user=prompt,
+                    schema=DETECTION_SCHEMA,
+                )
                 for sample in range(samples)
                 for prompt in prompts
             )
@@ -706,9 +751,7 @@ class _Pipeline:
         for candidate in candidates:
             for key in candidate.name_keys():
                 by_key[key].add(candidate.kind)
-        self._other_readings = {
-            c.ref: {k for key in c.name_keys() for k in by_key[key]} - {c.kind} for c in candidates
-        }
+        self._other_readings = {c.ref: {k for key in c.name_keys() for k in by_key[key]} - {c.kind} for c in candidates}
 
     async def resolve(self, candidates: list[_Candidate]) -> list[_Candidate]:
         self._note_other_readings(candidates)
@@ -763,7 +806,8 @@ class _Pipeline:
                     candidate.family = family_of(kind)
                 self._rename(candidate, str(decision.get("name") or ""))
                 candidate.aliases = [
-                    a for a in (str(x) for x in decision.get("aliases") or [])
+                    a
+                    for a in (str(x) for x in decision.get("aliases") or [])
                     if a and ground(self.text, a, None) is not None
                 ]
                 candidate.code = str(decision.get("code") or "")
@@ -771,7 +815,8 @@ class _Pipeline:
         # kind is "unknown": nothing says what it is. A name made of qualifying words
         # only ("the group", "the malware") names nothing, whatever the model said.
         kept = [
-            c for c in candidates
+            c
+            for c in candidates
             if c.ref not in dropped and (c.ref in decided or c.kind != "unknown") and core_key(c.name)
         ]
         self.stats["resolution_dropped"] += len(dropped)
@@ -826,7 +871,9 @@ class _Pipeline:
         object's name (the id stays its ``x_mitre_id``), not a second attack pattern."""
         return self._link_names_to_ids(
             self._link_names_to_ids(candidates, patterns, "attack-pattern", "attack-pattern-id"),
-            patterns, "vulnerability", "cve",
+            patterns,
+            "vulnerability",
+            "cve",
         )
 
     def _link_names_to_ids(
@@ -877,9 +924,9 @@ class _Pipeline:
         candidate's family allows is taken ("PowerShell" the tool never becomes T1059.001);
         the aliases kept are the text's, never the base's whole list."""
         linkable = [c for c in candidates if c.family in _LINKABLE]
-        names = sorted({
-            v for c in linkable for n in (c.name, *c.aliases, *c.surfaces) if n.strip() for v in (n, *_bare_forms(n))
-        })
+        names = sorted(
+            {v for c in linkable for n in (c.name, *c.aliases, *c.surfaces) if n.strip() for v in (n, *_bare_forms(n))}
+        )
         if not names:
             return candidates
         try:
@@ -921,9 +968,11 @@ class _Pipeline:
             if current is None:
                 heads[entry.attack_id] = index
                 continue
+
             def rank(i: int) -> tuple[bool, int]:
                 names = {n.strip().lower() for n in (candidates[i].name, *candidates[i].surfaces)}
                 return (matches[i].name.lower() in names, len(candidates[i].spans))
+
             if rank(index) > rank(current):
                 heads[entry.attack_id] = index
         kept: list[_Candidate] = []
@@ -993,7 +1042,9 @@ class _Pipeline:
                     step="technique_link",
                     system=system,
                     user=TECHNIQUE_LINK_USER.format(
-                        items=wrap_untrusted("\n".join(card(i, c) for i, c in enumerate(batch)), "report techniques", stable=True)
+                        items=wrap_untrusted(
+                            "\n".join(card(i, c) for i, c in enumerate(batch)), "report techniques", stable=True
+                        )
                     ),
                     schema=TECHNIQUE_LINK_SCHEMA,
                 )
@@ -1005,7 +1056,11 @@ class _Pipeline:
             if answer is None:
                 self.stats["failed_technique_link_batches"] += 1
                 continue
-            links = {d.get("id"): str(d.get("attack_id") or "").strip().upper() for d in answer.get("links", []) if isinstance(d, dict)}
+            links = {
+                d.get("id"): str(d.get("attack_id") or "").strip().upper()
+                for d in answer.get("links", [])
+                if isinstance(d, dict)
+            }
             for i, candidate in enumerate(batch):
                 tid = links.get(f"O{i}", "")
                 if tid in by_tid:
@@ -1024,7 +1079,9 @@ class _Pipeline:
             head = by_id.get(tid) or heads.get(tid)
             if head is not None:  # the id is already an object: one object
                 head.spans = sorted(set(head.spans) | set(candidate.spans))
-                head.aliases = list(dict.fromkeys([*head.aliases, *(n for n in (candidate.name, *candidate.aliases) if n != head.name)]))
+                head.aliases = list(
+                    dict.fromkeys([*head.aliases, *(n for n in (candidate.name, *candidate.aliases) if n != head.name)])
+                )
                 continue
             text_names = [candidate.name, *candidate.aliases]
             candidate.kinds, candidate.value = ["attack-pattern-id"], tid
@@ -1054,8 +1111,12 @@ class _Pipeline:
         system = BEHAVIOURS_SYSTEM.format(catalogue=listing)
         answers = await asyncio.gather(
             *(
-                self.call(step="behaviours", system=system, user=BEHAVIOURS_USER.format(chunk=_untrusted(chunk)),
-                          schema=BEHAVIOURS_SCHEMA)
+                self.call(
+                    step="behaviours",
+                    system=system,
+                    user=BEHAVIOURS_USER.format(chunk=_untrusted(chunk)),
+                    schema=BEHAVIOURS_SCHEMA,
+                )
                 for chunk in chunks
             )
         )
@@ -1086,8 +1147,9 @@ class _Pipeline:
                     proposed.add((chunk.index, attack_id))
                     proposals.append((chunk, span, evidence, str(behaviour.get("actor") or "").strip(), attack_id))
         if self.options.technique_retrieval_k > 0 and self.embed is not None and grounded_behaviours:
-            retrieved = await _nearest_techniques(self.embed, [b[2] for b in grounded_behaviours], catalogue,
-                                                  self.options.technique_retrieval_k)
+            retrieved = await _nearest_techniques(
+                self.embed, [b[2] for b in grounded_behaviours], catalogue, self.options.technique_retrieval_k
+            )
             for (chunk, span, evidence, actor), ids in zip(grounded_behaviours, retrieved or [], strict=False):
                 for attack_id in ids:
                     if attack_id in by_id and (chunk.index, attack_id) not in proposed:
@@ -1099,7 +1161,7 @@ class _Pipeline:
         for index, (chunk, *_rest) in enumerate(proposals):
             by_chunk[chunk.index].append(index)
         work = [
-            (proposals[indexes[0]][0], indexes[start:start + _TECHNIQUE_CHECK_BATCH])
+            (proposals[indexes[0]][0], indexes[start : start + _TECHNIQUE_CHECK_BATCH])
             for indexes in by_chunk.values()
             for start in range(0, len(indexes), _TECHNIQUE_CHECK_BATCH)
         ]
@@ -1108,15 +1170,19 @@ class _Pipeline:
             _chunk, _span, evidence, _actor, attack_id = proposals[i]
             technique = by_id[attack_id]
             definition = technique.description[:chars]
-            return f"V{i}: evidence \"{evidence}\"\n  candidate {attack_id} {technique.name}: {definition}"
+            return f'V{i}: evidence "{evidence}"\n  candidate {attack_id} {technique.name}: {definition}'
 
         views = tuple(self.options.technique_check_views) or (700,)
         checks = await asyncio.gather(
             *(
-                self.call(step="technique_check", system=TECHNIQUE_CHECK_SYSTEM,
-                          user=TECHNIQUE_CHECK_USER.format(items="\n".join(item(i, chars) for i in indexes),
-                                                           chunk=_untrusted(chunk)),
-                          schema=TECHNIQUE_CHECK_SCHEMA)
+                self.call(
+                    step="technique_check",
+                    system=TECHNIQUE_CHECK_SYSTEM,
+                    user=TECHNIQUE_CHECK_USER.format(
+                        items="\n".join(item(i, chars) for i in indexes), chunk=_untrusted(chunk)
+                    ),
+                    schema=TECHNIQUE_CHECK_SCHEMA,
+                )
                 for chars in views
                 for chunk, indexes in work
             )
@@ -1140,21 +1206,26 @@ class _Pipeline:
         if self.options.technique_mode in ("balanced", "precision") and kept:
             kept = await self._corroborated(kept, proposals, scores, by_id)
         if self.options.technique_selection in ("kept", "candidates"):
-            pool = kept if self.options.technique_selection == "kept" else [
-                i for i in range(len(proposals)) if scores.get(i, 0.0) >= _SUPPORT_SCORES["weak"]
-            ]
+            pool = (
+                kept
+                if self.options.technique_selection == "kept"
+                else [i for i in range(len(proposals)) if scores.get(i, 0.0) >= _SUPPORT_SCORES["weak"]]
+            )
             if pool:
                 kept = await self._selected(pool, kept, proposals, by_id)
         techniques: dict[str, _Candidate] = {c.value.upper(): c for c in objects if c.kind == "attack-pattern-id"}
-        actors = [c for c in objects if c.family in ("actor", "software") and c.kind not in ("infrastructure", "product")]
+        actors = [
+            c for c in objects if c.family in ("actor", "software") and c.kind not in ("infrastructure", "product")
+        ]
         subjects = self._main_subjects(objects)
         relations: dict[tuple[str, str], ExtractedRelation] = {}
         for i in kept:
             _chunk, span, evidence, actor_name, attack_id = proposals[i]
             technique = techniques.get(attack_id)
             if technique is None:
-                technique = _Candidate(self._ref("T"), ["attack-pattern-id"], by_id[attack_id].name, "technique",
-                                       value=attack_id)
+                technique = _Candidate(
+                    self._ref("T"), ["attack-pattern-id"], by_id[attack_id].name, "technique", value=attack_id
+                )
                 techniques[attack_id] = technique
                 objects.append(technique)
                 self.stats["techniques_from_behaviour"] += 1
@@ -1196,10 +1267,12 @@ class _Pipeline:
         )
         from app.services.content_safety import wrap_untrusted
 
-        answer = await self.call(step="technique_select", system=TECHNIQUE_SELECT_SYSTEM,
-                                 user=TECHNIQUE_SELECT_USER.format(
-                                     candidates=wrap_untrusted(listing, "candidate techniques", stable=True)),
-                                 schema=TECHNIQUE_SELECT_SCHEMA)
+        answer = await self.call(
+            step="technique_select",
+            system=TECHNIQUE_SELECT_SYSTEM,
+            user=TECHNIQUE_SELECT_USER.format(candidates=wrap_untrusted(listing, "candidate techniques", stable=True)),
+            schema=TECHNIQUE_SELECT_SCHEMA,
+        )
         if answer is None:
             self.stats["failed_technique_select"] += 1
             return kept
@@ -1217,8 +1290,12 @@ class _Pipeline:
         from app.services.content_safety import wrap_untrusted
 
         parent = lambda attack_id: attack_id.split(".")[0]  # noqa: E731
-        answer = await self.call(step="technique_report", system=TECHNIQUE_REPORT_SYSTEM,
-                                 user=wrap_untrusted(self.text, "report text", stable=True), schema=TECHNIQUE_REPORT_SCHEMA)
+        answer = await self.call(
+            step="technique_report",
+            system=TECHNIQUE_REPORT_SYSTEM,
+            user=wrap_untrusted(self.text, "report text", stable=True),
+            schema=TECHNIQUE_REPORT_SCHEMA,
+        )
         if answer is None:  # no second reading: the stage's decision stands
             self.stats["failed_technique_report"] += 1
             return kept
@@ -1230,7 +1307,8 @@ class _Pipeline:
             return bool(quote) and quote in flat
 
         read = {
-            parent(str(t.get("id", "")).strip().upper()) for t in answer.get("techniques", [])
+            parent(str(t.get("id", "")).strip().upper())
+            for t in answer.get("techniques", [])
             if str(t.get("id", "")).strip().upper() in by_id and quoted(t.get("evidence"))
         }
         quotes: dict[str, int] = defaultdict(int)
@@ -1241,9 +1319,15 @@ class _Pipeline:
             best[key] = max(best[key], scores.get(i, 0.0))
         balanced = self.options.technique_mode == "balanced"
         result = [
-            i for i in kept
+            i
+            for i in kept
             if parent(proposals[i][4]) in read
-            or (balanced and (best[parent(proposals[i][4])] >= _SUPPORT_SCORES["explicit"] or quotes[parent(proposals[i][4])] >= 2))
+            or (
+                balanced
+                and (
+                    best[parent(proposals[i][4])] >= _SUPPORT_SCORES["explicit"] or quotes[parent(proposals[i][4])] >= 2
+                )
+            )
         ]
         self.stats["techniques_uncorroborated"] = len(kept) - len(result)
         return result
@@ -1283,7 +1367,8 @@ class _Pipeline:
         inventory = self._inventory(objects)
         # A chunk no entity is mentioned in has no relationship to give: no call.
         chunks = [
-            chunk for chunk in build_chunks(self.segments, self.options.relation_chunk_chars)
+            chunk
+            for chunk in build_chunks(self.segments, self.options.relation_chunk_chars)
             if any(chunk.start <= start < chunk.end for obj in objects for start, _ in obj.spans)
         ]
         answers = await asyncio.gather(
@@ -1357,6 +1442,7 @@ class _Pipeline:
         states in the list's own passage (its segments and the line leading into it): links
         read elsewhere, or only implied, say nothing of the list (a PDF runs the rows of a
         technique table into one list, and one software's techniques would pass to the next)."""
+
         def items_of(obj: _Candidate, items: list[tuple[int, int]]) -> set[int]:
             return {i for i, (start, end) in enumerate(items) if any(start <= a and b <= end for a, b in obj.spans)}
 
@@ -1388,8 +1474,13 @@ class _Pipeline:
                     if key in found:
                         continue
                     found[key] = ExtractedRelation(
-                        key[0], verb, key[2], list(relations[0].evidence), implied=True,
-                        segments=list(relations[0].segments), origin="enumeration",
+                        key[0],
+                        verb,
+                        key[2],
+                        list(relations[0].evidence),
+                        implied=True,
+                        segments=list(relations[0].segments),
+                        origin="enumeration",
                     )
                     self.stats["relationships_over_enumerations"] += 1
 
@@ -1412,8 +1503,13 @@ class _Pipeline:
                 key = (source, "targets", place)
                 if resolved == ("targets", False) and key not in found:
                     found[key] = ExtractedRelation(
-                        source, "targets", place, list(where.evidence), implied=True,
-                        segments=list(where.segments), origin="victim-location",
+                        source,
+                        "targets",
+                        place,
+                        list(where.evidence),
+                        implied=True,
+                        segments=list(where.segments),
+                        origin="victim-location",
                     )
                     self.stats["relationships_victim_location"] += 1
         if self.options.victim_countries:
@@ -1447,8 +1543,15 @@ class _Pipeline:
             key = (source, "targets", country.ref)
             if key not in found and resolve_triple(by_ref[source].kind, "targets", "country") == ("targets", False):
                 where = found[(source, verb, target)]
-                found[key] = ExtractedRelation(source, "targets", country.ref, list(where.evidence), implied=True,
-                                               segments=list(where.segments), origin="victim-country")
+                found[key] = ExtractedRelation(
+                    source,
+                    "targets",
+                    country.ref,
+                    list(where.evidence),
+                    implied=True,
+                    segments=list(where.segments),
+                    origin="victim-country",
+                )
                 self.stats["relationships_victim_country"] += 1
 
     def _structural_indicators(
@@ -1481,7 +1584,12 @@ class _Pipeline:
                 if o.kind in kinds and start <= a and b <= end:
                     if as_word and (
                         (a > start and self.text[a - 1] in _VALUE_JOINERS)
-                        or (b < end and self.text[b] in _VALUE_JOINERS and b + 1 < end and not self.text[b + 1].isspace())
+                        or (
+                            b < end
+                            and self.text[b] in _VALUE_JOINERS
+                            and b + 1 < end
+                            and not self.text[b + 1].isspace()
+                        )
                     ):
                         continue
                     found.setdefault(o.ref, o)
@@ -1503,7 +1611,7 @@ class _Pipeline:
             spans = sorted((a, b) for o, a, b in overlapping.get(index, ()) if o.ref in refs)
             text, cursor = [], start
             for a, b in spans:
-                text.append(self.text[cursor:max(cursor, a)])
+                text.append(self.text[cursor : max(cursor, a)])
                 cursor = max(cursor, b)
             text.append(self.text[cursor:end])
             return len(re.findall(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])", " ".join(text))) > 3
@@ -1527,8 +1635,10 @@ class _Pipeline:
             """The line names an object that is neither a threat nor an observable (a
             technique, a vulnerability, a software, a place): content, not a heading."""
             start, end = lines[index]
-            return any(o.kind not in _THREAT_KINDS and o.kind not in _OBSERVABLE_KINDS and start <= a and b <= end
-                       for o, a, b in overlapping.get(index, ()))
+            return any(
+                o.kind not in _THREAT_KINDS and o.kind not in _OBSERVABLE_KINDS and start <= a and b <= end
+                for o, a, b in overlapping.get(index, ())
+            )
 
         heading: tuple[_Candidate, str] | None = None
         # Lines read since the heading's last listed observable: a heading carries over a
@@ -1542,7 +1652,12 @@ class _Pipeline:
             observables = named(index, _OBSERVABLE_KINDS)
             threats = named(index, _THREAT_KINDS, as_word=True)
             line = " ".join(self.text[start:end].split())
-            if observables and len(threats) == 1 and rest(index, observables) <= 120 and not prose(index, observables + threats):
+            if (
+                observables
+                and len(threats) == 1
+                and rest(index, observables) <= 120
+                and not prose(index, observables + threats)
+            ):
                 for observable in observables:
                     link(observable, threats[0], line, stated=True)
                 continue
@@ -1595,8 +1710,9 @@ class _Pipeline:
                 return
             key = (user.ref, "uses", technique.ref)
             if key not in found:
-                found[key] = ExtractedRelation(user.ref, "uses", technique.ref, [evidence[:500]], implied=not stated,
-                                               origin="layout")
+                found[key] = ExtractedRelation(
+                    user.ref, "uses", technique.ref, [evidence[:500]], implied=not stated, origin="layout"
+                )
                 self.stats["technique_relationships_from_layout"] += 1
 
         # Where the text writes each technique: its object's spans and every place the text
@@ -1613,7 +1729,7 @@ class _Pipeline:
 
         def inside_technique(a: int, b: int) -> bool:
             index = bisect.bisect_right(starts, a) - 1
-            return any(ta <= a and b <= tb for ta, tb in technique_spans[max(0, index - 20):index + 1])
+            return any(ta <= a and b <= tb for ta, tb in technique_spans[max(0, index - 20) : index + 1])
 
         heading: _Candidate | None = None
         # The user a table row ended with: a cell wrapped over the next lines continues it.
@@ -1624,19 +1740,26 @@ class _Pipeline:
             on_line = sorted(
                 {
                     **{(a, b, o.ref): o for o in techniques for a, b in written[o.ref] if start <= a and b <= end},
-                    **{(a, b, o.ref): o for o in users for a, b in o.spans
-                       if start <= a and b <= end and not inside_technique(a, b)},
+                    **{
+                        (a, b, o.ref): o
+                        for o in users
+                        for a, b in o.spans
+                        if start <= a and b <= end and not inside_technique(a, b)
+                    },
                 }.items()
             )
             named_techniques = [(a, b, o) for (a, b, _), o in on_line if o.kind in _TECHNIQUE_KINDS]
             # The longest name wins: "Steganography" inside "Obfuscated Files or Information:
             # Steganography" is not a second technique (Data Obfuscation's has that name too).
             named_techniques = [
-                (a, b, o) for a, b, o in named_techniques
+                (a, b, o)
+                for a, b, o in named_techniques
                 if not any(x <= a and b <= y and (x, y) != (a, b) for x, y, _ in named_techniques)
             ]
             named_users = [(a, b, o) for (a, b, _), o in on_line if o.kind in _TECHNIQUE_USERS]
-            tabular = named_techniques and not _prose_words(self.text, start, end, [(a, b) for (a, b, _), _o in on_line])
+            tabular = named_techniques and not _prose_words(
+                self.text, start, end, [(a, b) for (a, b, _), _o in on_line]
+            )
             if tabular and named_users:
                 # A row: each technique to the user named last before it; one wrapping
                 # onto the next line keeps that user.
@@ -1683,7 +1806,7 @@ class _Pipeline:
         pairs = []
         refs = sorted(named, key=lambda ref: int(ref[1:]) if ref[1:].isdigit() else 0)
         for i, left in enumerate(refs):
-            for right in refs[i + 1:]:
+            for right in refs[i + 1 :]:
                 if frozenset((left, right)) in linked:
                     continue
                 reach = 10**6 if self.options.relatedness else 1
@@ -1692,7 +1815,10 @@ class _Pipeline:
                     continue
                 near = sorted({index for pair in close for index in pair})
                 a, b = by_ref[left], by_ref[right]
-                if not any(resolve_triple(a.kind, verb, b.kind) or resolve_triple(b.kind, verb, a.kind) for verb in RELATION_TYPES):
+                if not any(
+                    resolve_triple(a.kind, verb, b.kind) or resolve_triple(b.kind, verb, a.kind)
+                    for verb in RELATION_TYPES
+                ):
                     continue
                 nearest = min(close, key=lambda xy: abs(xy[0] - xy[1]))
                 distance = abs(nearest[0] - nearest[1])
@@ -1709,7 +1835,10 @@ class _Pipeline:
                     if ref == subject or frozenset((subject, ref)) in linked | listed:
                         continue
                     other = by_ref[ref]
-                    if any(resolve_triple(main.kind, verb, other.kind) or resolve_triple(other.kind, verb, main.kind) for verb in RELATION_TYPES):
+                    if any(
+                        resolve_triple(main.kind, verb, other.kind) or resolve_triple(other.kind, verb, main.kind)
+                        for verb in RELATION_TYPES
+                    ):
                         pairs.append((99, main, other, sorted(named[ref])))
         pairs.sort(key=lambda item: item[0])
         return [(a, b, near) for _, a, b, near in pairs[: self.options.max_pairs_per_chunk]]
@@ -1740,7 +1869,7 @@ class _Pipeline:
         for chunk in chunks:
             pairs = self._candidate_pairs(chunk, objects, found)
             self.stats["candidate_pairs"] += len(pairs)
-            work += [(chunk, pairs[start:start + size]) for start in range(0, len(pairs), size)]
+            work += [(chunk, pairs[start : start + size]) for start in range(0, len(pairs), size)]
         answers = await asyncio.gather(
             *(
                 self.call(
@@ -1778,9 +1907,17 @@ class _Pipeline:
                     continue
                 source, target = (b, a) if decision.get("source") == b.ref else (a, b)
                 kept = self._validated(
-                    {"source": source.ref, "target": target.ref, "type": decision.get("type"),
-                     "evidence": evidence, "segment": decision.get("segment"), "basis": decision.get("basis")},
-                    chunk, by_ref, {},
+                    {
+                        "source": source.ref,
+                        "target": target.ref,
+                        "type": decision.get("type"),
+                        "evidence": evidence,
+                        "segment": decision.get("segment"),
+                        "basis": decision.get("basis"),
+                    },
+                    chunk,
+                    by_ref,
+                    {},
                 )
                 if kept is None:
                     continue
@@ -1794,7 +1931,9 @@ class _Pipeline:
     @staticmethod
     def _relatable(a: _Candidate, b: _Candidate) -> bool:
         """Whether the ontology has a verb between the two kinds, either way."""
-        return any(resolve_triple(a.kind, verb, b.kind) or resolve_triple(b.kind, verb, a.kind) for verb in RELATION_TYPES)
+        return any(
+            resolve_triple(a.kind, verb, b.kind) or resolve_triple(b.kind, verb, a.kind) for verb in RELATION_TYPES
+        )
 
     def _cross_chunk_pairs(
         self, objects: list[_Candidate], relations: list[ExtractedRelation]
@@ -1817,7 +1956,7 @@ class _Pipeline:
         linked = {frozenset((r.source, r.target)) for r in relations} | self._paired
         pairs = []
         for i, (a, where_a) in enumerate(listed):
-            for b, where_b in listed[i + 1:]:
+            for b, where_b in listed[i + 1 :]:
                 if where_a & where_b or frozenset((a.ref, b.ref)) in linked or not self._relatable(a, b):
                     continue
                 pairs.append((a, b))
@@ -1850,7 +1989,9 @@ class _Pipeline:
                 break
         return "\n".join(lines)
 
-    async def cross_chunk(self, objects: list[_Candidate], relations: list[ExtractedRelation]) -> list[ExtractedRelation]:
+    async def cross_chunk(
+        self, objects: list[_Candidate], relations: list[ExtractedRelation]
+    ) -> list[ExtractedRelation]:
         """Relationships between entities the report names in different relationship chunks
         (``cross_chunk_relations``): each pair decided on the sentences naming its two
         entities, kept only with a quote of the report, in a segment naming one of them, and
@@ -1913,7 +2054,8 @@ class _Pipeline:
         cited = decision.get("segment")
         window = (
             (self.segments[cited].start, self.segments[cited].end)
-            if isinstance(cited, int) and 0 <= cited < len(self.segments) else None
+            if isinstance(cited, int) and 0 <= cited < len(self.segments)
+            else None
         )
         span = ground(self.text, evidence, window) if evidence else None
         segment = self._segment_of(span[0]) if span is not None else None
@@ -1935,8 +2077,14 @@ class _Pipeline:
             source, target = target, source
         both = all(any(span[0] <= start and end <= span[1] for start, end in o.spans) for o in (source, target))
         return ExtractedRelation(
-            source.ref, verb, target.ref, [evidence], implied=not both, segments=[segment],
-            remapped=verb != proposed or swapped, origin="cross-chunk",
+            source.ref,
+            verb,
+            target.ref,
+            [evidence],
+            implied=not both,
+            segments=[segment],
+            remapped=verb != proposed or swapped,
+            origin="cross-chunk",
         )
 
     async def _validate_recovered(
@@ -1962,8 +2110,14 @@ class _Pipeline:
                     self.stats["recovered_dropped"] += 1
                 continue
             twin = next(
-                (o for o in objects if o is not candidate and not o.recovered
-                 and o.family == candidate.family and o.name_keys() & candidate.name_keys()),
+                (
+                    o
+                    for o in objects
+                    if o is not candidate
+                    and not o.recovered
+                    and o.family == candidate.family
+                    and o.name_keys() & candidate.name_keys()
+                ),
                 None,
             )
             if twin is not None:
@@ -2006,8 +2160,13 @@ class _Pipeline:
                     kept.verified = max(kept.verified or 0.0, relation.verified)
             else:
                 merged[key] = replace(
-                    relation, source=source, type=verb, target=target, evidence=list(relation.evidence),
-                    segments=list(relation.segments), remapped=remapped,
+                    relation,
+                    source=source,
+                    type=verb,
+                    target=target,
+                    evidence=list(relation.evidence),
+                    segments=list(relation.segments),
+                    remapped=remapped,
                 )
         return list(merged.values())
 
@@ -2081,7 +2240,11 @@ class _Pipeline:
         self.stats["relevance_reviewed"] = len(names) + len(addresses)
         opening = " ".join(self.text[:_RELEVANCE_OPENING].split())
         # Addresses are read in batches of their own, after the names.
-        batches = [group[i : i + _RELEVANCE_BATCH] for group in (names, addresses) for i in range(0, len(group), _RELEVANCE_BATCH)]
+        batches = [
+            group[i : i + _RELEVANCE_BATCH]
+            for group in (names, addresses)
+            for i in range(0, len(group), _RELEVANCE_BATCH)
+        ]
         answers = await asyncio.gather(
             *(
                 self.call(
@@ -2129,7 +2292,8 @@ class _Pipeline:
             if r.source in by_ref and r.target in by_ref:
                 links[r.source].append(f"{r.type} {by_ref[r.target].name}")
         cards = "\n".join(
-            f"- id: O{i}  kind: {o.kind}  name: {o.name}" + (f"  links: {'; '.join(links[o.ref][:4])}" if links[o.ref] else "")
+            f"- id: O{i}  kind: {o.kind}  name: {o.name}"
+            + (f"  links: {'; '.join(links[o.ref][:4])}" if links[o.ref] else "")
             for i, o in enumerate(listed)
         )
         answer = await self.call(
@@ -2256,7 +2420,12 @@ class _Pipeline:
             existing = next((o for o in objects if o.family == family and key in o.name_keys()), None)
             if existing is None:
                 existing = _Candidate(
-                    f"E{len(objects) + 1}", [kind], self.text[span[0] : span[1]], family, [span], [name],
+                    f"E{len(objects) + 1}",
+                    [kind],
+                    self.text[span[0] : span[1]],
+                    family,
+                    [span],
+                    [name],
                     recovered=True,
                 )
                 objects.append(existing)
@@ -2297,12 +2466,17 @@ class _Pipeline:
         if verb != relation.get("type"):
             self.stats["relationships_remapped"] += 1
         window = self._segment_window(relation.get("segment"), chunk)
-        if not grounded and not (self._mentioned_in(by_ref[source], window) or self._mentioned_in(by_ref[target], window)):
+        if not grounded and not (
+            self._mentioned_in(by_ref[source], window) or self._mentioned_in(by_ref[target], window)
+        ):
             self.stats["relationships_ungrounded"] += 1
             return None
         cited = relation.get("segment")
         return ExtractedRelation(
-            source, verb, target, [" ".join(evidence.split())] if grounded else [],
+            source,
+            verb,
+            target,
+            [" ".join(evidence.split())] if grounded else [],
             implied=relation.get("basis") == "implied",
             segments=[cited] if isinstance(cited, int) and 0 <= cited < len(self.segments) else [],
             remapped=verb != relation.get("type") or swapped,
@@ -2345,12 +2519,16 @@ def _bare_forms(name: str) -> list[str]:
     ("Backdoor.PowerExchange", "BunnyLoader 3.0"): looked up only when the written form
     is unknown to the knowledge base."""
     name = name.strip()
-    forms = [stripped for stripped in (_DETECTION_PREFIX.sub("", name), _VERSION_SUFFIX.sub("", name)) if stripped != name]
+    forms = [
+        stripped for stripped in (_DETECTION_PREFIX.sub("", name), _VERSION_SUFFIX.sub("", name)) if stripped != name
+    ]
     both = _VERSION_SUFFIX.sub("", _DETECTION_PREFIX.sub("", name))
     return list(dict.fromkeys([*forms, *([both] if both != name else [])]))
 
 
 _THREAT_KINDS = frozenset({"malware", "tool", "intrusion-set", "threat-actor", "campaign", "infrastructure"})
+
+
 def _technique_name_forms(catalogue: list) -> dict[str, tuple[str, ...]]:
     """ATT&CK id -> the names a table writes it by: its name, and a sub-technique's
     "Parent: Sub" (ATT&CK's own pages, "Application Layer Protocol: Web Protocols")."""
@@ -2514,9 +2692,12 @@ async def _read_title(call: StructuredCall, text: str) -> tuple[str, str]:
     from app.services.content_safety import wrap_untrusted
 
     opening = text[:_TITLE_OPENING]
-    answer = await call(step="title", system=TITLE_SYSTEM,
-                        user=TITLE_USER.format(opening=wrap_untrusted(opening, "report opening", stable=True)),
-                        schema=TITLE_SCHEMA)
+    answer = await call(
+        step="title",
+        system=TITLE_SYSTEM,
+        user=TITLE_USER.format(opening=wrap_untrusted(opening, "report opening", stable=True)),
+        schema=TITLE_SCHEMA,
+    )
     flat = " ".join(text.split()).lower()
 
     def written(field: str, limit: int) -> str:
@@ -2536,8 +2717,9 @@ _PRODUCT_QUALIFIER = re.compile(
 _ENUMERATION = re.compile(r"\s*(?:,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+|\s*/\s*)", re.IGNORECASE)
 
 
-def _product_names(pipeline: _Pipeline, objects: list[_Candidate], relations: list[ExtractedRelation]
-                   ) -> tuple[list[_Candidate], list[ExtractedRelation]]:
+def _product_names(
+    pipeline: _Pipeline, objects: list[_Candidate], relations: list[ExtractedRelation]
+) -> tuple[list[_Candidate], list[ExtractedRelation]]:
     """Products named as analysts name them (``ExtractionOptions.product_names``)."""
     vendors = [o for o in objects if o.kind == "organization"]
     out: list[_Candidate] = []
@@ -2554,8 +2736,18 @@ def _product_names(pipeline: _Pipeline, objects: list[_Candidate], relations: li
         parts = [p.strip() for p in _ENUMERATION.split(obj.name) if p.strip()]
         items = [obj]
         if len(parts) > 1 and all(len(p.split()) <= 4 for p in parts):
-            items = [replace(obj, ref=pipeline._ref("P"), name=part, aliases=[], kinds=list(obj.kinds),
-                             spans=list(obj.spans), surfaces=list(obj.surfaces)) for part in parts]
+            items = [
+                replace(
+                    obj,
+                    ref=pipeline._ref("P"),
+                    name=part,
+                    aliases=[],
+                    kinds=list(obj.kinds),
+                    spans=list(obj.spans),
+                    surfaces=list(obj.surfaces),
+                )
+                for part in parts
+            ]
             split[obj.ref] = [item.ref for item in items]
         for item in items:
             # A product is named "Vendor Product" (CPE's vendor:product, as OpenCTI keeps it)
@@ -2563,12 +2755,15 @@ def _product_names(pipeline: _Pipeline, objects: list[_Candidate], relations: li
             # written just before a mention ("JNC IAQS", "Microsoft Exchange").
             if stated_vendor:
                 item.vendor = stated_vendor
-                if not item.name.lower().startswith(stated_vendor.lower() + " ") and item.name.lower() != stated_vendor.lower():
+                if (
+                    not item.name.lower().startswith(stated_vendor.lower() + " ")
+                    and item.name.lower() != stated_vendor.lower()
+                ):
                     item.aliases = list(dict.fromkeys([item.name, *item.aliases]))
                     item.name = f"{stated_vendor} {item.name}"
             for vendor in [] if stated_vendor else vendors:
                 before = any(
-                    " ".join(pipeline.text[max(0, a - len(vendor.name) - 1):a].split()).lower() == vendor.name.lower()
+                    " ".join(pipeline.text[max(0, a - len(vendor.name) - 1) : a].split()).lower() == vendor.name.lower()
                     for a, _ in item.spans
                 )
                 if before or item.name.lower().startswith(vendor.name.lower() + " "):
@@ -2579,7 +2774,7 @@ def _product_names(pipeline: _Pipeline, objects: list[_Candidate], relations: li
                     break
             qualifier = _PRODUCT_QUALIFIER.search(item.name)
             if qualifier and qualifier.start() > 0:
-                item.version = " ".join(item.name[qualifier.start():].split())
+                item.version = " ".join(item.name[qualifier.start() :].split())
                 item.name = " ".join(item.name[: qualifier.start()].split())
             out.append(item)
     if split:
@@ -2593,8 +2788,9 @@ def _product_names(pipeline: _Pipeline, objects: list[_Candidate], relations: li
     return out, relations
 
 
-def _ransomware_twins(pipeline: _Pipeline, objects: list[_Candidate], relations: list[ExtractedRelation]
-                      ) -> tuple[list[_Candidate], list[ExtractedRelation]]:
+def _ransomware_twins(
+    pipeline: _Pipeline, objects: list[_Candidate], relations: list[ExtractedRelation]
+) -> tuple[list[_Candidate], list[ExtractedRelation]]:
     """A brand the text calls ransomware is both its group and its malware
     (``ExtractionOptions.ransomware_twins``)."""
     flat = " ".join(pipeline.text.split()).lower()
@@ -2607,20 +2803,38 @@ def _ransomware_twins(pipeline: _Pipeline, objects: list[_Candidate], relations:
         written = re.search(re.escape(obj.name.lower()) + r"(?:'s)?\s+ransomware\b", flat)
         if not written:
             continue
-        evidence = flat[written.start(): written.end()]
+        evidence = flat[written.start() : written.end()]
         group = obj if obj.kind == "intrusion-set" else by_kind_name.get(("intrusion-set", surface_key(obj.name)))
         malware = obj if obj.kind == "malware" else by_kind_name.get(("malware", surface_key(obj.name)))
         if malware is None:
-            malware = replace(obj, ref=pipeline._ref("M"), kinds=["malware"], family=family_of("malware"), aliases=list(obj.aliases),
-                              spans=list(obj.spans), surfaces=list(obj.surfaces), external_ids=[])
+            malware = replace(
+                obj,
+                ref=pipeline._ref("M"),
+                kinds=["malware"],
+                family=family_of("malware"),
+                aliases=list(obj.aliases),
+                spans=list(obj.spans),
+                surfaces=list(obj.surfaces),
+                external_ids=[],
+            )
             added.append(malware)
         if group is None:
-            group = replace(obj, ref=pipeline._ref("G"), kinds=["intrusion-set"], family=family_of("intrusion-set"), aliases=list(obj.aliases),
-                            spans=list(obj.spans), surfaces=list(obj.surfaces), external_ids=[])
+            group = replace(
+                obj,
+                ref=pipeline._ref("G"),
+                kinds=["intrusion-set"],
+                family=family_of("intrusion-set"),
+                aliases=list(obj.aliases),
+                spans=list(obj.spans),
+                surfaces=list(obj.surfaces),
+                external_ids=[],
+            )
             added.append(group)
         malware.malware_types = ["ransomware"]
         if not any(r.source == group.ref and r.target == malware.ref and r.type == "uses" for r in relations):
-            links.append(ExtractedRelation(group.ref, "uses", malware.ref, [evidence], implied=True, origin="ransomware"))
+            links.append(
+                ExtractedRelation(group.ref, "uses", malware.ref, [evidence], implied=True, origin="ransomware")
+            )
     pipeline.stats["ransomware_twins"] = len(added)
     return [*objects, *added], [*relations, *links]
 
@@ -2641,8 +2855,11 @@ def _sector_keys(name: str) -> set[str]:
     """A sector name's folded forms: as written, without generic words, and without
     joining words and plurals ("Government and administrations" = "government
     administration")."""
-    words = [w[:-1] if len(w) > 3 and w.endswith("s") else w
-             for w in re.findall(r"[^\W_]+", name.lower()) if w not in ("and", "of", "the", "sector", "sectors", "industry", "industries")]
+    words = [
+        w[:-1] if len(w) > 3 and w.endswith("s") else w
+        for w in re.findall(r"[^\W_]+", name.lower())
+        if w not in ("and", "of", "the", "sector", "sectors", "industry", "industries")
+    ]
     return {k for k in (surface_key(name), core_key(name), "".join(words)) if k}
 
 
@@ -2656,16 +2873,23 @@ def _sector_names(candidates: list[_Candidate]) -> int:
         if candidate.kind != "sector":
             continue
         # NFKC: a PDF's ligatures ("ﬁnance") are the plain letters, never written as an alias.
-        written = list(dict.fromkeys(unicodedata.normalize("NFKC", w)
-                                     for w in (candidate.name, *candidate.surfaces, *candidate.aliases)))
+        written = list(
+            dict.fromkeys(
+                unicodedata.normalize("NFKC", w) for w in (candidate.name, *candidate.surfaces, *candidate.aliases)
+            )
+        )
         keys = {k for form in written for k in _sector_keys(form)}
         found = {s for key in keys for s in index.get(key, ())}
         if len(found) != 1:
             continue
         name = next(iter(found))
-        own = list({surface_key(form): form for form in reversed(written)
-                    if surface_key(form) != surface_key(name)
-                    and any(name in index.get(k, ()) for k in _sector_keys(form))}.values())[::-1]
+        own = list(
+            {
+                surface_key(form): form
+                for form in reversed(written)
+                if surface_key(form) != surface_key(name) and any(name in index.get(k, ()) for k in _sector_keys(form))
+            }.values()
+        )[::-1]
         candidate.aliases = list({surface_key(a): a for a in reversed([*own, *candidate.aliases])}.values())[::-1]
         if name != candidate.name:
             candidate.name = name
@@ -2707,8 +2931,11 @@ async def _nearest_techniques(embed: Embed, quotes: list[str], catalogue: list, 
 
 
 #: Which of our kinds a MISP galaxy cluster's kind may name.
-_GALAXY_KINDS = {"actor": {"intrusion-set", "threat-actor"}, "ransomware": {"intrusion-set", "malware"},
-                 "tool": {"tool", "malware"}}
+_GALAXY_KINDS = {
+    "actor": {"intrusion-set", "threat-actor"},
+    "ransomware": {"intrusion-set", "malware"},
+    "tool": {"tool", "malware"},
+}
 
 
 @cache
@@ -2732,7 +2959,9 @@ def _galaxy_merge(candidates: list[_Candidate]) -> tuple[list[_Candidate], int]:
     groups: dict[tuple[tuple[str, str], str], list[_Candidate]] = defaultdict(list)
     for candidate in candidates:
         # The clusters its names name that may be of its kind: one, or the name is ambiguous.
-        clusters = {c for key in candidate.name_keys() for c in index.get(key, ()) if candidate.kind in _GALAXY_KINDS[c[0]]}
+        clusters = {
+            c for key in candidate.name_keys() for c in index.get(key, ()) if candidate.kind in _GALAXY_KINDS[c[0]]
+        }
         if len(clusters) == 1:
             groups[(next(iter(clusters)), candidate.kind)].append(candidate)
     merged: set[str] = set()
@@ -2847,10 +3076,13 @@ def _to_object(candidate: _Candidate) -> ExtractedObject:
         name=candidate.name,
         # A sector's aliases are the report's words for the sector OpenCTI names otherwise
         # (``_sector_names``: "government" for "Government and administrations"), kept.
-        aliases=[a for a in dict.fromkeys(candidate.aliases)
-                 if (candidate.kind == "sector" and surface_key(a) != surface_key(candidate.name))
-                 or _sub_technique_name(candidate, a)
-                 or _is_alias(a, candidate.name)],
+        aliases=[
+            a
+            for a in dict.fromkeys(candidate.aliases)
+            if (candidate.kind == "sector" and surface_key(a) != surface_key(candidate.name))
+            or _sub_technique_name(candidate, a)
+            or _is_alias(a, candidate.name)
+        ],
         spans=list(candidate.spans),
         code=candidate.code,
         value=candidate.value,
@@ -2951,7 +3183,8 @@ async def extract_stix(
     # "BianLian (https://site/tag/bianlian/)" names a threat beside a URL without saying the
     # URL is a sign of it. The URL stays an object; only its indicates links go.
     links = {
-        obj.ref for obj in objects
+        obj.ref
+        for obj in objects
         if obj.kind == "url" and obj.spans and all(rendered_link(text, a, b) for a, b in obj.spans)
     }
     kept = [r for r in relations if not (r.type == "indicates" and r.source in links)]
@@ -3000,7 +3233,8 @@ async def extract_stix(
         # A CVE or an ATT&CK id the report writes out is a fact of the report: kept alone too.
         written = {c.ref for c in patterns if c.kind in ("cve", "attack-pattern-id")}
         focused = [
-            obj for obj in extracted
+            obj
+            for obj in extracted
             if (obj.ref in linked or obj.kind in _STANDALONE_KINDS or obj.ref in written)
             and not (obj.kind == "attack-pattern" and not any(src == "mitre-attack" for src, _ in obj.external_ids))
         ]
@@ -3043,5 +3277,10 @@ async def extract_stix(
 
 
 __all__ = [
-    "ExtractionOptions", "ExtractionResult", "KnowledgeLookup", "PlatformNames", "TechniqueCatalogue", "extract_stix",
+    "ExtractionOptions",
+    "ExtractionResult",
+    "KnowledgeLookup",
+    "PlatformNames",
+    "TechniqueCatalogue",
+    "extract_stix",
 ]

@@ -33,11 +33,7 @@ def test_the_general_assistant_drains_when_the_turn_unwinds():
     # Either binding form: what matters is that the pause is caught and drained
     # here, not whether the exception is given a name (it is — the handler
     # stamps the pause from it).
-    marker = next(
-        m
-        for m in ("except HumanInputRequestedError as ", "except HumanInputRequestedError:")
-        if m in source
-    )
+    marker = next(m for m in ("except HumanInputRequestedError as ", "except HumanInputRequestedError:") if m in source)
     after = source.partition(marker)[2]
     assert "_drain_ga_bookkeeping()" in after.split("except ")[0], (
         "a gated call unwinds this surface, so draining only on the success "
@@ -57,9 +53,7 @@ def test_the_public_embed_drains_and_answers_when_the_turn_unwinds():
     handler = source.partition(marker)[2].split("except ")[0]
     assert "_drain_public_bookkeeping(" in handler
     assert "no_approval_channel_message(" in handler
-    assert "mention_admin_setting=False" in handler, (
-        "a visitor has no administrator screen to be pointed at"
-    )
+    assert "mention_admin_setting=False" in handler, "a visitor has no administrator screen to be pointed at"
     assert "\n        raise\n" not in handler
 
 
@@ -145,9 +139,7 @@ def test_a_channel_bot_explains_the_pause_instead_of_erroring():
     call = source.rpartition("await run_general_chat(")[2]
     assert call, "the channel router no longer calls run_general_chat"
     handler = call.partition("except HumanInputRequestedError")[2]
-    assert handler, (
-        "the pause is left to the broad handler, which reads as a malfunction"
-    )
+    assert handler, "the pause is left to the broad handler, which reads as a malfunction"
     assert "no_approval_channel_message(" in handler.split("except ")[0]
 
 
@@ -195,9 +187,7 @@ async def test_only_this_turn_s_calls_are_recorded(caplog):
             exclude_call_ids=inherited,
         )
 
-    recorded = next(
-        r.calls for r in caplog.records if r.msg == "chat_tool_gate_outcomes"
-    )
+    recorded = next(r.calls for r in caplog.records if r.msg == "chat_tool_gate_outcomes")
     assert [c["gate_outcome"] for c in recorded] == ["human_approve"]
 
 
@@ -284,7 +274,5 @@ async def test_the_switch_being_off_is_still_reported_as_that(caplog):
             hitl_enabled=False,
         )
 
-    recorded = next(
-        r.calls for r in caplog.records if r.msg == "chat_tool_gate_outcomes"
-    )
+    recorded = next(r.calls for r in caplog.records if r.msg == "chat_tool_gate_outcomes")
     assert [c["gate_outcome"] for c in recorded] == [OUTCOME_HITL_OFF, "paused"]

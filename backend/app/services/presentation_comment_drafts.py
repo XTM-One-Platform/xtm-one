@@ -231,6 +231,7 @@ async def draft_comment(
         current_text=current_text,
         thread=thread,
     )
+
     async def _draft(max_tokens: int):
         return await llm.chat(messages, model=model, temperature=0.7, max_tokens=max_tokens)
 

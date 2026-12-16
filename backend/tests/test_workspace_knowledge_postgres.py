@@ -65,9 +65,7 @@ async def _client(session, user) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -268,13 +266,9 @@ async def test_documents_are_written_by_the_workspace_managers_only() -> None:
             added.append(resp.json()["id"])
 
         async with _client(session, reader) as client:
-            assert (
-                await client.delete(f"/api/v1/knowledge-bases/{kb.id}/documents/{added[0]}")
-            ).status_code == 403
+            assert (await client.delete(f"/api/v1/knowledge-bases/{kb.id}/documents/{added[0]}")).status_code == 403
         async with _client(session, editor) as client:
-            assert (
-                await client.delete(f"/api/v1/knowledge-bases/{kb.id}/documents/{added[0]}")
-            ).status_code == 204
+            assert (await client.delete(f"/api/v1/knowledge-bases/{kb.id}/documents/{added[0]}")).status_code == 204
         assert (
             await session.execute(
                 select(func.count()).select_from(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb.id)
@@ -327,14 +321,10 @@ async def test_no_binding_surface_accepts_a_workspace_kb() -> None:
             )
         assert personal.value.status_code == 400
 
-        assert await refused_additions(
-            session, user=owner, model=KnowledgeBase, value=[str(kb.id)]
-        ) == [str(kb.id)]
+        assert await refused_additions(session, user=owner, model=KnowledgeBase, value=[str(kb.id)]) == [str(kb.id)]
 
         with pytest.raises(WorkspaceActionRefusedError) as rebind:
-            await rebind_workspace_knowledge_bases(
-                session, other, owner.id, [], is_admin=False, add={kb.id}
-            )
+            await rebind_workspace_knowledge_bases(session, other, owner.id, [], is_admin=False, add={kb.id})
         assert rebind.value.status_code == 404
 
 
@@ -345,9 +335,7 @@ async def test_a_company_managed_agent_cannot_bind_one_either() -> None:
     async with _temp_database() as sessions, sessions() as session:
         _owner, *_rest, workspace, kb = await _world(session)
         workspace.is_company_managed = True
-        internal = KnowledgeBase(
-            id=uuid.uuid4(), name="workset:x", is_internal=True, is_company_managed=True
-        )
+        internal = KnowledgeBase(id=uuid.uuid4(), name="workset:x", is_internal=True, is_company_managed=True)
         session.add(internal)
         await session.flush()
         for kb_id in (kb.id, internal.id):
@@ -526,9 +514,7 @@ async def test_deleting_a_workspace_takes_its_knowledge_and_nothing_else(monkeyp
     from app.services.file_storage import file_storage
 
     cancelled: list = []
-    monkeypatch.setattr(
-        kb_helpers, "cancel_document_jobs_after_commit", lambda _db, ids: cancelled.extend(ids)
-    )
+    monkeypatch.setattr(kb_helpers, "cancel_document_jobs_after_commit", lambda _db, ids: cancelled.extend(ids))
     storage_delete = AsyncMock()
     monkeypatch.setattr(file_storage, "delete", storage_delete)
     async with _temp_database() as sessions, sessions() as session:
@@ -580,9 +566,7 @@ async def test_deleting_a_workspace_takes_its_knowledge_and_nothing_else(monkeyp
         assert (
             await session.execute(select(func.count()).select_from(KnowledgeBase).where(KnowledgeBase.id == kb_id))
         ).scalar() == 0
-        assert (
-            await session.execute(select(func.count()).select_from(WorkspaceSkill))
-        ).scalar() == 0
+        assert (await session.execute(select(func.count()).select_from(WorkspaceSkill))).scalar() == 0
         # What was only linked stays.
         assert await session.get(KnowledgeBase, library_id) is not None
         assert await session.get(AgentSkill, skill_id) is not None
@@ -689,6 +673,8 @@ async def test_the_workspace_knowledge_settings_are_admin_only_and_bounded() -> 
         body = {"sources_context_percent": 20, "conversation_idle_minutes": 60}
         assert (await _call(session, admin, "PUT", body)).json() == body
         assert (await _call(session, admin, "GET")).json() == body
-        for bad in ({"sources_context_percent": 41, "conversation_idle_minutes": 60},
-                    {"sources_context_percent": 20, "conversation_idle_minutes": 4}):
+        for bad in (
+            {"sources_context_percent": 41, "conversation_idle_minutes": 60},
+            {"sources_context_percent": 20, "conversation_idle_minutes": 4},
+        ):
             assert (await _call(session, admin, "PUT", bad)).status_code == 422

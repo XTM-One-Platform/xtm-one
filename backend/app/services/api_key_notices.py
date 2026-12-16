@@ -62,9 +62,7 @@ async def notify_key_revoked(db: AsyncSession, key: UserApiKey) -> None:
         db,
         str(key.user_id),
         title=f"An administrator revoked your API key '{key.name}'",
-        summary=(
-            "It no longer authenticates. Create a new key in My Profile > API Keys if you still need one."
-        ),
+        summary=("It no longer authenticates. Create a new key in My Profile > API Keys if you still need one."),
         source_label=SOURCE_LABEL,
         extra_data={"notification_source": NOTIFICATION_SOURCE, "api_key_id": str(key.id), "path": PROFILE_PATH},
     )

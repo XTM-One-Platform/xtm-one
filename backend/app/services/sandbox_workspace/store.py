@@ -291,7 +291,9 @@ class _BaseStore:
     async def read_blob_to_path(self, workspace_id: uuid.UUID, sha256: str, path: str) -> None:
         await self.blobs.get_to_path(blob_key(workspace_id, sha256), path)
 
-    async def upload_blob(self, workspace_id: uuid.UUID, sha256: str, data: bytes | None = None, *, path: str = "") -> None:
+    async def upload_blob(
+        self, workspace_id: uuid.UUID, sha256: str, data: bytes | None = None, *, path: str = ""
+    ) -> None:
         key = blob_key(workspace_id, sha256)
         if data is not None:
             await self.blobs.put(key, data)
@@ -582,9 +584,7 @@ class WorkspaceStore(_BaseStore):
                     .on_conflict_do_nothing(index_elements=index)
                 )
                 await db.commit()
-                row = (
-                    await db.execute(select(SandboxWorkspace).where(self._scope_clause(scope)))
-                ).scalar_one_or_none()
+                row = (await db.execute(select(SandboxWorkspace).where(self._scope_clause(scope)))).scalar_one_or_none()
             if row is None:
                 return None
             record = self._record(row)
@@ -605,9 +605,7 @@ class WorkspaceStore(_BaseStore):
 
         async with self._sessions() as db:
             rows = (
-                await db.execute(
-                    select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id)
-                )
+                await db.execute(select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id))
             ).all()
         return {
             path: ManifestEntry(path=path, size=int(size), sha256=sha, mtime=float(mtime))
@@ -653,9 +651,7 @@ class WorkspaceStore(_BaseStore):
                 from sqlalchemy import text
 
                 await db.execute(text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)})
-            locked = (
-                await db.execute(select(W.id).where(W.id == workspace_id).with_for_update())
-            ).scalar_one_or_none()
+            locked = (await db.execute(select(W.id).where(W.id == workspace_id).with_for_update())).scalar_one_or_none()
             if locked is None:
                 raise WorkspaceAccessError("The sandbox workspace is gone (deleted meanwhile).")
             rows = (

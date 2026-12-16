@@ -292,12 +292,8 @@ def test_a_mandatory_transfer_peer_stays_for_the_routing_only_where_that_type_is
     peers = [mandatory, delegated]
 
     assert filter_handover_agents_by_type(peers, types, None) == peers
-    assert _ids(filter_handover_agents_by_type(peers, types, MENTIONED_AGENT_HANDOVER_TYPES)) == [
-        str(delegated.id)
-    ]
-    assert _ids(filter_handover_agents_by_type(peers, types, frozenset({"mandatory_transfer"}))) == [
-        str(mandatory.id)
-    ]
+    assert _ids(filter_handover_agents_by_type(peers, types, MENTIONED_AGENT_HANDOVER_TYPES)) == [str(delegated.id)]
+    assert _ids(filter_handover_agents_by_type(peers, types, frozenset({"mandatory_transfer"}))) == [str(mandatory.id)]
     # Kept for the routing after the answer, never for a tool.
     assert reachable_handover_peers([mandatory], types) == []
 
@@ -487,7 +483,15 @@ _last_run: list = []
 
 
 async def _run_turn(
-    monkeypatch, peers, handover_types, *, owned=True, self_fanout=False, tool_deny_list=None, calls=(), output_format="markdown"
+    monkeypatch,
+    peers,
+    handover_types,
+    *,
+    owned=True,
+    self_fanout=False,
+    tool_deny_list=None,
+    calls=(),
+    output_format="markdown",
 ):
     """Run ``execute_assignment_run`` with a fake loop; return what the model was given.
 

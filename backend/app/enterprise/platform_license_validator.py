@@ -206,8 +206,7 @@ def validate_platform_license(
         if info.license_validated:
             if expected_product != canonical_product:
                 logger.info(
-                    "Platform %s validated with legacy product OID %r - its "
-                    "licence should be reissued under %r",
+                    "Platform %s validated with legacy product OID %r - its licence should be reissued under %r",
                     platform_identifier,
                     expected_product,
                     canonical_product,

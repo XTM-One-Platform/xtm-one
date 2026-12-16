@@ -248,6 +248,7 @@ def worker_startup(monkeypatch):
         return ADMIN_ID
 
     monkeypatch.setattr(orchestration_reconciler, "reconciler_loop", reconciler)
+
     async def identity_loop():
         events.append("service identity loop")
 

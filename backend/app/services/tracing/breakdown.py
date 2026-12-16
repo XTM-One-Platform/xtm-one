@@ -82,7 +82,10 @@ class Selection:
                 else_=literal(UNASSIGNED_KEY),
             )
         return case(
-            (and_(columns.attribution.is_not(None), columns.department_id.is_not(None)), cast(columns.department_id, String)),
+            (
+                and_(columns.attribution.is_not(None), columns.department_id.is_not(None)),
+                cast(columns.department_id, String),
+            ),
             (person.is_not(None), literal(UNASSIGNED_KEY)),
             else_=literal(UNATTRIBUTED_KEY),
         )

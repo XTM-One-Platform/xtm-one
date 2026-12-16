@@ -327,9 +327,7 @@ def _with_state(config: dict[str, Any], state: dict[str, Any] | None) -> dict[st
     return updated
 
 
-async def provision_one(
-    db: Any, assignment: Any, agent: Any, *, now: datetime | None = None
-) -> dict[str, Any] | None:
+async def provision_one(db: Any, assignment: Any, agent: Any, *, now: datetime | None = None) -> dict[str, Any] | None:
     """Reconcile one assignment's webhook; writes and returns its new state (``None`` = nothing held)."""
     from app.core.config import settings
 

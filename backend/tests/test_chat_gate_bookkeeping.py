@@ -107,9 +107,7 @@ async def test_outcomes_are_keyed_by_call_id_not_tool_name(monkeypatch):
     async def _capture(messages, composite, **kwargs):
         recorded.append(kwargs["outcomes"])
 
-    monkeypatch.setattr(
-        "app.services.tool_tracking.record_chat_gate_outcomes", _capture
-    )
+    monkeypatch.setattr("app.services.tool_tracking.record_chat_gate_outcomes", _capture)
 
     from app.services.hitl_whitelist import drain_gate_bookkeeping
 
@@ -173,12 +171,8 @@ async def test_bookkeeping_failure_never_costs_the_user_their_answer(monkeypatch
     async def _boom(*args, **kwargs):
         raise RuntimeError("database on fire")
 
-    monkeypatch.setattr(
-        "app.services.tool_tracking.record_chat_gate_outcomes", _boom
-    )
-    monkeypatch.setattr(
-        "app.services.tool_approval_service.invalidate_stale_approvals", _boom
-    )
+    monkeypatch.setattr("app.services.tool_tracking.record_chat_gate_outcomes", _boom)
+    monkeypatch.setattr("app.services.tool_approval_service.invalidate_stale_approvals", _boom)
 
     from app.services.hitl_whitelist import drain_gate_bookkeeping
 

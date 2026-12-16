@@ -21,9 +21,7 @@ class _AlwaysFailPrimary(BaseLLMProvider):
     async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         raise RuntimeError("primary max_tokens is too large")
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs) -> AsyncIterator[str]:
         if False:
             yield ""
         raise RuntimeError("primary max_tokens is too large")
@@ -57,9 +55,7 @@ class _RecordingFallback(BaseLLMProvider):
         self.chat_calls.append({"model": model, "max_tokens": max_tokens})
         return ChatResponse(content="ok", model=model or self.default_model, usage={})
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs) -> AsyncIterator[str]:
         self.stream_calls.append({"model": model, "max_tokens": max_tokens})
         yield "ok"
 
@@ -89,9 +85,7 @@ async def test_failover_chat_clamps_max_tokens_to_fallback_limit():
     provider = _RecordingFallback()
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[provider])
 
-    response = await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000
-    )
+    response = await failover.chat([ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000)
 
     assert response.content == "ok"
     assert provider.chat_calls == [{"model": None, "max_tokens": 16_384}]
@@ -103,9 +97,7 @@ async def test_failover_chat_uses_fallback_model_override_limit():
     provider.max_output_tokens_overrides = {"test-fallback-model": 8_192}
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[provider])
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="claude-3-7-sonnet", max_tokens=128_000
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="claude-3-7-sonnet", max_tokens=128_000)
 
     assert provider.chat_calls == [{"model": None, "max_tokens": 8_192}]
 
@@ -149,9 +141,7 @@ async def test_failover_chat_does_not_clamp_when_requested_tokens_within_limit()
     provider = _RecordingFallback()
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[provider])
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=1024
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=1024)
 
     assert provider.chat_calls == [{"model": None, "max_tokens": 1024}]
 
@@ -163,9 +153,7 @@ async def test_failover_chat_passes_through_when_no_limit_configured():
     provider.max_output_tokens_overrides = {}
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[provider])
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000)
 
     assert provider.chat_calls == [{"model": None, "max_tokens": 128_000}]
 
@@ -175,9 +163,7 @@ async def test_failover_chat_with_none_max_tokens_does_not_raise():
     provider = _RecordingFallback()
     failover = FailoverLLMProvider(primary=_AlwaysFailPrimary(), fallbacks=[provider])
 
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=None
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=None)
 
     assert provider.chat_calls == [{"model": None, "max_tokens": None}]
 
@@ -193,9 +179,7 @@ async def test_failover_clamps_each_fallback_independently():
         fallbacks=[first_fallback, second_fallback],
     )
 
-    response = await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000
-    )
+    response = await failover.chat([ChatMessage(role="user", content="Hello")], model="gpt-5-mini", max_tokens=128_000)
 
     assert response.content == "ok"
     assert first_fallback.chat_calls == [{"model": None, "max_tokens": 4_096}]
@@ -213,9 +197,7 @@ async def test_failover_uses_provider_default_model_for_override_lookup():
 
     # Caller passes ``model=None`` at the chat-method level (e.g. when the
     # router has stripped the primary model and the agent did not pick one).
-    await failover.chat(
-        [ChatMessage(role="user", content="Hello")], model=None, max_tokens=128_000
-    )
+    await failover.chat([ChatMessage(role="user", content="Hello")], model=None, max_tokens=128_000)
 
     # Override for ``default_model`` ("test-fallback-model") wins → clamp to 4_096
     # rather than the provider-level 16_384.

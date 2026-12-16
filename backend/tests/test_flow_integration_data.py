@@ -122,8 +122,22 @@ def test_a_reference_to_the_items_of_an_integration_node_is_valid():
             node("names", "util.expression", expression='join(", ", {{list.items.name}})'),
         ],
         "edges": [
-            {"id": "e1", "source": "t", "source_handle": "out", "target": "list", "target_handle": "in", "kind": "data"},
-            {"id": "e2", "source": "list", "source_handle": "out", "target": "names", "target_handle": "in", "kind": "data"},
+            {
+                "id": "e1",
+                "source": "t",
+                "source_handle": "out",
+                "target": "list",
+                "target_handle": "in",
+                "kind": "data",
+            },
+            {
+                "id": "e2",
+                "source": "list",
+                "source_handle": "out",
+                "target": "names",
+                "target_handle": "in",
+                "kind": "data",
+            },
         ],
     }
 

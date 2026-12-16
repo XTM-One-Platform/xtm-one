@@ -239,9 +239,7 @@ def test_create_company_managed_work_item_blocks_non_admin(monkeypatch):
     _no_session(monkeypatch)
 
     with _client(work_items_api.router, "/api/v1/work-items", _user(False)) as client:
-        resp = client.post(
-            "/api/v1/work-items", json={"title": "Fleet", "is_company_managed": True}
-        )
+        resp = client.post("/api/v1/work-items", json={"title": "Fleet", "is_company_managed": True})
 
     assert resp.status_code == 403
     assert resp.json()["detail"] == "Only admins can create company-managed work items"
@@ -333,9 +331,7 @@ def test_bulk_delete_work_items_requires_ids_or_filters(monkeypatch):
     async def _bulk(**kwargs):
         raise AssertionError("bulk delete must not run without a target")
 
-    monkeypatch.setattr(
-        work_items_api.work_item_service, "bulk_delete_work_items", _bulk
-    )
+    monkeypatch.setattr(work_items_api.work_item_service, "bulk_delete_work_items", _bulk)
 
     with _client(work_items_api.router, "/api/v1/work-items", _user(True)) as client:
         resp = client.post("/api/v1/work-items/bulk-delete", json={})
@@ -350,14 +346,10 @@ def test_bulk_delete_work_items_forwards_ids_and_admin(monkeypatch):
         captured.update(kwargs)
         return 3
 
-    monkeypatch.setattr(
-        work_items_api.work_item_service, "bulk_delete_work_items", _bulk
-    )
+    monkeypatch.setattr(work_items_api.work_item_service, "bulk_delete_work_items", _bulk)
 
     with _client(work_items_api.router, "/api/v1/work-items", _user(True)) as client:
-        resp = client.post(
-            "/api/v1/work-items/bulk-delete", json={"ids": ["a", "b", "c"]}
-        )
+        resp = client.post("/api/v1/work-items/bulk-delete", json={"ids": ["a", "b", "c"]})
 
     assert resp.status_code == 200
     assert resp.json() == {"deleted": 3}
@@ -372,9 +364,7 @@ def test_bulk_delete_work_items_forwards_non_admin_and_filters(monkeypatch):
         captured.update(kwargs)
         return 0
 
-    monkeypatch.setattr(
-        work_items_api.work_item_service, "bulk_delete_work_items", _bulk
-    )
+    monkeypatch.setattr(work_items_api.work_item_service, "bulk_delete_work_items", _bulk)
 
     with _client(work_items_api.router, "/api/v1/work-items", _user(False)) as client:
         resp = client.post(
@@ -414,9 +404,7 @@ def test_upsert_company_managed_create_blocks_non_admin(monkeypatch):
     _no_session(monkeypatch)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(False)) as client:
-        resp = client.post(
-            "/api/v1/shared-state", json={"key": "fleet", "is_company_managed": True}
-        )
+        resp = client.post("/api/v1/shared-state", json={"key": "fleet", "is_company_managed": True})
 
     assert resp.status_code == 403
     assert resp.json()["detail"] == "Only admins can create company-managed shared state"
@@ -427,9 +415,7 @@ def test_upsert_existing_company_managed_state_allows_admin(monkeypatch):
     _use_session(monkeypatch, state)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(True)) as client:
-        resp = client.post(
-            "/api/v1/shared-state", json={"key": "fleet-incident", "value": {"a": 1}}
-        )
+        resp = client.post("/api/v1/shared-state", json={"key": "fleet-incident", "value": {"a": 1}})
 
     assert resp.status_code == 201
     assert resp.json()["value"] == {"a": 1}
@@ -515,9 +501,7 @@ def test_resolve_company_managed_state_allows_admin(monkeypatch):
     _use_session(monkeypatch, state)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(True)) as client:
-        resp = client.post(
-            f"/api/v1/shared-state/{state.id}/resolve", json={"note": "handled"}
-        )
+        resp = client.post(f"/api/v1/shared-state/{state.id}/resolve", json={"note": "handled"})
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "resolved"
@@ -531,9 +515,7 @@ def test_resolve_own_state_by_id_allows_non_admin(monkeypatch):
     _use_session(monkeypatch, state)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", user) as client:
-        resp = client.post(
-            f"/api/v1/shared-state/{state.id}/resolve", json={"note": "shipped"}
-        )
+        resp = client.post(f"/api/v1/shared-state/{state.id}/resolve", json={"note": "shipped"})
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "resolved"
@@ -592,9 +574,7 @@ def test_bulk_delete_shared_state_requires_ids_or_filters(monkeypatch):
     async def _bulk(**kwargs):
         raise AssertionError("bulk delete must not run without a target")
 
-    monkeypatch.setattr(
-        shared_state_api.shared_state_service, "bulk_delete_states", _bulk
-    )
+    monkeypatch.setattr(shared_state_api.shared_state_service, "bulk_delete_states", _bulk)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(True)) as client:
         resp = client.post("/api/v1/shared-state/bulk-delete", json={})
@@ -609,14 +589,10 @@ def test_bulk_delete_shared_state_forwards_ids_and_admin(monkeypatch):
         captured.update(kwargs)
         return 2
 
-    monkeypatch.setattr(
-        shared_state_api.shared_state_service, "bulk_delete_states", _bulk
-    )
+    monkeypatch.setattr(shared_state_api.shared_state_service, "bulk_delete_states", _bulk)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(False)) as client:
-        resp = client.post(
-            "/api/v1/shared-state/bulk-delete", json={"ids": ["a", "b"]}
-        )
+        resp = client.post("/api/v1/shared-state/bulk-delete", json={"ids": ["a", "b"]})
 
     assert resp.status_code == 200
     assert resp.json() == {"deleted": 2}
@@ -674,9 +650,7 @@ def test_upsert_shared_state_forwards_status(monkeypatch):
     monkeypatch.setattr(shared_state_api.shared_state_service, "upsert_state", _upsert)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(False)) as client:
-        resp = client.post(
-            "/api/v1/shared-state", json={"key": "order-1", "status": "resolved"}
-        )
+        resp = client.post("/api/v1/shared-state", json={"key": "order-1", "status": "resolved"})
 
     assert resp.status_code == 201
     assert captured["status"] == "resolved"
@@ -690,9 +664,7 @@ def test_bulk_delete_shared_state_forwards_status_and_stale(monkeypatch):
         captured.update(kwargs)
         return 5
 
-    monkeypatch.setattr(
-        shared_state_api.shared_state_service, "bulk_delete_states", _bulk
-    )
+    monkeypatch.setattr(shared_state_api.shared_state_service, "bulk_delete_states", _bulk)
 
     with _client(shared_state_api.router, "/api/v1/shared-state", _user(True)) as client:
         resp = client.post(

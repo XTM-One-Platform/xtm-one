@@ -486,7 +486,9 @@ async def test_a_withheld_error_stays_an_error(database, audit, acting_user):
     async def _on_event(event):
         events.append(event)
 
-    messages = await _run(_script([ToolCall(id="c1", name="fetch", arguments={"q": "a"})]), composite, on_event=_on_event)
+    messages = await _run(
+        _script([ToolCall(id="c1", name="fetch", arguments={"q": "a"})]), composite, on_event=_on_event
+    )
 
     assert _tool_messages(messages)["c1"].content == WITHHELD_RESULT_TEMPLATE.format(tool="fetch")
     [done] = [event for event in events if event.get("status") == "tool_done"]
@@ -590,7 +592,9 @@ async def test_an_image_is_not_text(database, audit, acting_user):
     audit.assert_not_awaited()
 
 
-async def test_the_provider_reads_the_attachment_from_the_memo_the_screen_filled(database, audit, acting_user, monkeypatch):
+async def test_the_provider_reads_the_attachment_from_the_memo_the_screen_filled(
+    database, audit, acting_user, monkeypatch
+):
     from app.llm.file_resolver import prepare_tool_result_attachments
     from app.services import chunking
 
@@ -654,7 +658,9 @@ async def test_a_renamed_instance_is_covered_by_the_name_its_catalogue_declares(
 async def test_the_audit_names_the_tool_s_entity(database, audit, acting_user):
     database(connected=True, rules=[_rule_row("block")])
     integration_id = str(uuid.uuid4())
-    definition = ToolDefinition(name="search_jira_issues", description="", source="integration", entity_id=integration_id)
+    definition = ToolDefinition(
+        name="search_jira_issues", description="", source="integration", entity_id=integration_id
+    )
     screen = ToolResultScreen(frozenset({"search_jira_issues"}), blocking=True, tools=[definition])
 
     await screen.screen("search_jira_issues", ToolResult(tool_call_id="", content=_CANARY), truncate=lambda t: t)

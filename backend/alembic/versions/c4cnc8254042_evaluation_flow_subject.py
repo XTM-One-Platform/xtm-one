@@ -72,16 +72,12 @@ def _is_nullable(conn, table: str, column: str) -> bool:
 
 
 def _has_constraint(conn, name: str) -> bool:
-    return bool(
-        conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar())
 
 
 def _constraint_validated(conn, name: str) -> bool:
     return bool(
-        conn.execute(
-            sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}
-        ).scalar()
+        conn.execute(sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
     )
 
 
@@ -119,10 +115,7 @@ def upgrade() -> None:
             op.alter_column(table, "agent_id", existing_type=postgresql.UUID(as_uuid=True), nullable=True)
         if not _has_constraint(conn, _check_name(table)):
             _locked(conn, table)
-            op.execute(
-                f"ALTER TABLE {table} ADD CONSTRAINT {_check_name(table)} "
-                f"CHECK ({_SUBJECT_CHECK}) NOT VALID"
-            )
+            op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {_check_name(table)} CHECK ({_SUBJECT_CHECK}) NOT VALID")
         if not _constraint_validated(conn, _check_name(table)):
             op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {_check_name(table)}")
 
@@ -165,9 +158,7 @@ def downgrade() -> None:
             not_null = f"ck_{table}_agent_id_not_null"
             if not _has_constraint(conn, not_null):
                 _locked(conn, table)
-                op.execute(
-                    f"ALTER TABLE {table} ADD CONSTRAINT {not_null} CHECK (agent_id IS NOT NULL) NOT VALID"
-                )
+                op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {not_null} CHECK (agent_id IS NOT NULL) NOT VALID")
             op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {not_null}")
             # The validated CHECK proves the column has no NULL: no scan here.
             _locked(conn, table)

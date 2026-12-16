@@ -137,9 +137,7 @@ def _list_jobs(api):
 
 def test_the_machines_page_lists_the_jobs_the_runner_answers(monkeypatch):
     job = {"job_id": "cmd-7", "command": "sleep 600", "status": "running", "pid": 12}
-    api, dispatch, _ = _jobs_route(
-        monkeypatch, result={"status": "completed", "result": {"jobs": [job, "junk"]}}
-    )
+    api, dispatch, _ = _jobs_route(monkeypatch, result={"status": "completed", "result": {"jobs": [job, "junk"]}})
     answer = _list_jobs(api)
     assert answer == {"available": True, "reason": None, "jobs": [job]}
     assert dispatch.await_args.kwargs["kind"] == "shell_job"

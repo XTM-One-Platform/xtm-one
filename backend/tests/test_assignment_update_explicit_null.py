@@ -24,9 +24,7 @@ from tests.test_assignment_pause_provenance import (
 )
 
 _NON_NULLABLE = sorted(assignments_api._NON_NULLABLE_UPDATE_FIELDS)
-_NULLABLE = sorted(
-    set(assignments_api._UPDATE_LOOP_FIELDS) - assignments_api._NON_NULLABLE_UPDATE_FIELDS
-)
+_NULLABLE = sorted(set(assignments_api._UPDATE_LOOP_FIELDS) - assignments_api._NON_NULLABLE_UPDATE_FIELDS)
 
 
 def test_every_loop_field_is_an_assignment_column():
@@ -37,9 +35,7 @@ def test_every_loop_field_is_an_assignment_column():
 
 
 def test_the_derived_set_covers_the_known_not_null_fields():
-    assert {"name", "prompt", "trigger_type", "trigger_config", "dry_run", "enabled"} <= set(
-        _NON_NULLABLE
-    )
+    assert {"name", "prompt", "trigger_type", "trigger_config", "dry_run", "enabled"} <= set(_NON_NULLABLE)
     assert {"description", "hide_runs", "human_in_the_loop"} <= set(_NULLABLE)
 
 
@@ -96,9 +92,7 @@ def test_the_not_null_fields_are_the_ones_the_response_cannot_carry_as_null():
         return type(None) in get_args(AssignmentResponse.model_fields[field].annotation)
 
     assert {
-        field
-        for field in assignments_api._UPDATE_LOOP_FIELDS
-        if not _response_accepts_null(field)
+        field for field in assignments_api._UPDATE_LOOP_FIELDS if not _response_accepts_null(field)
     } == assignments_api._NON_NULLABLE_UPDATE_FIELDS
 
 

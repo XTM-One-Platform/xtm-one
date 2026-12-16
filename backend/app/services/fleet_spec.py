@@ -378,7 +378,9 @@ def validate_fleet_spec(spec: dict[str, Any]) -> dict[str, Any]:
                 raise FleetSpecError(f"Member '{key}': a handover names no member key.")
             kind = str(handover.get("type") or "delegate")
             if kind not in SPEC_HANDOVER_TYPES:
-                raise FleetSpecError(f"Member '{key}': handover type '{kind}' is one of {', '.join(SPEC_HANDOVER_TYPES)}.")
+                raise FleetSpecError(
+                    f"Member '{key}': handover type '{kind}' is one of {', '.join(SPEC_HANDOVER_TYPES)}."
+                )
     orchestrator = body.get("orchestrator")
     if orchestrator is not None and str(orchestrator) not in keys:
         raise FleetSpecError(f"spec.orchestrator '{orchestrator}' is not a member key.")
@@ -386,7 +388,9 @@ def validate_fleet_spec(spec: dict[str, Any]) -> dict[str, Any]:
     if level is not None and level not in AUTONOMY_LEVELS:
         raise FleetSpecError(f"spec.autonomy_level is one of {', '.join(AUTONOMY_LEVELS)}.")
     for link in body.get("connected") or []:
-        if not isinstance(link, dict) or not (isinstance(link.get("agent"), dict) or isinstance(link.get("fleet"), dict)):
+        if not isinstance(link, dict) or not (
+            isinstance(link.get("agent"), dict) or isinstance(link.get("fleet"), dict)
+        ):
             raise FleetSpecError("Every connected entry names an agent or a fleet.")
         inclusion = link.get("context_inclusion")
         if inclusion is not None and str(inclusion) not in FLEET_CONTEXT_INCLUSIONS:
@@ -500,7 +504,9 @@ async def _apply(
     slug = str(metadata.get("slug") or "").strip()
 
     fleet = await _own_fleet(db, user, slug or None, name)
-    fleet = await _upsert_fleet(db, user, fleet, metadata, body, plan, workspace_id=workspace_id, user_group_ids=user_group_ids)
+    fleet = await _upsert_fleet(
+        db, user, fleet, metadata, body, plan, workspace_id=workspace_id, user_group_ids=user_group_ids
+    )
     plan.fleet_id = fleet.id
     plan.fleet_slug = fleet.slug
 
@@ -627,9 +633,7 @@ async def _own_fleet(db: AsyncSession, user: User, slug: str | None, name: str) 
     if fleet is not None and fleet.is_builtin:
         # The seed owns a built-in fleet (``app.agents.fleet_seed``): a spec
         # applied over it would be reverted at the next boot.
-        raise FleetSpecError(
-            f"The fleet '{slug}' is built-in and read-only: apply the spec under another slug."
-        )
+        raise FleetSpecError(f"The fleet '{slug}' is built-in and read-only: apply the spec under another slug.")
     if fleet is None:
         # Owned by someone else (an administrator applying the export of a
         # company-managed fleet): the same refusal, never a personal copy whose
@@ -681,9 +685,13 @@ async def _upsert_fleet(
         if level is not None:
             # #379: created at the spec's level, never autonomous first then lowered.
             wanted["autonomy_level"] = level
-        fleet = await create_fleet(db, user_id=user.id, name=name, workspace_id=workspace.id, **{
-            k: v for k, v in wanted.items() if k != "name"
-        })
+        fleet = await create_fleet(
+            db,
+            user_id=user.id,
+            name=name,
+            workspace_id=workspace.id,
+            **{k: v for k, v in wanted.items() if k != "name"},
+        )
         slug = str(metadata.get("slug") or "").strip()
         if slug and fleet.slug != slug:
             plan.warnings.append(f"the slug '{slug}' is taken; the fleet is '{fleet.slug}'")
@@ -746,7 +754,11 @@ async def _workspace_for(
         ensure_workspace_can_host(False, workspace)
         return workspace
     workspace = await create_workspace(
-        db, user_id=user.id, name=fleet_name, description=f"Where the fleet {fleet_name} works.", is_company_managed=False
+        db,
+        user_id=user.id,
+        name=fleet_name,
+        description=f"Where the fleet {fleet_name} works.",
+        is_company_managed=False,
     )
     plan.add("workspace", workspace.name, "create")
     return workspace
@@ -931,7 +943,9 @@ async def _apply_connected(
             clause = Agent.slug == str(ref.get("slug")) if ref.get("slug") else Agent.id == _safe_uuid(ref.get("id"))
             agent = (
                 await db.execute(
-                    select(Agent).where(clause, user_visible_filter(Agent, user.id, user_group_ids, is_admin=user.is_admin))
+                    select(Agent).where(
+                        clause, user_visible_filter(Agent, user.id, user_group_ids, is_admin=user.is_admin)
+                    )
                 )
             ).scalar_one_or_none()
             label = str(ref.get("slug") or ref.get("id"))
@@ -940,7 +954,9 @@ async def _apply_connected(
             clause = Fleet.slug == str(ref.get("slug")) if ref.get("slug") else Fleet.id == _safe_uuid(ref.get("id"))
             target = (
                 await db.execute(
-                    select(Fleet).where(clause, user_visible_filter(Fleet, user.id, user_group_ids, is_admin=user.is_admin)).limit(1)
+                    select(Fleet)
+                    .where(clause, user_visible_filter(Fleet, user.id, user_group_ids, is_admin=user.is_admin))
+                    .limit(1)
                 )
             ).scalar_one_or_none()
             label = str(ref.get("slug") or ref.get("id"))
@@ -952,7 +968,12 @@ async def _apply_connected(
         row = by_agent.get(agent.id) if agent is not None else by_fleet.get(target.id)  # type: ignore[union-attr]
         if row is None:
             row = await add_connected(
-                db, fleet, agent=agent, target_fleet=target, collaboration_instruction=instruction, context_inclusion=inclusion
+                db,
+                fleet,
+                agent=agent,
+                target_fleet=target,
+                collaboration_instruction=instruction,
+                context_inclusion=inclusion,
             )
             plan.add("connected", label, "add")
             await _apply_member_scope(db, fleet, row, scope, plan, f"connected '{label}'")

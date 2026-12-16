@@ -87,9 +87,7 @@ def markdown_text(value: str, *, limit: int = _MAX_CELL_CHARS) -> str:
     backslash-escaped: no delimiter of a table, a link, an image, an emphasis,
     a code span, an HTML tag or an entity survives.
     """
-    cleaned = "".join(
-        " " if unicodedata.category(ch)[0] in "CZ" else ch for ch in value
-    )
+    cleaned = "".join(" " if unicodedata.category(ch)[0] in "CZ" else ch for ch in value)
     cleaned = " ".join(cleaned.split())
     if len(cleaned) > limit:
         cleaned = cleaned[: limit - 1].rstrip() + "…"

@@ -12,7 +12,12 @@ from app.services import ctem_metrics_collector as collector
 
 STACK = [
     {"product": "FortiOS", "vendor": "Fortinet", "cpe": "", "label": "Fortinet FortiOS"},
-    {"product": "Exchange Server", "vendor": "Microsoft", "cpe": "cpe:2.3:a:microsoft:exchange_server:2019:*:*:*:*:*:*:*", "label": "Microsoft Exchange Server"},
+    {
+        "product": "Exchange Server",
+        "vendor": "Microsoft",
+        "cpe": "cpe:2.3:a:microsoft:exchange_server:2019:*:*:*:*:*:*:*",
+        "label": "Microsoft Exchange Server",
+    },
 ]
 
 

@@ -164,11 +164,11 @@ async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, inte
             integration.status = "configured"
         await db.flush()
         return {"integration": _row_readback(integration)}
-    default = (
-        await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
-    ).scalar_one_or_none()
+    default = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
     if default is None:
-        default = OAuthDefault(provider=provider, client_id_enc=encrypt_value(app_id), client_secret_enc=encrypt_value(value))
+        default = OAuthDefault(
+            provider=provider, client_id_enc=encrypt_value(app_id), client_secret_enc=encrypt_value(value)
+        )
         db.add(default)
     else:
         default.client_id_enc = encrypt_value(app_id)
@@ -255,7 +255,11 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                     "platform": platform_label(),
                     "identity_provider": minter.display_name,
                     "app": {"app_id": app.app_id, "object_id": app.object_id, "display_name": app.display_name},
-                    "secret": {"key_id": secret.key_id, "expires_at": secret.expires_at, "display_name": secret.display_name},
+                    "secret": {
+                        "key_id": secret.key_id,
+                        "expires_at": secret.expires_at,
+                        "display_name": secret.display_name,
+                    },
                     "stored_on": target,
                 }
                 if replace_key_id:
@@ -358,7 +362,10 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                 "type": "object",
                 "properties": {
                     "app_id": {"type": "string", "description": "Application (client) id of the app registration."},
-                    "object_id": {"type": "string", "description": "Object id of the app registration (instead of app_id)."},
+                    "object_id": {
+                        "type": "string",
+                        "description": "Object id of the app registration (instead of app_id).",
+                    },
                     "oauth_default_provider": {"type": "string"},
                     "integration_id": {"type": "string"},
                     "credential_provider": {

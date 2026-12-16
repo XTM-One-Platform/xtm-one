@@ -65,7 +65,9 @@ def test_a_typed_cpe_is_kept_as_the_override_of_the_created_software_and_an_empt
 
 
 def test_two_rows_of_one_new_software_create_it_once_and_a_row_with_no_product_is_skipped():
-    plans = _migration().plan_rows([{"product": "Nginx", "vendor": "F5"}, {"product": "nginx", "vendor": "f5"}, {"product": ""}], [])
+    plans = _migration().plan_rows(
+        [{"product": "Nginx", "vendor": "F5"}, {"product": "nginx", "vendor": "f5"}, {"product": ""}], []
+    )
     assert [p["action"] for p in plans] == ["create", "held", "skipped"]
     assert plans[1]["software_id"] == plans[0]["software_id"]
 

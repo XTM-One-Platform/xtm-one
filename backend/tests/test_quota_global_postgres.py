@@ -157,8 +157,10 @@ async def test_a_flush_then_a_wipe_leaves_every_license_ceiling_where_it_was(mon
         # The only ``quota_usage`` rows are the user's own.
         async with session_factory() as check:
             owners = (
-                await check.execute(select(QuotaUsage.user_id).where(QuotaUsage.usage_type == "agentic"))
-            ).scalars().all()
+                (await check.execute(select(QuotaUsage.user_id).where(QuotaUsage.usage_type == "agentic")))
+                .scalars()
+                .all()
+            )
         assert owners == [user.id]
 
 

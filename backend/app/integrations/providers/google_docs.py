@@ -77,9 +77,7 @@ _URL_QUERY_ID_RE = re.compile(r"[?&]id=([A-Za-z0-9_-]+)")
 _WHEN_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})")
 
 _SCOPE_REASONS = frozenset({"ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions"})
-_RATE_REASONS = frozenset(
-    {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED", "RESOURCE_EXHAUSTED"}
-)
+_RATE_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED", "RESOURCE_EXHAUSTED"})
 _DISABLED_REASONS = frozenset({"SERVICE_DISABLED", "accessNotConfigured"})
 
 
@@ -678,9 +676,7 @@ def format_threads(
             "(list_google_doc_comments with a higher max_results lists them)."
         )
     if not complete:
-        lines.append(
-            f"(Only the first {_COMMENT_PAGE_SIZE * _MAX_COMMENT_PAGES} threads were read.)"
-        )
+        lines.append(f"(Only the first {_COMMENT_PAGE_SIZE * _MAX_COMMENT_PAGES} threads were read.)")
     lines.append(
         "Reply with reply_google_doc_comment(file_id, comment_id, content) or close a "
         "thread with resolve_google_doc_comment(file_id, comment_id)."
@@ -719,9 +715,7 @@ def _parse_edits(raw: Any) -> tuple[list[_Edit], str | None]:
     if isinstance(value, dict):
         value = [value]
     if not isinstance(value, list) or not value:
-        return [], (
-            "Error: edits is required: a list of {find, replace, match_case, expected_count} objects."
-        )
+        return [], ("Error: edits is required: a list of {find, replace, match_case, expected_count} objects.")
     if len(value) > _MAX_EDITS:
         return [], f"Error: at most {_MAX_EDITS} edits per call ({len(value)} given)."
     edits: list[_Edit] = []
@@ -765,9 +759,7 @@ def _plan(segments: list[DocSegment], edits: list[_Edit]) -> list[_Planned]:
             for match in pattern.finditer(text):
                 count += 1
                 if len(contexts) < _MAX_CONTEXTS:
-                    contexts.append(
-                        f"{_where(segment, multi_tab)}: {_context(text, match.start(), match.end())}"
-                    )
+                    contexts.append(f"{_where(segment, multi_tab)}: {_context(text, match.start(), match.end())}")
         problem = None
         if count == 0:
             hints = near_matches(texts, edit.find)
@@ -1234,11 +1226,7 @@ class GoogleDocTools:
                 self._docs_api_off = reason
             return None, reason
         text, suggested = render_document(document)
-        note = (
-            "(Pending suggestions are shown inline as {++inserted++} and {--deleted--}.)\n\n"
-            if suggested
-            else ""
-        )
+        note = "(Pending suggestions are shown inline as {++inserted++} and {--deleted--}.)\n\n" if suggested else ""
         return note + cut_inline(text, MAX_DOCUMENT_CHARS, rest_hint), None
 
     async def comments_section(self, client: AutoRefreshClient, file_id: str, label: str) -> str:
@@ -1277,16 +1265,13 @@ class GoogleDocTools:
             threads, resp, err, complete = await self._threads(client, fid)
             if threads is None:
                 return failure(resp, err, action=action, label=label, need=_READ_DRIVE, role="a commenter")
-        return (
-            format_threads(
-                threads,
-                heading=f"Comment threads on {label}",
-                include_resolved=bool_arg(include_resolved),
-                max_results=_bounded(max_results, 100, 1, 500),
-                complete=complete,
-            )
-            + _link(meta)
-        )
+        return format_threads(
+            threads,
+            heading=f"Comment threads on {label}",
+            include_resolved=bool_arg(include_resolved),
+            max_results=_bounded(max_results, 100, 1, 500),
+            complete=complete,
+        ) + _link(meta)
 
     # -- add_google_doc_comment -----------------------------------------------
 
@@ -1331,9 +1316,7 @@ class GoogleDocTools:
                 return failure(resp, err, action=action, label=label, need=_WRITE_DOC, role="a commenter")
             segments = doc_segments(document, body_only=True)
             matches = [
-                (segment, match)
-                for segment in segments
-                for match in _pattern(quote, True).finditer(segment.text)
+                (segment, match) for segment in segments for match in _pattern(quote, True).finditer(segment.text)
             ]
             if len(matches) != 1:
                 return _quote_refusal(quote, label, segments, matches)
@@ -1371,9 +1354,7 @@ class GoogleDocTools:
             "under the connected account's name." + _link(meta)
         )
 
-    async def _file_comment(
-        self, client: AutoRefreshClient, fid: str, meta: dict, label: str, text: str
-    ) -> str:
+    async def _file_comment(self, client: AutoRefreshClient, fid: str, meta: dict, label: str, text: str) -> str:
         action = "comment on"
         missing = await self._scopes.missing(client, _COMMENT)
         if missing:
@@ -1397,9 +1378,7 @@ class GoogleDocTools:
 
     # -- reply_google_doc_comment / resolve_google_doc_comment ---------------
 
-    async def reply_google_doc_comment(
-        self, file_id: str, comment_id: str, content: str = "", action: str = ""
-    ) -> str:
+    async def reply_google_doc_comment(self, file_id: str, comment_id: str, content: str = "", action: str = "") -> str:
         fid = parse_file_id(file_id)
         if fid is None:
             return _BAD_FILE_ID
@@ -1577,9 +1556,7 @@ class GoogleDocTools:
                 }
                 for plan in plans
             ]
-            resp, err = await self._batch_update(
-                client, fid, {"requests": requests, "writeControl": write_control}
-            )
+            resp, err = await self._batch_update(client, fid, {"requests": requests, "writeControl": write_control})
             if err:
                 if _revision_refused(resp):
                     return (
@@ -1587,15 +1564,16 @@ class GoogleDocTools:
                         "edit_google_doc again to count the matches on its current text."
                     )
                 return failure(
-                    resp, err, action=action, label=label, need=_WRITE_DOC,
+                    resp,
+                    err,
+                    action=action,
+                    label=label,
+                    need=_WRITE_DOC,
                     role="an editor" if not suggest else "a commenter",
                 )
         data = resp.json()
         replies = data.get("replies") or []
-        changed = [
-            int(((reply or {}).get("replaceAllText") or {}).get("occurrencesChanged") or 0)
-            for reply in replies
-        ]
+        changed = [int(((reply or {}).get("replaceAllText") or {}).get("occurrencesChanged") or 0) for reply in replies]
         reported = len(changed) == len(plans)
         total = sum(changed) if reported else sum(plan.count for plan in plans)
         if suggest:

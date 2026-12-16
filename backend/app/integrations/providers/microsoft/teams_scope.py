@@ -201,10 +201,7 @@ def scoped_listing(scope: tuple[ScopedChannel, ...]) -> str:
             "No channel is available: this agent or assignment is limited to a Teams "
             "Scope(s) with no valid channel selected."
         )
-    lines = [
-        f"Channels in this agent's or assignment's Scope(s) ({len(scope)}); no other "
-        "channel may be used:"
-    ]
+    lines = [f"Channels in this agent's or assignment's Scope(s) ({len(scope)}); no other channel may be used:"]
     teams: dict[str, list[ScopedChannel]] = {}
     for scoped in scope:
         teams.setdefault(scoped.team_id, []).append(scoped)

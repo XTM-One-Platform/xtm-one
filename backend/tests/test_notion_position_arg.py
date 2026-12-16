@@ -91,9 +91,7 @@ def _page_parent_side_effect(captured_bodies: list[dict]):
             return None, "not found"
         captured_bodies.append(kwargs.get("json") or {})
         return (
-            httpx.Response(
-                200, json={"id": "new-page", "url": "https://notion.so/new-page"}
-            ),
+            httpx.Response(200, json={"id": "new-page", "url": "https://notion.so/new-page"}),
             None,
         )
 
@@ -104,9 +102,7 @@ def _page_parent_side_effect(captured_bodies: list[dict]):
 async def test_create_notion_page_bottom_omits_position():
     executor = _build_executor()
     bodies: list[dict] = []
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _page_parent_side_effect(bodies)
         result = await executor.execute_tool(
             ToolCall(
@@ -129,9 +125,7 @@ async def test_create_notion_page_bottom_omits_position():
 async def test_create_notion_page_top_maps_to_page_start():
     executor = _build_executor()
     bodies: list[dict] = []
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _page_parent_side_effect(bodies)
         result = await executor.execute_tool(
             ToolCall(
@@ -152,9 +146,7 @@ async def test_create_notion_page_top_maps_to_page_start():
 async def test_create_notion_page_block_uuid_becomes_after_block():
     executor = _build_executor()
     bodies: list[dict] = []
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _page_parent_side_effect(bodies)
         result = await executor.execute_tool(
             ToolCall(
@@ -177,9 +169,7 @@ async def test_create_notion_page_block_uuid_becomes_after_block():
 @pytest.mark.asyncio
 async def test_create_notion_page_invalid_position_fails_fast_without_api_calls():
     executor = _build_executor()
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="c4",
@@ -211,9 +201,7 @@ def _move_side_effect(captured_bodies: list[dict]):
             return httpx.Response(404, json={"code": "object_not_found"}), "not found"
         captured_bodies.append(kwargs.get("json") or {})
         return (
-            httpx.Response(
-                200, json={"id": "page-1", "url": "https://notion.so/page-1"}
-            ),
+            httpx.Response(200, json={"id": "page-1", "url": "https://notion.so/page-1"}),
             None,
         )
 
@@ -224,9 +212,7 @@ def _move_side_effect(captured_bodies: list[dict]):
 async def test_move_notion_page_bottom_omits_position():
     executor = _build_executor()
     bodies: list[dict] = []
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _move_side_effect(bodies)
         result = await executor.execute_tool(
             ToolCall(
@@ -247,9 +233,7 @@ async def test_move_notion_page_bottom_omits_position():
 @pytest.mark.asyncio
 async def test_move_notion_page_invalid_position_fails_fast():
     executor = _build_executor()
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="m2",

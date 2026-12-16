@@ -3033,7 +3033,8 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
             for f in found[:4]
         ]
         listed = ", ".join(
-            f"{f.get('kind')} at {clock(f.get('at'))}" + (f" ({holder})" if f.get("kind") in REJUDGED_BY_PREVIEW else "")
+            f"{f.get('kind')} at {clock(f.get('at'))}"
+            + (f" ({holder})" if f.get("kind") in REJUDGED_BY_PREVIEW else "")
             for f, holder in zip(found[:4], holders, strict=True)
         )
         reasons.append(

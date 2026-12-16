@@ -78,9 +78,7 @@ def _gated_client(routes: list[BaseRoute], *, state: StartupState) -> Iterator[T
 
 
 def _async_client(routes: list[BaseRoute]) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_gated_app(routes)), base_url="http://testserver"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=_gated_app(routes)), base_url="http://testserver")
 
 
 async def _ok(request: Request) -> JSONResponse:
@@ -196,9 +194,7 @@ def test_readiness_passes_through_during_startup(monkeypatch):
 
     async def readiness(request: Request) -> JSONResponse:
         # Simulate the real handler's "starting" answer.
-        return JSONResponse(
-            {"status": "starting", "startup_error": None}, status_code=503
-        )
+        return JSONResponse({"status": "starting", "startup_error": None}, status_code=503)
 
     with _gated_client([Route("/api/health/ready", readiness)], state="starting") as client:
         began = time.monotonic()

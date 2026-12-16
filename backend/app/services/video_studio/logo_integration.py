@@ -374,9 +374,15 @@ class Probe:
         import numpy as np
         from PIL import Image
 
-        grey = Image.fromarray(np.ascontiguousarray(source), "RGB").convert("L").resize(self.work, Image.Resampling.BILINEAR)
+        grey = (
+            Image.fromarray(np.ascontiguousarray(source), "RGB")
+            .convert("L")
+            .resize(self.work, Image.Resampling.BILINEAR)
+        )
         self.samples.append(
-            _Sample(index, np.asarray(grey), np.asarray(vertices, dtype=float) * self.scale, shading(source, out, warped))
+            _Sample(
+                index, np.asarray(grey), np.asarray(vertices, dtype=float) * self.scale, shading(source, out, warped)
+            )
         )
         self.frames[index] = _jpeg(out)
 
@@ -409,7 +415,11 @@ class Probe:
                 continue
             score = _quantile([s for s, _i, _v in frames])
             values = sorted(v for _s, _i, v in frames)
-            result.measures[name] = {"score": round(score, 3), "value": round(values[len(values) // 2], 3), "frames": len(frames)}
+            result.measures[name] = {
+                "score": round(score, 3),
+                "value": round(values[len(values) // 2], 3),
+                "frames": len(frames),
+            }
             result.score = min(result.score, score)
             if score < MIN_SCORE:
                 failing.append((score, name, min(frames)))
@@ -449,7 +459,9 @@ class Probe:
         for position in range(start + 1, min(start + WINDOW, len(self.samples) - 1) + 1):
             if self.samples[position].index - self.samples[position - 1].index > 2 * SAMPLE_EVERY:
                 break
-            found, alive = track_points(self._pyramid(position - 1, pyramids), self._pyramid(position, pyramids), current, round_trip=True)
+            found, alive = track_points(
+                self._pyramid(position - 1, pyramids), self._pyramid(position, pyramids), current, round_trip=True
+            )
             if int(alive.sum()) < MIN_POINTS:
                 break
             seeds, current, reached = seeds[alive], found[alive], position
@@ -457,7 +469,9 @@ class Probe:
             return None
         last = self.samples[reached]
         motion = np.linalg.norm(current - seeds, axis=1)
-        mapping = RBFInterpolator(first.vertices.reshape(-1, 2), last.vertices.reshape(-1, 2), kernel="thin_plate_spline")
+        mapping = RBFInterpolator(
+            first.vertices.reshape(-1, 2), last.vertices.reshape(-1, 2), kernel="thin_plate_spline"
+        )
         sent = mapping(seeds)
         missed = None
         if float(np.median(motion)) >= MIN_MOTION:

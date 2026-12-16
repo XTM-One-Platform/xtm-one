@@ -254,9 +254,7 @@ def file_response_headers(
     return headers
 
 
-def file_not_modified(
-    file_att, if_none_match: str | None, *, max_age: int = IMMUTABLE_FILE_MAX_AGE
-) -> Response | None:
+def file_not_modified(file_att, if_none_match: str | None, *, max_age: int = IMMUTABLE_FILE_MAX_AGE) -> Response | None:
     """The ``304`` for a request that already holds *file_att*'s bytes, else ``None``.
 
     Call it AFTER the route's authorisation and BEFORE the object-store read: a

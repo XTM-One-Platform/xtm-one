@@ -246,9 +246,7 @@ _PROVIDER = httpx.ConnectError(_RAW, request=_REQUEST)
         ([], True, (DocumentErrorCode.EMBEDDING_PROVIDER_ERROR, NO_VECTORS_MESSAGE)),
     ],
 )
-def test_a_document_whose_every_chunk_failed_names_the_most_actionable_cause(
-    failures, returned_empty, expected
-):
+def test_a_document_whose_every_chunk_failed_names_the_most_actionable_cause(failures, returned_empty, expected):
     assert classify_embedding_failures(failures, returned_empty=returned_empty) == expected
     assert classify_embedding_failures(reversed(failures), returned_empty=returned_empty) == expected
 
@@ -291,10 +289,7 @@ def test_older_wording_of_the_valued_sentences_is_still_recognised():
         "platform is configured for 1536 dimensions. Re-embedding cannot "
         "reconcile this \u2014 update Settings \u2192 AI Models."
     )
-    older_worker = (
-        "Worker did not finish embedding within 600s \u2014 re-enqueued by the "
-        "stuck-document sweeper."
-    )
+    older_worker = "Worker did not finish embedding within 600s \u2014 re-enqueued by the stuck-document sweeper."
     assert public_document_error(older_dimension) == (
         DocumentErrorCode.DIMENSION_MISMATCH,
         dimension_mismatch_message("embed-model", "768", 1536),
@@ -426,9 +421,7 @@ async def test_the_driver_error_of_the_issue_never_reaches_a_response():
     driver_error = DBAPIError(
         "SELECT platform_settings.id, platform_settings.guard_exempt_tools FROM platform_settings",
         {},
-        asyncpg.exceptions.UndefinedColumnError(
-            "column platform_settings.guard_exempt_tools does not exist"
-        ),
+        asyncpg.exceptions.UndefinedColumnError("column platform_settings.guard_exempt_tools does not exist"),
     )
     stored = str(driver_error)
     assert "guard_exempt_tools" in stored
@@ -467,9 +460,7 @@ class _CapturingActivitySession:
 
 @pytest.mark.parametrize("manages", [True, False])
 @pytest.mark.asyncio
-async def test_the_activity_search_and_its_count_never_match_the_stored_details(
-    monkeypatch, manages
-):
+async def test_the_activity_search_and_its_count_never_match_the_stored_details(monkeypatch, manages):
     # A legacy ``embedding_failed`` entry holds raw text that is never served:
     # matching the column itself would let the count answer whether a hidden
     # term is in it - for a caller who manages the knowledge base and for a
@@ -482,9 +473,7 @@ async def test_the_activity_search_and_its_count_never_match_the_stored_details(
     user = SimpleNamespace(id=kb.user_id if manages else uuid.uuid4(), role="user", is_admin=False)
     kb_id = str(kb.id)
 
-    await kb_mod.list_activity_logs(
-        kb_id, limit=50, offset=0, search="guard_exempt_tools", user=user, db=session
-    )
+    await kb_mod.list_activity_logs(kb_id, limit=50, offset=0, search="guard_exempt_tools", user=user, db=session)
     await kb_mod.count_activity_logs(kb_id, search="guard_exempt_tools", user=user, db=session)
 
     assert len(session.statements) == 2
@@ -545,9 +534,7 @@ async def test_a_document_whose_every_chunk_timed_out_records_the_timeout(monkey
     chunks = ["The first chunk has enough content.", "The second chunk has enough content."]
 
     with caplog.at_level(logging.WARNING, logger=document_processor.logger.name):
-        doc, details = await _process_with_embed(
-            monkeypatch, httpx.ReadTimeout(_RAW, request=_REQUEST), chunks
-        )
+        doc, details = await _process_with_embed(monkeypatch, httpx.ReadTimeout(_RAW, request=_REQUEST), chunks)
 
     assert doc.status == "error"
     assert doc.error_message == TIMEOUT_MESSAGE
@@ -560,9 +547,7 @@ async def test_a_document_whose_every_chunk_timed_out_records_the_timeout(monkey
 async def test_a_timeout_is_not_named_when_another_chunk_came_back_empty(monkeypatch):
     chunks = ["The first chunk has enough content.", "The second chunk has enough content."]
 
-    doc, details = await _process_with_embed(
-        monkeypatch, [httpx.ReadTimeout(_RAW, request=_REQUEST), []], chunks
-    )
+    doc, details = await _process_with_embed(monkeypatch, [httpx.ReadTimeout(_RAW, request=_REQUEST), []], chunks)
 
     assert doc.error_message == NO_VECTORS_MESSAGE
     assert details == embedding_failed_details(doc.filename, NO_VECTORS_MESSAGE)
@@ -573,16 +558,11 @@ async def test_raw_text_reaches_the_log_with_the_document_id(monkeypatch, caplog
     document_id = str(uuid.uuid4())
     failure = ValueError(_RAW)
     mark_error = AsyncMock()
-    monkeypatch.setattr(
-        document_processor, "_process_document_impl", AsyncMock(side_effect=failure)
-    )
+    monkeypatch.setattr(document_processor, "_process_document_impl", AsyncMock(side_effect=failure))
     monkeypatch.setattr(document_processor, "_mark_document_error", mark_error)
 
     with caplog.at_level(logging.ERROR, logger=document_processor.logger.name):
         assert await document_processor.process_document(document_id) == 0
 
     mark_error.assert_awaited_once_with(document_id, failure)
-    assert any(
-        document_id in record.getMessage() and _RAW in record.getMessage()
-        for record in caplog.records
-    )
+    assert any(document_id in record.getMessage() and _RAW in record.getMessage() for record in caplog.records)

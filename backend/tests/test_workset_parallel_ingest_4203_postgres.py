@@ -58,7 +58,12 @@ async def _implicit_tools(monkeypatch) -> AsyncIterator[tuple[User, object, asyn
             session.add(user)
             await session.commit()
         _defs, executor = build_workset_tools(
-            None, str(user.id), None, workset_key="agent-parallel", scope="global", implicit=True,
+            None,
+            str(user.id),
+            None,
+            workset_key="agent-parallel",
+            scope="global",
+            implicit=True,
             # Above the 1,501 items the round stores: a count under the default
             # cap would be eviction, not a lost update.
             max_items=5000,

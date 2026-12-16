@@ -70,10 +70,7 @@ _WAITS = 0.5
 _VISIBILITY_MODELS = set(get_args(CompanyManagedEntity.__value__))
 
 _REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "q5257shrgnt1_prune_share_grants_naming_no_one.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q5257shrgnt1_prune_share_grants_naming_no_one.py"
 )
 
 
@@ -106,9 +103,7 @@ async def _nothing(*_args, **_kwargs):
 # Each builds the entity whose grants are read back.
 _ENTITIES: dict[str, Callable[[User, dict], Any]] = {
     "Flow": lambda owner, grants: Flow(user_id=owner.id, name="Triage", **grants),
-    "FlowEventType": lambda owner, grants: FlowEventType(
-        user_id=owner.id, name="ticket.opened", fields=[], **grants
-    ),
+    "FlowEventType": lambda owner, grants: FlowEventType(user_id=owner.id, name="ticket.opened", fields=[], **grants),
     "LLMProviderConfig": lambda owner, grants: LLMProviderConfig(
         provider="openai", api_key_enc="x", access_restricted=True, **grants
     ),
@@ -410,7 +405,10 @@ async def test_the_update_route_stores_only_existing_groups_canonically():
         assert await stored() == ([kept], {kept: "config"})
 
         for refused_grants, detail in (
-            ({"shared_group_ids": [kept, ids["gone_group"]]}, f"Cannot share with unknown group(s): {ids['gone_group']}"),
+            (
+                {"shared_group_ids": [kept, ids["gone_group"]]},
+                f"Cannot share with unknown group(s): {ids['gone_group']}",
+            ),
             ({"shared_group_ids": ["not-a-group"]}, "Invalid group id in share grants."),
             ({"shared_group_permissions": {kept: "owner"}}, None),
         ):
@@ -577,7 +575,12 @@ async def test_the_revision_prunes_the_grants_earlier_deletions_left(monkeypatch
 
         expected = {
             # A user id names an account in any spelling; a group id only exactly.
-            "stale": ([kept_as_typed], {kept_as_typed: "read_only"}, [ids["kept_group"]], {ids["kept_group"]: "read_only"}),
+            "stale": (
+                [kept_as_typed],
+                {kept_as_typed: "read_only"},
+                [ids["kept_group"]],
+                {ids["kept_group"]: "read_only"},
+            ),
             "emptied": (None, None, None, None),
             "clean": ([ids["kept"]], None, [ids["kept_group"]], None),
             "provider": ([ids["kept"]], None),

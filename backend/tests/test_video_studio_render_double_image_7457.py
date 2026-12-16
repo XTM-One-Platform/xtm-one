@@ -75,7 +75,9 @@ def _watch(frames: list[np.ndarray], document: dict = RECORDING, **kwargs) -> fr
     original = encoder.iter_gray_frames
     encoder.iter_gray_frames = stream
     try:
-        return asyncio.run(frame_freeze.check_frames("final.mp4", document=document, width=1920, height=1080, fps=30, **kwargs))
+        return asyncio.run(
+            frame_freeze.check_frames("final.mp4", document=document, width=1920, height=1080, fps=30, **kwargs)
+        )
     finally:
         encoder.iter_gray_frames = original
 
@@ -117,7 +119,9 @@ def test_a_scroll_a_hold_and_a_cut_are_never_a_mix_of_their_neighbours():
         assert read is not None and not read.double, (step, read)
     hold = _encoded(_view(PAGE, 50), rng)
     assert not (double_frames.read_blend(hold, hold, hold) or double_frames.Blend(0, 1, None)).double
-    cut = double_frames.read_blend(_encoded(_view(PAGE, 50), rng), _encoded(_view(PAGE, 50), rng), _encoded(_view(OTHER, 0), rng))
+    cut = double_frames.read_blend(
+        _encoded(_view(PAGE, 50), rng), _encoded(_view(PAGE, 50), rng), _encoded(_view(OTHER, 0), rng)
+    )
     assert cut is not None and not cut.double
 
 
@@ -125,7 +129,9 @@ def test_a_blend_at_any_mix_in_the_range_is_a_double_image():
     rng = np.random.default_rng(2)
     one, other = _view(PAGE, 40), _view(PAGE, 46)
     for mix in (0.3, 0.5, 0.7):
-        read = double_frames.read_blend(_encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng))
+        read = double_frames.read_blend(
+            _encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng)
+        )
         assert read is not None and read.double and read.blend == pytest.approx(mix, abs=0.05)
 
 
@@ -152,7 +158,11 @@ def test_only_recording_scenes_are_read_and_never_across_a_scene_change():
 
 @pytest.mark.parametrize(
     "transition",
-    [{"type": "crossfade", "duration": 0.5}, {"type": "fade_black", "duration": 0.5}, {"type": "zoom", "duration": 0.5}],
+    [
+        {"type": "crossfade", "duration": 0.5},
+        {"type": "fade_black", "duration": 0.5},
+        {"type": "zoom", "duration": 0.5},
+    ],
 )
 def test_a_mix_inside_a_transition_into_the_scene_is_never_a_finding(transition):
     document = {
@@ -195,7 +205,9 @@ def test_a_resumed_watch_keeps_the_double_frames_it_found():
     kept = frame_freeze._kept_state(watch, holds, [], [], doubles)
     assert kept["doubles"] == [[15, 0.5, 1.0]]
     again = double_frames.DoubleWatch()
-    assert frame_freeze._restore(kept, frame_freeze.FreezeWatch(RATE), frame_freeze.DesignedHolds(), [], [], again) == 30
+    assert (
+        frame_freeze._restore(kept, frame_freeze.FreezeWatch(RATE), frame_freeze.DesignedHolds(), [], [], again) == 30
+    )
     assert again.hits == [[15, 0.5, 1.0]]
     # An older watch has none: nothing is made up.
     del kept["doubles"]

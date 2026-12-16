@@ -95,15 +95,23 @@ def test_the_schema_offers_download():
 async def test_a_lab_pdf_is_kept_with_its_page_count(lab, kept):
     page = lab(_answer(_pdf(3)))
     result = await _call(
-        {"action": "download", "url": "/api/v1/fleets/1/documentation/datasheet.pdf",
-         "expression": "({Authorization: 'Bearer ' + localStorage.getItem('copilot_token')})"},
-        db=object(), user_id="u1", conversation_id="c1",
+        {
+            "action": "download",
+            "url": "/api/v1/fleets/1/documentation/datasheet.pdf",
+            "expression": "({Authorization: 'Bearer ' + localStorage.getItem('copilot_token')})",
+        },
+        db=object(),
+        user_id="u1",
+        conversation_id="c1",
     )
     assert not result.is_error, result.content
     script, arg = page.scripts[0]
     # Resolved against the page, the size cap passed, the headers expression run in the page.
     assert arg == [
-        "https://lab.example.com/api/v1/fleets/1/documentation/datasheet.pdf", browser_tool.MAX_DOWNLOAD_BYTES, "GET", None
+        "https://lab.example.com/api/v1/fleets/1/documentation/datasheet.pdf",
+        browser_tool.MAX_DOWNLOAD_BYTES,
+        "GET",
+        None,
     ]
     assert "localStorage.getItem('copilot_token')" in script
     assert "credentials: 'include'" in script
@@ -169,16 +177,26 @@ async def test_a_post_only_export_is_kept(lab, kept):
     """#10218: an export served from a POST route with a JSON body (a deck's PDF)."""
     page = lab(_answer(_pdf(2)))
     result = await _call(
-        {"action": "download", "url": "/api/v1/presentations/p1/export", "method": "post",
-         "body": '{"format": "pdf"}',
-         "expression": "({Authorization: 'Bearer ' + localStorage.getItem('copilot_token')})"},
-        db=object(), user_id="u1", conversation_id="c1",
+        {
+            "action": "download",
+            "url": "/api/v1/presentations/p1/export",
+            "method": "post",
+            "body": '{"format": "pdf"}',
+            "expression": "({Authorization: 'Bearer ' + localStorage.getItem('copilot_token')})",
+        },
+        db=object(),
+        user_id="u1",
+        conversation_id="c1",
     )
     assert not result.is_error, result.content
     script, arg = page.scripts[0]
     # Method and body travel as arguments, never spliced into the script.
-    assert arg == ["https://lab.example.com/api/v1/presentations/p1/export", browser_tool.MAX_DOWNLOAD_BYTES, "POST",
-                   '{"format": "pdf"}']
+    assert arg == [
+        "https://lab.example.com/api/v1/presentations/p1/export",
+        browser_tool.MAX_DOWNLOAD_BYTES,
+        "POST",
+        '{"format": "pdf"}',
+    ]
     assert '"format"' not in script
     assert "'Content-Type'" in script and "application/json" in script
     assert "A PDF of 2 page(s)." in result.content
@@ -210,12 +228,8 @@ async def test_an_unknown_method_is_refused(lab, kept):
 
 async def test_a_read_only_profile_refuses_a_post(lab, kept, monkeypatch):
     page = lab(_answer(b"x"))
-    monkeypatch.setattr(
-        browser_tool, "session_profile", lambda key: SimpleNamespace(name="Lab", read_only=True)
-    )
-    result = await _call(
-        {"action": "download", "url": "/x", "method": "POST", "body": "{}"}, db=object(), user_id="u1"
-    )
+    monkeypatch.setattr(browser_tool, "session_profile", lambda key: SimpleNamespace(name="Lab", read_only=True))
+    result = await _call({"action": "download", "url": "/x", "method": "POST", "body": "{}"}, db=object(), user_id="u1")
     assert result.is_error and "a POST may change state" in result.content
     assert page.scripts == []
 

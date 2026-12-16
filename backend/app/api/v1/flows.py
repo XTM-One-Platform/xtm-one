@@ -261,9 +261,7 @@ def _to_response(
     )
 
 
-def _to_version_item(
-    version: FlowVersion, *, author_name: str | None, is_active: bool
-) -> FlowVersionListItemResponse:
+def _to_version_item(version: FlowVersion, *, author_name: str | None, is_active: bool) -> FlowVersionListItemResponse:
     return FlowVersionListItemResponse(
         id=str(version.id),
         version_number=version.version_number,
@@ -282,8 +280,7 @@ def _budget_node_configs(graph: dict[str, Any] | None) -> dict[str, dict[str, An
     return {
         str(node.get("id")): (node.get("config") or {})
         for node in ((graph or {}).get("nodes") or [])
-        if (node.get("kind") or "") == "capability.budget"
-        and isinstance(node.get("id"), str)
+        if (node.get("kind") or "") == "capability.budget" and isinstance(node.get("id"), str)
     }
 
 
@@ -331,7 +328,7 @@ def _budget_node_targets(
     """
     budget_ids = set(_budget_node_configs(graph))
     targets: dict[str, set[tuple[str, str]]] = {}
-    for edge in ((graph or {}).get("edges") or []):
+    for edge in (graph or {}).get("edges") or []:
         if not isinstance(edge, dict):
             continue
         source = edge.get("source")
@@ -340,9 +337,7 @@ def _budget_node_targets(
         target = edge.get("target")
         if not isinstance(target, str):
             continue
-        targets.setdefault(source, set()).add(
-            (target, str(edge.get("target_handle") or ""))
-        )
+        targets.setdefault(source, set()).add((target, str(edge.get("target_handle") or "")))
     return targets
 
 
@@ -386,13 +381,9 @@ def _assert_budget_nodes_authorised(
         # Only a node that actually exceeds the ceiling is edge-checked. A node
         # within the platform budget is one any user could have drawn from
         # scratch, so where it is wired is nobody's business but the author's.
-        if not ceiling_violations(
-            parse_budget_overrides(config), is_admin=False
-        ):
+        if not ceiling_violations(parse_budget_overrides(config), is_admin=False):
             continue
-        added = current_targets.get(node_id, set()) - stored_targets.get(
-            node_id, set()
-        )
+        added = current_targets.get(node_id, set()) - stored_targets.get(node_id, set())
         if added:
             raise HTTPException(
                 status_code=403,
@@ -601,7 +592,6 @@ async def lint_flow_code(
     """
     import ast as _ast
 
-
     if security_option("disable_code_interpreter"):
         raise HTTPException(
             status_code=403,
@@ -692,9 +682,7 @@ async def list_integration_operations(
             context={"source": "flow_operations", "credential_user_id": str(user.id)},
         )
     except Exception:  # pragma: no cover — a broken provider must not 500 the drawer
-        logger.exception(
-            "Could not build operations for integration %s", integration.id
-        )
+        logger.exception("Could not build operations for integration %s", integration.id)
         definitions = []
     return [
         FlowIntegrationOperationResponse(
@@ -808,9 +796,7 @@ async def list_flow_chat_entries(
     rows = (
         (
             await db.execute(
-                user_visible_query(
-                    Flow, user.id, user_group_ids, is_admin=user.is_admin
-                ).where(
+                user_visible_query(Flow, user.id, user_group_ids, is_admin=user.is_admin).where(
                     Flow.status == FLOW_STATUS_ACTIVE,
                     # A paused flow is not offered as a chat target.
                     owner_not_deactivated(Flow),
@@ -823,11 +809,7 @@ async def list_flow_chat_entries(
     entries: list[FlowChatEntryResponse] = []
     for flow in rows:
         graph = flow.graph or {}
-        nodes_by_id = {
-            n.get("id"): n
-            for n in graph.get("nodes") or []
-            if isinstance(n, dict)
-        }
+        nodes_by_id = {n.get("id"): n for n in graph.get("nodes") or [] if isinstance(n, dict)}
         for chat_node in find_trigger_nodes(graph, "trigger.chat"):
             edge = next(
                 (
@@ -852,8 +834,7 @@ async def list_flow_chat_entries(
                     flow_name=flow.name,
                     description=flow.description,
                     agent_id=str(agent_id),
-                    greeting=(chat_node.get("config") or {}).get("greeting")
-                    or None,
+                    greeting=(chat_node.get("config") or {}).get("greeting") or None,
                 )
             )
             break  # one entry per flow — the first chat trigger wins
@@ -878,9 +859,7 @@ async def list_flows(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            Flow, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        ).add_columns(
+        user_visible_query(Flow, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)).add_columns(
             # Read with the row, so the pause costs no extra query.
             (~owner_not_deactivated(Flow)).label("owner_paused")
         )
@@ -914,14 +893,10 @@ async def create_flow(
     _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
     """Create a flow — blank, or pre-filled from a graph (duplicate / import)."""
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed flows"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed flows")
 
     graph = normalize_graph(body.graph) if body.graph is not None else empty_graph()
-    warnings = await _assert_writable(
-        db, user, graph, is_company_managed=body.is_company_managed
-    )
+    warnings = await _assert_writable(db, user, graph, is_company_managed=body.is_company_managed)
 
     flow = Flow(
         user_id=None if body.is_company_managed else user.id,
@@ -1015,9 +990,7 @@ async def get_flow(
     flow = await _get_visible_flow(db, user, flow_id, user_group_ids=user_group_ids)
     owner_name = None
     if flow.user_id:
-        owner_name = await db.scalar(
-            select(User.full_name).where(User.id == flow.user_id)
-        )
+        owner_name = await db.scalar(select(User.full_name).where(User.id == flow.user_id))
     # Re-validate on read: the catalog (and the caller's visible agents) can
     # change under a saved flow, so warnings are computed fresh rather than
     # cached at write time.
@@ -1092,9 +1065,7 @@ async def update_flow(
             # contract exists to prevent (and the builder pins its "reload to
             # continue" UX on). Taking the same row lock first, then
             # re-reading the row, makes the check authoritative.
-            await db.execute(
-                select(Flow.id).where(Flow.id == flow.id).with_for_update()
-            )
+            await db.execute(select(Flow.id).where(Flow.id == flow.id).with_for_update())
             await db.refresh(flow)
         _assert_base_version(flow, body.base_version)
         graph = normalize_graph(body.graph)
@@ -1122,9 +1093,7 @@ async def update_flow(
     flow.status = _resolve_status(body.status, flow.status)
     await apply_group_share_fields(db, flow, body, partial=True)
 
-    await handle_company_managed_toggle(
-        db, user, flow, body.is_company_managed, agent_field=None
-    )
+    await handle_company_managed_toggle(db, user, flow, body.is_company_managed, agent_field=None)
     await apply_owner_transfer(
         db,
         actor=user,
@@ -1171,9 +1140,7 @@ async def update_flow(
         await db.rollback()
         if "uq_flow_versions_flow_ver" not in str(getattr(exc, "orig", exc)):
             raise
-        current = await db.scalar(
-            select(Flow.version_number).where(Flow.id == flow.id)
-        )
+        current = await db.scalar(select(Flow.version_number).where(Flow.id == flow.id))
         raise HTTPException(
             status_code=409,
             detail={
@@ -1202,9 +1169,7 @@ async def delete_flow(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a flow and its version history."""
-    flow = await get_manageable_entity(
-        db, Flow, user, flow_id, action="delete", entity_label="Flow"
-    )
+    flow = await get_manageable_entity(db, Flow, user, flow_id, action="delete", entity_label="Flow")
     name = flow.name
     await log_audit(
         db,
@@ -1366,9 +1331,7 @@ async def detach_selection(
         )
     collapse = body.mode == "collapse"
     parent_graph, child_graph, report = (
-        collapse_graph(graph, body.node_ids)
-        if collapse
-        else split_graph(graph, body.node_ids)
+        collapse_graph(graph, body.node_ids) if collapse else split_graph(graph, body.node_ids)
     )
     if report["nodes_detached"] == 0:
         raise HTTPException(
@@ -1383,9 +1346,7 @@ async def detach_selection(
     child_issues = await check_integration_references(
         db, user, graph=child_graph, previous_graph=None, flow_owner_id=None
     )
-    child_issues += await check_source_references(
-        db, user, graph=child_graph, previous_graph=None, flow_owner_id=None
-    )
+    child_issues += await check_source_references(db, user, graph=child_graph, previous_graph=None, flow_owner_id=None)
     if child_issues:
         raise HTTPException(
             status_code=422,
@@ -1397,15 +1358,8 @@ async def detach_selection(
 
     child = Flow(
         user_id=user.id,
-        name=(
-            body.name
-            or (f"{flow.name} — sous-flow" if collapse else f"{flow.name} — detached")
-        )[:200],
-        description=(
-            f"Collapsed from '{flow.name}'."
-            if collapse
-            else f"Detached from '{flow.name}'."
-        ),
+        name=(body.name or (f"{flow.name} — sous-flow" if collapse else f"{flow.name} — detached"))[:200],
+        description=(f"Collapsed from '{flow.name}'." if collapse else f"Detached from '{flow.name}'."),
         status=FLOW_STATUS_DRAFT,
         graph=child_graph,
         version_number=1,
@@ -1491,14 +1445,10 @@ async def list_versions(
         )
         for v in versions
     ]
-    return FlowVersionListResponse(
-        items=items, total=len(items), max_entries=FLOW_VERSION_RETENTION
-    )
+    return FlowVersionListResponse(items=items, total=len(items), max_entries=FLOW_VERSION_RETENTION)
 
 
-@router.get(
-    "/{flow_id}/versions/{version_number}", response_model=FlowVersionDetailResponse
-)
+@router.get("/{flow_id}/versions/{version_number}", response_model=FlowVersionDetailResponse)
 async def get_version(
     flow_id: str,
     version_number: int,
@@ -1516,14 +1466,10 @@ async def get_version(
         author_name=authors.get(str(version.author_id)),
         is_active=version.version_number == flow.version_number,
     )
-    return FlowVersionDetailResponse(
-        **item.model_dump(), graph=version.graph or empty_graph()
-    )
+    return FlowVersionDetailResponse(**item.model_dump(), graph=version.graph or empty_graph())
 
 
-@router.post(
-    "/{flow_id}/versions/{version_number}/restore", response_model=FlowResponse
-)
+@router.post("/{flow_id}/versions/{version_number}/restore", response_model=FlowResponse)
 async def restore_version(
     flow_id: str,
     version_number: int,

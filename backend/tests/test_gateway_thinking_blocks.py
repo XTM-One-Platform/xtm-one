@@ -39,7 +39,10 @@ def _caller():
 
 def _completion(message: dict, finish: str = "stop") -> dict:
     return {
-        "id": "c", "object": "chat.completion", "created": 1, "model": MODEL,
+        "id": "c",
+        "object": "chat.completion",
+        "created": 1,
+        "model": MODEL,
         "choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
     }
@@ -86,9 +89,7 @@ def _ok() -> httpx.Response:
 
 def _round(extra: dict | None, *, model: str = MODEL, provider: str = "filigran_gateway") -> list[ChatMessage]:
     """A user question, a tool turn carrying *extra*, and its tool result."""
-    turn = ChatMessage(
-        role="assistant", content="", tool_calls=[ToolCall(id="call_1", name="weather", arguments={})]
-    )
+    turn = ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id="call_1", name="weather", arguments={})])
     if extra is not None:
         turn._provider_extra = extra
     return [
@@ -124,9 +125,25 @@ async def test_streamed_blocks_are_kept():
     chunks = [
         {**chunk, "choices": [{"index": 0, "delta": {"reasoning_content": "Need weather."}, "finish_reason": None}]},
         {**chunk, "choices": [{"index": 0, "delta": {"thinking_blocks": [BLOCK]}, "finish_reason": None}]},
-        {**chunk, "choices": [{"index": 0, "delta": {"tool_calls": [
-            {"index": 0, "id": "call_1", "type": "function", "function": {"name": "weather", "arguments": "{}"}}
-        ]}, "finish_reason": "tool_calls"}]},
+        {
+            **chunk,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "weather", "arguments": "{}"},
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+        },
     ]
     body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
     gateway = _Gateway(httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"}))
@@ -144,9 +161,10 @@ async def test_streamed_blocks_are_kept():
         {"content": "Sunny.", "thinking_blocks": [BLOCK]},  # no tool call: never replayed
         _tool_call_message([{**BLOCK, "signature": ""}]),  # cannot be re-sent as returned
         _tool_call_message([]),
-        {**_tool_call_message([BLOCK]), "tool_calls": [
-            {"id": "", "type": "function", "function": {"name": "weather", "arguments": "{}"}}
-        ]},  # no call id to match the turn by
+        {
+            **_tool_call_message([BLOCK]),
+            "tool_calls": [{"id": "", "type": "function", "function": {"name": "weather", "arguments": "{}"}}],
+        },  # no call id to match the turn by
     ],
 )
 async def test_nothing_is_kept_when_it_could_not_be_sent_back(message):
@@ -198,8 +216,10 @@ async def test_a_loop_nudge_does_not_end_the_round():
     "refusal",
     [
         httpx.Response(400, json={"error": {"message": "Invalid `signature` in `thinking` block"}}),
-        httpx.Response(502, json={"error": {"type": "provider_error", "message": "upstream returned status 400",
-                                            "retryable": False}}),
+        httpx.Response(
+            502,
+            json={"error": {"type": "provider_error", "message": "upstream returned status 400", "retryable": False}},
+        ),
         _gateway_refusal("messages.1.content.0: Invalid `signature` in `thinking` block"),
         _gateway_refusal("Request exceeds the maximum size", status="413 Request Entity Too Large"),
     ],

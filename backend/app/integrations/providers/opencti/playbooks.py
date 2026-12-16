@@ -109,11 +109,7 @@ def _normalize_filter_group(obj: object) -> dict | None:
         key = item["key"]
         if isinstance(key, str):
             key = [key]
-        if (
-            not isinstance(key, list)
-            or not key
-            or not all(isinstance(k, str) for k in key)
-        ):
+        if not isinstance(key, list) or not key or not all(isinstance(k, str) for k in key):
             return None
         values = item["values"]
         if not isinstance(values, list):
@@ -168,14 +164,10 @@ def _has_filter_content(filter_group: dict) -> bool:
     """
     if filter_group.get("filters"):
         return True
-    return any(
-        _has_filter_content(group) for group in filter_group.get("filterGroups", [])
-    )
+    return any(_has_filter_content(group) for group in filter_group.get("filterGroups", []))
 
 
-def _normalize_node_configuration(
-    configuration: str, component_id: str
-) -> tuple[str, str | None, str]:
+def _normalize_node_configuration(configuration: str, component_id: str) -> tuple[str, str | None, str]:
     """Validate and normalize a node configuration JSON string.
 
     Returns ``(normalized_configuration, error, warning)``. The ``filters``
@@ -234,9 +226,7 @@ def _normalize_node_configuration(
             # instead of persisting an explicitly empty FilterGroup string.
             config.pop("filters", None)
 
-    has_filters = normalized_filters is not None and _has_filter_content(
-        normalized_filters
-    )
+    has_filters = normalized_filters is not None and _has_filter_content(normalized_filters)
     if component_id in _FILTER_REQUIRED_COMPONENTS and not has_filters:
         return (
             configuration,
@@ -410,9 +400,7 @@ def _choice_mismatch(key: str, value: object, declared: dict[str, object], compo
     )
 
 
-def _configuration_type_error(
-    configuration: str, schema_json: str | None, component_id: str = ""
-) -> str | None:
+def _configuration_type_error(configuration: str, schema_json: str | None, component_id: str = "") -> str | None:
     """Every property whose JSON type differs from the component's schema,
     every value outside a property's non-empty ``oneOf`` choices, and every
     listed array whose items are not the shape the runtime reads.
@@ -469,10 +457,7 @@ def _configuration_type_error(
             # where the value itself is declared.
             hint = ""
             if "string" in types and isinstance(value, (dict, list)):
-                hint = (
-                    " A JSON-encoded value is expected: pass the JSON text of "
-                    "the value as a string."
-                )
+                hint = " A JSON-encoded value is expected: pass the JSON text of the value as a string."
             elif isinstance(value, str) and _is_json_text_of(value, types):
                 hint = " Pass the value itself, not its JSON text."
             mismatches.append(
@@ -486,8 +471,7 @@ def _configuration_type_error(
     if not mismatches:
         return None
     return (
-        " ".join(mismatches)
-        + " Nothing was saved. Read the schema with manage_opencti_playbook "
+        " ".join(mismatches) + " Nothing was saved. Read the schema with manage_opencti_playbook "
         "action='components' and component_id."
     )
 
@@ -828,9 +812,7 @@ def _fmt_executions(execs: list[dict[str, Any]], node_names: dict[str, str]) -> 
     return lines
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -855,9 +837,7 @@ def register(
     # without asking again.
     _add_node_parent_refused = False
 
-    async def _component_schemas(
-        *, retry_failed: bool = False
-    ) -> tuple[dict[str, str | None], str | None]:
+    async def _component_schemas(*, retry_failed: bool = False) -> tuple[dict[str, str | None], str | None]:
         nonlocal _lookup, _reads_sent, _failed_write_reads
         reads_before = _reads_sent
         async with _lookup_lock:
@@ -867,18 +847,19 @@ def register(
                 or not (retry_failed or _failed_write_reads < _SCHEMA_READ_ATTEMPTS)
             ):
                 return _lookup
-            data, err = await _gql(
-                "query PlaybookComponentSchemas {"
-                "  playbookComponents { id configuration_schema } }"
-            )
+            data, err = await _gql("query PlaybookComponentSchemas {  playbookComponents { id configuration_schema } }")
             _reads_sent += 1
             if err and not retry_failed:
                 _failed_write_reads += 1
-            schemas = {} if err else {
-                c.get("id"): c.get("configuration_schema")
-                for c in data.get("playbookComponents") or []
-                if c.get("id")
-            }
+            schemas = (
+                {}
+                if err
+                else {
+                    c.get("id"): c.get("configuration_schema")
+                    for c in data.get("playbookComponents") or []
+                    if c.get("id")
+                }
+            )
             _lookup = (schemas, err)
             return _lookup
 
@@ -923,17 +904,13 @@ def register(
                 "  }"
                 "}"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "playbooks")
             if not nodes:
                 return "No playbooks found."
-            return f"Playbooks ({len(nodes)}):\n" + "\n".join(
-                _fmt_playbook(n) for n in nodes
-            )
+            return f"Playbooks ({len(nodes)}):\n" + "\n".join(_fmt_playbook(n) for n in nodes)
 
         if action == "get":
             if not playbook_id:
@@ -985,9 +962,7 @@ def register(
                 "  playbookAdd(input: $input) { id name playbook_running }"
                 "}"
             )
-            data, err = await _gql(
-                query, {"input": {"name": name, "description": description or None}}
-            )
+            data, err = await _gql(query, {"input": {"name": name, "description": description or None}})
             if err:
                 return err
             pb = data.get("playbookAdd") or {}
@@ -1092,10 +1067,7 @@ def register(
             for c in comps:
                 entry = " [entry point]" if c.get("is_entry_point") else ""
                 ports = ", ".join(p.get("id", "") for p in (c.get("ports") or []))
-                lines.append(
-                    f"- {c.get('name')} ({c.get('category')}){entry} "
-                    f"(component_id: {c.get('id')})"
-                )
+                lines.append(f"- {c.get('name')} ({c.get('category')}){entry} (component_id: {c.get('id')})")
                 if ports:
                     lines.append(f"    ports: {ports}")
             return "\n".join(lines)
@@ -1321,9 +1293,7 @@ def register(
         # stored without error but renders as empty filters and never matches.
         filter_warning = ""
         if action in ("add_node", "replace_node", "insert_node"):
-            configuration, config_error, filter_warning = (
-                _normalize_node_configuration(configuration, component_id)
-            )
+            configuration, config_error, filter_warning = _normalize_node_configuration(configuration, component_id)
             if config_error:
                 return config_error
             # workflow_id filter values are stored as status template ids, the
@@ -1423,22 +1393,14 @@ def register(
                 " $input: PlaybookAddNodeInput!) {"
                 "  playbookReplaceNode(id: $id, nodeId: $nodeId, input: $input) }"
             )
-            data, err = await _gql(
-                query, {"id": playbook_id, "nodeId": node_id, "input": _node_input()}
-            )
+            data, err = await _gql(query, {"id": playbook_id, "nodeId": node_id, "input": _node_input()})
             if err:
                 return err
-            return (
-                f"Replaced node (node_id: {data.get('playbookReplaceNode')})."
-                f"{filter_warning}"
-            )
+            return f"Replaced node (node_id: {data.get('playbookReplaceNode')}).{filter_warning}"
 
         if action == "insert_node":
             if not (parent_node_id and parent_port_id and child_node_id):
-                return (
-                    "parent_node_id, parent_port_id and child_node_id are required "
-                    "for 'insert_node'."
-                )
+                return "parent_node_id, parent_port_id and child_node_id are required for 'insert_node'."
             # insert_node creates a NEW node (PlaybookAddNodeInput!) between the
             # parent and child, so name/component_id are required just like add_node.
             if not name or not component_id:
@@ -1473,10 +1435,7 @@ def register(
             )
             if lost:
                 return lost
-            return (
-                f"Inserted node {res.get('nodeId')} with link {res.get('linkId')}."
-                f"{filter_warning}"
-            )
+            return f"Inserted node {res.get('nodeId')} with link {res.get('linkId')}.{filter_warning}"
 
         if action == "add_link":
             if not (from_node and from_port and to_node):
@@ -1485,8 +1444,7 @@ def register(
             if unknown:
                 return unknown
             query = (
-                "mutation AddLink($id: ID!, $input: PlaybookAddLinkInput!) {"
-                "  playbookAddLink(id: $id, input: $input) }"
+                "mutation AddLink($id: ID!, $input: PlaybookAddLinkInput!) {  playbookAddLink(id: $id, input: $input) }"
             )
             data, err = await _gql(
                 query,
@@ -1514,8 +1472,7 @@ def register(
             if unknown:
                 return unknown
             query = (
-                "mutation DeleteNode($id: ID!, $nodeId: ID!) {"
-                "  playbookDeleteNode(id: $id, nodeId: $nodeId) { id } }"
+                "mutation DeleteNode($id: ID!, $nodeId: ID!) {  playbookDeleteNode(id: $id, nodeId: $nodeId) { id } }"
             )
             _, err = await _gql(query, {"id": playbook_id, "nodeId": node_id})
             if err:
@@ -1529,8 +1486,7 @@ def register(
             if unknown:
                 return unknown
             query = (
-                "mutation DeleteLink($id: ID!, $linkId: ID!) {"
-                "  playbookDeleteLink(id: $id, linkId: $linkId) { id } }"
+                "mutation DeleteLink($id: ID!, $linkId: ID!) {  playbookDeleteLink(id: $id, linkId: $linkId) { id } }"
             )
             _, err = await _gql(query, {"id": playbook_id, "linkId": link_id})
             if err:
@@ -1650,19 +1606,38 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "delete", "toggle",
-                            "execute", "duplicate", "components",
+                            "list",
+                            "get",
+                            "create",
+                            "delete",
+                            "toggle",
+                            "execute",
+                            "duplicate",
+                            "components",
                         ],
                         "description": "The operation to perform.",
                     },
-                    "playbook_id": {"type": "string", "description": "Playbook ID (get/delete/toggle/execute/duplicate)."},
+                    "playbook_id": {
+                        "type": "string",
+                        "description": "Playbook ID (get/delete/toggle/execute/duplicate).",
+                    },
                     "name": {"type": "string", "description": "Playbook name (create)."},
                     "description": {"type": "string", "description": "Playbook description (create)."},
-                    "running": {"type": "boolean", "description": "Desired running state for 'toggle' (true=start, false=stop)."},
+                    "running": {
+                        "type": "boolean",
+                        "description": "Desired running state for 'toggle' (true=start, false=stop).",
+                    },
                     "entity_id": {"type": "string", "description": "STIX entity ID to run the playbook on (execute)."},
                     "search": {"type": "string", "description": "Search term (list)."},
-                    "limit": {"type": "integer", "description": "Max results for 'list' (default 20, max 200).", "default": 20},
-                    "component_id": {"type": "string", "description": "With 'components': the component whose configuration schema to show."},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results for 'list' (default 20, max 200).",
+                        "default": 20,
+                    },
+                    "component_id": {
+                        "type": "string",
+                        "description": "With 'components': the component whose configuration schema to show.",
+                    },
                 },
                 "required": ["action"],
             },
@@ -1690,10 +1665,10 @@ def register(
                 "playbook run one at a time, so several may be sent in one turn. "
                 "IMPORTANT: node filters go INSIDE configuration under the 'filters' "
                 "key as a FilterGroup {mode, filters: [{key, values, operator, mode}], "
-                "filterGroups} - e.g. configuration='{\"create\": true, \"update\": "
-                "false, \"delete\": false, \"filters\": {\"mode\": \"and\", "
-                "\"filters\": [{\"key\": [\"entity_type\"], \"values\": [\"Report\"], "
-                "\"operator\": \"eq\", \"mode\": \"or\"}], \"filterGroups\": []}}'. "
+                'filterGroups} - e.g. configuration=\'{"create": true, "update": '
+                'false, "delete": false, "filters": {"mode": "and", '
+                '"filters": [{"key": ["entity_type"], "values": ["Report"], '
+                '"operator": "eq", "mode": "or"}], "filterGroups": []}}\'. '
                 "The tool validates the FilterGroup and stores it in the format "
                 "OpenCTI expects; invalid or missing filters on filtering components "
                 "are rejected instead of silently creating a broken node."
@@ -1718,19 +1693,34 @@ def register(
                     },
                     "playbook_id": {"type": "string", "description": "Playbook ID (required for all actions)."},
                     "name": {"type": "string", "description": "Node name (add_node/replace_node/insert_node)."},
-                    "component_id": {"type": "string", "description": "Component type id from action='components' (node actions)."},
+                    "component_id": {
+                        "type": "string",
+                        "description": "Component type id from action='components' (node actions).",
+                    },
                     "position_x": {"type": "number", "description": "Node X position on canvas.", "default": 0},
                     "position_y": {"type": "number", "description": "Node Y position on canvas.", "default": 0},
-                    "configuration": {"type": "string", "description": "Node configuration as a JSON string (optional). Stream/filter components take a 'filters' key holding a FilterGroup ({mode, filters, filterGroups}); the stream component also takes 'create'/'update'/'delete' booleans. Every property must have the type the component's configuration schema declares (read it with manage_opencti_playbook action='components' and component_id), or nothing is saved."},
+                    "configuration": {
+                        "type": "string",
+                        "description": "Node configuration as a JSON string (optional). Stream/filter components take a 'filters' key holding a FilterGroup ({mode, filters, filterGroups}); the stream component also takes 'create'/'update'/'delete' booleans. Every property must have the type the component's configuration schema declares (read it with manage_opencti_playbook action='components' and component_id), or nothing is saved.",
+                    },
                     "description": {"type": "string", "description": "Node description (optional)."},
                     "node_id": {"type": "string", "description": "Target node id (replace_node/delete_node)."},
                     "link_id": {"type": "string", "description": "Target link id (delete_link)."},
                     "from_node": {"type": "string", "description": "Source node id (add_link)."},
                     "from_port": {"type": "string", "description": "Source port id (add_link)."},
                     "to_node": {"type": "string", "description": "Target node id (add_link)."},
-                    "parent_node_id": {"type": "string", "description": "Parent node id (insert_node, or add_node to link the new node)."},
-                    "parent_port_id": {"type": "string", "description": "Parent port id (insert_node, or add_node with parent_node_id)."},
-                    "child_node_id": {"type": "string", "description": "Existing child node id to re-parent (insert_node)."},
+                    "parent_node_id": {
+                        "type": "string",
+                        "description": "Parent node id (insert_node, or add_node to link the new node).",
+                    },
+                    "parent_port_id": {
+                        "type": "string",
+                        "description": "Parent port id (insert_node, or add_node with parent_node_id).",
+                    },
+                    "child_node_id": {
+                        "type": "string",
+                        "description": "Existing child node id to re-parent (insert_node).",
+                    },
                     "positions": {
                         "type": "string",
                         "description": (

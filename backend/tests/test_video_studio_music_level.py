@@ -67,7 +67,9 @@ def test_a_levelled_bed_plays_six_db_under_the_voice_and_sixteen_once_ducked():
 
 
 def test_a_long_quiet_passage_of_the_track_is_a_finding_with_its_times():
-    level = music_level.measure(_blocks(lambda t: -60.0 if 10.0 <= t < 22.0 else -18.0, 40.0), duration=40.0, volume=0.5, duck_db=10.0)
+    level = music_level.measure(
+        _blocks(lambda t: -60.0 if 10.0 <= t < 22.0 else -18.0, 40.0), duration=40.0, volume=0.5, duck_db=10.0
+    )
     # Nothing is narrated: the master brings the music itself to -16 LUFS, its quiet passage stays quiet.
     assert level.integrated == pytest.approx(-16.0, abs=0.05) and level.under_voice is None and level.voice is None
     assert level.quiet == (pytest.approx(9.8), pytest.approx(22.1)) and level.quiet_seconds == pytest.approx(12.3)
@@ -75,7 +77,9 @@ def test_a_long_quiet_passage_of_the_track_is_a_finding_with_its_times():
     assert (problem.code, problem.at, problem.end) == ("quiet_stretch", pytest.approx(9.8), pytest.approx(22.1))
     assert "under -35 LUFS for 12.3 s (0:09.80-0:22.10)" in problem.message and "music.start" in problem.message
     # A short dip - a breath between two phrases, the fade at the end - is no finding.
-    short = music_level.measure(_blocks(lambda t: -60.0 if 10.0 <= t < 13.0 else -18.0, 40.0), duration=40.0, volume=0.5, duck_db=10.0)
+    short = music_level.measure(
+        _blocks(lambda t: -60.0 if 10.0 <= t < 13.0 else -18.0, 40.0), duration=40.0, volume=0.5, duck_db=10.0
+    )
     assert 0 < short.quiet_seconds < music_level.QUIET_SECONDS and short.problems() == []
 
 
@@ -142,7 +146,12 @@ def test_a_scene_preview_measures_its_own_span_timed_from_its_mp4():
 
 def test_the_tool_answer_says_the_music_line_of_the_audio_check():
     level = music_level.measure(
-        _blocks(_steady(-18.0), 30.0), duration=30.0, volume=0.5, duck_db=10.0, duck_windows=[(5.0, 25.0)], voice_windows=[(5.0, 25.0)]
+        _blocks(_steady(-18.0), 30.0),
+        duration=30.0,
+        volume=0.5,
+        duck_db=10.0,
+        duck_windows=[(5.0, 25.0)],
+        voice_windows=[(5.0, 25.0)],
     )
     text = render_checks.format_checks({"status": "passed", "audio": {"status": "passed", "music": level.summary()}})
     line = next(row for row in text.splitlines() if row.startswith("Music:"))
@@ -170,11 +179,23 @@ async def test_the_render_check_measures_the_bed_it_mixed_and_warns_on_a_quiet_s
     monkeypatch.setattr(audio_qc, "check_audio", heard)
     monkeypatch.setattr(frame_freeze, "check_frames", watched)
     monkeypatch.setattr(encoder, "momentary_loudness", loudness)
-    document = {"frames": 1200, "fps": 30, "duration": 40.0, "scenes": [{"id": "a", "start": 0.0}, {"id": "b", "start": 8.0}]}
+    document = {
+        "frames": 1200,
+        "fps": 30,
+        "duration": 40.0,
+        "scenes": [{"id": "a", "start": 0.0}, {"id": "b", "start": 8.0}],
+    }
     plan = SimpleNamespace(document=document, narration_spans={}, voice_windows=lambda **_: [], duration=40.0)
     bed = encoder.MusicTrack(str(tmp_path / "bed.wav"), 0.5, 10.0, ())
     checks = await render.check_render(
-        final_path="final.mp4", stem=None, plan=plan, media=render._Media(), size=(1280, 720), fps=30, workdir=tmp_path, music=bed
+        final_path="final.mp4",
+        stem=None,
+        plan=plan,
+        media=render._Media(),
+        size=(1280, 720),
+        fps=30,
+        workdir=tmp_path,
+        music=bed,
     )
     assert measured == [bed.path]
     section = checks.audio["music"]
@@ -189,7 +210,14 @@ async def test_the_render_check_measures_the_bed_it_mixed_and_warns_on_a_quiet_s
 
     monkeypatch.setattr(encoder, "momentary_loudness", broken)
     checks = await render.check_render(
-        final_path="final.mp4", stem=None, plan=plan, media=render._Media(), size=(1280, 720), fps=30, workdir=tmp_path, music=bed
+        final_path="final.mp4",
+        stem=None,
+        plan=plan,
+        media=render._Media(),
+        size=(1280, 720),
+        fps=30,
+        workdir=tmp_path,
+        music=bed,
     )
     assert "music" not in checks.audio and any("music's level was not measured" in note for note in checks.notes)
 
@@ -200,7 +228,13 @@ def _saved(**music) -> tuple[object, timeline.TimelinePlan]:
         "music": {"track": "deep-focus", **music},
         "scenes": [
             {"id": "open", "type": "title", "title": "Filigran", "duration": 4},
-            {"id": "talk", "type": "title", "title": "Why", "duration": 6, "narration": "We collect every signal and act."},
+            {
+                "id": "talk",
+                "type": "title",
+                "title": "Why",
+                "duration": 6,
+                "narration": "We collect every signal and act.",
+            },
         ],
     }
     spec = parse_video_spec(validate_video_spec(raw))

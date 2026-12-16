@@ -165,7 +165,9 @@ async def _agent_check(
         if after is not None:
             query = query.where(tuple_(FileAttachment.created_at, FileAttachment.id) > after)
         rows = (
-            await db.execute(query.order_by(FileAttachment.created_at, FileAttachment.id).limit(min(BATCH, limit - tally["count"])))
+            await db.execute(
+                query.order_by(FileAttachment.created_at, FileAttachment.id).limit(min(BATCH, limit - tally["count"]))
+            )
         ).all()
         if not rows:
             break

@@ -23,33 +23,33 @@ from scripts.check_model_capabilities import CapabilityCheckError, _validate_par
 
 
 def test_gpt_5_uses_completion_tokens_and_omits_temperature():
-    assert build_openai_generation_params(
-        "gpt-5-mini", temperature=0.2, max_tokens=512
-    ) == {"max_completion_tokens": 512}
+    assert build_openai_generation_params("gpt-5-mini", temperature=0.2, max_tokens=512) == {
+        "max_completion_tokens": 512
+    }
 
 
 def test_standard_openai_model_keeps_legacy_parameters():
-    assert build_openai_generation_params(
-        "gpt-4o", temperature=0.2, max_tokens=512
-    ) == {"temperature": 0.2, "max_tokens": 512}
+    assert build_openai_generation_params("gpt-4o", temperature=0.2, max_tokens=512) == {
+        "temperature": 0.2,
+        "max_tokens": 512,
+    }
 
 
 def test_unset_model_keeps_default_generation_parameters():
-    assert build_openai_generation_params(
-        None, temperature=0.2, max_tokens=512
-    ) == {"temperature": 0.2, "max_tokens": 512}
+    assert build_openai_generation_params(None, temperature=0.2, max_tokens=512) == {
+        "temperature": 0.2,
+        "max_tokens": 512,
+    }
 
 
 def test_gateway_prefixed_claude_model_omits_temperature():
-    assert build_openai_generation_params(
-        "anthropic/claude-sonnet-5", temperature=0.2, max_tokens=512
-    ) == {"max_tokens": 512}
+    assert build_openai_generation_params("anthropic/claude-sonnet-5", temperature=0.2, max_tokens=512) == {
+        "max_tokens": 512
+    }
 
 
 def test_gateway_prefixed_gpt_5_keeps_gateway_output_token_name():
-    assert build_openai_generation_params(
-        "openai/gpt-5-mini", temperature=0.2, max_tokens=512
-    ) == {"max_tokens": 512}
+    assert build_openai_generation_params("openai/gpt-5-mini", temperature=0.2, max_tokens=512) == {"max_tokens": 512}
 
 
 @pytest.mark.parametrize(
@@ -66,23 +66,17 @@ def test_haiku_5_is_not_sent_a_temperature(model: str):
     """claude-haiku-5-5 refuses a custom temperature with HTTP 400 (the gateway
     answers 502 provider_error), like the other 5.x models."""
     assert omit_temperature(model) is True
-    assert build_openai_generation_params(model, temperature=0.7, max_tokens=512) == {
-        "max_tokens": 512
-    }
+    assert build_openai_generation_params(model, temperature=0.7, max_tokens=512) == {"max_tokens": 512}
 
 
-@pytest.mark.parametrize(
-    "model", ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "anthropic/claude-haiku-4.5"]
-)
+@pytest.mark.parametrize("model", ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "anthropic/claude-haiku-4.5"])
 def test_haiku_4_still_takes_a_temperature(model: str):
     assert omit_temperature(model) is False
     params = build_openai_generation_params(model, temperature=0.7, max_tokens=512)
     assert params["temperature"] == 0.7
 
 
-@pytest.mark.parametrize(
-    "model", ["claude-haiku-4-5", "anthropic/claude-haiku-4.5", "us.anthropic.claude-haiku-4-5"]
-)
+@pytest.mark.parametrize("model", ["claude-haiku-4-5", "anthropic/claude-haiku-4.5", "us.anthropic.claude-haiku-4-5"])
 def test_claude_temperature_above_one_is_clamped(model: str):
     """Agents allow 0..2; Claude refuses ``temperature: range: 0..1`` (#11657)."""
     params = build_openai_generation_params(model, temperature=1.5, max_tokens=512)
@@ -114,9 +108,7 @@ def test_bedrock_regional_prefixed_claude_omits_temperature():
         ("gpt-4.1", False),
     ],
 )
-def test_a_dotted_gateway_version_takes_the_rule_of_its_model(
-    model: str, no_temperature: bool
-):
+def test_a_dotted_gateway_version_takes_the_rule_of_its_model(model: str, no_temperature: bool):
     """OpenRouter spells Claude versions with a dot: ``claude-opus-4.7`` must
     not miss the Opus 4.7 rule and be sent a temperature it refuses."""
     assert omit_temperature(model) is no_temperature
@@ -150,9 +142,9 @@ async def test_bedrock_chat_default_model_omits_temperature():
 
 
 def test_gpt_6_omits_temperature_while_using_completion_tokens():
-    assert build_openai_generation_params(
-        "gpt-6-mini", temperature=0.2, max_tokens=512
-    ) == {"max_completion_tokens": 512}
+    assert build_openai_generation_params("gpt-6-mini", temperature=0.2, max_tokens=512) == {
+        "max_completion_tokens": 512
+    }
 
 
 @pytest.mark.parametrize(
@@ -172,15 +164,14 @@ def test_gpt_6_luna_is_sent_none_with_tools(model: str):
 
 @pytest.mark.parametrize("model", ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"])
 def test_gpt_6_1_and_astra_omit_the_temperature_they_refuse(model):
-    assert build_openai_generation_params(model, temperature=0.0, max_tokens=512) == {
-        "max_completion_tokens": 512
-    }
+    assert build_openai_generation_params(model, temperature=0.0, max_tokens=512) == {"max_completion_tokens": 512}
 
 
 def test_chatgpt_model_keeps_temperature_with_completion_tokens():
-    assert build_openai_generation_params(
-        "chatgpt-4o-latest", temperature=0.2, max_tokens=512
-    ) == {"temperature": 0.2, "max_completion_tokens": 512}
+    assert build_openai_generation_params("chatgpt-4o-latest", temperature=0.2, max_tokens=512) == {
+        "temperature": 0.2,
+        "max_completion_tokens": 512,
+    }
 
 
 @pytest.mark.parametrize(
@@ -202,15 +193,13 @@ def test_every_rule_sends_exactly_one_output_token_parameter(model: str | None):
 
 
 def test_capability_check_accepts_matching_gateway_metadata():
-    assert _validate_parameters(
-        "openrouter", "openai/gpt-5-mini", ["max_tokens"]
-    ) == []
+    assert _validate_parameters("openrouter", "openai/gpt-5-mini", ["max_tokens"]) == []
 
 
 def test_capability_check_reports_unsupported_output_token_parameter():
-    assert _validate_parameters(
-        "openrouter", "gpt-5-mini", ["max_tokens"]
-    ) == ["static rules require unsupported parameter: max_completion_tokens"]
+    assert _validate_parameters("openrouter", "gpt-5-mini", ["max_tokens"]) == [
+        "static rules require unsupported parameter: max_completion_tokens"
+    ]
 
 
 def test_capability_check_rejects_missing_output_token_parameter():
@@ -228,9 +217,9 @@ def test_capability_check_rejects_missing_output_token_parameter():
 
 
 def test_capability_check_reports_temperature_drift():
-    assert _validate_parameters(
-        "anthropic", "claude-sonnet-5", ["max_tokens", "temperature"]
-    ) == ["static rules omit temperature but provider advertises it"]
+    assert _validate_parameters("anthropic", "claude-sonnet-5", ["max_tokens", "temperature"]) == [
+        "static rules omit temperature but provider advertises it"
+    ]
 
 
 def test_gateway_prefixed_claude_enables_adaptive_thinking_defaults():
@@ -345,9 +334,7 @@ def test_thinking_rules_follow_anthropics_model_matrix(
         (None, False, None),
     ],
 )
-def test_thinking_off_form_and_its_effort_ceiling(
-    model: str | None, between_tools: bool, ceiling: str | None
-):
+def test_thinking_off_form_and_its_effort_ceiling(model: str | None, between_tools: bool, ceiling: str | None):
     """Sonnet 5.5 refuses ``disabled`` and turns up-front thinking off with
     ``between_tools``, refused above effort ``high``; Opus 5 accepts
     ``disabled`` at ``high`` or below only."""
@@ -402,9 +389,7 @@ def test_forced_tool_choice_and_bedrock_structured_outputs(model: str | None, so
         (None, "max", "max"),
     ],
 )
-def test_effort_steps_down_to_a_level_the_model_accepts(
-    model: str | None, requested: str | None, sent: str | None
-):
+def test_effort_steps_down_to_a_level_the_model_accepts(model: str | None, requested: str | None, sent: str | None):
     """An effort level a model does not take is an HTTP 400, which the router
     answered by failing the call over to another model."""
     assert supported_effort(model, requested) == sent
@@ -472,10 +457,13 @@ def test_checker_rejects_missing_anthropic_capabilities(monkeypatch):
     from scripts.check_model_capabilities import CapabilityCheckError, _load_parameters
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    with patch(
-        "scripts.check_model_capabilities._load_catalog_model",
-        return_value={"id": "claude-sonnet-5"},
-    ), pytest.raises(CapabilityCheckError, match="did not publish capabilities"):
+    with (
+        patch(
+            "scripts.check_model_capabilities._load_catalog_model",
+            return_value={"id": "claude-sonnet-5"},
+        ),
+        pytest.raises(CapabilityCheckError, match="did not publish capabilities"),
+    ):
         _load_parameters("anthropic", "claude-sonnet-5")
 
 
@@ -497,9 +485,7 @@ def test_checker_follows_anthropic_catalog_pagination(monkeypatch):
 
     monkeypatch.setattr("scripts.check_model_capabilities._get_json", load_json)
 
-    metadata = _load_catalog_model(
-        "https://api.anthropic.com/v1/models", "claude-sonnet-5"
-    )
+    metadata = _load_catalog_model("https://api.anthropic.com/v1/models", "claude-sonnet-5")
 
     assert metadata["id"] == "claude-sonnet-5"
     assert urls == [

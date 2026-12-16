@@ -142,7 +142,9 @@ REFUSALS_INSIDE_A_200 = [
         {"error": "bad_refresh_token", "error_description": "The refresh token passed is incorrect or expired."},
         id="github",
     ),
-    pytest.param("error=bad_refresh_token&error_description=The+refresh+token+passed+is+incorrect+or+expired.", id="github-form"),
+    pytest.param(
+        "error=bad_refresh_token&error_description=The+refresh+token+passed+is+incorrect+or+expired.", id="github-form"
+    ),
     pytest.param({"ok": False, "error": "invalid_refresh_token"}, id="slack"),
     pytest.param({"ok": False, "error": "bad_client_secret"}, id="slack-client"),
 ]
@@ -551,7 +553,9 @@ async def test_a_refresh_that_outlived_its_lock_cannot_leave_the_integration_mar
             return response
 
     endpoint = _SlowFirstAnswer()
-    monkeypatch.setattr(integration_tools.httpx, "AsyncClient", type("_Client", (_ChatHttpClient,), {"endpoint": endpoint}))
+    monkeypatch.setattr(
+        integration_tools.httpx, "AsyncClient", type("_Client", (_ChatHttpClient,), {"endpoint": endpoint})
+    )
 
     chat = asyncio.create_task(_chat_refresh(world, world.row.read()))
     await endpoint.first_rotated.wait()

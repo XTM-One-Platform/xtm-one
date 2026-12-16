@@ -38,9 +38,7 @@ def _patch_token(monkeypatch) -> None:
     """Stub the JWT mint so the test pins the redirect *format* without
     depending on the signing configuration (``settings.secret_key``).
     """
-    monkeypatch.setattr(
-        auth_sso_module, "create_access_token", lambda _uid: FAKE_JWT
-    )
+    monkeypatch.setattr(auth_sso_module, "create_access_token", lambda _uid: FAKE_JWT)
 
 
 def test_redirect_puts_token_in_fragment(monkeypatch):
@@ -96,9 +94,7 @@ def test_mfa_challenge_redirect_obeys_the_same_fragment_rule(monkeypatch):
     from app.services import mfa
 
     secret = mfa.generate_secret()
-    user = SimpleNamespace(
-        id=uuid.uuid4(), mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret)
-    )
+    user = SimpleNamespace(id=uuid.uuid4(), mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
 
     url = _build_frontend_redirect(user, provider="saml")
 

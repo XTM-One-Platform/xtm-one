@@ -68,9 +68,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The LiteLLM file read when neither the administrator nor the deployment names one.
-DEFAULT_SOURCE_URL = (
-    "https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
-)
+DEFAULT_SOURCE_URL = "https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json"
 
 #: The fields of a catalog entry the platform reads at runtime.
 CATALOG_FIELDS: tuple[str, ...] = ("mode", "max_input_tokens", "max_output_tokens", "max_tokens")
@@ -226,9 +224,7 @@ async def fetch_source(raw_url: str) -> tuple[dict[str, Any], str]:
     except (UnicodeDecodeError, ValueError) as exc:
         raise ModelCatalogSourceError("The file is not valid JSON.") from exc
     if not looks_like_litellm_map(raw):
-        raise ModelCatalogSourceError(
-            "The file is not a LiteLLM model map (model_prices_and_context_window.json)."
-        )
+        raise ModelCatalogSourceError("The file is not a LiteLLM model map (model_prices_and_context_window.json).")
     return raw, hashlib.sha256(bytes(body)).hexdigest()
 
 

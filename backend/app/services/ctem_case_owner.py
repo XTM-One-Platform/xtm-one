@@ -711,6 +711,7 @@ async def _case_assets(
                     exclude.setdefault(asset_id, set()).add(g)
     return list(dict.fromkeys(asset_of.values())), rank, exclude
 
+
 def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: str | None = None) -> Any:
     """The ``owner`` case event a routing writes: the reason, and the routing version and contributors as evidence.
 

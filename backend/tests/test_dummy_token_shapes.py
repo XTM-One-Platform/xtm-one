@@ -25,10 +25,7 @@ _NO_STATIC_TOOLS = {"openapi"}
 
 
 def _tool_names(builder, provider: str) -> list[str]:
-    return [
-        d.name
-        for d in builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
-    ]
+    return [d.name for d in builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)]
 
 
 @pytest.mark.parametrize("provider", sorted(set(PROVIDER_TOOLS) - _NO_STATIC_TOOLS))

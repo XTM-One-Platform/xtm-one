@@ -36,7 +36,9 @@ _TABLE = "custom_dashboard_source_snapshots"
 def _has_table(conn: sa.engine.Connection, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"),
+            sa.text(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
+            ),
             {"n": name},
         ).scalar()
     )
@@ -72,9 +74,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("dashboard_id", "source_id", name="uq_custom_dashboard_source_snapshot"),
         if_not_exists=True,
     )
-    op.create_index(
-        "ix_custom_dashboard_source_snapshots_dashboard_id", _TABLE, ["dashboard_id"], if_not_exists=True
-    )
+    op.create_index("ix_custom_dashboard_source_snapshots_dashboard_id", _TABLE, ["dashboard_id"], if_not_exists=True)
     op.create_index("ix_custom_dashboard_source_snapshots_due_at", _TABLE, ["due_at"], if_not_exists=True)
     op.create_index("ix_custom_dashboard_source_snapshots_trigger", _TABLE, ["trigger"], if_not_exists=True)
 

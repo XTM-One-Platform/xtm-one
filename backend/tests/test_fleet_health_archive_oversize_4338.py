@@ -123,9 +123,9 @@ def test_the_detection_desk_archive_bound_is_under_the_soft_limit():
 
 
 def test_the_detection_desk_persona_names_its_archive_and_its_bound():
-    text = (
-        Path(desk.__file__).parent / "seed_data" / "agent_persona" / f"{desk.ORCHESTRATOR}.md"
-    ).read_text(encoding="utf-8")
+    text = (Path(desk.__file__).parent / "seed_data" / "agent_persona" / f"{desk.ORCHESTRATOR}.md").read_text(
+        encoding="utf-8"
+    )
     assert f"`{desk.STATE_ARCHIVE_KEY}`" in text
     assert f"max_chars {desk.STATE_ARCHIVE_RETENTION['max_chars']}" in text
     assert f'"{desk.STATE_ARCHIVE_TERMINAL}"' in text

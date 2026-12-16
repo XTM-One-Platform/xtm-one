@@ -86,9 +86,7 @@ def _resolved_stdio_command(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_connection_connect_failure_closes_entered_contexts(
-    monkeypatch, _resolved_stdio_command
-):
+async def test_mcp_connection_connect_failure_closes_entered_contexts(monkeypatch, _resolved_stdio_command):
     events: list[str] = []
 
     @asynccontextmanager
@@ -130,9 +128,7 @@ async def test_mcp_connection_connect_failure_closes_entered_contexts(
 
 
 @pytest.mark.asyncio
-async def test_mcp_connection_connect_cancelled_closes_entered_contexts(
-    monkeypatch, _resolved_stdio_command
-):
+async def test_mcp_connection_connect_cancelled_closes_entered_contexts(monkeypatch, _resolved_stdio_command):
     """Regression for the cross-task cancel-scope teardown bug.
 
     Uses Python 3.11+ task-cancellation semantics — `Task.cancel()`
@@ -181,9 +177,7 @@ async def test_mcp_connection_connect_cancelled_closes_entered_contexts(
             assert connect_task, "connect_task fixture must be populated"
             connect_task[0].cancel()
             await asyncio.sleep(0)
-            raise AssertionError(
-                "initialize() should have observed the cancellation at the checkpoint"
-            )
+            raise AssertionError("initialize() should have observed the cancellation at the checkpoint")
 
     monkeypatch.setattr(mcp_client, "stdio_client", fake_stdio_client)
     monkeypatch.setattr(mcp_client, "ClientSession", FakeSession)
@@ -387,42 +381,29 @@ async def test_connect_success_resets_counter(monkeypatch, _succeeding_transport
 
 
 @pytest.mark.asyncio
-async def test_connect_failure_escalates_log_at_threshold(
-    monkeypatch, caplog, _failing_transport
-):
+async def test_connect_failure_escalates_log_at_threshold(monkeypatch, caplog, _failing_transport):
     """An ERROR-level escalation appears once the counter reaches the threshold."""
     import logging
 
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD)
 
     manager = mcp_client.MCPManager()
-    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(
-        ConnectionError
-    ):
+    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(ConnectionError):
         await manager.connect_server(_stdio_config())
 
-    assert any(
-        "consecutive" in rec.message and rec.levelno == logging.ERROR
-        for rec in caplog.records
-    ), "Expected an ERROR-level 'consecutive' message at threshold"
+    assert any("consecutive" in rec.message and rec.levelno == logging.ERROR for rec in caplog.records), (
+        "Expected an ERROR-level 'consecutive' message at threshold"
+    )
 
 
 @pytest.mark.asyncio
-async def test_connect_failure_below_threshold_no_error_log(
-    monkeypatch, caplog, _failing_transport
-):
+async def test_connect_failure_below_threshold_no_error_log(monkeypatch, caplog, _failing_transport):
     import logging
 
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD - 1
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD - 1)
 
     manager = mcp_client.MCPManager()
-    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(
-        ConnectionError
-    ):
+    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(ConnectionError):
         await manager.connect_server(_stdio_config())
 
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
@@ -430,22 +411,16 @@ async def test_connect_failure_below_threshold_no_error_log(
 
 
 @pytest.mark.asyncio
-async def test_connect_failure_past_threshold_is_rate_limited(
-    monkeypatch, caplog, _failing_transport
-):
+async def test_connect_failure_past_threshold_is_rate_limited(monkeypatch, caplog, _failing_transport):
     """One failure past the threshold must NOT log ERROR again — the
     escalation re-alerts only every _MCP_FAILURE_REALERT_EVERY failures,
     otherwise a multi-day outage reintroduces the per-run ERROR noise."""
     import logging
 
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD + 1
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD + 1)
 
     manager = mcp_client.MCPManager()
-    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(
-        ConnectionError
-    ):
+    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(ConnectionError):
         await manager.connect_server(_stdio_config())
 
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
@@ -527,9 +502,7 @@ async def test_connect_failure_key_falls_back_to_name(monkeypatch, _failing_tran
 
 
 @pytest.mark.asyncio
-async def test_lazy_cached_connect_failure_increments_counter(
-    monkeypatch, _failing_transport
-):
+async def test_lazy_cached_connect_failure_increments_counter(monkeypatch, _failing_transport):
     """The lazy cached-tools path (execute_tool connecting on first use)
     hits the same counter — this is the path the LearnWorlds incident
     actually exercised, so it must not bypass the escalation."""
@@ -544,9 +517,7 @@ async def test_lazy_cached_connect_failure_increments_counter(
     )
     assert [t.name for t in tools] == ["cached_tool"]
 
-    result = await manager.execute_tool(
-        ToolCall(id="call-1", name="cached_tool", arguments={})
-    )
+    result = await manager.execute_tool(ToolCall(id="call-1", name="cached_tool", arguments={}))
 
     assert result.is_error
     assert recorded == ["lazy-uuid"]
@@ -670,15 +641,11 @@ async def test_record_mcp_connection_failure_single_atomic_round_trip():
 
 
 @pytest.mark.asyncio
-async def test_connect_failure_escalation_uses_duration_when_sustained(
-    monkeypatch, caplog, _failing_transport
-):
+async def test_connect_failure_escalation_uses_duration_when_sustained(monkeypatch, caplog, _failing_transport):
     """>= 24 h outage: the ERROR log leads with the human-readable duration."""
     import logging
 
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD)
 
     async def _fake_hours(_key: str) -> int:
         return 72
@@ -686,30 +653,21 @@ async def test_connect_failure_escalation_uses_duration_when_sustained(
     monkeypatch.setattr(mcp_client, "get_mcp_failure_hours", _fake_hours)
 
     manager = mcp_client.MCPManager()
-    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(
-        ConnectionError
-    ):
+    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(ConnectionError):
         await manager.connect_server(_stdio_config())
 
-    error_messages = [
-        rec.getMessage() for rec in caplog.records if rec.levelno == logging.ERROR
-    ]
-    assert any(
-        "unreachable for 3 days" in msg and "sustained outage" in msg
-        for msg in error_messages
-    ), f"Expected a duration-aware sustained-outage ERROR, got: {error_messages}"
+    error_messages = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.ERROR]
+    assert any("unreachable for 3 days" in msg and "sustained outage" in msg for msg in error_messages), (
+        f"Expected a duration-aware sustained-outage ERROR, got: {error_messages}"
+    )
 
 
 @pytest.mark.asyncio
-async def test_connect_failure_escalation_stays_count_based_below_24h(
-    monkeypatch, caplog, _failing_transport
-):
+async def test_connect_failure_escalation_stays_count_based_below_24h(monkeypatch, caplog, _failing_transport):
     """< 24 h outage: the ERROR log keeps the legacy count-based wording."""
     import logging
 
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD)
 
     async def _fake_hours(_key: str) -> int:
         return 5
@@ -717,14 +675,10 @@ async def test_connect_failure_escalation_stays_count_based_below_24h(
     monkeypatch.setattr(mcp_client, "get_mcp_failure_hours", _fake_hours)
 
     manager = mcp_client.MCPManager()
-    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(
-        ConnectionError
-    ):
+    with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"), pytest.raises(ConnectionError):
         await manager.connect_server(_stdio_config())
 
-    error_messages = [
-        rec.getMessage() for rec in caplog.records if rec.levelno == logging.ERROR
-    ]
+    error_messages = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.ERROR]
     assert any("consecutive" in msg for msg in error_messages)
     assert not any("sustained outage" in msg for msg in error_messages)
 
@@ -864,9 +818,7 @@ class _FakeCallToolSession:
         return _FakeCallToolResult(self._result_text)
 
 
-def _connected_mcp_connection(
-    session, config: mcp_client.MCPServerRuntime | None = None
-) -> mcp_client.MCPConnection:
+def _connected_mcp_connection(session, config: mcp_client.MCPServerRuntime | None = None) -> mcp_client.MCPConnection:
     """Build an MCPConnection wired to a fake session.
 
     Pass *config* when the test cares about config-derived state
@@ -908,10 +860,7 @@ async def test_execute_tool_hands_the_servers_error_to_the_model_as_it_is():
     accepts, reaches the model with the tool's parameter reference."""
     from app.tools.base import ToolCall
 
-    error = (
-        "McpError: { \"error\": \"select: column 'return_rate' not found. "
-        "Available columns: keyword, sum_traffic\" }"
-    )
+    error = 'McpError: { "error": "select: column \'return_rate\' not found. Available columns: keyword, sum_traffic" }'
     session = _FakeCallToolSession([Exception(error)])
     conn = _connected_mcp_connection(session)
     call = ToolCall(id="c-1", name="site-explorer", arguments={"select": ["return_rate"], "limit": 500})
@@ -953,16 +902,10 @@ async def test_execute_tool_auth_failure_increments_counter(monkeypatch):
     from app.tools.base import ToolCall
 
     recorded, reset = _track_auth_counters(monkeypatch)
-    session = _FakeCallToolSession(
-        [Exception("Authentication Failed: Requires authentication")]
-    )
-    conn = _connected_mcp_connection(
-        session, _stdio_config(server_id="srv-github-123")
-    )
+    session = _FakeCallToolSession([Exception("Authentication Failed: Requires authentication")])
+    conn = _connected_mcp_connection(session, _stdio_config(server_id="srv-github-123"))
 
-    result = await conn.execute_tool(
-        ToolCall(id="c-10", name="search_code", arguments={})
-    )
+    result = await conn.execute_tool(ToolCall(id="c-10", name="search_code", arguments={}))
 
     assert result.is_error
     assert recorded == ["srv-github-123"]
@@ -976,13 +919,9 @@ async def test_execute_tool_non_auth_failure_does_not_increment_auth_counter(mon
 
     recorded, reset = _track_auth_counters(monkeypatch)
     session = _FakeCallToolSession([Exception("Internal server error")])
-    conn = _connected_mcp_connection(
-        session, _stdio_config(server_id="srv-github-123")
-    )
+    conn = _connected_mcp_connection(session, _stdio_config(server_id="srv-github-123"))
 
-    result = await conn.execute_tool(
-        ToolCall(id="c-11", name="search_code", arguments={})
-    )
+    result = await conn.execute_tool(ToolCall(id="c-11", name="search_code", arguments={}))
 
     assert result.is_error
     assert recorded == [], "non-auth error must not increment auth counter"
@@ -996,13 +935,9 @@ async def test_execute_tool_success_resets_auth_counter(monkeypatch):
 
     recorded, reset = _track_auth_counters(monkeypatch)
     session = _FakeCallToolSession([])
-    conn = _connected_mcp_connection(
-        session, _stdio_config(server_id="srv-github-123")
-    )
+    conn = _connected_mcp_connection(session, _stdio_config(server_id="srv-github-123"))
 
-    result = await conn.execute_tool(
-        ToolCall(id="c-12", name="search_code", arguments={})
-    )
+    result = await conn.execute_tool(ToolCall(id="c-12", name="search_code", arguments={}))
 
     assert not result.is_error
     assert reset == ["srv-github-123"]
@@ -1010,9 +945,7 @@ async def test_execute_tool_success_resets_auth_counter(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_auth_failure_escalates_log_at_threshold(
-    monkeypatch, caplog
-):
+async def test_execute_tool_auth_failure_escalates_log_at_threshold(monkeypatch, caplog):
     """An additional ERROR-level escalation appears when the auth failure count
     reaches the threshold."""
     import logging
@@ -1023,9 +956,7 @@ async def test_execute_tool_auth_failure_escalates_log_at_threshold(
     )
     from app.tools.base import ToolCall
 
-    session = _FakeCallToolSession(
-        [Exception("Authentication Failed: Requires authentication")]
-    )
+    session = _FakeCallToolSession([Exception("Authentication Failed: Requires authentication")])
     conn = _connected_mcp_connection(
         session,
         mcp_client.MCPServerRuntime(
@@ -1041,17 +972,13 @@ async def test_execute_tool_auth_failure_escalates_log_at_threshold(
         await conn.execute_tool(ToolCall(id="c-13", name="search_code", arguments={}))
 
     assert any(
-        "consecutive" in rec.message
-        and "credential" in rec.message
-        and rec.levelno == logging.ERROR
+        "consecutive" in rec.message and "credential" in rec.message and rec.levelno == logging.ERROR
         for rec in caplog.records
     ), "Expected an ERROR-level credential-rotation escalation at threshold"
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_auth_failure_below_threshold_no_extra_error_log(
-    monkeypatch, caplog
-):
+async def test_execute_tool_auth_failure_below_threshold_no_extra_error_log(monkeypatch, caplog):
     """Below the threshold only the standard logger.exception fires — no extra
     escalation ERROR for auth failures."""
     import logging
@@ -1062,9 +989,7 @@ async def test_execute_tool_auth_failure_below_threshold_no_extra_error_log(
     )
     from app.tools.base import ToolCall
 
-    session = _FakeCallToolSession(
-        [Exception("Authentication Failed: Requires authentication")]
-    )
+    session = _FakeCallToolSession([Exception("Authentication Failed: Requires authentication")])
     conn = _connected_mcp_connection(
         session,
         mcp_client.MCPServerRuntime(
@@ -1078,11 +1003,7 @@ async def test_execute_tool_auth_failure_below_threshold_no_extra_error_log(
     with caplog.at_level(logging.ERROR, logger="app.tools.mcp_client"):
         await conn.execute_tool(ToolCall(id="c-14", name="search_code", arguments={}))
 
-    escalation_errors = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.ERROR and "consecutive" in r.message
-    ]
+    escalation_errors = [r for r in caplog.records if r.levelno == logging.ERROR and "consecutive" in r.message]
     assert not escalation_errors, "Expected no auth-escalation ERROR below threshold"
 
 
@@ -1156,9 +1077,7 @@ def _track_circuit(monkeypatch):
 @pytest.mark.asyncio
 async def test_circuit_opens_at_threshold(monkeypatch, _failing_transport):
     """Circuit is opened when the failure count reaches the threshold."""
-    _track_counters(
-        monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD
-    )
+    _track_counters(monkeypatch, count_on_failure=mcp_client._MCP_PERSISTENT_FAILURE_THRESHOLD)
     opened, closed = _track_circuit(monkeypatch)
 
     manager = mcp_client.MCPManager()
@@ -1286,9 +1205,7 @@ async def test_test_connection_bypasses_circuit(monkeypatch, _succeeding_transpo
 
 
 @pytest.mark.asyncio
-async def test_connect_server_force_bypasses_circuit(
-    monkeypatch, _succeeding_transport
-):
+async def test_connect_server_force_bypasses_circuit(monkeypatch, _succeeding_transport):
     """connect_server(force=True) reaches the wire even when the circuit is
     open — the admin test-tool endpoint relies on this so an explicit
     user-initiated test is never silently skipped during a cooldown."""

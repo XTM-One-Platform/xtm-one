@@ -437,9 +437,7 @@ async def open_artifact_in_chat(
         assignment_run_id=None,
         source=PERSON_REVISION_SOURCE,
     )
-    return ArtifactChatResponse(
-        conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True
-    )
+    return ArtifactChatResponse(conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True)
 
 
 @router.get("/artifacts/frame", include_in_schema=False)

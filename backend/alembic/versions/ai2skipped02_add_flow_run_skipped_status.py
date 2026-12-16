@@ -26,10 +26,7 @@ depends_on: str | Sequence[str] | None = None
 _TABLE = "flow_runs"
 _CONSTRAINT = "ck_flow_runs_status"
 _WITHOUT = "status IN ('pending','running','awaiting','completed','failed','cancelled')"
-_WITH = (
-    "status IN ('pending','running','awaiting','completed','failed',"
-    "'cancelled','skipped')"
-)
+_WITH = "status IN ('pending','running','awaiting','completed','failed','cancelled','skipped')"
 
 
 def _has_constraint(conn, table: str, name: str) -> bool:
@@ -47,10 +44,7 @@ def _allows_skipped(conn) -> bool:
     is a hard failure.
     """
     row = conn.execute(
-        sa.text(
-            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-            "WHERE conname = :name"
-        ),
+        sa.text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = :name"),
         {"name": _CONSTRAINT},
     ).scalar()
     return bool(row) and "skipped" in row
@@ -85,9 +79,7 @@ def downgrade() -> None:
     # Any row already recorded as skipped would violate the narrower
     # constraint, so retire those first. They are held-back runs that never
     # executed a step, so cancelled is the closest surviving truth.
-    conn.execute(
-        sa.text("UPDATE flow_runs SET status = 'cancelled' WHERE status = 'skipped'")
-    )
+    conn.execute(sa.text("UPDATE flow_runs SET status = 'cancelled' WHERE status = 'skipped'"))
     if _has_constraint(conn, _TABLE, _CONSTRAINT):
         op.drop_constraint(_CONSTRAINT, _TABLE, type_="check")
     # Narrowing, so unlike the upgrade this scan can genuinely reject a row —

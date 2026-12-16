@@ -63,9 +63,7 @@ class _Recorder:
     async def __call__(self, _client, method, url, _provider, action, **kwargs):
         self.calls.append({"method": method, "url": url, "action": action, **kwargs})
         result = self._router(method, url)
-        payload, status = (
-            result if isinstance(result, tuple) else (result, 200)
-        )
+        payload, status = result if isinstance(result, tuple) else (result, 200)
         resp = _StubResponse(payload, status)
         if 200 <= status < 300:
             return resp, None
@@ -99,9 +97,7 @@ def _build_v2(
     recorder = _Recorder(router)
     monkeypatch.setattr(dp, "safe_request", recorder)
     executor = CallableToolExecutor()
-    token = "||".join(
-        ["https://api.doppel.com", "", "", "", client_id, client_secret]
-    )
+    token = "||".join(["https://api.doppel.com", "", "", "", client_id, client_secret])
     build_tools(token=token, executor=executor)
     return executor, recorder
 
@@ -117,12 +113,8 @@ def test_doppel_api_base_defaults_and_trims_version_suffix():
     # A pasted versioned base never produces a doubled /v1/v1 (or /v2/v2) path.
     assert doppel_api_base("https://api.doppel.com/v1") == "https://api.doppel.com"
     assert doppel_api_base("https://api.doppel.com/v2") == "https://api.doppel.com"
-    assert doppel_api_base("https://proxy.example.com/V1/") == (
-        "https://proxy.example.com"
-    )
-    assert doppel_api_base("https://proxy.example.com/V2/") == (
-        "https://proxy.example.com"
-    )
+    assert doppel_api_base("https://proxy.example.com/V1/") == ("https://proxy.example.com")
+    assert doppel_api_base("https://proxy.example.com/V2/") == ("https://proxy.example.com")
 
 
 def test_build_doppel_headers_strips_and_omits_optional():
@@ -166,9 +158,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
 
 
 def test_all_tools_use_doppel_source_and_sorted_priority():
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor()
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor())
     assert all(t.source == "integration:doppel" for t in tools)
     priorities = {t.name: t.priority for t in tools}
     assert priorities["list_doppel_alerts"] == 0
@@ -251,9 +241,7 @@ async def test_list_alerts_no_hint_on_last_page(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="list_doppel_alerts", arguments={"page": 2})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="list_doppel_alerts", arguments={"page": 2}))
     assert not result.is_error
     assert "page=" not in result.content.replace("page_size", "")
 
@@ -292,9 +280,7 @@ async def test_list_alerts_guards_enums_and_sort_pairing(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_alert_requires_exactly_one_identifier(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    neither = await executor.execute_tool(
-        ToolCall(id="c5", name="get_doppel_alert", arguments={})
-    )
+    neither = await executor.execute_tool(ToolCall(id="c5", name="get_doppel_alert", arguments={}))
     assert "exactly one" in neither.content
     both = await executor.execute_tool(
         ToolCall(
@@ -306,9 +292,7 @@ async def test_get_alert_requires_exactly_one_identifier(monkeypatch):
     assert "exactly one" in both.content
     # Whitespace-only identifiers count as missing (get + update): the XOR
     # guard fires instead of sending an invalid identifier to the API.
-    ws_get = await executor.execute_tool(
-        ToolCall(id="c6b", name="get_doppel_alert", arguments={"alert_id": "   "})
-    )
+    ws_get = await executor.execute_tool(ToolCall(id="c6b", name="get_doppel_alert", arguments={"alert_id": "   "}))
     assert "exactly one" in ws_get.content
     ws_update = await executor.execute_tool(
         ToolCall(
@@ -358,9 +342,7 @@ async def test_get_alert_formats_detail(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c7", name="get_doppel_alert", arguments={"alert_id": "ACM-1234"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c7", name="get_doppel_alert", arguments={"alert_id": "ACM-1234"}))
     assert not result.is_error
     assert "Alert: ACM-1234" in result.content
     assert "Phishing domain impersonating" in result.content
@@ -386,13 +368,7 @@ async def test_get_alert_renders_queue_movement_justification(monkeypatch):
                     "type": "queue_state_change",
                     "value": "taken_down",
                     "changed_by": "analyst@company.com",
-                    "metadata": {
-                        "queue_movement": {
-                            "justification": (
-                                "Registrar confirmed the takedown request."
-                            )
-                        }
-                    },
+                    "metadata": {"queue_movement": {"justification": ("Registrar confirmed the takedown request.")}},
                 },
                 # Entry without queue metadata: no justification line.
                 {
@@ -406,14 +382,9 @@ async def test_get_alert_renders_queue_movement_justification(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c7c", name="get_doppel_alert", arguments={"alert_id": "ACM-77"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c7c", name="get_doppel_alert", arguments={"alert_id": "ACM-77"}))
     assert not result.is_error
-    assert (
-        "Justification: Registrar confirmed the takedown request."
-        in result.content
-    )
+    assert "Justification: Registrar confirmed the takedown request." in result.content
     # Exactly one justification line: the malformed metadata is ignored.
     assert result.content.count("Justification:") == 1
 
@@ -422,12 +393,8 @@ async def test_get_alert_renders_queue_movement_justification(monkeypatch):
 async def test_get_alert_404_reports_not_found(monkeypatch):
     # A 404 is an expected lookup miss (not a generic HTTP error): the tool
     # must return the friendly "not found" message.
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: ({"message": "Alert not found."}, 404)
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="c7b", name="get_doppel_alert", arguments={"alert_id": "ACM-404"})
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: ({"message": "Alert not found."}, 404))
+    result = await executor.execute_tool(ToolCall(id="c7b", name="get_doppel_alert", arguments={"alert_id": "ACM-404"}))
     assert not result.is_error
     assert result.content == "Alert ACM-404 not found."
     assert recorder.calls[0]["expected_statuses"] == {404}
@@ -542,9 +509,7 @@ async def test_update_alert_body_and_identifier_params(monkeypatch):
 async def test_update_alert_guards(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     no_fields = await executor.execute_tool(
-        ToolCall(
-            id="c12", name="update_doppel_alert", arguments={"alert_id": "ACM-1"}
-        )
+        ToolCall(id="c12", name="update_doppel_alert", arguments={"alert_id": "ACM-1"})
     )
     assert "at least one field" in no_fields.content
     lonely_tag = await executor.execute_tool(
@@ -670,7 +635,9 @@ async def test_manage_alert_files_guards(monkeypatch):
         )
     )
     inside, outside = fenced_and_open(bad_ext.content)
-    assert outside.startswith("Error: the extension of the evidence file (its name is below) is not supported by Doppel.")
+    assert outside.startswith(
+        "Error: the extension of the evidence file (its name is below) is not supported by Doppel."
+    )
     assert "Name: payload.bat" in inside.splitlines()
     no_name_text = await executor.execute_tool(
         ToolCall(
@@ -725,9 +692,7 @@ async def test_manage_alert_files_upload_text_body(monkeypatch):
     entry = body["files"][0]
     assert entry["file_name"] == "evidence.txt"
     # The payload travels base64-encoded, decoding back to the exact text.
-    assert base64.b64decode(entry["file_to_upload"]) == (
-        b"Phishing kit found at /kit.zip"
-    )
+    assert base64.b64decode(entry["file_to_upload"]) == (b"Phishing kit found at /kit.zip")
 
 
 @pytest.mark.asyncio
@@ -863,9 +828,7 @@ async def test_manage_alert_files_delete_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_submit_referrer_log_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"message": "Successful referrer log submission."}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"message": "Successful referrer log submission."})
     result = await executor.execute_tool(
         ToolCall(
             id="c16",
@@ -894,9 +857,7 @@ async def test_submit_referrer_log_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_url_submits_and_returns_scan_id(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: ({"scan_id": "3f0e6d0a-1111"}, 201)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: ({"scan_id": "3f0e6d0a-1111"}, 201))
     result = await executor.execute_tool(
         ToolCall(
             id="s1",
@@ -964,9 +925,7 @@ async def test_scan_result_pending_and_completed(monkeypatch):
 async def test_scan_result_404_reports_not_found(monkeypatch):
     # A 404 is an expected lookup miss (not a generic HTTP error): the tool
     # must return the friendly "not found" message.
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: ({"message": "Scan not found."}, 404)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: ({"message": "Scan not found."}, 404))
     result = await executor.execute_tool(
         ToolCall(
             id="s4",
@@ -1041,9 +1000,7 @@ async def test_list_brands_no_hint_on_exact_last_page(monkeypatch):
 async def test_list_brands_rejects_bad_type(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     result = await executor.execute_tool(
-        ToolCall(
-            id="b2", name="list_doppel_brands", arguments={"brand_type": "personal"}
-        )
+        ToolCall(id="b2", name="list_doppel_brands", arguments={"brand_type": "personal"})
     )
     assert "brand_type must be one of" in result.content
     assert recorder.calls == []
@@ -1051,9 +1008,7 @@ async def test_list_brands_rejects_bad_type(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delete_brand_encodes_path(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"id": "123e4567-e89b-12d3-a456-426614174000"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"id": "123e4567-e89b-12d3-a456-426614174000"})
     result = await executor.execute_tool(
         ToolCall(
             id="b3",
@@ -1300,9 +1255,7 @@ async def test_get_hrm_campaign_detail_and_path_encoding(monkeypatch):
 async def test_get_hrm_campaign_404_reports_not_found(monkeypatch):
     # A 404 is an expected lookup miss (not a generic HTTP error): the tool
     # must return the friendly "not found" message.
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: ({"message": "Campaign not found."}, 404)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: ({"message": "Campaign not found."}, 404))
     result = await executor.execute_tool(
         ToolCall(
             id="h4b",
@@ -1392,9 +1345,7 @@ async def test_missing_required_args_return_friendly_errors(monkeypatch):
         "get_doppel_hrm_campaign": "'campaign_id'",
     }
     for i, (tool, needle) in enumerate(cases.items()):
-        result = await executor.execute_tool(
-            ToolCall(id=f"m{i}", name=tool, arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id=f"m{i}", name=tool, arguments={}))
         assert result.is_error, f"{tool} raised instead of guarding"
         assert result.content.startswith("Error:"), tool
         assert needle in result.content, tool
@@ -1414,9 +1365,7 @@ async def test_missing_credentials_is_friendly_error(monkeypatch):
     monkeypatch.setattr(dp, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token="https://api.doppel.com||||||", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="c17", name="list_doppel_alerts", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c17", name="list_doppel_alerts", arguments={}))
     assert "credentials are not configured" in result.content.lower()
     assert recorder.calls == []
 
@@ -1428,13 +1377,9 @@ async def test_client_id_without_secret_falls_back_to_v1(monkeypatch):
     recorder = _Recorder(lambda m, u: {"alerts": [], "metadata": {}})
     monkeypatch.setattr(dp, "safe_request", recorder)
     executor = CallableToolExecutor()
-    token = "||".join(
-        ["https://api.doppel.com", "org-key-123", "", "", "cid-lonely", ""]
-    )
+    token = "||".join(["https://api.doppel.com", "org-key-123", "", "", "cid-lonely", ""])
     build_tools(token=token, executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="c18", name="list_doppel_alerts", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c18", name="list_doppel_alerts", arguments={}))
     assert not result.is_error
     call = recorder.calls[0]
     assert "/v1/alerts?" in call["url"]
@@ -1460,12 +1405,8 @@ def _v2_router(mints: list[str]):
 @pytest.mark.asyncio
 async def test_v2_mode_mints_token_and_uses_bearer_on_v2_paths(monkeypatch):
     mints: list[str] = []
-    executor, recorder = _build_v2(
-        monkeypatch, _v2_router(mints), client_id="cid-mint"
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="v1", name="list_doppel_alerts", arguments={})
-    )
+    executor, recorder = _build_v2(monkeypatch, _v2_router(mints), client_id="cid-mint")
+    result = await executor.execute_tool(ToolCall(id="v1", name="list_doppel_alerts", arguments={}))
     assert not result.is_error
     # First call: the client-credentials exchange at the host root (no
     # version prefix), with the documented audience and grant type.
@@ -1488,31 +1429,21 @@ async def test_v2_mode_mints_token_and_uses_bearer_on_v2_paths(monkeypatch):
 @pytest.mark.asyncio
 async def test_v2_token_is_cached_across_calls(monkeypatch):
     mints: list[str] = []
-    executor, recorder = _build_v2(
-        monkeypatch, _v2_router(mints), client_id="cid-cache"
-    )
+    executor, recorder = _build_v2(monkeypatch, _v2_router(mints), client_id="cid-cache")
     for i in range(2):
-        result = await executor.execute_tool(
-            ToolCall(id=f"v2-{i}", name="list_doppel_alerts", arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id=f"v2-{i}", name="list_doppel_alerts", arguments={}))
         assert not result.is_error
     # One mint only: the second tool call reuses the cached bearer.
     assert len(mints) == 1
     api_calls = [c for c in recorder.calls if "/v2/alerts" in c["url"]]
     assert len(api_calls) == 2
-    assert all(
-        c["headers"]["Authorization"] == "Bearer tok-1" for c in api_calls
-    )
+    assert all(c["headers"]["Authorization"] == "Bearer tok-1" for c in api_calls)
 
 
 @pytest.mark.asyncio
 async def test_v2_token_endpoint_without_access_token_is_friendly(monkeypatch):
-    executor, recorder = _build_v2(
-        monkeypatch, lambda m, u: {"unexpected": True}, client_id="cid-broken"
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="v3", name="list_doppel_alerts", arguments={})
-    )
+    executor, recorder = _build_v2(monkeypatch, lambda m, u: {"unexpected": True}, client_id="cid-broken")
+    result = await executor.execute_tool(ToolCall(id="v3", name="list_doppel_alerts", arguments={}))
     assert result.is_error
     assert "no access_token" in result.content
     # The API request itself never fired.
@@ -1523,9 +1454,7 @@ async def test_v2_token_endpoint_without_access_token_is_friendly(monkeypatch):
 async def test_request_v2_token_requires_credentials(monkeypatch):
     recorder = _Recorder(lambda m, u: {})
     monkeypatch.setattr(dp, "safe_request", recorder)
-    token, ttl, err = await request_doppel_v2_token(
-        "https://api.doppel.com", " ", ""
-    )
+    token, ttl, err = await request_doppel_v2_token("https://api.doppel.com", " ", "")
     assert token is None
     assert ttl == 0
     assert "client ID / client secret missing" in (err or "")
@@ -1535,13 +1464,9 @@ async def test_request_v2_token_requires_credentials(monkeypatch):
 @pytest.mark.asyncio
 async def test_request_v2_token_ttl_fallback(monkeypatch):
     # expires_in missing (or invalid) falls back to the conservative TTL.
-    recorder = _Recorder(
-        lambda m, u: {"access_token": "tok-nofallback", "expires_in": "soon"}
-    )
+    recorder = _Recorder(lambda m, u: {"access_token": "tok-nofallback", "expires_in": "soon"})
     monkeypatch.setattr(dp, "safe_request", recorder)
-    token, ttl, err = await request_doppel_v2_token(
-        "https://api.doppel.com", "cid-ttl", "sec-ttl"
-    )
+    token, ttl, err = await request_doppel_v2_token("https://api.doppel.com", "cid-ttl", "sec-ttl")
     assert err is None
     assert token == "tok-nofallback"
     assert ttl == dp._V2_TOKEN_FALLBACK_TTL
@@ -1552,9 +1477,7 @@ async def test_validate_v2_connection_token_plus_probe(monkeypatch):
     mints: list[str] = []
     recorder = _Recorder(_v2_router(mints))
     monkeypatch.setattr(dp, "safe_request", recorder)
-    ok, message = await validate_doppel_v2_connection(
-        "https://api.doppel.com", "cid-validate", "sec-validate"
-    )
+    ok, message = await validate_doppel_v2_connection("https://api.doppel.com", "cid-validate", "sec-validate")
     assert ok
     assert "API V2" in message
     # Token exchange followed by a 1-record probe with the minted bearer.
@@ -1568,8 +1491,6 @@ async def test_validate_v2_connection_token_plus_probe(monkeypatch):
 async def test_validate_v2_connection_bad_credentials(monkeypatch):
     recorder = _Recorder(lambda m, u: ({"message": "unauthorized"}, 401))
     monkeypatch.setattr(dp, "safe_request", recorder)
-    ok, message = await validate_doppel_v2_connection(
-        "https://api.doppel.com", "cid-bad", "sec-bad"
-    )
+    ok, message = await validate_doppel_v2_connection("https://api.doppel.com", "cid-bad", "sec-bad")
     assert not ok
     assert "Error" in message

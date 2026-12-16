@@ -2055,14 +2055,18 @@ def _stripped_line(doc: HtmlExtraction) -> str:
             f"the page ends inside an unclosed <{tag}>, so the {chars:,} characters of text from it to the end are {fate}"
         )
     if doc.title_unclosed:
-        notes.append("its <title> is never closed (a browser shows such a page blank) - the text after it is read as the page")
+        notes.append(
+            "its <title> is never closed (a browser shows such a page blank) - the text after it is read as the page"
+        )
     if doc.unread_source_chars:
         notes.append(
             f"only the first {HTML_RENDER_MAX_CHARS:,} chars were read - the last {doc.unread_source_chars:,} "
             "(text and data alike) are in the file, not in this rendering"
         )
     if doc.text_cut_chars:
-        notes.append(f"the page text stops after {HTML_TEXT_MAX_CHARS:,} chars ({doc.text_cut_chars:,} more are not shown)")
+        notes.append(
+            f"the page text stops after {HTML_TEXT_MAX_CHARS:,} chars ({doc.text_cut_chars:,} more are not shown)"
+        )
     if not notes:
         return ""
     return (
@@ -2460,7 +2464,9 @@ def render_csv_attachment(
         return text
     if digest.stop is None:
         scope = f"a digest of the whole file ({digest.rows:,} rows"
-        scope += f"; column statistics over the first {STATS_SAMPLE_ROWS:,})" if digest.rows > STATS_SAMPLE_ROWS else ")"
+        scope += (
+            f"; column statistics over the first {STATS_SAMPLE_ROWS:,})" if digest.rows > STATS_SAMPLE_ROWS else ")"
+        )
     else:
         scope = f"a digest of its first {digest.rows:,} rows only ({digest.stop})"
     return (
@@ -2500,9 +2506,7 @@ class InlineText:
 #: or a large text file would otherwise be rendered or extracted again on
 #: every provider request, only for its first *limit* characters.
 #: Weighed in characters of those heads - nothing past a cap is kept.
-_inline_heads = BoundedLRU(
-    max_entries=256, max_bytes=_RENDER_CACHE_MAX_CHARS, weigh=lambda held: len(held.text)
-)
+_inline_heads = BoundedLRU(max_entries=256, max_bytes=_RENDER_CACHE_MAX_CHARS, weigh=lambda held: len(held.text))
 
 
 def clear_render_cache() -> None:
@@ -2595,9 +2599,7 @@ def _render(kind: str, data: bytes, filename: str | None, content_type: str | No
     return _encodable(_render_text(kind, data, filename, content_type, code_interpreter))
 
 
-def _render_text(
-    kind: str, data: bytes, filename: str | None, content_type: str | None, code_interpreter: bool
-) -> str:
+def _render_text(kind: str, data: bytes, filename: str | None, content_type: str | None, code_interpreter: bool) -> str:
     text = decode_attachment_text(data, content_type, html=kind == "html", utf8_first=kind in ("json", "jsonl"))
     if kind == "html":
         return render_html_attachment(text, filename=filename, code_interpreter=code_interpreter)
@@ -2605,9 +2607,7 @@ def _render_text(
         return render_json_attachment(text, filename=filename, code_interpreter=code_interpreter)
     if kind == "jsonl":
         return render_jsonl_attachment(text, filename=filename)
-    return render_csv_attachment(
-        text, filename=filename, content_type=content_type, code_interpreter=code_interpreter
-    )
+    return render_csv_attachment(text, filename=filename, content_type=content_type, code_interpreter=code_interpreter)
 
 
 def extract_attachment_text(
@@ -3219,7 +3219,9 @@ def _attachment_blocks(
     value, error = _loads(stripped)
     if error is not None:
         if is_json_attachment(filename, content_type):
-            return [EmbeddedJson(index=1, kind=kind, element_id=None, data=None, raw_chars=len(stripped), error=error)], []
+            return [
+                EmbeddedJson(index=1, kind=kind, element_id=None, data=None, raw_chars=len(stripped), error=error)
+            ], []
         return [], []
     return [EmbeddedJson(index=1, kind=kind, element_id=None, data=value, raw_chars=len(stripped))], []
 
@@ -3310,7 +3312,9 @@ def run_json_query(
             section = (
                 f"[{label}] {partial}structure (pass path to read a value, e.g. $.items[*].name, $..title, "
                 "$.items[0:5]):\n"
-                + summarize_json(target.data, max_chars=min(JSON_BLOCK_SUMMARY_MAX_CHARS, max(200, budget - len(partial))))
+                + summarize_json(
+                    target.data, max_chars=min(JSON_BLOCK_SUMMARY_MAX_CHARS, max(200, budget - len(partial)))
+                )
             )
         else:
             spent_before = visits.left <= 0

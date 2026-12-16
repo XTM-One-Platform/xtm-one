@@ -177,9 +177,7 @@ _LOOP_END_RESERVE_SECONDS = 60.0
 _LOOP_END_RESERVE_SHARE = 0.1
 
 
-def loop_wall_clock_deadline(
-    timeout: float | None, *, now: float | None = None
-) -> float | None:
+def loop_wall_clock_deadline(timeout: float | None, *, now: float | None = None) -> float | None:
     """Monotonic deadline for the agent loop of a task bounded by *timeout*.
 
     Ends a reserve before the bound (60 s, a tenth of a short budget) so the
@@ -281,30 +279,21 @@ async def resolve_chat_sub_agent_timeout(
         iteration_reach,
     )
 
-    agent_iters = _as_optional_int(
-        getattr(agent, "max_iterations", None) if agent is not None else None
-    )
+    agent_iters = _as_optional_int(getattr(agent, "max_iterations", None) if agent is not None else None)
     if agent_iters is None and agent is None:
         target_uuid = safe_uuid(str(target_agent_id))
         if target_uuid is not None:
-            row = await db.execute(
-                select(Agent.max_iterations).where(Agent.id == target_uuid)
-            )
+            row = await db.execute(select(Agent.max_iterations).where(Agent.id == target_uuid))
             agent_iters = _read_optional_int_scalar(row)
 
     if agent_iters is not None:
         iterations = chat_loop_max_iterations(agent_iters)
     else:
-        ga_row = await db.execute(
-            select(GeneralAssistantConfig.max_iterations).limit(1)
-        )
+        ga_row = await db.execute(select(GeneralAssistantConfig.max_iterations).limit(1))
         platform = _read_optional_int_scalar(ga_row)
-        iterations = chat_loop_max_iterations(
-            platform if platform is not None else DEFAULT_MAX_ITERATIONS
-        )
-    return chat_loop_timeout_seconds(
-        iterations if evaluation_chain else iteration_reach(iterations)
-    )
+        iterations = chat_loop_max_iterations(platform if platform is not None else DEFAULT_MAX_ITERATIONS)
+    return chat_loop_timeout_seconds(iterations if evaluation_chain else iteration_reach(iterations))
+
 
 # Namespace for the per-run fan-out cap advisory lock (the first key of
 # ``pg_advisory_xact_lock(int4, int4)``), so the scope hash can't collide with
@@ -380,14 +369,11 @@ def _fold_delivered_answer(
     is only READ: the run detail must keep the real tool calls and their real
     refusals.
     """
-    fold = fold_tool_scaffolding(
-        agent_response or "", known_tools=transcript_tool_names(transcript)
-    )
+    fold = fold_tool_scaffolding(agent_response or "", known_tools=transcript_tool_names(transcript))
     if not fold.removed_blocks:
         return agent_response or ""
     logger.info(
-        "Sub-agent task %s: folded %d narrated tool-call block(s) out of the "
-        "delivered answer (%s)",
+        "Sub-agent task %s: folded %d narrated tool-call block(s) out of the delivered answer (%s)",
         task_id,
         fold.removed_blocks,
         ", ".join(fold.tool_names) or "unnamed",
@@ -395,9 +381,7 @@ def _fold_delivered_answer(
     return fold.delivered()
 
 
-def _format_completion_notice(
-    agent_name: str, result_text: str, language: str = DEFAULT_LANGUAGE
-) -> str:
+def _format_completion_notice(agent_name: str, result_text: str, language: str = DEFAULT_LANGUAGE) -> str:
     """Fallback dump when the parent will not wake. Never claims a task page.
 
     Chat completions that resume the parent skip this entirely.
@@ -567,15 +551,13 @@ async def _spawn_wait_budget_continuation(
         )
         if spawned is None:
             logger.warning(
-                "Wait-budget continuation not spawned for task %s "
-                "(fan-out cap or create returned None); pending=%s",
+                "Wait-budget continuation not spawned for task %s (fan-out cap or create returned None); pending=%s",
                 continuation_of,
                 pending_ids,
             )
             return False
         logger.info(
-            "Spawned wait-budget continuation %s for incomplete task %s "
-            "(pending=%s)",
+            "Spawned wait-budget continuation %s for incomplete task %s (pending=%s)",
             spawned.id,
             continuation_of,
             pending_ids,
@@ -768,7 +750,6 @@ class HandoverCycleError(Exception):
     """
 
 
-
 # ── Public API ───────────────────────────────────────────────────────────────
 
 
@@ -899,10 +880,7 @@ async def create_sub_agent_task(
             # (which returns int4) — an untyped bind param could otherwise bind
             # as int8 and fail overload resolution.
             await own_db.execute(
-                text(
-                    "SELECT pg_advisory_xact_lock("
-                    "CAST(:ns AS integer), hashtext(:scope))"
-                ),
+                text("SELECT pg_advisory_xact_lock(CAST(:ns AS integer), hashtext(:scope))"),
                 {"ns": _SUB_AGENT_CAP_LOCK_NS, "scope": f"sub_agent_cap:{_lock_scope}"},
             )
             active = await count_active_sub_agent_executions(
@@ -1057,9 +1035,7 @@ async def create_sub_agent_task(
         # whole budget. None (timeout disabled): no deadline at all.
         deadline_at, start_budget = queued_deadline(
             datetime.now(UTC),
-            None
-            if _effective_timeout is None
-            else _effective_timeout + settings.orchestration_grace_seconds,
+            None if _effective_timeout is None else _effective_timeout + settings.orchestration_grace_seconds,
         )
         await create_execution(
             own_db,
@@ -1332,9 +1308,7 @@ async def resolve_task_id_prefix(
     if parent is not None:
         clauses.append(SubAgentTask.parent_agent_id == parent)
     async with async_session() as own_db:
-        candidates = await ids_by_prefix(
-            own_db, SubAgentTask, prefix, clauses, label=SubAgentTask.status
-        )
+        candidates = await ids_by_prefix(own_db, SubAgentTask, prefix, clauses, label=SubAgentTask.status)
     if len(candidates) == 1:
         return str(candidates[0][0]), None
     if not candidates:
@@ -1383,30 +1357,23 @@ async def get_task_labels(
 
     async with async_session() as own_db:
         rows = (
-            (
-                await own_db.execute(
-                    select(
-                        SubAgentTask.id,
-                        SubAgentTask.target_agent_id,
-                        SubAgentTask.task_description,
-                    ).where(
-                        SubAgentTask.id.in_(set(uuid_by_str.values())),
-                        SubAgentTask.user_id == user_uuid,
-                    )
+            await own_db.execute(
+                select(
+                    SubAgentTask.id,
+                    SubAgentTask.target_agent_id,
+                    SubAgentTask.task_description,
+                ).where(
+                    SubAgentTask.id.in_(set(uuid_by_str.values())),
+                    SubAgentTask.user_id == user_uuid,
                 )
             )
-            .all()
-        )
+        ).all()
         if not rows:
             return labels
         agent_ids = {row[1] for row in rows if row[1] is not None}
         agent_names: dict[uuid.UUID, str] = {}
         if agent_ids:
-            agent_rows = (
-                await own_db.execute(
-                    select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids))
-                )
-            ).all()
+            agent_rows = (await own_db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()
             agent_names = {row[0]: row[1] for row in agent_rows}
 
     by_id = {row[0]: row for row in rows}
@@ -1417,9 +1384,7 @@ async def get_task_labels(
         description = (row[2] or "").strip() or None
         labels[tid] = {
             "agent_name": agent_names.get(row[1]) or None,
-            "task_description": (
-                description[:TRUNCATE_LABEL] if description else None
-            ),
+            "task_description": (description[:TRUNCATE_LABEL] if description else None),
         }
     return labels
 
@@ -1472,11 +1437,7 @@ async def wait_for_tasks(
     deadline = time.monotonic() + max(0.0, budget)
     while True:
         statuses = await get_task_statuses(ids, user_id)
-        pending = [
-            tid
-            for tid, s in statuses.items()
-            if s is None or s.get("status") not in _STATUS_TERMINAL
-        ]
+        pending = [tid for tid, s in statuses.items() if s is None or s.get("status") not in _STATUS_TERMINAL]
         remaining = deadline - time.monotonic()
         if not pending or remaining <= 0:
             return statuses
@@ -1663,11 +1624,7 @@ async def list_user_tasks(
             # still live, so a zombie is visible in the listing.
             entry["assignment_run_id"] = (getattr(t, "metadata_json", None) or {}).get("assignment_run_id")
             entry.update(live)
-        held = (
-            held_reason_of(getattr(t, "metadata_json", None))
-            if t.status == "pending"
-            else None
-        )
+        held = held_reason_of(getattr(t, "metadata_json", None)) if t.status == "pending" else None
         if held:
             entry["held_reason"] = held
         listed.append(entry)
@@ -1736,9 +1693,7 @@ def _already_cancelled(task: SubAgentTask | None) -> bool:
     return task is not None and task.status == "cancelled"
 
 
-REPLACED_ATTEMPT_ERROR = (
-    "This attempt was replaced by a later one after its lease was lost."
-)
+REPLACED_ATTEMPT_ERROR = "This attempt was replaced by a later one after its lease was lost."
 
 
 def _replaced_by(task: SubAgentTask | None, place: tuple[int, int] | None) -> bool:
@@ -1747,9 +1702,7 @@ def _replaced_by(task: SubAgentTask | None, place: tuple[int, int] | None) -> bo
     return task_attempt_fence(task.metadata_json) > place
 
 
-def _ended_elsewhere(
-    task: SubAgentTask | None, place: tuple[int, int] | None = None
-) -> SubAgentTaskOutcome | None:
+def _ended_elsewhere(task: SubAgentTask | None, place: tuple[int, int] | None = None) -> SubAgentTaskOutcome | None:
     """Why this attempt must not write its ending on *task*, or ``None``:
     the outcome the task already ended with, or that a later attempt
     replaced this one.
@@ -1793,9 +1746,7 @@ async def _locked_task_for_ending(
     return task, _ended_elsewhere(task, place)
 
 
-async def _cancel_partner_tasks(
-    db, conv_uuid, conversation_id: str, stopped_at: datetime | None = None
-) -> None:
+async def _cancel_partner_tasks(db, conv_uuid, conversation_id: str, stopped_at: datetime | None = None) -> None:
     """Cancel partner tasks this conversation left outstanding (spec 011 FR-005).
 
     A chat turn ending must not cancel — a delegation handed back is what ends
@@ -1855,21 +1806,16 @@ async def _cancel_partner_tasks(
                     updated_at=Conversation.updated_at,
                 )
             )
-            await mark_cancel_owed(
-                mark_db, conversation_ref=conv_uuid, submitted_before=stop
-            )
+            await mark_cancel_owed(mark_db, conversation_ref=conv_uuid, submitted_before=stop)
             await mark_db.commit()
     except Exception:
         logger.warning(
-            "Could not record the stop and the partner cancels owed for "
-            "conversation %s",
+            "Could not record the stop and the partner cancels owed for conversation %s",
             conversation_id,
             exc_info=True,
         )
     try:
-        await cancel_outstanding_for(
-            db, conversation_ref=conv_uuid, submitted_before=stop
-        )
+        await cancel_outstanding_for(db, conversation_ref=conv_uuid, submitted_before=stop)
     except Exception:
         logger.warning(
             "Could not cancel partner tasks for conversation %s",
@@ -1932,9 +1878,7 @@ async def cancel_tasks_for_conversation(
         # sub-agent tasks at all, which is the common case for an A2A
         # delegation — and returning here skipped the partner entirely, so
         # abandoning the conversation left its work running.
-        await _cancel_partner_tasks(
-            own_db, conv_uuid, conversation_id, stopped_at=stopped_at
-        )
+        await _cancel_partner_tasks(own_db, conv_uuid, conversation_id, stopped_at=stopped_at)
 
         if not tasks:
             await own_db.commit()
@@ -1950,13 +1894,8 @@ async def cancel_tasks_for_conversation(
             }
             if task.status != "pending":
                 continue
-            execution = await get_execution_by_dedup_key(
-                own_db, f"sub_agent_task:{task.id}"
-            )
-            if (
-                execution is not None
-                and execution.state not in TERMINAL_EXECUTION_STATES
-            ):
+            execution = await get_execution_by_dedup_key(own_db, f"sub_agent_task:{task.id}")
+            if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
                 if execution.state == "running":
                     # A worker claimed the execution between our snapshot and
                     # now — treat it as running: leave it to finish with
@@ -1984,8 +1923,7 @@ async def cancel_tasks_for_conversation(
         )
 
     logger.info(
-        "Cancel cascade for conversation %s: %d task(s) cancelled, %d task(s) "
-        "left running with delivery suppressed",
+        "Cancel cascade for conversation %s: %d task(s) cancelled, %d task(s) left running with delivery suppressed",
         conversation_id,
         cancelled_count,
         len(tasks) - cancelled_count,
@@ -2182,11 +2120,7 @@ async def cancel_sub_agent_task(
         # task -> run (the child AssignmentRun is locked further down), matching
         # the worker, so the two can't deadlock.
         task = (
-            await own_db.execute(
-                select(SubAgentTask)
-                .where(SubAgentTask.id == task_uuid)
-                .with_for_update()
-            )
+            await own_db.execute(select(SubAgentTask).where(SubAgentTask.id == task_uuid).with_for_update())
         ).scalar_one_or_none()
         if task is None:
             return None
@@ -2208,13 +2142,8 @@ async def cancel_sub_agent_task(
 
         # 1. Cancel the durable execution (releases the lease; a running worker
         #    bails on its next transition rather than clobbering the row).
-        execution = await get_execution_by_dedup_key(
-            own_db, f"sub_agent_task:{task.id}"
-        )
-        if (
-            execution is not None
-            and execution.state not in TERMINAL_EXECUTION_STATES
-        ):
+        execution = await get_execution_by_dedup_key(own_db, f"sub_agent_task:{task.id}")
+        if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
             await cancel_execution(own_db, execution_id=execution.id)
 
         # 2. Mark the task cancelled + suppress proactive delivery.
@@ -2234,9 +2163,7 @@ async def cancel_sub_agent_task(
         await _cancel_child_run(own_db, task, now=now, error=reason)
 
         # 4. Close the delegation audit row.
-        await _update_task_delegation(
-            own_db, str(task.id), "cancelled", error="Cancelled."
-        )
+        await _update_task_delegation(own_db, str(task.id), "cancelled", error="Cancelled.")
 
         # Snapshot the owner/conversation before the commit — used for the
         # post-commit SSE publish below.
@@ -2338,12 +2265,8 @@ async def cancel_sub_agent_tasks_for_scope(
             (
                 await db.execute(
                     select(OrchestrationExecution.id).where(
-                        OrchestrationExecution.dedup_key.in_(
-                            [f"sub_agent_task:{tid}" for tid in batch]
-                        ),
-                        OrchestrationExecution.state.notin_(
-                            tuple(TERMINAL_EXECUTION_STATES)
-                        ),
+                        OrchestrationExecution.dedup_key.in_([f"sub_agent_task:{tid}" for tid in batch]),
+                        OrchestrationExecution.state.notin_(tuple(TERMINAL_EXECUTION_STATES)),
                     )
                 )
             )
@@ -2366,8 +2289,7 @@ async def cancel_sub_agent_tasks_for_scope(
             await _cancel_child_run(db, task, now=now, error=error)
         await db.flush()
         logger.warning(
-            "Emergency stop cancelled %d background task(s) (%d execution(s)) "
-            "for scope %s",
+            "Emergency stop cancelled %d background task(s) (%d execution(s)) for scope %s",
             len(tasks),
             executions_cancelled,
             user_id or "platform",
@@ -2743,13 +2665,13 @@ async def cancel_unstarted_tasks_of_ended_run(
         await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
     await db.commit()
     ids = [str(task.id) for task in tasks]
-    logger.info("Run %s ended: cancelled %d background task(s) it spawned that never started: %s", run_id, len(ids), ids)
+    logger.info(
+        "Run %s ended: cancelled %d background task(s) it spawned that never started: %s", run_id, len(ids), ids
+    )
     return ids
 
 
-async def lock_sub_agent_tasks_for_runs(
-    db: AsyncSession, run_ids: Iterable[str | uuid.UUID]
-) -> None:
+async def lock_sub_agent_tasks_for_runs(db: AsyncSession, run_ids: Iterable[str | uuid.UUID]) -> None:
     """Lock the live background tasks linked to *run_ids*, in primary-key order.
 
     The executor starting a task locks its ``SubAgentTask`` row, then marks the
@@ -2819,20 +2741,20 @@ async def mark_sub_agent_tasks_cancelled_for_runs(
     tasks_by_id: dict[uuid.UUID, SubAgentTask] = {}
     for batch_ids in chunked(ids, _RUN_ID_QUERY_CHUNK):
         rows = (
-            await db.execute(
-                select(SubAgentTask).where(
-                    SubAgentTask.status.in_(("pending", "running")),
-                    or_(
-                        SubAgentTask.metadata_json["assignment_run_id"].astext.in_(
-                            batch_ids
+            (
+                await db.execute(
+                    select(SubAgentTask).where(
+                        SubAgentTask.status.in_(("pending", "running")),
+                        or_(
+                            SubAgentTask.metadata_json["assignment_run_id"].astext.in_(batch_ids),
+                            SubAgentTask.metadata_json["parent_run_id"].astext.in_(batch_ids),
                         ),
-                        SubAgentTask.metadata_json["parent_run_id"].astext.in_(
-                            batch_ids
-                        ),
-                    ),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for task in rows:
             tasks_by_id[task.id] = task
     cancelled = 0
@@ -3086,14 +3008,8 @@ async def list_background_tasks(
     if not tasks:
         return []
 
-    agent_ids = {t.parent_agent_id for t in tasks} | {
-        t.target_agent_id for t in tasks
-    }
-    agent_rows = (
-        await db.execute(
-            select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids))
-        )
-    ).all()
+    agent_ids = {t.parent_agent_id for t in tasks} | {t.target_agent_id for t in tasks}
+    agent_rows = (await db.execute(select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids)))).all()
     agents = {row[0]: (row[1], row[2]) for row in agent_rows}
     live_by_task = await _execution_liveness(db, list(tasks))
 
@@ -3116,16 +3032,12 @@ async def list_background_tasks(
                 "status": t.status,
                 "result": t.result,
                 "error": t.error,
-                "conversation_id": (
-                    str(t.conversation_id) if t.conversation_id else None
-                ),
+                "conversation_id": (str(t.conversation_id) if t.conversation_id else None),
                 "assignment_run_id": meta.get("assignment_run_id"),
                 "parent_run_id": meta.get("parent_run_id"),
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "started_at": t.started_at.isoformat() if t.started_at else None,
-                "completed_at": (
-                    t.completed_at.isoformat() if t.completed_at else None
-                ),
+                "completed_at": (t.completed_at.isoformat() if t.completed_at else None),
                 "has_result": t.result is not None,
             }
         )
@@ -3349,25 +3261,16 @@ async def delete_background_tasks(
         for task in tasks:
             if task.status not in ("pending", "running"):
                 continue
-            execution = await get_execution_by_dedup_key(
-                db, f"sub_agent_task:{task.id}"
-            )
-            if (
-                execution is not None
-                and execution.state not in TERMINAL_EXECUTION_STATES
-            ):
+            execution = await get_execution_by_dedup_key(db, f"sub_agent_task:{task.id}")
+            if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
                 await cancel_execution(db, execution_id=execution.id)
-            await _update_task_delegation(
-                db, str(task.id), "cancelled", error="Task deleted."
-            )
+            await _update_task_delegation(db, str(task.id), "cancelled", error="Task deleted.")
 
         ids_to_delete = [task.id for task in tasks]
         # Chunk the delete so a very large admin purge can't blow past the
         # asyncpg bind-parameter ceiling on the ``IN (...)`` predicate.
         for batch in chunked(ids_to_delete, _RUN_ID_QUERY_CHUNK):
-            await db.execute(
-                sql_delete(SubAgentTask).where(SubAgentTask.id.in_(batch))
-            )
+            await db.execute(sql_delete(SubAgentTask).where(SubAgentTask.id.in_(batch)))
 
         await db.commit()
 
@@ -3427,25 +3330,14 @@ async def count_active_sub_agent_executions(
         OrchestrationExecution.state.in_(["pending", "running"]),
     ]
     if parent_run_id:
-        conditions.append(
-            OrchestrationExecution.payload["parent_run_id"].astext == str(parent_run_id)
-        )
+        conditions.append(OrchestrationExecution.payload["parent_run_id"].astext == str(parent_run_id))
     elif conversation_id:
-        conditions.append(
-            OrchestrationExecution.payload["conversation_id"].astext
-            == str(conversation_id)
-        )
+        conditions.append(OrchestrationExecution.payload["conversation_id"].astext == str(conversation_id))
     elif cap_scope:
         conditions.append(OrchestrationExecution.payload["cap_scope"].astext == cap_scope)
     else:
         return 0
-    return (
-        await db.execute(
-            select(func.count())
-            .select_from(OrchestrationExecution)
-            .where(*conditions)
-        )
-    ).scalar() or 0
+    return (await db.execute(select(func.count()).select_from(OrchestrationExecution).where(*conditions))).scalar() or 0
 
 
 # How long a background task may sit pending/running with NO execution row before
@@ -3569,9 +3461,7 @@ def orphan_failure_reason(record: dict) -> str:
     )
 
 
-async def recover_orphaned_sub_agent_tasks(
-    db: AsyncSession, *, limit: int = 500
-) -> int:
+async def recover_orphaned_sub_agent_tasks(db: AsyncSession, *, limit: int = 500) -> int:
     """Fail background tasks stranded in pending/running with no live execution.
 
     Time-based safety net for the ``sub_agent_tasks`` table (the analogue of
@@ -3656,9 +3546,7 @@ async def recover_orphaned_sub_agent_tasks(
                 moved_at = moved_at.replace(tzinfo=UTC)
             if moved_at is None or moved_at > quiet_cutoff:
                 continue
-            await _settle_unsettled_task(
-                db, task, names=_execution_names(execution_id, state, task), now=now
-            )
+            await _settle_unsettled_task(db, task, names=_execution_names(execution_id, state, task), now=now)
             recovered += 1
             continue
         if state is None:
@@ -3669,10 +3557,7 @@ async def recover_orphaned_sub_agent_tasks(
                 created = created.replace(tzinfo=UTC)
             if created is not None and created > cutoff:
                 continue
-            reason = (
-                "Background task abandoned: no orchestration execution and stuck "
-                "beyond the recovery grace period."
-            )
+            reason = "Background task abandoned: no orchestration execution and stuck beyond the recovery grace period."
         elif state in _ORPHAN_RECOVERABLE_EXEC_STATES:
             orphaned = orphan_record(task)
             fail_after = orphan_fail_after(orphaned) if orphaned is not None else None
@@ -3789,9 +3674,7 @@ async def release_failed_task_claims(task_id: Any, run_id: Any = None) -> int:
     return released
 
 
-async def _settle_unsettled_task(
-    db: AsyncSession, task: SubAgentTask, *, names: str, now: datetime
-) -> None:
+async def _settle_unsettled_task(db: AsyncSession, task: SubAgentTask, *, names: str, now: datetime) -> None:
     """Settle a task its completed execution left ``pending`` / ``running``.
 
     A task holding a result ends ``completed`` (the body wrote the answer and
@@ -3820,9 +3703,7 @@ async def _settle_unsettled_task(
     )
 
 
-async def _fail_orphaned_task(
-    db: AsyncSession, task: SubAgentTask, *, error: str, now: datetime
-) -> None:
+async def _fail_orphaned_task(db: AsyncSession, task: SubAgentTask, *, error: str, now: datetime) -> None:
     """Flip an orphaned task to ``failed``, close its delegation, fail linked run.
 
     Mirrors the adapter ``on_dead_letter`` cleanup but driven from the task side
@@ -3864,9 +3745,7 @@ async def _fail_orphaned_task(
     from app.models.assignment import AssignmentRun
 
     run = (
-        await db.execute(
-            select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
-        )
+        await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True))
     ).scalar_one_or_none()
     if run is not None and run.status in (
         "pending",
@@ -3938,15 +3817,9 @@ async def _update_task_delegation(
     if status in ("completed", "failed", "cancelled", "incomplete"):
         try:
             task_row = (
-                await db.execute(
-                    select(SubAgentTask).where(
-                        SubAgentTask.id == uuid.UUID(task_id)
-                    )
-                )
+                await db.execute(select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)))
             ).scalar_one_or_none()
-            if task_row is not None and (task_row.metadata_json or {}).get(
-                "flow_completion_emissions"
-            ):
+            if task_row is not None and (task_row.metadata_json or {}).get("flow_completion_emissions"):
                 from app.services.flow_events import (
                     emit_delegation_completion_events,
                 )
@@ -3960,7 +3833,9 @@ async def _update_task_delegation(
             )
 
 
-def _outcome_error_redacted(fn: Callable[..., Awaitable[SubAgentTaskOutcome]]) -> Callable[..., Awaitable[SubAgentTaskOutcome]]:
+def _outcome_error_redacted(
+    fn: Callable[..., Awaitable[SubAgentTaskOutcome]],
+) -> Callable[..., Awaitable[SubAgentTaskOutcome]]:
     """The error a task's outcome carries out, redacted while the task's secret scope is still open.
 
     The orchestration engine records it as the execution's ``last_error``
@@ -4121,11 +3996,7 @@ async def _execute_sub_agent_task(
     # from the target agent after it is loaded, below — calling the sync
     # helper here would pin the historical 900 s default before we know
     # the iteration cap.
-    effective_timeout: float | None = (
-        None
-        if timeout_seconds is None
-        else resolve_sub_agent_timeout(timeout_seconds)
-    )
+    effective_timeout: float | None = None if timeout_seconds is None else resolve_sub_agent_timeout(timeout_seconds)
     budget_timeout: float | None = effective_timeout
     deadline_cut = False
     loop_deadline: float | None = None
@@ -4162,9 +4033,7 @@ async def _execute_sub_agent_task(
             # commit - an ending before the turn, a hold, or "running" - so no
             # other attempt's ending lands under those writes.
             result = await db.execute(
-                select(SubAgentTask)
-                .where(SubAgentTask.id == uuid.UUID(task_id))
-                .with_for_update()
+                select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)).with_for_update()
             )
             task = result.scalar_one_or_none()
             if task is not None:
@@ -4172,9 +4041,7 @@ async def _execute_sub_agent_task(
                 # result read back by it share its secret markers.
                 bind_known_secrets(task.conversation_id or (task.metadata_json or {}).get("parent_run_id"))
             # This attempt's place, in the epoch of the row it just locked.
-            attempt_place = (
-                task_attempt_place(task.metadata_json, attempt) if task is not None else None
-            )
+            attempt_place = task_attempt_place(task.metadata_json, attempt) if task is not None else None
             ended = _ended_elsewhere(task, attempt_place) if task is not None else None
             if ended is not None:
                 logger.warning(
@@ -4192,9 +4059,7 @@ async def _execute_sub_agent_task(
                 # AssignmentRun and the delegation audit row must be closed
                 # here or they'd stay pending forever.
                 if assignment_run_id:
-                    await update_assignment_run(
-                        db, assignment_run_id, "failed", error=error_msg
-                    )
+                    await update_assignment_run(db, assignment_run_id, "failed", error=error_msg)
                 await _update_task_delegation(db, task_id, "failed", error=error_msg)
                 await db.commit()
                 return SubAgentTaskOutcome(status="failed", error=error_msg)
@@ -4216,9 +4081,7 @@ async def _execute_sub_agent_task(
                 # And that earlier attempt writes no ending once this one is on
                 # the row: committed with this attempt's first write.
                 if attempt_place > task_attempt_fence(task.metadata_json):
-                    task.metadata_json = with_task_attempt_fence(
-                        task.metadata_json, attempt_place
-                    )
+                    task.metadata_json = with_task_attempt_fence(task.metadata_json, attempt_place)
 
             # A delegation queued before AI was switched off or the deployment
             # dropped to Community Edition has not started: it never reaches
@@ -4258,9 +4121,7 @@ async def _execute_sub_agent_task(
                 # same way before it starts, charged once it runs.
                 if quota_fail_closed() and await quota_store_out():
                     refusal = ai_hold.QUOTA_STORE_UNAVAILABLE_CODE
-            was_held = (
-                ai_hold.held_reason_of(getattr(task, "metadata_json", None)) is not None
-            )
+            was_held = ai_hold.held_reason_of(getattr(task, "metadata_json", None)) is not None
             if refusal is not None:
                 if not hold:
                     agent_name = await _target_agent_name(db, target_agent_id, agent_name)
@@ -4387,9 +4248,7 @@ async def _execute_sub_agent_task(
                     from app.models.assignment import AssignmentRun
 
                     _wr_result = await db.execute(
-                        select(AssignmentRun).where(
-                            AssignmentRun.id == uuid.UUID(assignment_run_id)
-                        )
+                        select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(assignment_run_id))
                     )
                     _wr = _wr_result.scalar_one_or_none()
                     if _wr:
@@ -4417,9 +4276,7 @@ async def _execute_sub_agent_task(
             # Platform Health's delegated work sees what its run with no user saw
             # at spawn, never what the row's owner of record sees.
             _target_user_uuid = uuid.UUID(_turn_user_id) if _turn_user_id else None
-            _target_group_ids = (
-                await get_user_group_ids(db, _target_user_uuid) if _target_user_uuid else []
-            )
+            _target_group_ids = await get_user_group_ids(db, _target_user_uuid) if _target_user_uuid else []
             # The spawning agent's configured handover is the grant, as at
             # spawn (services/fleets.py configured_handover_reach): a delegate
             # peer the person may not open still starts.
@@ -4441,9 +4298,7 @@ async def _execute_sub_agent_task(
             )
             agent = agent_result.scalar_one_or_none()
             if not agent:
-                error_msg = (
-                    f"Target agent {target_agent_id} not found or not accessible."
-                )
+                error_msg = f"Target agent {target_agent_id} not found or not accessible."
                 task, ended = await _locked_task_for_ending(db, task_id, attempt_place)
                 if ended is not None:
                     return ended
@@ -4454,23 +4309,17 @@ async def _execute_sub_agent_task(
                 task.completed_at = datetime.now(UTC)
                 _record_no_turn_ledger(task)
                 if assignment_run_id:
-                    await update_assignment_run(
-                        db, assignment_run_id, "failed", error=error_msg
-                    )
+                    await update_assignment_run(db, assignment_run_id, "failed", error=error_msg)
                 await _update_task_delegation(db, task_id, "failed", error=error_msg)
                 await db.commit()
                 await publish_task_event(
                     user_id,
                     "failed",
                     task_id,
-                    conversation_id=(
-                        str(task.conversation_id) if task.conversation_id else None
-                    ),
+                    conversation_id=(str(task.conversation_id) if task.conversation_id else None),
                     status="failed",
                 )
-                _schedule_parent_wake_if_needed(
-                    task, agent_name=agent_name, terminal_status="failed"
-                )
+                _schedule_parent_wake_if_needed(task, agent_name=agent_name, terminal_status="failed")
                 return SubAgentTaskOutcome(status="failed", error=error_msg)
             agent_name = agent.name or "Agent"
 
@@ -4488,9 +4337,7 @@ async def _execute_sub_agent_task(
                 if ended is not None:
                     return ended
                 if task is None:
-                    return SubAgentTaskOutcome(
-                        status="failed", error=f"Sub-agent task {task_id} not found"
-                    )
+                    return SubAgentTaskOutcome(status="failed", error=f"Sub-agent task {task_id} not found")
                 return await _fail_task_out_of_time(
                     db,
                     task,
@@ -4514,9 +4361,7 @@ async def _execute_sub_agent_task(
                 )
 
             # Allow handover if we haven't exceeded the depth limit
-            allow_handover = depth < _MAX_DELEGATION_DEPTH and bool(
-                agent.handover_agent_ids
-            )
+            allow_handover = depth < _MAX_DELEGATION_DEPTH and bool(agent.handover_agent_ids)
 
             # Run the agent chat with the task as the user message.
             #
@@ -4568,8 +4413,7 @@ async def _execute_sub_agent_task(
             # as the only key.
             _parent_trace_ctx: dict | None = None
             if isinstance(parent_trace_context, dict) and (
-                parent_trace_context.get("trace_id")
-                or parent_trace_context.get("local_trace_id")
+                parent_trace_context.get("trace_id") or parent_trace_context.get("local_trace_id")
             ):
                 _parent_trace_ctx = parent_trace_context
 
@@ -4650,9 +4494,7 @@ async def _execute_sub_agent_task(
 
             # A resumed attempt's first trace says so: a trace search
             # on ``resumed_from`` finds it, with the task, run, cause and count.
-            _resumed_trace = (
-                resumed_trace_meta(task_id, task.metadata_json) if _task_replay is not None else None
-            )
+            _resumed_trace = resumed_trace_meta(task_id, task.metadata_json) if _task_replay is not None else None
             # A stop on a work item this task holds (taken over, reset or
             # finished by another writer) reaches its loop, a pause included (#11751).
             # Closed in the ``finally`` of the turn below.
@@ -4670,11 +4512,12 @@ async def _execute_sub_agent_task(
                 _held_item_stack.enter_context(sandbox_session(SandboxSession(mode="dry_run")))
             try:
                 with (
-                    count_llm_retries()
-                    if _evaluation_chain
-                    else contextlib.nullcontext(_task_retry_meter)
-                ) as _task_retry_meter, claims_held_by_background_task(task_id), recording_spans(task_id), (
-                    next_root_trace(_resumed_trace) if _resumed_trace else contextlib.nullcontext()
+                    (
+                        count_llm_retries() if _evaluation_chain else contextlib.nullcontext(_task_retry_meter)
+                    ) as _task_retry_meter,
+                    claims_held_by_background_task(task_id),
+                    recording_spans(task_id),
+                    next_root_trace(_resumed_trace) if _resumed_trace else contextlib.nullcontext(),
                 ):
                     agent_response, _ = await asyncio.wait_for(
                         run_agent_chat(
@@ -4815,9 +4658,7 @@ async def _execute_sub_agent_task(
                     )
                 ).scalar_one_or_none()
                 if refused is None:
-                    return SubAgentTaskOutcome(
-                        status="failed", error=f"Sub-agent task {task_id} not found"
-                    )
+                    return SubAgentTaskOutcome(status="failed", error=f"Sub-agent task {task_id} not found")
                 if _already_cancelled(refused):
                     await _record_ledger_on_killed_task(
                         db,
@@ -4871,9 +4712,7 @@ async def _execute_sub_agent_task(
             # answer, once, before its first persisted use.  ``chat_messages``
             # is only read here (the run's tool vocabulary) and never
             # rewritten - see ``_fold_delivered_answer``.
-            agent_response = _fold_delivered_answer(
-                task_id, agent_response, chat_messages
-            )
+            agent_response = _fold_delivered_answer(task_id, agent_response, chat_messages)
 
             # Persist result on SubAgentTask. Re-read the row FOR UPDATE before the
             # terminal write so a concurrent "Kill" (``cancel_sub_agent_task``, a
@@ -4917,8 +4756,7 @@ async def _execute_sub_agent_task(
             ended = _ended_elsewhere(task2, attempt_place)
             if ended is not None:
                 logger.warning(
-                    "Sub-agent task %s had already ended %s; discarding this "
-                    "attempt's result",
+                    "Sub-agent task %s had already ended %s; discarding this attempt's result",
                     task_id,
                     task2.status,
                 )
@@ -4926,11 +4764,7 @@ async def _execute_sub_agent_task(
             recorded_file_ids: list[str] = []
             if task2:
                 stop_reason = loop_outcome.get("stop_reason")
-                pending_ids = [
-                    str(i)
-                    for i in (loop_outcome.get("pending_task_ids") or [])
-                    if i
-                ]
+                pending_ids = [str(i) for i in (loop_outcome.get("pending_task_ids") or []) if i]
                 is_incomplete = stop_reason == WAITING_ON_TASKS_STOP_REASON
                 # Every other ending before the work was done (the loop
                 # breaker, a failure brake, the iteration cap, the wall clock,
@@ -4959,11 +4793,7 @@ async def _execute_sub_agent_task(
                 # only consumes ``` or ```json, so unwrapping e.g. a
                 # ```python block would leak the language word into the result.
                 _first_line = _resp.split("\n", 1)[0].strip().lower()
-                if (
-                    _first_line in ("```", "```json")
-                    and _resp.endswith("```")
-                    and _resp.count("```") == 2
-                ):
+                if _first_line in ("```", "```json") and _resp.endswith("```") and _resp.count("```") == 2:
                     _resp = _strip_code_fences(_resp)
                 # The whole answer: a cut here was silent and the parent could
                 # never read the rest (``sub_agent_result_text``).
@@ -5075,11 +4905,7 @@ async def _execute_sub_agent_task(
                     result_text=agent_response,
                 )
 
-            terminal_event = (
-                "incomplete"
-                if task2 is not None and task2.status == "incomplete"
-                else "completed"
-            )
+            terminal_event = "incomplete" if task2 is not None and task2.status == "incomplete" else "completed"
             unfinished_task = bool(
                 task2 is not None
                 and task2.status == "incomplete"
@@ -5092,11 +4918,7 @@ async def _execute_sub_agent_task(
                 user_id,
                 terminal_event,
                 task_id,
-                conversation_id=(
-                    str(task2.conversation_id)
-                    if task2 and task2.conversation_id
-                    else None
-                ),
+                conversation_id=(str(task2.conversation_id) if task2 and task2.conversation_id else None),
                 status=terminal_event,
             )
 
@@ -5122,11 +4944,7 @@ async def _execute_sub_agent_task(
                     target_agent_id=target_agent_id,
                     original_task=task_description,
                     pending_ids=pending_ids,
-                    conversation_id=(
-                        str(task2.conversation_id)
-                        if task2.conversation_id
-                        else None
-                    ),
+                    conversation_id=(str(task2.conversation_id) if task2.conversation_id else None),
                     # Reuse the ORIGINAL spawn's parent run so the
                     # continuation counts against (and is fanned out under)
                     # the same cap scope as the task it continues —
@@ -5169,9 +4987,7 @@ async def _execute_sub_agent_task(
         # whole seconds (``chat_loop_timeout_within``), so it may fire up to a
         # second before that bound.
         deadline_timeout = deadline_stop_no_output or (
-            deadline_cut
-            and loop_deadline is not None
-            and time.monotonic() >= loop_deadline - 1.0
+            deadline_cut and loop_deadline is not None and time.monotonic() >= loop_deadline - 1.0
         )
         if deadline_stop_no_output:
             error_msg = (
@@ -5180,12 +4996,9 @@ async def _execute_sub_agent_task(
                 "budget for a model call"
             )
         elif deadline_timeout:
-            error_msg += (
-                f", what its deadline left of its {int(budget_timeout or 0)}s budget"
-            )
+            error_msg += f", what its deadline left of its {int(budget_timeout or 0)}s budget"
         logger.error(
-            "Sub-agent task %s timed out (target_agent=%s, timeout=%s, "
-            "assignment_run=%s, depth=%d, task=%r)",
+            "Sub-agent task %s timed out (target_agent=%s, timeout=%s, assignment_run=%s, depth=%d, task=%r)",
             task_id,
             target_agent_id,
             effective_timeout,
@@ -5196,9 +5009,7 @@ async def _execute_sub_agent_task(
         try:
             async with async_session() as db:
                 result = await db.execute(
-                    select(SubAgentTask)
-                    .where(SubAgentTask.id == uuid.UUID(task_id))
-                    .with_for_update()
+                    select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)).with_for_update()
                 )
                 task = result.scalar_one_or_none()
                 # Don't downgrade a task killed mid-run to ``failed`` — keep the
@@ -5207,8 +5018,7 @@ async def _execute_sub_agent_task(
                 # this read and the commit can't be overwritten back to ``failed``.
                 if _already_cancelled(task):
                     logger.info(
-                        "Sub-agent task %s was cancelled; leaving it cancelled "
-                        "rather than marking timed-out",
+                        "Sub-agent task %s was cancelled; leaving it cancelled rather than marking timed-out",
                         task_id,
                     )
                     await _record_ledger_on_killed_task(
@@ -5228,8 +5038,7 @@ async def _execute_sub_agent_task(
                 ended = _ended_elsewhere(task, attempt_place)
                 if ended is not None:
                     logger.warning(
-                        "Sub-agent task %s had already ended %s; not marking it "
-                        "timed-out",
+                        "Sub-agent task %s had already ended %s; not marking it timed-out",
                         task_id,
                         task.status,
                     )
@@ -5255,11 +5064,7 @@ async def _execute_sub_agent_task(
                         "failed",
                         error=error_msg,
                         messages=chat_messages or None,
-                        failure_cause=(
-                            FailureCause.ENGINE_DEADLINE_EXCEEDED
-                            if deadline_timeout
-                            else None
-                        ),
+                        failure_cause=(FailureCause.ENGINE_DEADLINE_EXCEEDED if deadline_timeout else None),
                     )
                 await _update_task_delegation(db, task_id, "failed", error=error_msg)
                 await db.commit()
@@ -5277,16 +5082,10 @@ async def _execute_sub_agent_task(
                     user_id,
                     "failed",
                     task_id,
-                    conversation_id=(
-                        str(task.conversation_id)
-                        if task and task.conversation_id
-                        else None
-                    ),
+                    conversation_id=(str(task.conversation_id) if task and task.conversation_id else None),
                     status="failed",
                 )
-                _schedule_parent_wake_if_needed(
-                    task, agent_name=agent_name, terminal_status="failed"
-                )
+                _schedule_parent_wake_if_needed(task, agent_name=agent_name, terminal_status="failed")
         except Exception:
             logger.error(
                 "Failed to mark timed-out sub-agent task %s as failed",
@@ -5299,8 +5098,7 @@ async def _execute_sub_agent_task(
         is_overflow = isinstance(e, ContextOverflowError)
         if is_overflow:
             logger.warning(
-                "Sub-agent task %s hit context overflow (target_agent=%s, "
-                "assignment_run=%s, depth=%d, task=%r): %s",
+                "Sub-agent task %s hit context overflow (target_agent=%s, assignment_run=%s, depth=%d, task=%r): %s",
                 task_id,
                 target_agent_id,
                 assignment_run_id,
@@ -5310,8 +5108,7 @@ async def _execute_sub_agent_task(
             )
         else:
             logger.error(
-                "Sub-agent task %s failed (target_agent=%s, assignment_run=%s, "
-                "depth=%d, task=%r): %s",
+                "Sub-agent task %s failed (target_agent=%s, assignment_run=%s, depth=%d, task=%r): %s",
                 task_id,
                 target_agent_id,
                 assignment_run_id,
@@ -5326,9 +5123,7 @@ async def _execute_sub_agent_task(
         try:
             async with async_session() as db:
                 result = await db.execute(
-                    select(SubAgentTask)
-                    .where(SubAgentTask.id == uuid.UUID(task_id))
-                    .with_for_update()
+                    select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)).with_for_update()
                 )
                 task = result.scalar_one_or_none()
                 # Don't downgrade a task killed mid-run to ``failed`` — keep the
@@ -5337,8 +5132,7 @@ async def _execute_sub_agent_task(
                 # this read and the commit can't be overwritten back to ``failed``.
                 if _already_cancelled(task):
                     logger.info(
-                        "Sub-agent task %s was cancelled; leaving it cancelled "
-                        "rather than marking failed",
+                        "Sub-agent task %s was cancelled; leaving it cancelled rather than marking failed",
                         task_id,
                     )
                     await _record_ledger_on_killed_task(
@@ -5358,8 +5152,7 @@ async def _execute_sub_agent_task(
                 ended = _ended_elsewhere(task, attempt_place)
                 if ended is not None:
                     logger.warning(
-                        "Sub-agent task %s had already ended %s; not marking it "
-                        "failed",
+                        "Sub-agent task %s had already ended %s; not marking it failed",
                         task_id,
                         task.status,
                     )
@@ -5392,16 +5185,10 @@ async def _execute_sub_agent_task(
                     user_id,
                     "failed",
                     task_id,
-                    conversation_id=(
-                        str(task.conversation_id)
-                        if task and task.conversation_id
-                        else None
-                    ),
+                    conversation_id=(str(task.conversation_id) if task and task.conversation_id else None),
                     status="failed",
                 )
-                _schedule_parent_wake_if_needed(
-                    task, agent_name=agent_name, terminal_status="failed"
-                )
+                _schedule_parent_wake_if_needed(task, agent_name=agent_name, terminal_status="failed")
         except Exception:
             logger.error(
                 "Failed to mark sub-agent task %s as failed",
@@ -5432,25 +5219,18 @@ async def _deliver_task_result(
             # Defense-in-depth re-check: the cancel cascade may have flagged
             # the task between the caller's delivery decision and now —
             # reload it fresh and skip if delivery was suppressed meanwhile.
-            task_result = await db.execute(
-                select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id))
-            )
+            task_result = await db.execute(select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)))
             task_row = task_result.scalar_one_or_none()
             if _delivery_suppressed(task_row):
                 logger.info(
-                    "Skipping delivery of task %s result — parent request "
-                    "was cancelled",
+                    "Skipping delivery of task %s result — parent request was cancelled",
                     task_id,
                 )
                 return
 
             from app.models.chat import Conversation
 
-            conv_result = await db.execute(
-                select(Conversation).where(
-                    Conversation.id == uuid.UUID(conversation_id)
-                )
-            )
+            conv_result = await db.execute(select(Conversation).where(Conversation.id == uuid.UUID(conversation_id)))
             conv = conv_result.scalar_one_or_none()
             if not conv:
                 logger.debug(
@@ -5500,8 +5280,7 @@ async def _deliver_task_result(
                 )
             except Exception:
                 logger.warning(
-                    "Could not load the files of task %s for its completion "
-                    "notice; delivering the text alone",
+                    "Could not load the files of task %s for its completion notice; delivering the text alone",
                     task_id,
                     exc_info=True,
                 )
@@ -5516,9 +5295,7 @@ async def _deliver_task_result(
                 channel=conv.channel or "web",
             )
             if attachment_rows:
-                await attach_rows_to_message(
-                    db, notice_msg, attachment_rows, conversation_id=conv.id
-                )
+                await attach_rows_to_message(db, notice_msg, attachment_rows, conversation_id=conv.id)
             await db.commit()
 
             logger.info(
@@ -5578,9 +5355,7 @@ async def _send_proactive_channel_message(
 
             creds = await _get_teams_creds()
             if not creds:
-                logger.warning(
-                    "Cannot send proactive Teams message — no bot credentials"
-                )
+                logger.warning("Cannot send proactive Teams message — no bot credentials")
                 return
             token, bot_id = creds
 
@@ -5593,9 +5368,7 @@ async def _send_proactive_channel_message(
             redis = await redis_client()
             cursor: int | bytes = 0
             while True:
-                cursor, keys = await redis.scan(
-                    cursor, match="teams:service_url:*", count=10
-                )
+                cursor, keys = await redis.scan(cursor, match="teams:service_url:*", count=10)
                 if keys:
                     service_url = await redis.get(keys[0])
                     if isinstance(service_url, bytes):
@@ -5623,9 +5396,7 @@ async def _send_proactive_channel_message(
 
             bot = await get_channel_bot("slack_bot")
             if not bot or not bot.api_key_enc:
-                logger.warning(
-                    "Cannot send proactive Slack message — no bot credentials"
-                )
+                logger.warning("Cannot send proactive Slack message — no bot credentials")
                 return
             slack_token = await reveal_field(bot, "api_key_enc") or ""
             # Slack thread ids are stored composite ("{channel_id}:{thread_ts}").
@@ -5644,8 +5415,7 @@ async def _send_proactive_channel_message(
 
         else:
             logger.debug(
-                "Proactive messaging not implemented for channel %s — "
-                "result stored in conversation only",
+                "Proactive messaging not implemented for channel %s — result stored in conversation only",
                 channel,
             )
 
@@ -5676,12 +5446,8 @@ async def _mark_run_held(
         # A savepoint: a failed statement aborts the whole PostgreSQL
         # transaction, and the caller commits the task's own marker on it.
         async with db.begin_nested():
-            run = (
-                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid))
-            ).scalar_one_or_none()
-            marker = (
-                (run.trigger_context or {}).get(ai_hold.HOLD_MARKER_KEY) if run is not None else None
-            )
+            run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid))).scalar_one_or_none()
+            marker = (run.trigger_context or {}).get(ai_hold.HOLD_MARKER_KEY) if run is not None else None
             if run is None:
                 return False
             if back_to_pending:
@@ -5740,16 +5506,12 @@ async def _refuse_task_before_turn(
             await _update_task_delegation(db, task_id, "pending")
         # Asked on every re-check: a linked-run write that failed once
         # (best effort) is written at the next one.
-        if assignment_run_id and await _mark_run_held(
-            db, assignment_run_id, refusal, back_to_pending=started
-        ):
+        if assignment_run_id and await _mark_run_held(db, assignment_run_id, refusal, back_to_pending=started):
             changed = True
         if changed:
             await db.commit()
         logger.info("Sub-agent task %s held (%s)", task_id, refusal)
-        return SubAgentTaskOutcome(
-            status="held", error=ai_hold.held_message(refusal), refusal=refusal
-        )
+        return SubAgentTaskOutcome(status="held", error=ai_hold.held_message(refusal), refusal=refusal)
     logger.info("Sub-agent task %s refused before its turn ran (%s)", task_id, refusal)
     return await _fail_task_before_turn(
         db,
@@ -6062,9 +5824,7 @@ async def _target_agent_name(db: AsyncSession, target_agent_id: str, default: st
     target_uuid = safe_uuid(target_agent_id)
     if target_uuid is None:
         return default
-    name = (
-        await db.execute(select(Agent.name).where(Agent.id == target_uuid))
-    ).scalar_one_or_none()
+    name = (await db.execute(select(Agent.name).where(Agent.id == target_uuid))).scalar_one_or_none()
     return name or default
 
 
@@ -6146,11 +5906,7 @@ async def update_assignment_run(
     try:
         from app.models.assignment import AssignmentRun
 
-        wr_result = await db.execute(
-            select(AssignmentRun).where(
-                AssignmentRun.id == uuid.UUID(assignment_run_id)
-            )
-        )
+        wr_result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(assignment_run_id)))
         wr = wr_result.scalar_one_or_none()
         if wr:
             previous_status = wr.status

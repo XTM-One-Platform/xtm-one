@@ -167,9 +167,7 @@ async def assert_base_url_allowed(url: object, *, routed: bool) -> None:
     else:
         port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
         try:
-            infos = await asyncio.wait_for(
-                _resolve(parsed.raw_host.decode("ascii"), port), _SAVE_DNS_TIMEOUT_SECONDS
-            )
+            infos = await asyncio.wait_for(_resolve(parsed.raw_host.decode("ascii"), port), _SAVE_DNS_TIMEOUT_SECONDS)
         except (OSError, TimeoutError, UnicodeError):
             # Nothing to judge yet; the connection decides when it opens.
             return
@@ -190,6 +188,4 @@ def probe_transport() -> httpx.AsyncBaseTransport:
     """
     from app.services.web_fetch import guarded_transport
 
-    return guarded_transport(
-        allow_private=ALLOW_PRIVATE, verify=httpx.create_ssl_context(trust_env=False)
-    )
+    return guarded_transport(allow_private=ALLOW_PRIVATE, verify=httpx.create_ssl_context(trust_env=False))

@@ -76,7 +76,9 @@ class Shape:
     def words(self) -> str:
         """``8 pages of 9 CPUs, a 30.0 GiB memory ceiling``."""
         said = f"{self.pages} page{'s' if self.pages != 1 else ''} of {self.cpus} CPU{'s' if self.cpus != 1 else ''}"
-        return said + (f", a {self.memory_mib / 1024:.1f} GiB memory ceiling" if self.memory_mib else ", no memory ceiling known")
+        return said + (
+            f", a {self.memory_mib / 1024:.1f} GiB memory ceiling" if self.memory_mib else ", no memory ceiling known"
+        )
 
 
 class Missed(NamedTuple):
@@ -266,7 +268,12 @@ async def estimate_errors(db: Any, quality: str, *, shape: Shape, costs_from: st
     for row in rows:
         render_id, pages, cpus, reused, inherited, ranges, total, inserts, pace, contention = row[:10]
         model, kept_shape, priced, raw_seconds = row[10:]
-        preflight = {"model": _number(model), "shape": kept_shape, "costs_from": priced, "raw_seconds": _number(raw_seconds)}
+        preflight = {
+            "model": _number(model),
+            "shape": kept_shape,
+            "costs_from": priced,
+            "raw_seconds": _number(raw_seconds),
+        }
         measured = {
             "pages": _number(pages),
             "cpus": _number(cpus),

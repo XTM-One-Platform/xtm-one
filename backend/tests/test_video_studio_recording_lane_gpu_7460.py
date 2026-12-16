@@ -40,13 +40,20 @@ def _gpu(monkeypatch, statuses: dict) -> list:
 
 def test_a_lane_whose_chromium_draws_on_the_gpu_records_and_says_its_renderer(monkeypatch, fresh_backend):
     renderer = "ANGLE (NVIDIA, Vulkan 1.3.277 (NVIDIA L4 (0x000027B8)), NVIDIA-550.90.7.0)"
-    probed = _gpu(monkeypatch, {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": renderer}})
+    probed = _gpu(
+        monkeypatch, {capture_rate.GPU_GL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": renderer}}
+    )
     assert capture_rate.recording_refused() == "its GPU is not probed yet"
     assert VideoTakeAdapter().claims_here is False
 
     backend = asyncio.run(capture_rate.gl_backend())
     assert probed == [capture_rate.GPU_GL_ARGS]
-    assert (backend.gpu, backend.refused, backend.args, backend.renderer) == (True, False, capture_rate.GPU_GL_ARGS, renderer)
+    assert (backend.gpu, backend.refused, backend.args, backend.renderer) == (
+        True,
+        False,
+        capture_rate.GPU_GL_ARGS,
+        renderer,
+    )
     assert backend.words() == "GPU GL"
     assert capture_rate.recording_refused() is None
     assert VideoTakeAdapter().claims_here is True
@@ -56,7 +63,11 @@ def test_a_lane_tries_egl_when_vulkan_did_not_reach_the_gpu(monkeypatch, fresh_b
     probed = _gpu(
         monkeypatch,
         {
-            capture_rate.GPU_GL_ARGS: {"webgl": "unavailable_software", "canvas_2d": "unavailable_software", "renderer": "SwiftShader"},
+            capture_rate.GPU_GL_ARGS: {
+                "webgl": "unavailable_software",
+                "canvas_2d": "unavailable_software",
+                "renderer": "SwiftShader",
+            },
             capture_rate.GPU_EGL_ARGS: {"webgl": "enabled", "canvas_2d": "enabled", "renderer": "ANGLE (NVIDIA, EGL)"},
         },
     )
@@ -68,7 +79,11 @@ def test_a_lane_tries_egl_when_vulkan_did_not_reach_the_gpu(monkeypatch, fresh_b
 @pytest.mark.parametrize(
     "vulkan",
     [
-        {"webgl": "unavailable_software", "canvas_2d": "unavailable_software", "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))"},
+        {
+            "webgl": "unavailable_software",
+            "canvas_2d": "unavailable_software",
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))",
+        },
         # A status read as enabled is not enough where the renderer names SwiftShader.
         {"webgl": "enabled", "canvas_2d": "enabled", "renderer": "ANGLE (Google, SwiftShader Device)"},
         RuntimeError("Executable doesn't exist"),
@@ -79,13 +94,19 @@ def test_a_lane_reading_swiftshader_refuses_every_recording(monkeypatch, fresh_b
         monkeypatch,
         {
             capture_rate.GPU_GL_ARGS: vulkan,
-            capture_rate.GPU_EGL_ARGS: {"webgl": "unavailable_software", "canvas_2d": "unavailable_software", "renderer": "SwiftShader"},
+            capture_rate.GPU_EGL_ARGS: {
+                "webgl": "unavailable_software",
+                "canvas_2d": "unavailable_software",
+                "renderer": "SwiftShader",
+            },
         },
     )
     backend = asyncio.run(capture_rate.gl_backend())
     assert len(probed) == 2
     assert backend.refused and not backend.gpu
-    assert backend.why.startswith("VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on (ANGLE on Vulkan: ")
+    assert backend.why.startswith(
+        "VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on (ANGLE on Vulkan: "
+    )
     assert "ANGLE on EGL: webgl unavailable_software, renderer SwiftShader" in backend.why
     assert capture_rate.recording_refused() == backend.why
     assert VideoTakeAdapter().claims_here is False

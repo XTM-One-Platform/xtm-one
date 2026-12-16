@@ -1738,9 +1738,7 @@ async def _note_live_holder(
     item_id = safe_uuid(payload.get("object_id"))
     if item_id is None:
         return None
-    item = (
-        await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-    ).scalar_one_or_none()
+    item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
     holder_id = item.claimed_by_run_id if item is not None else None
     # The holder itself, whichever of the assignment's live runs it is.
     live = (
@@ -2000,8 +1998,10 @@ async def _dispatch_assignments(
         if name.startswith("run.") and payload.get("assignment_id") == str(sub.assignment_id):
             continue
         # Never wake the run that raised the event about itself.
-        if payload.get("actor_agent_id") and payload.get("actor_agent_id") == str(sub.agent_id) and (
-            getattr(assignment, "ignore_self_triggered_events", False)
+        if (
+            payload.get("actor_agent_id")
+            and payload.get("actor_agent_id") == str(sub.agent_id)
+            and (getattr(assignment, "ignore_self_triggered_events", False))
         ):
             continue
         try:

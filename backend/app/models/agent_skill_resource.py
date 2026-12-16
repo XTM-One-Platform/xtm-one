@@ -33,13 +33,9 @@ class AgentSkillResource(Base):
     """A persisted file belonging to an :class:`AgentSkill` package."""
 
     __tablename__ = "agent_skill_resources"
-    __table_args__ = (
-        UniqueConstraint("skill_id", "path", name="uq_agent_skill_resources_skill_path"),
-    )
+    __table_args__ = (UniqueConstraint("skill_id", "path", name="uq_agent_skill_resources_skill_path"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     skill_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("agent_skills.id", ondelete="CASCADE"),
@@ -54,9 +50,7 @@ class AgentSkillResource(Base):
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
 
 
 async def copy_skill_resources(db, source_skill_id: uuid.UUID, target_skill_id: uuid.UUID) -> int:
@@ -70,12 +64,16 @@ async def copy_skill_resources(db, source_skill_id: uuid.UUID, target_skill_id: 
     from sqlalchemy import select
 
     rows = (
-        await db.execute(
-            select(AgentSkillResource)
-            .where(AgentSkillResource.skill_id == source_skill_id)
-            .order_by(AgentSkillResource.path.asc())
+        (
+            await db.execute(
+                select(AgentSkillResource)
+                .where(AgentSkillResource.skill_id == source_skill_id)
+                .order_by(AgentSkillResource.path.asc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for row in rows:
         db.add(
             AgentSkillResource(

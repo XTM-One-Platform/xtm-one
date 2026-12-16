@@ -53,12 +53,8 @@ def _patch_llm(monkeypatch, llm, *, model: str | None = "test-model") -> None:
     async def _routing(db):
         return None, None
 
-    monkeypatch.setattr(
-        "app.services.flow_tool_selector.resolve_llm", _resolve
-    )
-    monkeypatch.setattr(
-        "app.services.flow_tool_selector.routing_model", _routing
-    )
+    monkeypatch.setattr("app.services.flow_tool_selector.resolve_llm", _resolve)
+    monkeypatch.setattr("app.services.flow_tool_selector.routing_model", _routing)
 
 
 def _tool(name: str, *, required: list[str] | None = None) -> ToolDefinition:
@@ -82,9 +78,7 @@ async def test_the_model_picks_one_of_the_declared_tools(monkeypatch):
         [
             _FakeResponse(
                 content="web_fetch reaches the page.",
-                tool_calls=[
-                    ToolCall(id="1", name="web_fetch", arguments={"query": "x"})
-                ],
+                tool_calls=[ToolCall(id="1", name="web_fetch", arguments={"query": "x"})],
             )
         ]
     )
@@ -110,14 +104,8 @@ async def test_a_name_outside_the_candidates_is_refused_then_corrected(monkeypat
     """A hallucinated tool name must never be executed — it is fed back."""
     llm = _FakeLLM(
         [
-            _FakeResponse(
-                tool_calls=[ToolCall(id="1", name="rm_rf", arguments={})]
-            ),
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="2", name="web_fetch", arguments={"query": "x"})
-                ]
-            ),
+            _FakeResponse(tool_calls=[ToolCall(id="1", name="rm_rf", arguments={})]),
+            _FakeResponse(tool_calls=[ToolCall(id="2", name="web_fetch", arguments={"query": "x"})]),
         ]
     )
     _patch_llm(monkeypatch, llm)
@@ -141,14 +129,8 @@ async def test_a_name_outside_the_candidates_is_refused_then_corrected(monkeypat
 async def test_a_missing_required_argument_is_fed_back(monkeypatch):
     llm = _FakeLLM(
         [
-            _FakeResponse(
-                tool_calls=[ToolCall(id="1", name="search", arguments={})]
-            ),
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="2", name="search", arguments={"query": "acme"})
-                ]
-            ),
+            _FakeResponse(tool_calls=[ToolCall(id="1", name="search", arguments={})]),
+            _FakeResponse(tool_calls=[ToolCall(id="2", name="search", arguments={"query": "acme"})]),
         ]
     )
     _patch_llm(monkeypatch, llm)
@@ -213,17 +195,13 @@ async def test_an_unreachable_provider_names_the_pinned_provider(monkeypatch):
 
 
 async def test_no_candidates_is_refused_before_any_model_call():
-    selection = await select_tool(
-        None, objective="Do the thing", definitions=[]
-    )
+    selection = await select_tool(None, objective="Do the thing", definitions=[])
     assert not selection.ok
     assert "No candidate tools" in selection.error
 
 
 async def test_an_empty_objective_is_refused():
-    selection = await select_tool(
-        None, objective="   ", definitions=[_tool("web_fetch")]
-    )
+    selection = await select_tool(None, objective="   ", definitions=[_tool("web_fetch")])
     assert not selection.ok
     assert "No objective" in selection.error
 
@@ -242,9 +220,7 @@ async def test_extra_tool_calls_are_dropped_and_said_so(monkeypatch):
     )
     _patch_llm(monkeypatch, llm)
 
-    selection = await select_tool(
-        None, objective="Fetch", definitions=[_tool("web_fetch")]
-    )
+    selection = await select_tool(None, objective="Fetch", definitions=[_tool("web_fetch")])
 
     assert selection.ok
     assert selection.arguments == {"query": "a"}
@@ -307,8 +283,7 @@ def _assert_no_empty_messages(llm: _FakeLLM) -> None:
     for call in llm.calls:
         for message in call["messages"]:
             assert (message.content or "").strip(), (
-                f"a {message.role} message with empty content was sent to the "
-                "provider — Anthropic 400s on this"
+                f"a {message.role} message with empty content was sent to the provider — Anthropic 400s on this"
             )
 
 
@@ -317,14 +292,8 @@ async def test_the_retry_never_sends_an_empty_assistant_message(monkeypatch):
     llm = _FakeLLM(
         [
             # No `content`: exactly what a tool-calling model returns.
-            _FakeResponse(
-                tool_calls=[ToolCall(id="1", name="rm_rf", arguments={})]
-            ),
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="2", name="web_fetch", arguments={"query": "x"})
-                ]
-            ),
+            _FakeResponse(tool_calls=[ToolCall(id="1", name="rm_rf", arguments={})]),
+            _FakeResponse(tool_calls=[ToolCall(id="2", name="web_fetch", arguments={"query": "x"})]),
         ]
     )
     _patch_llm(monkeypatch, llm)
@@ -358,11 +327,7 @@ async def test_prose_is_echoed_back_when_the_model_wrote_some(monkeypatch):
                 content="I'll use rm_rf.",
                 tool_calls=[ToolCall(id="1", name="rm_rf", arguments={})],
             ),
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="2", name="web_fetch", arguments={"query": "x"})
-                ]
-            ),
+            _FakeResponse(tool_calls=[ToolCall(id="2", name="web_fetch", arguments={"query": "x"})]),
         ]
     )
     _patch_llm(monkeypatch, llm)
@@ -411,15 +376,7 @@ async def test_an_empty_string_satisfies_a_required_argument(monkeypatch):
     """`""` is a VALUE. Whether it is acceptable is the schema's business
     (`minLength`) — treating it as missing burns a retry and then fails a node
     whose required argument legitimately accepts it."""
-    llm = _FakeLLM(
-        [
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="1", name="search", arguments={"query": ""})
-                ]
-            )
-        ]
-    )
+    llm = _FakeLLM([_FakeResponse(tool_calls=[ToolCall(id="1", name="search", arguments={"query": ""})])])
     _patch_llm(monkeypatch, llm)
 
     selection = await select_tool(
@@ -459,15 +416,7 @@ async def test_attempts_reports_calls_made_not_the_budget(monkeypatch):
 async def test_a_zero_attempt_budget_still_makes_one_call(monkeypatch):
     """Clamped to 1 rather than looping zero times and reporting a failure no
     model was ever asked about."""
-    llm = _FakeLLM(
-        [
-            _FakeResponse(
-                tool_calls=[
-                    ToolCall(id="1", name="web_fetch", arguments={"query": "x"})
-                ]
-            )
-        ]
-    )
+    llm = _FakeLLM([_FakeResponse(tool_calls=[ToolCall(id="1", name="web_fetch", arguments={"query": "x"})])])
     _patch_llm(monkeypatch, llm)
 
     selection = await select_tool(

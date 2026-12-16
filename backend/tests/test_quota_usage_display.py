@@ -106,12 +106,8 @@ async def test_get_user_quota_usage_returns_monthly_entries_without_config(monke
         _usage_key(user_id, "sandbox", None, monthly_key): b"5",
     }
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", AsyncMock(return_value=None))
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
@@ -126,12 +122,8 @@ async def test_get_user_quota_usage_zero_counts_without_config_or_usage(monkeypa
     """No config AND no Redis keys -> zero-count entries, not an empty list."""
     user_id = uuid.uuid4()
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis({}))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis({})))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", AsyncMock(return_value=None))
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
@@ -152,12 +144,8 @@ async def test_get_user_quota_usage_respects_configured_period_and_per_model(mon
     }
 
     config = {"period": "daily", "default": 10, "per_model": {"gpt-test": 4}}
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", AsyncMock(return_value=config)
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", AsyncMock(return_value=config))
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
@@ -216,19 +204,13 @@ async def test_get_user_quota_usage_includes_sandbox_entry(monkeypatch):
     async def fake_resolve_quota_config(db, redis, uid, qt):
         return {"period": "daily"} if qt == "agentic" else None
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", fake_resolve_quota_config
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", fake_resolve_quota_config)
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
     sandbox_entries = [e for e in entries if e["usage_type"] == "sandbox"]
-    assert sandbox_entries == [
-        {"usage_type": "sandbox", "model": None, "period": daily_key, "count": 11}
-    ]
+    assert sandbox_entries == [{"usage_type": "sandbox", "model": None, "period": daily_key, "count": 11}]
 
 
 async def test_resolve_full_quota_info_never_resolves_sandbox(monkeypatch):
@@ -239,9 +221,7 @@ async def test_resolve_full_quota_info_never_resolves_sandbox(monkeypatch):
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
     user_id = uuid.uuid4()
     db = AsyncMock()
-    db.execute = AsyncMock(
-        return_value=_FakeScalarResult({"sandbox": {"period": "daily"}})
-    )
+    db.execute = AsyncMock(return_value=_FakeScalarResult({"sandbox": {"period": "daily"}}))
     redis = MagicMock()
     monkeypatch.setattr(
         quota_module,
@@ -275,12 +255,8 @@ async def test_resolve_full_quota_info_llm_proxy_agentic_unaffected_by_sandbox(m
         )
     )
     redis = MagicMock()
-    monkeypatch.setattr(
-        quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[])
-    )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[]))
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=None))
 
     resolved, sources = await resolve_full_quota_info(db, redis, user_id)
 
@@ -300,9 +276,7 @@ async def test_get_platform_quota_monitoring_includes_sandbox_summary_unconditio
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
     db = AsyncMock()
     db.execute = AsyncMock(return_value=_FakeEmptyResult())
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis())
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis()))
 
     result = await get_platform_quota_monitoring(db)
 
@@ -324,12 +298,8 @@ async def test_get_platform_quota_monitoring_sandbox_summary_always_monthly(
     before this change)."""
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
     db = AsyncMock()
-    db.execute = AsyncMock(
-        return_value=_FakeConfiguredResult({"sandbox": {"period": "daily"}})
-    )
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis())
-    )
+    db.execute = AsyncMock(return_value=_FakeConfiguredResult({"sandbox": {"period": "daily"}}))
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis()))
 
     result = await get_platform_quota_monitoring(db)
 
@@ -347,13 +317,9 @@ async def test_get_platform_quota_monitoring_reads_both_zeros_like_the_gate(
     monkeypatch.setattr(quota_module.settings, "platform_mode", "copilot")
     db = AsyncMock()
     db.execute = AsyncMock(
-        return_value=_FakeConfiguredResult(
-            {"agentic": {"platform_limit": 0, "default": 0, "period": "monthly"}}
-        )
+        return_value=_FakeConfiguredResult({"agentic": {"platform_limit": 0, "default": 0, "period": "monthly"}})
     )
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis())
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_FakeMonitoringRedis()))
 
     result = await get_platform_quota_monitoring(db)
 
@@ -393,12 +359,8 @@ async def test_get_user_quota_usage_reports_shared_pool_for_global_config(monkey
             return {"period": "daily", "default": 100, "global": True}
         return None
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", fake_resolve_quota_config
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", fake_resolve_quota_config)
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
@@ -434,17 +396,13 @@ async def test_the_shared_pool_includes_global_sandbox_usage(monkeypatch):
             return {"period": "daily", "default": 100, "global": True}
         return None
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
     monkeypatch.setattr(quota_module, "resolve_quota_config", fake_resolve_quota_config)
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
     agentic = [e for e in entries if e["usage_type"] == "agentic"]
-    assert agentic == [
-        {"usage_type": "agentic", "model": None, "period": daily_key, "count": 70, "scope": "global"}
-    ]
+    assert agentic == [{"usage_type": "agentic", "model": None, "period": daily_key, "count": 70, "scope": "global"}]
     sandbox = [e for e in entries if e["usage_type"] == "sandbox"]
     assert sandbox[0]["count"] == 4
 
@@ -467,13 +425,9 @@ async def test_the_shared_pool_reads_full_exactly_when_the_gate_refuses(monkeypa
         return None
 
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
     monkeypatch.setattr(quota_module, "resolve_quota_config", fake_resolve_quota_config)
-    monkeypatch.setattr(
-        quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 100})
-    )
+    monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": 100}))
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
     pool = next(e for e in entries if e["usage_type"] == "agentic")
@@ -506,12 +460,8 @@ async def test_get_user_quota_usage_tags_per_user_scope_for_non_global_config(
     async def fake_resolve_quota_config(db, redis, uid, qt):
         return {"period": "daily", "default": 100} if qt == "agentic" else None
 
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts))
-    )
-    monkeypatch.setattr(
-        quota_module, "resolve_quota_config", fake_resolve_quota_config
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=_make_fake_redis(counts)))
+    monkeypatch.setattr(quota_module, "resolve_quota_config", fake_resolve_quota_config)
 
     entries = await get_user_quota_usage(MagicMock(), user_id)
 
@@ -543,12 +493,8 @@ async def test_resolve_full_quota_info_tighter_xtm_ceiling_replaces_user_config(
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
     user_id = uuid.uuid4()
     db = _make_db_with_user_cfg({"agentic": {"period": "monthly", "default": 500}})
-    monkeypatch.setattr(
-        quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[])
-    )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[]))
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=None))
     monkeypatch.setattr(
         quota_module,
         "_resolve_xtm_agentic_config",
@@ -569,12 +515,8 @@ async def test_resolve_full_quota_info_keeps_user_config_tighter_than_ceiling(
     monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
     user_id = uuid.uuid4()
     db = _make_db_with_user_cfg({"agentic": {"period": "monthly", "default": 10}})
-    monkeypatch.setattr(
-        quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[])
-    )
-    monkeypatch.setattr(
-        quota_module, "_load_global_quota_config", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(quota_module, "_load_user_groups_with_quotas", AsyncMock(return_value=[]))
+    monkeypatch.setattr(quota_module, "_load_global_quota_config", AsyncMock(return_value=None))
     monkeypatch.setattr(
         quota_module,
         "_resolve_xtm_agentic_config",

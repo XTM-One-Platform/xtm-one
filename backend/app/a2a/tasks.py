@@ -94,13 +94,9 @@ LIFETIME_ERROR_TEXT = "External task exceeded its maximum lifetime"
 
 #: What a background task of the run reads when the partner cancelled the
 #: A2A task: the operator sees who stopped it, not a deletion that never was.
-PARTNER_CANCEL_TASK_REASON = (
-    "Cancelled because the A2A partner that submitted its run cancelled the task."
-)
+PARTNER_CANCEL_TASK_REASON = "Cancelled because the A2A partner that submitted its run cancelled the task."
 #: The same, for a task stopped by the total-lifetime bound.
-LIFETIME_CANCEL_TASK_REASON = (
-    "Cancelled because its A2A task exceeded its maximum lifetime."
-)
+LIFETIME_CANCEL_TASK_REASON = "Cancelled because its A2A task exceeded its maximum lifetime."
 
 #: The reason a task fails with when a platform stop (a deployment, a
 #: scale-in, a node drain, a worker recycle) cut its run. Fixed text,
@@ -221,9 +217,7 @@ def validate_submission(parts: list[dict[str, Any]]) -> str:
 # carries no "give me structured output" flag for a partner to set.
 
 
-async def find_existing_task(
-    db: AsyncSession, client_id: str, message_id: str
-) -> A2ATask | None:
+async def find_existing_task(db: AsyncSession, client_id: str, message_id: str) -> A2ATask | None:
     """Find a prior task for this message id, ignoring rejected ones.
 
     Rejected submissions are deliberately excluded. Deduplication exists to
@@ -281,9 +275,7 @@ async def answer_question(
         raise TaskNotAskingError("This task is not waiting on an answer.")
 
     answer = validate_submission(parts)
-    if message_id != task.message_id and not await _claim_message_id(
-        client_id, message_id
-    ):
+    if message_id != task.message_id and not await _claim_message_id(client_id, message_id):
         # ``(client_id, message_id)`` is unique across live tasks, so reusing
         # one another task already holds would fail the flush below on the
         # constraint — a 500, with the session poisoned, on a surface where
@@ -300,11 +292,7 @@ async def answer_question(
     original = ""
     prior = None
     if task.run_id is not None:
-        prior = (
-            await db.execute(
-                select(AssignmentRun).where(AssignmentRun.id == task.run_id)
-            )
-        ).scalar_one_or_none()
+        prior = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))).scalar_one_or_none()
         if prior is not None:
             original = str((prior.trigger_payload or {}).get("message") or "")
 
@@ -519,9 +507,7 @@ async def create_rejected_task(
     return task
 
 
-async def get_task(
-    db: AsyncSession, task_id: uuid.UUID, client_id: str
-) -> A2ATask | None:
+async def get_task(db: AsyncSession, task_id: uuid.UUID, client_id: str) -> A2ATask | None:
     """Read a task, scoped to its creating client.
 
     The ``client_id`` predicate is in the QUERY rather than checked after
@@ -529,11 +515,7 @@ async def get_task(
     and could leak through a logging statement or an error message.
     """
     return (
-        await db.execute(
-            select(A2ATask).where(
-                A2ATask.id == task_id, A2ATask.client_id == client_id
-            )
-        )
+        await db.execute(select(A2ATask).where(A2ATask.id == task_id, A2ATask.client_id == client_id))
     ).scalar_one_or_none()
 
 
@@ -555,20 +537,22 @@ async def live_delegated_work(db: AsyncSession, run_id: uuid.UUID) -> bool:
     from app.models.sub_agent_task import SubAgentTask
 
     rows = (
-        await db.execute(
-            select(SubAgentTask.id)
-            .where(
-                SubAgentTask.status.in_(("pending", "running")),
-                or_(
-                    SubAgentTask.metadata_json["parent_run_id"].astext
-                    == str(run_id),
-                    SubAgentTask.metadata_json["assignment_run_id"].astext
-                    == str(run_id),
-                ),
+        (
+            await db.execute(
+                select(SubAgentTask.id)
+                .where(
+                    SubAgentTask.status.in_(("pending", "running")),
+                    or_(
+                        SubAgentTask.metadata_json["parent_run_id"].astext == str(run_id),
+                        SubAgentTask.metadata_json["assignment_run_id"].astext == str(run_id),
+                    ),
+                )
+                .limit(1)
             )
-            .limit(1)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return bool(rows)
 
 
@@ -624,19 +608,11 @@ async def resolve_state(db: AsyncSession, task: A2ATask) -> proto.A2AState:
         # A cancel withdraws the question with the task. The run that asked is
         # already terminal, so the guard above cannot see this one — and a
         # question nobody will ever answer is not a live task.
-        return (
-            proto.A2AState.CANCELED
-            if task.cancel_requested_at
-            else proto.A2AState.INPUT_REQUIRED
-        )
+        return proto.A2AState.CANCELED if task.cancel_requested_at else proto.A2AState.INPUT_REQUIRED
     # A terminal run whose delegated work is still running is not a terminal
     # task. Asked only when the run itself has finished: while it is running
     # the answer cannot change the state, and this is a polling method.
-    if (
-        state in proto.TERMINAL_STATES
-        and not task.cancel_requested_at
-        and await live_delegated_work(db, task.run_id)
-    ):
+    if state in proto.TERMINAL_STATES and not task.cancel_requested_at and await live_delegated_work(db, task.run_id):
         return proto.A2AState.WORKING
     return state
 
@@ -703,9 +679,7 @@ async def wait_until_terminal(db: AsyncSession, task: A2ATask) -> None:
         await asyncio.sleep(settings.a2a_blocking_poll_interval_seconds)
 
 
-async def build_artifacts(
-    db: AsyncSession, task: A2ATask, agent: Agent, version: str
-) -> list[dict[str, Any]]:
+async def build_artifacts(db: AsyncSession, task: A2ATask, agent: Agent, version: str) -> list[dict[str, Any]]:
     """Project a completed run's output into A2A artifacts.
 
     Without this a partner receives a task that reaches COMPLETED carrying no
@@ -722,9 +696,7 @@ async def build_artifacts(
     """
     if task.run_id is None:
         return []
-    run = (
-        await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))
-    ).scalar_one_or_none()
+    run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))).scalar_one_or_none()
     if run is None or not run.result_summary:
         return []
 
@@ -773,9 +745,7 @@ async def build_artifacts(
 
     if task.responding_agent_id and task.responding_agent_id != agent.id:
         responder = (
-            await db.execute(
-                select(Agent.name).where(Agent.id == task.responding_agent_id)
-            )
+            await db.execute(select(Agent.name).where(Agent.id == task.responding_agent_id))
         ).scalar_one_or_none()
         artifact["metadata"] = {
             "respondingAgent": {
@@ -787,9 +757,7 @@ async def build_artifacts(
     return artifacts
 
 
-async def _delegated_artifacts(
-    db: AsyncSession, task: A2ATask, version: str
-) -> list[dict[str, Any]]:
+async def _delegated_artifacts(db: AsyncSession, task: A2ATask, version: str) -> list[dict[str, Any]]:
     """One artifact per finished child of this task's run.
 
     Only finished children: an in-flight one has nothing to project, and
@@ -805,30 +773,28 @@ async def _delegated_artifacts(
     from app.models.sub_agent_task import SubAgentTask
 
     children = (
-        await db.execute(
-            select(SubAgentTask)
-            .where(
-                SubAgentTask.status == "completed",
-                or_(
-                    SubAgentTask.metadata_json["parent_run_id"].astext
-                    == str(task.run_id),
-                    SubAgentTask.metadata_json["assignment_run_id"].astext
-                    == str(task.run_id),
-                ),
+        (
+            await db.execute(
+                select(SubAgentTask)
+                .where(
+                    SubAgentTask.status == "completed",
+                    or_(
+                        SubAgentTask.metadata_json["parent_run_id"].astext == str(task.run_id),
+                        SubAgentTask.metadata_json["assignment_run_id"].astext == str(task.run_id),
+                    ),
+                )
+                .order_by(SubAgentTask.completed_at)
             )
-            .order_by(SubAgentTask.completed_at)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     out: list[dict[str, Any]] = []
     for child in children:
         if not child.result:
             continue
-        name = (
-            await db.execute(
-                select(Agent.name).where(Agent.id == child.target_agent_id)
-            )
-        ).scalar_one_or_none()
+        name = (await db.execute(select(Agent.name).where(Agent.id == child.target_agent_id))).scalar_one_or_none()
         out.append(
             {
                 "artifactId": str(uuid.uuid4()),
@@ -885,9 +851,7 @@ async def failure_detail(db: AsyncSession, task: A2ATask) -> str | None:
     """
     if task.run_id is None:
         return None
-    run = (
-        await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))
-    ).scalar_one_or_none()
+    run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))).scalar_one_or_none()
     if run is None:
         return "Execution record lost"
     if not run.error:
@@ -933,9 +897,7 @@ async def _audit_quota_exhaustion(
         )
         await db.commit()
     except Exception:
-        logger.warning(
-            "Failed to audit A2A quota exhaustion for task %s", task_id, exc_info=True
-        )
+        logger.warning("Failed to audit A2A quota exhaustion for task %s", task_id, exc_info=True)
 
 
 async def announce_state(db: AsyncSession, task: A2ATask) -> None:
@@ -968,9 +930,7 @@ async def announce_state(db: AsyncSession, task: A2ATask) -> None:
         # In the partner's own vocabulary: the two versions spell a state
         # differently, and one branching on it to decide whether to read the
         # task would never branch on the other's spelling.
-        state = proto.state_wire(
-            resolved, task.protocol_version or proto.PROTOCOL_VERSION_1_0
-        )
+        state = proto.state_wire(resolved, task.protocol_version or proto.PROTOCOL_VERSION_1_0)
         if not await push_svc.notify(db, task, state) and claimed:
             # Nothing took it and the budget is not spent, so the claim is
             # given back for the sweep to try again. Two replicas can then
@@ -978,9 +938,7 @@ async def announce_state(db: AsyncSession, task: A2ATask) -> None:
             # the partner an extra read, and a dropped one costs it the answer.
             await _release_announcement(db, task)
     except Exception:
-        logger.warning(
-            "A2A state announcement failed for task %s", task.id, exc_info=True
-        )
+        logger.warning("A2A state announcement failed for task %s", task.id, exc_info=True)
 
 
 async def announce_state_by_id(task_id: uuid.UUID) -> None:
@@ -998,9 +956,7 @@ async def announce_state_by_id(task_id: uuid.UUID) -> None:
 
     try:
         async with async_session() as own_db:
-            task = (
-                await own_db.execute(select(A2ATask).where(A2ATask.id == task_id))
-            ).scalar_one_or_none()
+            task = (await own_db.execute(select(A2ATask).where(A2ATask.id == task_id))).scalar_one_or_none()
             if task is not None:
                 await announce_state(own_db, task)
     except Exception:
@@ -1017,11 +973,7 @@ async def _release_announcement(db: AsyncSession, task: A2ATask) -> None:
     Committed immediately, like the claim: ``announce_missed`` selects on this
     column from its own transaction.
     """
-    await db.execute(
-        update(A2ATask)
-        .where(A2ATask.id == task.id)
-        .values(terminal_announced_at=None)
-    )
+    await db.execute(update(A2ATask).where(A2ATask.id == task.id).values(terminal_announced_at=None))
     await db.commit()
 
 
@@ -1075,10 +1027,8 @@ async def announce_missed(db: AsyncSession, *, limit: int = 50) -> int:
         .where(
             SubAgentTask.status.in_(("pending", "running")),
             or_(
-                SubAgentTask.metadata_json["parent_run_id"].astext
-                == cast(A2ATask.run_id, String),
-                SubAgentTask.metadata_json["assignment_run_id"].astext
-                == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["parent_run_id"].astext == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["assignment_run_id"].astext == cast(A2ATask.run_id, String),
             ),
         )
         .exists()
@@ -1105,9 +1055,7 @@ async def announce_missed(db: AsyncSession, *, limit: int = 50) -> int:
     return len(tasks)
 
 
-async def request_cancel(
-    db: AsyncSession, task: A2ATask, *, cancelled_out: list | None = None
-) -> bool:
+async def request_cancel(db: AsyncSession, task: A2ATask, *, cancelled_out: list | None = None) -> bool:
     """Signal cancellation. Returns False when the task is already terminal.
 
     Written to the database rather than only firing an in-process event: the
@@ -1134,11 +1082,7 @@ async def request_cancel(
         # persist on the refused path below and leave a terminal task marked
         # cancel-requested. ``NO KEY`` is the mode the stamp's own UPDATE
         # takes, so the lock conflicts with exactly what the stamp would.
-        await db.execute(
-            select(A2ATask.id)
-            .where(A2ATask.id == task.id)
-            .with_for_update(key_share=True)
-        )
+        await db.execute(select(A2ATask.id).where(A2ATask.id == task.id).with_for_update(key_share=True))
         # Conditional on the run still being active — the same guard
         # ``_finalise_run`` uses, for the same reason: the state read above and
         # this write are not atomic across replicas, and the executor can
@@ -1158,15 +1102,10 @@ async def request_cancel(
         # asking its caller. Read again, the task row held since the lock
         # above, that task is ``input-required``, and a cancel withdraws its
         # question like any other.
-        if (
-            not result.rowcount
-            and await resolve_state(db, task) is not proto.A2AState.INPUT_REQUIRED
-        ):
+        if not result.rowcount and await resolve_state(db, task) is not proto.A2AState.INPUT_REQUIRED:
             return False
     task.cancel_requested_at = datetime.now(UTC)
-    reached = await cascade_cancel(
-        db, [task.run_id], reason=PARTNER_CANCEL_TASK_REASON
-    )
+    reached = await cascade_cancel(db, [task.run_id], reason=PARTNER_CANCEL_TASK_REASON)
     if cancelled_out is not None:
         cancelled_out.extend(reached)
     await db.flush()
@@ -1211,44 +1150,21 @@ async def lock_tasks_before_deletion(
     if runs is not None:
         conditions.append(A2ATask.run_id.in_(runs))
     if user_id is not None:
-        conditions.append(
-            A2ATask.run_id.in_(
-                select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)
-            )
-        )
-        conditions.append(
-            A2ATask.exposure_id.in_(
-                select(A2AExposure.id).where(A2AExposure.run_as_user_id == user_id)
-            )
-        )
+        conditions.append(A2ATask.run_id.in_(select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)))
+        conditions.append(A2ATask.exposure_id.in_(select(A2AExposure.id).where(A2AExposure.run_as_user_id == user_id)))
         if agents is None:
             agents = select(Agent.id).where(Agent.user_id == user_id)
     if agents is not None:
-        conditions.append(
-            A2ATask.run_id.in_(
-                select(AssignmentRun.id).where(AssignmentRun.agent_id.in_(agents))
-            )
-        )
-        conditions.append(
-            A2ATask.exposure_id.in_(
-                select(A2AExposure.id).where(A2AExposure.agent_id.in_(agents))
-            )
-        )
+        conditions.append(A2ATask.run_id.in_(select(AssignmentRun.id).where(AssignmentRun.agent_id.in_(agents))))
+        conditions.append(A2ATask.exposure_id.in_(select(A2AExposure.id).where(A2AExposure.agent_id.in_(agents))))
         # A context answered by a deleted agent goes with it, and its tasks with
         # it, whichever agent the tasks were addressed to.
         conditions.append(
-            A2ATask.context_id.in_(
-                select(A2AContext.id).where(A2AContext.responsible_agent_id.in_(agents))
-            )
+            A2ATask.context_id.in_(select(A2AContext.id).where(A2AContext.responsible_agent_id.in_(agents)))
         )
     if not conditions:
         return
-    await db.execute(
-        select(A2ATask.id)
-        .where(or_(*conditions))
-        .order_by(A2ATask.id)
-        .with_for_update(key_share=True)
-    )
+    await db.execute(select(A2ATask.id).where(or_(*conditions)).order_by(A2ATask.id).with_for_update(key_share=True))
 
 
 async def lock_delegated_work(db: AsyncSession, run_ids) -> None:
@@ -1268,9 +1184,7 @@ async def lock_delegated_work(db: AsyncSession, run_ids) -> None:
     await lock_sub_agent_tasks_for_runs(db, roots + await find_child_runs(db, roots))
 
 
-async def cascade_cancel(
-    db: AsyncSession, run_ids, *, reason: str | None = None
-) -> list[uuid.UUID]:
+async def cascade_cancel(db: AsyncSession, run_ids, *, reason: str | None = None) -> list[uuid.UUID]:
     """Stop the local half of everything *run_ids* handed off, and say what.
 
     ``reason`` is what each background task it stops reads as its error: the
@@ -1310,9 +1224,7 @@ async def cascade_cancel(
     # its task row: a background task marks its own run, a descendant.
     await lock_delegated_work(db, roots)
     tree = roots + await cancel_child_runs(db, roots)
-    await mark_sub_agent_tasks_cancelled_for_runs(
-        db, tree, reason=reason or RUN_CANCELLED_TASK_REASON
-    )
+    await mark_sub_agent_tasks_cancelled_for_runs(db, tree, reason=reason or RUN_CANCELLED_TASK_REASON)
     await mark_cancel_owed(db, run_refs=tree)
     return tree
 
@@ -1349,53 +1261,55 @@ async def reap_stale_tasks(
         .where(
             SubAgentTask.status.in_(("pending", "running")),
             or_(
-                SubAgentTask.metadata_json["parent_run_id"].astext
-                == cast(A2ATask.run_id, String),
-                SubAgentTask.metadata_json["assignment_run_id"].astext
-                == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["parent_run_id"].astext == cast(A2ATask.run_id, String),
+                SubAgentTask.metadata_json["assignment_run_id"].astext == cast(A2ATask.run_id, String),
             ),
         )
         .exists()
     )
     rows = (
-        await db.execute(
-            select(A2ATask)
-            .where(
-                A2ATask.run_id.isnot(None),
-                or_(
-                    and_(
-                        A2ATask.reaped.is_(False),
-                        or_(
-                            and_(
-                                A2ATask.lease_heartbeat_at.isnot(None),
-                                A2ATask.lease_heartbeat_at < cutoff,
+        (
+            await db.execute(
+                select(A2ATask)
+                .where(
+                    A2ATask.run_id.isnot(None),
+                    or_(
+                        and_(
+                            A2ATask.reaped.is_(False),
+                            or_(
+                                and_(
+                                    A2ATask.lease_heartbeat_at.isnot(None),
+                                    A2ATask.lease_heartbeat_at < cutoff,
+                                ),
+                                # The total bound. A task waiting on delegated work
+                                # is not reaped for a stale lease (below), so
+                                # without this one whose work never finishes stays
+                                # pollable forever.
+                                A2ATask.created_at < age_cutoff,
                             ),
-                            # The total bound. A task waiting on delegated work
-                            # is not reaped for a stale lease (below), so
-                            # without this one whose work never finishes stays
-                            # pollable forever.
+                        ),
+                        # The case the bound exists for: the run finished — marking
+                        # the task reaped — while the work it delegated runs on.
+                        # ``resolve_state`` folds that child in regardless, so the
+                        # task answers ``working`` forever and the disjunct above,
+                        # which the same flag excludes, can never see it again.
+                        and_(A2ATask.created_at < age_cutoff, live_child),
+                        # And the same shape with a question in place of a child: a
+                        # partner that asks and walks away leaves a task no run is
+                        # executing, no lease covers, and no cancel had reached.
+                        and_(
                             A2ATask.created_at < age_cutoff,
+                            A2ATask.caller_question.isnot(None),
                         ),
                     ),
-                    # The case the bound exists for: the run finished — marking
-                    # the task reaped — while the work it delegated runs on.
-                    # ``resolve_state`` folds that child in regardless, so the
-                    # task answers ``working`` forever and the disjunct above,
-                    # which the same flag excludes, can never see it again.
-                    and_(A2ATask.created_at < age_cutoff, live_child),
-                    # And the same shape with a question in place of a child: a
-                    # partner that asks and walks away leaves a task no run is
-                    # executing, no lease covers, and no cancel had reached.
-                    and_(
-                        A2ATask.created_at < age_cutoff,
-                        A2ATask.caller_question.isnot(None),
-                    ),
-                ),
+                )
+                .limit(limit)
+                .with_for_update(skip_locked=True)
             )
-            .limit(limit)
-            .with_for_update(skip_locked=True)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     if not rows:
         return 0
@@ -1406,13 +1320,7 @@ async def reap_stale_tasks(
     # on every worker and holds all the claimed task rows locked while it works.
     runs = {
         run.id: run
-        for run in (
-            await db.execute(
-                select(AssignmentRun).where(
-                    AssignmentRun.id.in_([t.run_id for t in rows])
-                )
-            )
-        )
+        for run in (await db.execute(select(AssignmentRun).where(AssignmentRun.id.in_([t.run_id for t in rows]))))
         .scalars()
         .all()
     }
@@ -1447,11 +1355,7 @@ async def reap_stale_tasks(
             # SELECT above keeps its terminal state instead of being driven back
             # out of one. Taking the run's row lock here also stops any further
             # finalize landing between this write and the flush below.
-            error = (
-                LIFETIME_ERROR_TEXT
-                if over_age
-                else "External task abandoned — execution lease expired"
-            )
+            error = LIFETIME_ERROR_TEXT if over_age else "External task abandoned — execution lease expired"
             completed_at = datetime.now(UTC)
             updated = (
                 await db.execute(
@@ -1460,9 +1364,7 @@ async def reap_stale_tasks(
                         AssignmentRun.id == run.id,
                         AssignmentRun.status.in_(_ACTIVE_RUN_STATUSES),
                     )
-                    .values(
-                        status="failed", error=error, completed_at=completed_at
-                    )
+                    .values(status="failed", error=error, completed_at=completed_at)
                 )
             ).rowcount
             if updated:
@@ -1486,9 +1388,7 @@ async def reap_stale_tasks(
         # into nothing that would notice. Unguarded: the cascade shares this
         # session, so a database failure aborts the reap either way — the loop
         # retries next tick rather than losing the batch in silence.
-        reached = await cascade_cancel(
-            db, over_age_run_ids, reason=LIFETIME_CANCEL_TASK_REASON
-        )
+        reached = await cascade_cancel(db, over_age_run_ids, reason=LIFETIME_CANCEL_TASK_REASON)
         if cancelled_out is not None:
             cancelled_out.extend(reached)
 
@@ -1600,7 +1500,9 @@ async def _hand_back(task_id: uuid.UUID, run_id: uuid.UUID, checkpoint: Any, *, 
             # The task row before the run row, as every writer of the pair.
             await db.execute(select(A2ATask).where(A2ATask.id == task_id).with_for_update())
             run = (
-                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update(key_share=True))
+                await db.execute(
+                    select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update(key_share=True)
+                )
             ).scalar_one_or_none()
             if run is None or run.status != "running":
                 return False
@@ -1752,11 +1654,7 @@ async def _supervise_run(task_id: uuid.UUID, cancel_event: asyncio.Event) -> Non
                     return
                 now = datetime.now(UTC)
                 if now - last_beat >= beat_every:
-                    await db.execute(
-                        update(A2ATask)
-                        .where(A2ATask.id == task_id)
-                        .values(lease_heartbeat_at=now)
-                    )
+                    await db.execute(update(A2ATask).where(A2ATask.id == task_id).values(lease_heartbeat_at=now))
                     await db.commit()
                     # Moved only by a write that landed, so a failed tick is
                     # retried at the next poll rather than a lease later.
@@ -1766,9 +1664,7 @@ async def _supervise_run(task_id: uuid.UUID, cancel_event: asyncio.Event) -> Non
             # the next tick retries, and the reaper is the backstop if the
             # lease genuinely goes stale. Logged rather than swallowed silently
             # so a persistently failing supervisor is visible.
-            logger.warning(
-                "A2A supervisor tick failed for task %s", task_id, exc_info=True
-            )
+            logger.warning("A2A supervisor tick failed for task %s", task_id, exc_info=True)
             continue
 
 
@@ -1792,13 +1688,9 @@ async def _write_terminal_by_id(
     }
     if responding_agent_id is not None:
         task_values["responding_agent_id"] = responding_agent_id
-    await db.execute(
-        update(A2ATask).where(A2ATask.id == task_id).values(**task_values)
-    )
+    await db.execute(update(A2ATask).where(A2ATask.id == task_id).values(**task_values))
     result = await db.execute(
-        update(AssignmentRun)
-        .where(AssignmentRun.id == run_id, AssignmentRun.status == "running")
-        .values(**values)
+        update(AssignmentRun).where(AssignmentRun.id == run_id, AssignmentRun.status == "running").values(**values)
     )
     await db.commit()
     return result.rowcount
@@ -1834,8 +1726,7 @@ async def _retry_terminal_write(
                 exc_info=True,
             )
     logger.error(
-        "A2A terminal write never landed for task %s; the reaper will report it "
-        "abandoned and the run's result is lost",
+        "A2A terminal write never landed for task %s; the reaper will report it abandoned and the run's result is lost",
         task_id,
     )
     return 0
@@ -1915,9 +1806,7 @@ async def _finalise_run(
         await db.flush()
 
         result = await db.execute(
-            update(AssignmentRun)
-            .where(AssignmentRun.id == run_id, AssignmentRun.status == "running")
-            .values(**values)
+            update(AssignmentRun).where(AssignmentRun.id == run_id, AssignmentRun.status == "running").values(**values)
         )
         await db.commit()
         rowcount = result.rowcount
@@ -2056,30 +1945,20 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
     from app.services.agent_chat import QUOTA_REFUSAL_ERROR_CODES, run_agent_chat
 
     async with async_session() as db:
-        task = (
-            await db.execute(select(A2ATask).where(A2ATask.id == task_id))
-        ).scalar_one_or_none()
+        task = (await db.execute(select(A2ATask).where(A2ATask.id == task_id))).scalar_one_or_none()
         if task is None or task.run_id is None:
             return
 
-        run = (
-            await db.execute(
-                select(AssignmentRun).where(AssignmentRun.id == task.run_id)
-            )
-        ).scalar_one_or_none()
+        run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == task.run_id))).scalar_one_or_none()
         # Terminal-state guard: a retry and a reaper reclaim can both dispatch,
         # and replaying a finished run would replay its side effects.
         if run is None or run.status in ("completed", "failed", "cancelled"):
             return
 
         exposure = (
-            await db.execute(
-                select(A2AExposure).where(A2AExposure.id == task.exposure_id)
-            )
+            await db.execute(select(A2AExposure).where(A2AExposure.id == task.exposure_id))
         ).scalar_one_or_none()
-        agent = (
-            await db.execute(select(Agent).where(Agent.id == run.agent_id))
-        ).scalar_one_or_none()
+        agent = (await db.execute(select(Agent).where(Agent.id == run.agent_id))).scalar_one_or_none()
         if exposure is None or agent is None or exposure.revoked_at is not None:
             # Revoked mid-flight: the revocation wins — but never over a
             # concurrent writer's terminal decision (same guard as below).
@@ -2159,9 +2038,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
             from app.llm.base import ChatMessage
 
             prior_history = [
-                ChatMessage(
-                    role="user", content=str(payload.get("a2a_prior_message") or "")
-                ),
+                ChatMessage(role="user", content=str(payload.get("a2a_prior_message") or "")),
                 ChatMessage(role="assistant", content=str(payload["a2a_question"])),
             ]
         if resume_replay is not None and resume_replay.history:
@@ -2235,11 +2112,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         # Offered to the agent only while rounds remain: past the bound it
         # has to answer with what it has, which is what a caller that keeps
         # being asked would eventually insist on anyway.
-        asked: dict[str, Any] | None = (
-            {}
-            if (task.clarification_count or 0) < _MAX_CLARIFICATION_ROUNDS
-            else None
-        )
+        asked: dict[str, Any] | None = {} if (task.clarification_count or 0) < _MAX_CLARIFICATION_ROUNDS else None
         try:
             # Inside the try: the supervisor is already running, and a failure
             # before the ``finally`` would leave it heartbeating a run nobody

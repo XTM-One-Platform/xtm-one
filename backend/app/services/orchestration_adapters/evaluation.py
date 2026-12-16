@@ -84,9 +84,7 @@ class EvaluationAdapter(OrchestrationAdapter):
         """Opt into the reconciler's fast cancel watcher (emergency stop)."""
         return self._configured_cancel_poll()
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
         kind = execution.payload.get("kind")
 
         if kind == "resume_episode":
@@ -94,9 +92,7 @@ class EvaluationAdapter(OrchestrationAdapter):
 
             episode_id = execution.payload.get("episode_id")
             if not episode_id:
-                return AdapterResult.failed(
-                    "resume_episode payload missing episode_id", retryable=False
-                )
+                return AdapterResult.failed("resume_episode payload missing episode_id", retryable=False)
             await process_resume_episode(ctx.db, episode_id=str(episode_id))
             return AdapterResult.completed()
 
@@ -108,15 +104,11 @@ class EvaluationAdapter(OrchestrationAdapter):
 
             run_ids = execution.payload.get("run_ids") or []
             if not run_ids:
-                return AdapterResult.failed(
-                    "rescore_runs payload missing run_ids", retryable=False
-                )
+                return AdapterResult.failed("rescore_runs payload missing run_ids", retryable=False)
             # Evaluation off (#5503): no new work; each run goes back as it was.
             # The engine gate (#8257): a Platform Health launch runs whatever the mode.
             if not await engine_accepts_runs(ctx.db, run_ids):
-                await _fail_rescore_runs(
-                    run_ids, execution.id, DISABLED_DETAIL, _previous_statuses(execution, run_ids)
-                )
+                await _fail_rescore_runs(run_ids, execution.id, DISABLED_DETAIL, _previous_statuses(execution, run_ids))
                 return AdapterResult.failed(DISABLED_DETAIL, retryable=False)
             # Resume support: the durable engine can retry the SAME
             # payload on another worker after a crash. The idempotence key is
@@ -144,13 +136,10 @@ class EvaluationAdapter(OrchestrationAdapter):
                     from app.services.orchestration_engine import LeaseLostError
 
                     logger.info(
-                        "Re-score of %d run(s): stopping, this execution is no "
-                        "longer ours",
+                        "Re-score of %d run(s): stopping, this execution is no longer ours",
                         len(run_ids),
                     )
-                    raise LeaseLostError(
-                        "lease lost during re-score"
-                    ) from None
+                    raise LeaseLostError("lease lost during re-score") from None
                 raise
             except SharedPerformanceRecomputeError as exc:
                 logger.error(
@@ -177,9 +166,7 @@ class EvaluationAdapter(OrchestrationAdapter):
                 # ``_rescore_run_with_own_session`` (never raises), so the
                 # batch itself broke. Non-retryable: a retry could
                 # double-score runs that already finished.
-                await _fail_rescore_runs(
-                    run_ids, execution.id, str(exc), _previous_statuses(execution, run_ids)
-                )
+                await _fail_rescore_runs(run_ids, execution.id, str(exc), _previous_statuses(execution, run_ids))
                 return AdapterResult.failed(str(exc), retryable=False)
             finally:
                 # A rescore's judge calls emit Langfuse spans, which would
@@ -199,9 +186,7 @@ class EvaluationAdapter(OrchestrationAdapter):
 
         evaluation_id = execution.payload.get("evaluation_id")
         if not evaluation_id:
-            return AdapterResult.failed(
-                "Evaluation payload missing evaluation_id", retryable=False
-            )
+            return AdapterResult.failed("Evaluation payload missing evaluation_id", retryable=False)
         from app.services.orchestration_adapters.sub_agent import (
             HANDED_BACK_STATE,
             _end_hand_back,
@@ -218,9 +203,7 @@ class EvaluationAdapter(OrchestrationAdapter):
         # runs failed with the reason. A resumed episode above is work in flight.
         # The engine gate (#8257): a Platform Health launch runs whatever the mode.
         if not await engine_accepts(ctx.db, evaluation_id):
-            await _fail_active_runs(
-                str(evaluation_id), execution.id, DISABLED_DETAIL, statuses=("pending",)
-            )
+            await _fail_active_runs(str(evaluation_id), execution.id, DISABLED_DETAIL, statuses=("pending",))
             return AdapterResult.failed(DISABLED_DETAIL, retryable=False)
         # A fresh evaluation has not started: while agentic AI is unavailable
         # here - switched off, or Community Edition - it is HELD, its
@@ -255,12 +238,8 @@ class EvaluationAdapter(OrchestrationAdapter):
         if refusal is not None and hold_budget_left(execution):
             return hold_result(execution, refusal)
         if refusal is not None:
-            message = expired_message(
-                refusal, was_held=hold_record(execution) is not None
-            )
-            await _fail_active_runs(
-                str(evaluation_id), execution.id, message, statuses=("pending",)
-            )
+            message = expired_message(refusal, was_held=hold_record(execution) is not None)
+            await _fail_active_runs(str(evaluation_id), execution.id, message, statuses=("pending",))
             return AdapterResult.failed(message, retryable=False)
         # Held until now and agentic AI is back: the hold ends here,
         # before the evaluation starts, so a later hold starts its own bound.
@@ -301,9 +280,7 @@ class EvaluationAdapter(OrchestrationAdapter):
                     "Evaluation %s: stopping, this execution is no longer ours",
                     evaluation_id,
                 )
-                raise LeaseLostError(
-                    f"lease lost during evaluation {evaluation_id}"
-                ) from None
+                raise LeaseLostError(f"lease lost during evaluation {evaluation_id}") from None
             # Not ours: a genuine task cancellation (shutdown). Propagate.
             raise
         except LeaseLostError:
@@ -342,8 +319,7 @@ class EvaluationAdapter(OrchestrationAdapter):
             # again: handed back first in the queue, no attempt spent, for
             # the incoming release to resume (``_to_incoming_release``).
             logger.warning(
-                "Evaluation %s: its worker is stopping, handed back with its "
-                "runs paused at an entry boundary",
+                "Evaluation %s: its worker is stopping, handed back with its runs paused at an entry boundary",
                 evaluation_id,
             )
             from app.services.evaluation_engine import HANDED_BACK_PAYLOAD_KEY
@@ -359,9 +335,7 @@ class EvaluationAdapter(OrchestrationAdapter):
             )
         return AdapterResult.completed()
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         if execution.payload.get("kind") == "resume_episode":
             # A resume payload carries no ``evaluation_id``. Its
             # episode stays ``"resumed"``, the status ``execute_evaluation``'s
@@ -374,8 +348,7 @@ class EvaluationAdapter(OrchestrationAdapter):
                     str(episode_id),
                     execution.payload.get("idempotency_key"),
                     execution.last_error
-                    or "Resume abandoned by the orchestration engine "
-                    "(deadline exceeded or attempts exhausted).",
+                    or "Resume abandoned by the orchestration engine (deadline exceeded or attempts exhausted).",
                 )
             return
 
@@ -386,8 +359,7 @@ class EvaluationAdapter(OrchestrationAdapter):
                     run_ids,
                     execution.id,
                     execution.last_error
-                    or "Rescore abandoned by the orchestration engine "
-                    "(deadline exceeded or attempts exhausted).",
+                    or "Rescore abandoned by the orchestration engine (deadline exceeded or attempts exhausted).",
                     _previous_statuses(execution, run_ids),
                 )
                 # Runs first, basis second: a run this hook just failed must
@@ -399,17 +371,14 @@ class EvaluationAdapter(OrchestrationAdapter):
         if evaluation_id:
             reason = (
                 execution.last_error
-                or "Evaluation abandoned by the orchestration engine "
-                "(deadline exceeded or attempts exhausted)."
+                or "Evaluation abandoned by the orchestration engine (deadline exceeded or attempts exhausted)."
             )
             # Episodes too, not just runs, and in ONE transaction. A
             # persistent fault in ``execute_evaluation``'s pre-dispatch repair
             # exhausts the attempts and lands HERE, with the repair never run.
             # Failing the runs alone would leave each with a ``"running"``
             # episode nobody can move.
-            await _fail_active_runs(
-                str(evaluation_id), execution.id, reason, repair_episodes=True
-            )
+            await _fail_active_runs(str(evaluation_id), execution.id, reason, repair_episodes=True)
             await _recover_stranded_headlines(str(evaluation_id))
 
     async def periodic(self, ctx: AdapterContext) -> None:
@@ -502,24 +471,24 @@ async def _recover_stranded_headlines(evaluation_id: str) -> None:
         eval_uuid = uuid.UUID(evaluation_id)
         async with async_session() as db:
             stranded = (
-                await db.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == eval_uuid,
-                        EvaluationRun.status == "completed",
-                        or_(
-                            EvaluationRun.headline_details.is_(None),
-                            EvaluationRun.headline_details[
-                                "quality_metric_keys"
-                            ].astext.is_(None),
-                        ),
+                (
+                    await db.execute(
+                        select(EvaluationRun).where(
+                            EvaluationRun.evaluation_id == eval_uuid,
+                            EvaluationRun.status == "completed",
+                            or_(
+                                EvaluationRun.headline_details.is_(None),
+                                EvaluationRun.headline_details["quality_metric_keys"].astext.is_(None),
+                            ),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if not stranded:
                 return
-            await _compute_run_headlines(
-                db, eval_uuid, batch_run_ids=[str(r.id) for r in stranded]
-            )
+            await _compute_run_headlines(db, eval_uuid, batch_run_ids=[str(r.id) for r in stranded])
             # No commit here: ``_compute_run_headlines`` commits its own writes.
             logger.info(
                 "Recovered headlines for %d stranded run(s) in evaluation %s",
@@ -567,17 +536,14 @@ async def _log_skipped_runs(db, still_skipped, execution_id: uuid.UUID) -> None:
         return
     for rid, owner in rows:
         logger.warning(
-            "Abandoned execution %s skipped evaluation run %s: it is now owned "
-            "by execution %s",
+            "Abandoned execution %s skipped evaluation run %s: it is now owned by execution %s",
             execution_id,
             rid,
             owner,
         )
 
 
-async def _fail_abandoned_resume(
-    episode_id: str, idempotency_key: str | None, error: str
-) -> None:
+async def _fail_abandoned_resume(episode_id: str, idempotency_key: str | None, error: str) -> None:
     """Terminalise the episode of a dead-lettered resume (own session).
 
     Own session for the same reason as the ``_fail_*`` helpers: ``on_dead_letter``
@@ -650,9 +616,7 @@ async def _fail_active_runs(
     # duration expression, so the two can never disagree (``func.now()`` would
     # be a second clock). Both columns are timestamptz, so the arithmetic does
     # not depend on the session TimeZone.
-    duration = func.round(
-        cast(func.extract("epoch", now - EvaluationRun.started_at), Numeric), 2
-    )
+    duration = func.round(cast(func.extract("epoch", now - EvaluationRun.started_at), Numeric), 2)
     eid = uuid.UUID(evaluation_id)
     active = (
         EvaluationRun.evaluation_id == eid,
@@ -661,20 +625,22 @@ async def _fail_active_runs(
     )
     async with async_session() as db:
         failed = (
-            await db.execute(
-                update(EvaluationRun)
-                .where(*active, runs_this_execution_may_touch(execution_id, repeating_is_harmless=True))
-                .values(
-                    status="failed",
-                    error=(error or "Evaluation failed")[:500],
-                    completed_at=now,
-                    duration_seconds=case(
-                        (EvaluationRun.started_at.is_(None), None), else_=duration
-                    ),
+            (
+                await db.execute(
+                    update(EvaluationRun)
+                    .where(*active, runs_this_execution_may_touch(execution_id, repeating_is_harmless=True))
+                    .values(
+                        status="failed",
+                        error=(error or "Evaluation failed")[:500],
+                        completed_at=now,
+                        duration_seconds=case((EvaluationRun.started_at.is_(None), None), else_=duration),
+                    )
+                    .returning(EvaluationRun.id)
                 )
-                .returning(EvaluationRun.id)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if repair_episodes:
             # SAME TRANSACTION as the run failures. The execution is
             # already ``dead_letter`` when this hook runs, so it never fires
@@ -690,15 +656,17 @@ async def _fail_active_runs(
             # its original ``completed_at`` / ``duration_seconds``
             # overwritten.
             run_ids = (
-                await db.execute(
-                    select(EvaluationRun.id).where(
-                        *active,
-                        runs_this_execution_may_touch(
-                            execution_id, repeating_is_harmless=True
-                        ),
+                (
+                    await db.execute(
+                        select(EvaluationRun.id).where(
+                            *active,
+                            runs_this_execution_may_touch(execution_id, repeating_is_harmless=True),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if run_ids or failed:
                 repaired = await fail_orphaned_episodes(
                     db,
@@ -763,8 +731,7 @@ async def _repair_shared_performance_basis(run_ids: list[str]) -> None:
     try:
         await _recompute_shared_performance_basis(run_ids)
         logger.info(
-            "Repaired the shared performance basis for %d dead-lettered "
-            "rescored run(s)",
+            "Repaired the shared performance basis for %d dead-lettered rescored run(s)",
             len(run_ids),
         )
     except Exception as exc:
@@ -780,9 +747,7 @@ async def _repair_shared_performance_basis(run_ids: list[str]) -> None:
         )
 
 
-def _previous_statuses(
-    execution: OrchestrationExecution, run_ids: list[str]
-) -> dict[str, str]:
+def _previous_statuses(execution: OrchestrationExecution, run_ids: list[str]) -> dict[str, str]:
     """Each rescored run's status before the rescore."""
     from app.services.evaluation_engine import rescore_previous_status
 
@@ -823,23 +788,27 @@ async def _fail_rescore_runs(
     targets = [uuid.UUID(rid) for rid in run_ids]
     async with async_session() as db:
         failed = (
-            await db.execute(
-                update(EvaluationRun)
-                .where(
-                    EvaluationRun.id.in_(targets),
-                    EvaluationRun.status == "running",
-                    runs_this_execution_may_touch(execution_id, repeating_is_harmless=True),
+            (
+                await db.execute(
+                    update(EvaluationRun)
+                    .where(
+                        EvaluationRun.id.in_(targets),
+                        EvaluationRun.status == "running",
+                        runs_this_execution_may_touch(execution_id, repeating_is_harmless=True),
+                    )
+                    .values(
+                        status=case(
+                            {uuid.UUID(rid): status for rid, status in previous_statuses.items()},
+                            value=EvaluationRun.id,
+                        ),
+                        rescore_error=(error or "Rescore failed")[:500],
+                    )
+                    .returning(EvaluationRun.id)
                 )
-                .values(
-                    status=case(
-                        {uuid.UUID(rid): status for rid, status in previous_statuses.items()},
-                        value=EvaluationRun.id,
-                    ),
-                    rescore_error=(error or "Rescore failed")[:500],
-                )
-                .returning(EvaluationRun.id)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if failed:
             await db.commit()
         await _log_skipped_runs(

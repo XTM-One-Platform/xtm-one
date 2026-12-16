@@ -170,10 +170,7 @@ async def test_a_background_turn_gets_its_grace_then_is_cut_as_the_drain_cuts_a_
 
     start = asyncio.get_running_loop().time()
     with caplog.at_level(logging.WARNING, logger="app.core.shutdown_finalizers"):
-        assert (
-            await drain_shutdown_finalizers(timeout=1, background_grace_until=time.monotonic() + 0.05)
-            == 0
-        )
+        assert await drain_shutdown_finalizers(timeout=1, background_grace_until=time.monotonic() + 0.05) == 0
 
     assert asyncio.get_running_loop().time() - start >= 0.05
     # Cut with uvicorn's drain message: run_agent_chat records its memory note

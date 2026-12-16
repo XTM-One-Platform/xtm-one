@@ -237,9 +237,7 @@ def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
         if functions is None:
             continue
         if not isinstance(functions, list):
-            raise BuiltinAllowedToolsError(
-                f"builtin_allowed_tools['{group}'] must be a list of function names or null"
-            )
+            raise BuiltinAllowedToolsError(f"builtin_allowed_tools['{group}'] must be a list of function names or null")
         names = list(dict.fromkeys(str(name) for name in functions))
         unknown = [name for name in names if name not in valid]
         if unknown:

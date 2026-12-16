@@ -142,9 +142,7 @@ async def test_the_list_caps_each_runs_steps_like_the_detail_endpoint():
         await _seed_run(session, user, steps=MAX_STEPS + 3, subject="two")
         await session.commit()
 
-        runs = await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )
+        runs = await list_investigations(conversation_id=None, limit=20, user=user, db=session)
 
         assert len(runs) == 2
         for run in runs:
@@ -165,13 +163,9 @@ async def test_no_run_is_starved_by_the_ones_before_it():
         await _seed_run(session, user, steps=4, subject="modest")
         await session.commit()
 
-        runs = await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )
+        runs = await list_investigations(conversation_id=None, limit=20, user=user, db=session)
         by_subject = {r.subject_value: r for r in runs}
-        assert len(by_subject["modest"].steps) == 4, (
-            "a small run must not lose its steps to a large one"
-        )
+        assert len(by_subject["modest"].steps) == 4, "a small run must not lose its steps to a large one"
 
 
 @pytest.mark.asyncio
@@ -183,14 +177,10 @@ async def test_the_capped_slice_is_the_same_one_the_detail_endpoint_returns():
         run = await _seed_run(session, user, steps=MAX_STEPS + 11, subject="both")
         await session.commit()
 
-        listed = await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )
+        listed = await list_investigations(conversation_id=None, limit=20, user=user, db=session)
         detail = await get_investigation(str(run.id), user=user, db=session)
 
-        assert [s.step_id for s in listed[0].steps] == [
-            s.step_id for s in detail.steps
-        ]
+        assert [s.step_id for s in listed[0].steps] == [s.step_id for s in detail.steps]
         assert [s.position for s in detail.steps] == list(range(MAX_STEPS))
 
 
@@ -203,9 +193,7 @@ async def test_an_ordinary_run_is_returned_whole():
         await _seed_run(session, user, steps=6, subject="normal")
         await session.commit()
 
-        runs = await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )
+        runs = await list_investigations(conversation_id=None, limit=20, user=user, db=session)
         assert [s.position for s in runs[0].steps] == [0, 1, 2, 3, 4, 5]
 
 
@@ -225,18 +213,24 @@ async def _seed_run_with(session, user, *, completed: int, failing: int):
     for _ in range(completed):
         session.add(
             InvestigationStep(
-                id=uuid.uuid4(), investigation_id=run.id, position=pos,
-                source_name=f"ok-{pos}", status="completed", findings_count=1,
-
+                id=uuid.uuid4(),
+                investigation_id=run.id,
+                position=pos,
+                source_name=f"ok-{pos}",
+                status="completed",
+                findings_count=1,
             )
         )
         pos += 1
     for _ in range(failing):
         session.add(
             InvestigationStep(
-                id=uuid.uuid4(), investigation_id=run.id, position=pos,
-                source_name=f"bad-{pos}", status="error", findings_count=0,
-
+                id=uuid.uuid4(),
+                investigation_id=run.id,
+                position=pos,
+                source_name=f"bad-{pos}",
+                status="error",
+                findings_count=0,
             )
         )
         pos += 1
@@ -258,9 +252,7 @@ async def test_a_failure_past_the_cap_is_still_counted():
         assert len(payload.steps) == MAX_STEPS, "the page is still capped"
         assert payload.steps_truncated is True
         assert payload.summary.total == MAX_STEPS + 1
-        assert payload.summary.failed == 1, (
-            "a failure past the cap was reported as zero"
-        )
+        assert payload.summary.failed == 1, "a failure past the cap was reported as zero"
         assert payload.summary.all_succeeded is False
         assert sum(payload.summary.by_status.values()) == MAX_STEPS + 1, (
             "by_status must sum to the run, not to the page"
@@ -274,9 +266,7 @@ async def test_the_list_counts_the_run_too():
         await _seed_run_with(session, user, completed=MAX_STEPS, failing=2)
         await session.commit()
 
-        listed = await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )
+        listed = await list_investigations(conversation_id=None, limit=20, user=user, db=session)
         summary = listed[0].summary
         assert summary.total == MAX_STEPS + 2
         assert summary.failed == 2
@@ -310,8 +300,12 @@ async def test_a_step_appended_between_the_two_reads_is_not_truncation():
                 appended["done"] = True
                 session.add(
                     InvestigationStep(
-                        id=uuid.uuid4(), investigation_id=run.id, position=3,
-                        source_name="lead-3", status="completed", findings_count=1,
+                        id=uuid.uuid4(),
+                        investigation_id=run.id,
+                        position=3,
+                        source_name="lead-3",
+                        status="completed",
+                        findings_count=1,
                     )
                 )
                 await session.flush()
@@ -325,9 +319,7 @@ async def test_a_step_appended_between_the_two_reads_is_not_truncation():
 
         assert len(payload.steps) == 3
         assert payload.summary.total == 4, "the aggregate saw the new step"
-        assert payload.steps_truncated is False, (
-            "a three-step page cannot have been cut by a 500-step cap"
-        )
+        assert payload.steps_truncated is False, "a three-step page cannot have been cut by a 500-step cap"
 
 
 @pytest.mark.asyncio
@@ -371,9 +363,10 @@ async def test_both_endpoints_say_where_the_report_stands(monkeypatch):
         marked.add(report_status.report_writing_key(pending.id))
         detail = await get_investigation(str(pending.id), user=user, db=session)
         assert detail.report_status == "writing"
-        listed = {r.subject_value: r.report_status for r in await list_investigations(
-            conversation_id=None, limit=20, user=user, db=session
-        )}
+        listed = {
+            r.subject_value: r.report_status
+            for r in await list_investigations(conversation_id=None, limit=20, user=user, db=session)
+        }
         assert listed == {"pending": "writing", "written": "written"}
 
         marked.clear()

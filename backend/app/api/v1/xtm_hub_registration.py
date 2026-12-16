@@ -49,9 +49,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-RegistrationStatus = Literal[
-    "unregistered", "registered", "lost_connectivity", "needs_reregistration"
-]
+RegistrationStatus = Literal["unregistered", "registered", "lost_connectivity", "needs_reregistration"]
 
 
 class RegisterParams(BaseModel):
@@ -96,9 +94,7 @@ class RegisterRequest(BaseModel):
     def _hub_url_allowed(cls, value: str) -> str:
         bound = registration_service.registration_hub_url(value)
         if not bound:
-            raise ValueError(
-                "must be an https URL (http only for an XTM Hub on this machine)"
-            )
+            raise ValueError("must be an https URL (http only for an XTM Hub on this machine)")
         return bound
 
     @field_validator("token")

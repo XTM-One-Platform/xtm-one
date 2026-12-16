@@ -208,9 +208,7 @@ async def _find_flow_candidates(
     if not candidates:
         return "No tool-call sequence recurs across several users in that window."
     return _untrusted(
-        "\n".join(
-            f"- {' -> '.join(c.sequence)}: {c.conversations} conversations, {c.users} users" for c in candidates
-        ),
+        "\n".join(f"- {' -> '.join(c.sequence)}: {c.conversations} conversations, {c.users} users" for c in candidates),
         "recurring tool-call sequences",
     )
 
@@ -293,7 +291,11 @@ async def _get_flow_node_catalog(db: AsyncSession, caller: Any) -> str:
         for nk in available_node_kinds()
     ]
     return json.dumps(
-        {"node_kinds": kinds, "edge_kinds": list(EDGE_KINDS), "limits": {"max_nodes": MAX_NODES, "max_edges": MAX_EDGES}},
+        {
+            "node_kinds": kinds,
+            "edge_kinds": list(EDGE_KINDS),
+            "limits": {"max_nodes": MAX_NODES, "max_edges": MAX_EDGES},
+        },
         ensure_ascii=False,
     )
 
@@ -441,7 +443,9 @@ async def _checked_run_ids(db: AsyncSession, target_type: str, target_id: Any, r
     wanted = [rid for rid in (access.parse_id(str(r)) for r in (run_ids or [])[:50]) if rid is not None]
     if not wanted or target_type not in ("flow", "assignment"):
         return []
-    model, column = (FlowRun, FlowRun.flow_id) if target_type == "flow" else (AssignmentRun, AssignmentRun.assignment_id)
+    model, column = (
+        (FlowRun, FlowRun.flow_id) if target_type == "flow" else (AssignmentRun, AssignmentRun.assignment_id)
+    )
     from sqlalchemy import select
 
     rows = await db.execute(
@@ -469,12 +473,18 @@ async def _record_flow_finding(
     if refusal:
         return refusal
     tid = access.parse_id(target_id)
-    if target_type not in ("flow", "assignment", "agent") or tid is None or not await _target_reachable(db, caller, target_type, tid):
+    if (
+        target_type not in ("flow", "assignment", "agent")
+        or tid is None
+        or not await _target_reachable(db, caller, target_type, tid)
+    ):
         return _not_found("target")
     checked = await _checked_run_ids(db, target_type, tid, run_ids)
-    numbers = {
-        str(k)[:64]: v for k, v in (counts or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)
-    } if isinstance(counts, dict) else {}
+    numbers = (
+        {str(k)[:64]: v for k, v in (counts or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        if isinstance(counts, dict)
+        else {}
+    )
     try:
         recorded = await record_finding(
             db,
@@ -505,7 +515,12 @@ async def _record_flow_finding(
 
 
 async def _draft_flow_variant(
-    db: AsyncSession, caller: Any, finding_id: str = "", change_type: str = "", sandbox_flow_id: str = "", summary: str = ""
+    db: AsyncSession,
+    caller: Any,
+    finding_id: str = "",
+    change_type: str = "",
+    sandbox_flow_id: str = "",
+    summary: str = "",
 ) -> str:
     from app.models.health_finding import HealthFinding
     from app.services.health import flow_lab_access as access
@@ -561,7 +576,6 @@ async def _update_sandbox_flow(db: AsyncSession, caller: Any, sandbox_flow_id: s
     await _version(db, flow, checked, "Flow Lab variant")
     await db.commit()
     return f"Sandbox flow `{flow.id}` updated to v{flow.version_number}."
-
 
 
 async def _run_flow_shadow(db: AsyncSession, caller: Any, assignment: str = "", sandbox_flow_id: str = "") -> str:
@@ -682,7 +696,10 @@ def _definitions() -> list[ToolDefinition]:
         _definition(
             "update_sandbox_flow",
             "Replace a sandbox flow's graph (bumps its version); a production flow is refused.",
-            {"sandbox_flow_id": {"type": "string"}, "graph": {"type": "string", "description": "The canvas document as JSON."}},
+            {
+                "sandbox_flow_id": {"type": "string"},
+                "graph": {"type": "string", "description": "The canvas document as JSON."},
+            },
             ["sandbox_flow_id", "graph"],
         ),
         _definition(
@@ -708,7 +725,10 @@ def _definitions() -> list[ToolDefinition]:
             "agent_to_flow (a prototype with exactly the finding's assignment trigger).",
             {
                 "finding_id": {"type": "string"},
-                "change_type": {"type": "string", "enum": ["flow_repair", "flow_optimization", "new_flow", "agent_to_flow"]},
+                "change_type": {
+                    "type": "string",
+                    "enum": ["flow_repair", "flow_optimization", "new_flow", "agent_to_flow"],
+                },
                 "sandbox_flow_id": {"type": "string"},
                 "summary": {"type": "string"},
             },

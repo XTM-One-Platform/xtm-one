@@ -156,7 +156,11 @@ class Frames:
                 return None
             drawn = (self.folder / f"{name}.png").read_bytes()
             glow = (self.folder / f"{name}.glow.png").read_bytes() if meta.get("glow") else None
-            shown = {kind: self.folder / f"{name}.{kind}.{suffix}" for kind, suffix in EVIDENCE.items() if kind in (meta.get("evidence") or [])}
+            shown = {
+                kind: self.folder / f"{name}.{kind}.{suffix}"
+                for kind, suffix in EVIDENCE.items()
+                if kind in (meta.get("evidence") or [])
+            }
             if any(not path.is_file() for path in shown.values()):
                 return None
             with contextlib.suppress(OSError):
@@ -165,7 +169,9 @@ class Frames:
         except (OSError, ValueError):
             return None
 
-    def put(self, name: str, drawn: bytes, glow: bytes | None, audit: Any, pictures: dict[str, Any], *, evidenced: bool) -> None:
+    def put(
+        self, name: str, drawn: bytes, glow: bytes | None, audit: Any, pictures: dict[str, Any], *, evidenced: bool
+    ) -> None:
         """Keep frame *name*: its PNG, its glow's, its *audit* (a ``FrameAudit``, ``None``: not matted) and *pictures*
         (``kind -> PIL image``) - whether they were drawn being *evidenced*. Its record is written last: a frame
         is read only once whole."""
@@ -252,9 +258,19 @@ def bound(*, keep: Path | None = None) -> int:
         removed += 1
     if keep is not None and held > room:
         _full.add(keep)
-        logger.info("Insert frames: drawing %s holds %d MiB, past its %d MiB: it takes no more frames", keep.name[:12], held >> 20, room >> 20)
+        logger.info(
+            "Insert frames: drawing %s holds %d MiB, past its %d MiB: it takes no more frames",
+            keep.name[:12],
+            held >> 20,
+            room >> 20,
+        )
     if removed:
-        logger.info("Insert frames: %d drawings of this worker removed, %d MiB kept within %d MiB", removed, held >> 20, room >> 20)
+        logger.info(
+            "Insert frames: %d drawings of this worker removed, %d MiB kept within %d MiB",
+            removed,
+            held >> 20,
+            room >> 20,
+        )
     return removed
 
 

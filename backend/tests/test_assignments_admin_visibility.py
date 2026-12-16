@@ -115,9 +115,7 @@ def _assert_three_tier(where: str) -> None:
 
 def test_one_agent_s_assignments_keep_the_admin_bypass(monkeypatch):
     agent_id = uuid.uuid4()
-    client, fake_db, _ = _make_client(
-        monkeypatch, [_ScalarsResult([])], is_admin=True
-    )
+    client, fake_db, _ = _make_client(monkeypatch, [_ScalarsResult([])], is_admin=True)
     resp = client.get(f"/api/v1/assignments?agent_id={agent_id}")
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
@@ -134,9 +132,7 @@ def test_one_agent_s_assignments_keep_the_admin_bypass(monkeypatch):
 
 
 def test_the_list_across_agents_keeps_the_admin_bypass(monkeypatch):
-    client, fake_db, _ = _make_client(
-        monkeypatch, [_ScalarsResult([])], is_admin=True
-    )
+    client, fake_db, _ = _make_client(monkeypatch, [_ScalarsResult([])], is_admin=True)
     resp = client.get("/api/v1/assignments")
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
@@ -149,9 +145,7 @@ def test_the_list_across_agents_keeps_the_admin_bypass(monkeypatch):
 
 @pytest.mark.parametrize("scoped", [False, True], ids=["across-agents", "one-agent"])
 def test_the_list_is_three_tier_for_a_non_admin(monkeypatch, scoped):
-    client, fake_db, _ = _make_client(
-        monkeypatch, [_ScalarsResult([])], is_admin=False
-    )
+    client, fake_db, _ = _make_client(monkeypatch, [_ScalarsResult([])], is_admin=False)
     query = f"?agent_id={uuid.uuid4()}" if scoped else ""
     resp = client.get(f"/api/v1/assignments{query}")
     assert resp.status_code == 200, resp.text
@@ -171,9 +165,7 @@ def test_the_list_is_three_tier_for_a_non_admin(monkeypatch, scoped):
 
 def test_the_schedule_keeps_the_admin_bypass(monkeypatch):
     """An admin's Schedule tab reflects the whole platform."""
-    client, fake_db, _ = _make_client(
-        monkeypatch, [_ScalarsResult([])], is_admin=True
-    )
+    client, fake_db, _ = _make_client(monkeypatch, [_ScalarsResult([])], is_admin=True)
     resp = client.get("/api/v1/assignments/schedule")
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
@@ -185,9 +177,7 @@ def test_the_schedule_keeps_the_admin_bypass(monkeypatch):
 
 
 def test_the_schedule_is_three_tier_for_a_non_admin(monkeypatch):
-    client, fake_db, user = _make_client(
-        monkeypatch, [_ScalarsResult([])], is_admin=False
-    )
+    client, fake_db, user = _make_client(monkeypatch, [_ScalarsResult([])], is_admin=False)
     resp = client.get("/api/v1/assignments/schedule")
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
@@ -220,9 +210,7 @@ def test_assignment_lookup_forwards_is_admin(monkeypatch, method, path_suffix):
         # the only thing under test here.
         raise HTTPException(status_code=404, detail="Assignment not found")
 
-    monkeypatch.setattr(
-        assignments_api, "get_user_assignment", _fake_get_user_assignment
-    )
+    monkeypatch.setattr(assignments_api, "get_user_assignment", _fake_get_user_assignment)
 
     client, _, _ = _make_client(monkeypatch, [], is_admin=True)
     resp = getattr(client, method)(f"/api/v1/assignments/{uuid.uuid4()}{path_suffix}")

@@ -230,7 +230,9 @@ async def reveal_json_field(entity: Any, column: str, *, without: Collection[str
         return None
     if without and isinstance(document, dict):
         dropped = {key.lower() for key in without}
-        document = {key: value for key, value in document.items() if not (isinstance(key, str) and key.lower() in dropped)}
+        document = {
+            key: value for key, value in document.items() if not (isinstance(key, str) and key.lower() in dropped)
+        }
     return await _resolve_values(document, owner_of(entity, column))
 
 

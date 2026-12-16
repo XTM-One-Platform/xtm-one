@@ -134,11 +134,7 @@ class _RacyDB:
             return _Result(None)
 
         froms = stmt.get_final_froms() if isinstance(stmt, Select) else []
-        if (
-            froms
-            and getattr(froms[0], "name", None) == "users"
-            and stmt.whereclause is not None
-        ):
+        if froms and getattr(froms[0], "name", None) == "users" and stmt.whereclause is not None:
             self._user_select_count += 1
             if self._user_select_count == 1:
                 return _Result(None)
@@ -159,9 +155,7 @@ def _client(monkeypatch, table: _UsersTable, *, iss: str) -> TestClient:
 
     # Bypass the real EdDSA header check (deps.py's quick pre-check) so a
     # plain dummy bearer token is accepted without signing an actual JWT.
-    monkeypatch.setattr(
-        deps.jwt, "get_unverified_header", lambda _token: {"alg": "EdDSA"}
-    )
+    monkeypatch.setattr(deps.jwt, "get_unverified_header", lambda _token: {"alg": "EdDSA"})
 
     app = FastAPI()
     app.include_router(intents_api.router, prefix="/api/v1")
@@ -208,15 +202,11 @@ def test_concurrent_auto_provision_different_issuers_same_email_no_longer_500s(
     table = _UsersTable()
     headers = {"Authorization": "Bearer dummy.trusted.jwt"}
 
-    first_resp = _client(monkeypatch, table, iss=_AUTOMATION_ISS).get(
-        "/api/v1/intents/catalog", headers=headers
-    )
+    first_resp = _client(monkeypatch, table, iss=_AUTOMATION_ISS).get("/api/v1/intents/catalog", headers=headers)
     assert first_resp.status_code == 200, first_resp.text
     assert table.row_count == 1
 
-    second_resp = _client(monkeypatch, table, iss=_AUTOMATION_ISS_2).get(
-        "/api/v1/intents/catalog", headers=headers
-    )
+    second_resp = _client(monkeypatch, table, iss=_AUTOMATION_ISS_2).get("/api/v1/intents/catalog", headers=headers)
     assert second_resp.status_code == 200, (
         "second call from a different issuer for the same not-yet-"
         "provisioned email should resolve via the email unique constraint, "
@@ -233,12 +223,8 @@ def test_deterministic_id_depends_on_issuer():
     issuers for the same email produce two *different* ids, so their
     INSERTs cannot collide on ``users_pkey`` — only on ``users.email`` —
     which is exactly why the re-SELECT must key on email."""
-    id_a = uuid.uuid5(
-        uuid.NAMESPACE_URL, f"platform:{_AUTOMATION_ISS}:{_AUTOMATION_EMAIL}"
-    )
-    id_b = uuid.uuid5(
-        uuid.NAMESPACE_URL, f"platform:{_AUTOMATION_ISS_2}:{_AUTOMATION_EMAIL}"
-    )
+    id_a = uuid.uuid5(uuid.NAMESPACE_URL, f"platform:{_AUTOMATION_ISS}:{_AUTOMATION_EMAIL}")
+    id_b = uuid.uuid5(uuid.NAMESPACE_URL, f"platform:{_AUTOMATION_ISS_2}:{_AUTOMATION_EMAIL}")
     assert id_a != id_b
 
 

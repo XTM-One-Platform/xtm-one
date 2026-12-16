@@ -56,7 +56,9 @@ class _Recorder:
         )
 
     async def call(self, name: str, arguments: dict | None = None):
-        return await self.composite.execute_tool(ToolCall(id=f"c-{uuid.uuid4().hex[:6]}", name=name, arguments=arguments or {}))
+        return await self.composite.execute_tool(
+            ToolCall(id=f"c-{uuid.uuid4().hex[:6]}", name=name, arguments=arguments or {})
+        )
 
 
 def _session(*, recordings=(), simulated="simulated result", mode="sandbox", consent=None, seen=None):
@@ -352,9 +354,15 @@ async def test_a_write_node_is_replayed_then_simulated_and_stamped():
         output='{"status": 200, "body": "ok"}',
     )
     session = _session(recordings=[recorded], simulated='{"status": 201}')
-    replayed = await intercept_flow_node(None, session, node=node, kind="action.http_request", step_input={"url": "https://x"}, llm_wired=False)
-    simulated = await intercept_flow_node(None, session, node=node, kind="action.http_request", step_input={"url": "https://y"}, llm_wired=False)
-    passthrough = await intercept_flow_node(None, session, node={"id": "a", "config": {}}, kind="agent", step_input={}, llm_wired=False)
+    replayed = await intercept_flow_node(
+        None, session, node=node, kind="action.http_request", step_input={"url": "https://x"}, llm_wired=False
+    )
+    simulated = await intercept_flow_node(
+        None, session, node=node, kind="action.http_request", step_input={"url": "https://y"}, llm_wired=False
+    )
+    passthrough = await intercept_flow_node(
+        None, session, node={"id": "a", "config": {}}, kind="agent", step_input={}, llm_wired=False
+    )
     # The stamp keeps an answered step out of every later recording.
     assert replayed == ({"status": 200, "body": "ok", "sandbox_outcome": "replayed"}, "replayed")
     assert simulated == ({"status": 201, "_tainted": True, "sandbox_outcome": "simulated"}, "simulated")
@@ -424,5 +432,12 @@ async def test_the_model_simulator_asks_for_the_tool_with_its_grounding(monkeypa
     answer = await model_simulator(object(), user_id="u", model="m")("create_ticket", {"a": 1}, grounding, "desc")
     assert answer == ("ok", 4)
     assert asked == [
-        {"user_id": "u", "model": "m", "tool": "create_ticket", "arguments": {"a": 1}, "recorded": grounding, "description": "desc"}
+        {
+            "user_id": "u",
+            "model": "m",
+            "tool": "create_ticket",
+            "arguments": {"a": 1},
+            "recorded": grounding,
+            "description": "desc",
+        }
     ]

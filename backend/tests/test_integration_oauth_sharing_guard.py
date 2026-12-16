@@ -97,11 +97,7 @@ class _FakeDb:
         if entity is Integration:
             id_values = [v for k, v in params.items() if k.split("_")[0] == "id"]
             if id_values:
-                rows = [
-                    self.integrations[str(v)]
-                    for v in id_values
-                    if str(v) in self.integrations
-                ]
+                rows = [self.integrations[str(v)] for v in id_values if str(v) in self.integrations]
                 return _Result(rows=rows)
             return _Result(rows=list(self.integrations.values()))
 
@@ -141,6 +137,7 @@ def _build_app(fake_db, fake_user, monkeypatch, *, group_ids: list[str] | None =
 
     monkeypatch.setattr(integrations_api, "log_audit", _audit)
     if group_ids is not None:
+
         async def _group_ids(*_a, **_k):
             return group_ids
 
@@ -329,7 +326,9 @@ def test_switching_away_from_oauth_forgets_who_connected_the_token(oauth_guard_c
     it: nothing is left to report or to carry into a later OAuth."""
     client, db, user = oauth_guard_client
     integ = _connected_oauth(
-        user.id, shared_group_ids=["g"], oauth_share_acknowledged=True,
+        user.id,
+        shared_group_ids=["g"],
+        oauth_share_acknowledged=True,
         oauth_token_owner_id=uuid.uuid4(),
     )
     db.integrations[str(integ.id)] = integ
@@ -379,9 +378,7 @@ def test_worked_on_main_the_explicit_opt_in_shares_the_token(oauth_guard_client)
     ],
     ids=["group", "person", "company_managed"],
 )
-def test_worked_on_main_a_share_that_makes_no_choice_keeps_the_token_private(
-    oauth_guard_client, sharing, extra
-):
+def test_worked_on_main_a_share_that_makes_no_choice_keeps_the_token_private(oauth_guard_client, sharing, extra):
     """An API client that shares an OAuth integration and
     says nothing about the connected account gets the baseline meaning - the
     token is not shared (it is removed, as a share always did)."""
@@ -406,9 +403,7 @@ def test_an_omitted_choice_keeps_an_account_already_shared(oauth_guard_client):
     """Widening the share of an account whose consent is recorded keeps it
     shared, as on main: only an explicit ``false`` withdraws it."""
     client, db, user = oauth_guard_client
-    integ = _connected_oauth(
-        user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True
-    )
+    integ = _connected_oauth(user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True)
     db.integrations[str(integ.id)] = integ
 
     resp = client.put(
@@ -502,9 +497,7 @@ def test_the_opt_out_alone_withholds_an_already_shared_token(oauth_guard_client)
     """Turning the opt-out on without touching any sharing field still
     withholds the account: the choice is honoured on its own."""
     client, db, user = oauth_guard_client
-    integ = _connected_oauth(
-        user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True
-    )
+    integ = _connected_oauth(user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True)
     db.integrations[str(integ.id)] = integ
 
     resp = client.put(
@@ -579,9 +572,7 @@ def test_a_legacy_unacknowledged_shared_row_is_left_as_it_is_on_an_unrelated_edi
     stripped by the next edit, even a rename. A rename neither shares it
     (only an explicit ``true`` does) nor strips it."""
     client, db, user = oauth_guard_client
-    integ = _connected_oauth(
-        user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=False
-    )
+    integ = _connected_oauth(user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=False)
     db.integrations[str(integ.id)] = integ
 
     resp = client.put(
@@ -599,9 +590,7 @@ def test_a_legacy_unacknowledged_shared_row_is_left_as_it_is_on_an_unrelated_edi
 
 def test_acknowledged_shared_row_survives_unrelated_edit(oauth_guard_client):
     client, db, user = oauth_guard_client
-    integ = _connected_oauth(
-        user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True
-    )
+    integ = _connected_oauth(user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True)
     db.integrations[str(integ.id)] = integ
 
     resp = client.put(
@@ -664,9 +653,7 @@ def test_unsharing_makes_the_integration_personal_again(oauth_guard_client):
     """The token stays - it is the owner's own again - and the consent is gone,
     so sharing it later asks again."""
     client, db, user = oauth_guard_client
-    integ = _connected_oauth(
-        user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True
-    )
+    integ = _connected_oauth(user.id, shared_group_ids=[str(uuid.uuid4())], oauth_share_acknowledged=True)
     db.integrations[str(integ.id)] = integ
 
     resp = client.put(

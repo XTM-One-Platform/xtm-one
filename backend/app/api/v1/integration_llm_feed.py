@@ -191,9 +191,7 @@ async def update_models(
     return await update_provider_config(db, config_id=config.id, body=update, user=user, request=request)
 
 
-async def unlink(
-    db: AsyncSession, *, integration: Integration, config_id: str, user: User, request: Request
-) -> None:
+async def unlink(db: AsyncSession, *, integration: Integration, config_id: str, user: User, request: Request) -> None:
     """Stop feeding the provider from this integration; it keeps its key and models. Commits."""
     parsed = parse_path_id(config_id, not_found_detail="Provider config not found")
     try:

@@ -121,7 +121,11 @@ def test_a_logo_grid_stores_its_new_defaults_and_keeps_size_as_the_alias():
 
 def test_a_logo_grid_takes_every_new_field():
     block = _stored_block(
-        _deck(_grid(logo_height="xl", rows=2, columns=4, gap="lg", align="center", fill=True, tone="mono", show_labels=True))
+        _deck(
+            _grid(
+                logo_height="xl", rows=2, columns=4, gap="lg", align="center", fill=True, tone="mono", show_labels=True
+            )
+        )
     )
     assert (block["logo_height"], block["rows"], block["columns"]) == ("xl", 2, 4)
     assert (block["gap"], block["align"], block["fill"], block["tone"], block["show_labels"]) == (
@@ -197,7 +201,10 @@ def test_the_reference_teaches_the_tile_height_with_its_bounds_and_the_equal_sta
     reference = spec_reference()
     for line in reference.splitlines():
         if line.startswith(("- logo_grid:", "- logo_wall:")):
-            assert f"tile_height?: int (canvas px of every cell ({LOGO_TILE_HEIGHT_MIN_PX}-{LOGO_TILE_HEIGHT_MAX_PX})" in line
+            assert (
+                f"tile_height?: int (canvas px of every cell ({LOGO_TILE_HEIGHT_MIN_PX}-{LOGO_TILE_HEIGHT_MAX_PX})"
+                in line
+            )
             assert "sibling grids share one tile size" in line
             assert "a seal up to the inner height" in line
     grid_line = next(line for line in reference.splitlines() if line.startswith("- logo_grid:"))
@@ -316,7 +323,10 @@ def test_logo_file_ids_walks_grids_and_walls_in_deck_order_once():
                 "layout": "content",
                 "blocks": [
                     {"type": "callout", "children": [{"type": "logo_grid", "items": [{"file_id": a}, {"file_id": b}]}]},
-                    {"type": "logo_wall", "groups": [{"logos": [{"file_id": c}, {"file_id": a}]}, {"logos": [{"file_id": d}]}]},
+                    {
+                        "type": "logo_wall",
+                        "groups": [{"logos": [{"file_id": c}, {"file_id": a}]}, {"logos": [{"file_id": d}]}],
+                    },
                 ],
             },
             {"layout": "content", "blocks": [{"type": "image", "file_id": str(uuid.uuid4())}]},
@@ -1046,5 +1056,7 @@ def test_a_group_left_empty_leaves_no_shape():
         "background": {"r": 0, "g": 0, "b": 0, "a": 1},
         "items": [_picture("missing", 10, 10, 50, 50, "g0-1")],
     }
-    slide = PptxPresentation(io.BytesIO(pptx_writer.build_native_pptx([lone], captures={}, aspect_ratio="16:9"))).slides[0]
+    slide = PptxPresentation(
+        io.BytesIO(pptx_writer.build_native_pptx([lone], captures={}, aspect_ratio="16:9"))
+    ).slides[0]
     assert len(slide.shapes) == 0

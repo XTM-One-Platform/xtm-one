@@ -115,12 +115,16 @@ async def _stored_deny_list(sessions, agent_id) -> list | None:
 async def _audit_details(sessions, agent_id, action: str) -> list[dict]:
     async with sessions() as session:
         rows = (
-            await session.execute(
-                select(AuditLog)
-                .where(AuditLog.entity_id == agent_id, AuditLog.action == action)
-                .order_by(AuditLog.created_at)
+            (
+                await session.execute(
+                    select(AuditLog)
+                    .where(AuditLog.entity_id == agent_id, AuditLog.action == action)
+                    .order_by(AuditLog.created_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [row.details for row in rows]
 
 
@@ -138,9 +142,7 @@ async def test_create_stores_the_normalized_deny_list_and_audits_it() -> None:
                     "tool_deny_list": [" delete_note ", "delete_note", "", "  ", "send_email"],
                 },
             )
-            empty = await client.post(
-                "/api/v1/agents", json={"name": "No denials", "tool_deny_list": []}
-            )
+            empty = await client.post("/api/v1/agents", json={"name": "No denials", "tool_deny_list": []})
             omitted = await client.post("/api/v1/agents", json={"name": "Nothing sent"})
 
         assert response.status_code == 201, response.text
@@ -284,15 +286,11 @@ async def test_a_built_in_agent_refuses_it_even_beside_a_writable_field() -> Non
     async with _database() as sessions:
         async with sessions() as db:
             admin = await _user(db, "Admin", admin=True)
-            agent_id = await _agent(
-                db, admin, is_builtin=True, is_company_managed=True, tool_deny_list=["delete_note"]
-            )
+            agent_id = await _agent(db, admin, is_builtin=True, is_company_managed=True, tool_deny_list=["delete_note"])
             await db.commit()
         url = f"/api/v1/agents/{agent_id}"
 
-        with patch(
-            "app.core.config.Settings.is_xtm_one", new_callable=PropertyMock, return_value=True
-        ):
+        with patch("app.core.config.Settings.is_xtm_one", new_callable=PropertyMock, return_value=True):
             async with _client(sessions, admin) as client:
                 alone = await client.put(url, json={"tool_deny_list": []})
                 # ``enabled`` is a built-in carve-out; the deny list must not ride along.

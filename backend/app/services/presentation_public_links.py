@@ -178,9 +178,7 @@ async def public_deck_ids(db: AsyncSession, presentation_ids: Iterable[uuid.UUID
     return {str(deck_id) for deck_id in rows.scalars().all()}
 
 
-async def resolve_public_link(
-    db: AsyncSession, token: object
-) -> tuple[Presentation, PresentationPublicLink] | None:
+async def resolve_public_link(db: AsyncSession, token: object) -> tuple[Presentation, PresentationPublicLink] | None:
     """The deck *token* opens and its link, or ``None``: an unknown, regenerated or disabled link, or the switch off.
 
     Every refusal is the same ``None``, so a caller answers them alike and the

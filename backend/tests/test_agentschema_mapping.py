@@ -126,9 +126,7 @@ def _bundle(**agent_overrides) -> dict:
                 "tags": [],
             }
         ],
-        "integration_providers": [
-            {"provider": "github", "name": "gh", "type": "github"}
-        ],
+        "integration_providers": [{"provider": "github", "name": "gh", "type": "github"}],
         "skills": [
             {
                 "name": "triage",
@@ -139,12 +137,8 @@ def _bundle(**agent_overrides) -> dict:
                 "tags": [],
             }
         ],
-        "prompts": [
-            {"name": "summary", "description": None, "content": "Summarize", "tags": []}
-        ],
-        "knowledge_base_notes": [
-            {"name": "CTI corpus", "description": "Past reports", "note": "not included"}
-        ],
+        "prompts": [{"name": "summary", "description": None, "content": "Summarize", "tags": []}],
+        "knowledge_base_notes": [{"name": "CTI corpus", "description": "Past reports", "note": "not included"}],
         "variables": [
             {
                 "id": "var-1",
@@ -180,9 +174,7 @@ def test_export_maps_the_direct_fields():
     assert document["model"]["options"]["temperature"] == 0.3
     # ``reasoning_effort`` has no first-class ModelOptions field; the spec's
     # own ``additionalProperties`` record is where it belongs.
-    assert (
-        document["model"]["options"]["additionalProperties"]["reasoning_effort"] == "high"
-    )
+    assert document["model"]["options"]["additionalProperties"]["reasoning_effort"] == "high"
     # Guardrails are distinct in our model but have no distinct spec field.
     assert document["additionalInstructions"] == "Never disclose internal hostnames."
 
@@ -257,9 +249,7 @@ def test_export_requires_a_name():
 
 
 def test_export_omits_the_options_block_when_there_is_nothing_to_put_in_it():
-    document = build_agentschema_document(
-        _bundle(temperature=None, reasoning_effort=None)
-    )
+    document = build_agentschema_document(_bundle(temperature=None, reasoning_effort=None))
     assert "options" not in document["model"]
     assert schema_problems(document) == []
 
@@ -288,9 +278,7 @@ def test_portability_report_lists_what_is_lost_and_what_is_flattened():
     ):
         assert expected in keys, f"{expected} should be reported as non-portable"
 
-    integration_entry = next(
-        entry for entry in report.entries if entry.key == "integration_bindings"
-    )
+    integration_entry = next(entry for entry in report.entries if entry.key == "integration_bindings")
     assert "opencti" in integration_entry.label
 
     assert {entry.key for entry in report.flattened} == {
@@ -566,9 +554,7 @@ def test_detection_rejects_an_unrecognized_file_with_both_formats_explained():
 
 def test_detection_refuses_to_guess_when_a_file_matches_both():
     with pytest.raises(AgentSchemaError, match="both supported formats"):
-        detect_format(
-            {"export_type": "agent", "agent": {"name": "n"}, "kind": "prompt", "name": "n"}
-        )
+        detect_format({"export_type": "agent", "agent": {"name": "n"}, "kind": "prompt", "name": "n"})
 
 
 def test_end_to_end_import_of_a_native_bundle():
@@ -583,9 +569,7 @@ def test_end_to_end_import_of_a_native_bundle():
 
 def test_native_validation_reports_every_problem_at_once():
     with pytest.raises(AgentSchemaError) as excinfo:
-        validate_native_bundle(
-            {"version": 9, "export_type": "agent", "agent": {}, "assignments": "nope"}
-        )
+        validate_native_bundle({"version": 9, "export_type": "agent", "agent": {}, "assignments": "nope"})
     problems = excinfo.value.problems
     assert any("unsupported export version 9" in problem for problem in problems)
     assert any("agent/name" in problem for problem in problems)
@@ -595,12 +579,8 @@ def test_native_validation_reports_every_problem_at_once():
 def test_native_validation_rejects_a_non_agent_export_type():
     """An integration or tool bundle must not be half-imported as an agent."""
     with pytest.raises(AgentSchemaError) as excinfo:
-        validate_native_bundle(
-            {"version": 3, "export_type": "integration", "agent": {"name": "n"}}
-        )
-    assert any(
-        "unsupported export type" in problem for problem in excinfo.value.problems
-    )
+        validate_native_bundle({"version": 3, "export_type": "integration", "agent": {"name": "n"}})
+    assert any("unsupported export type" in problem for problem in excinfo.value.problems)
 
 
 def test_native_validation_notes_an_assumed_export_type():

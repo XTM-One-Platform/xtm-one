@@ -14,7 +14,9 @@ def test_serves_and_members_are_structured_fields_with_limits():
     assert {"serves", "members"} <= set(STRUCTURED_FIELDS)
     assert field_limit("serves") == 6
     assert field_limit("members") == 60
-    doc = StructuredDoc.model_validate({"serves": ["CEO"], "members": [{"name": "Desk Lead", "role": "Routes each alert"}]})
+    doc = StructuredDoc.model_validate(
+        {"serves": ["CEO"], "members": [{"name": "Desk Lead", "role": "Routes each alert"}]}
+    )
     assert doc.members[0].role == "Routes each alert"
 
 

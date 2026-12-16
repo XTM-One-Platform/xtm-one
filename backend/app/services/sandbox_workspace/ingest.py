@@ -634,7 +634,9 @@ class WorkspaceIngestor:
                 files=result.files,
             )
         except Exception as exc:
-            logger.warning("Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc))
+            logger.warning(
+                "Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc)
+            )
             metrics.operation("ingest", "failed")
             await _drop(captured, files, file_context)
             return ToolResult(
@@ -654,7 +656,9 @@ class WorkspaceIngestor:
             for p, size in written[:_MAX_LISTED_FILES]
         ]
         if len(written) > _MAX_LISTED_FILES:
-            lines.append(f"- ... and {len(written) - _MAX_LISTED_FILES} more file(s): sandbox_list_files {display(rel)}")
+            lines.append(
+                f"- ... and {len(written) - _MAX_LISTED_FILES} more file(s): sandbox_list_files {display(rel)}"
+            )
         content = "\n".join(
             [
                 f"Written to the sandbox workspace instead of returned ({call.name}):",

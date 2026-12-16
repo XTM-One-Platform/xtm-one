@@ -48,9 +48,7 @@ class _DB:
 async def test_it_counts_the_others_and_names_nobody():
     db = _DB(count=3)
 
-    result = await api.count_approval_holders(
-        tool_key="send_email", user=USER, db=db
-    )
+    result = await api.count_approval_holders(tool_key="send_email", user=USER, db=db)
 
     assert result == {"tool_key": "send_email", "others": 3}
 
@@ -64,9 +62,7 @@ async def test_the_caller_s_own_approval_is_not_counted():
 
     await api.count_approval_holders(tool_key="send_email", user=USER, db=db)
 
-    where = str(db.statements[-1].whereclause.compile(
-        compile_kwargs={"literal_binds": True}
-    ))
+    where = str(db.statements[-1].whereclause.compile(compile_kwargs={"literal_binds": True}))
     assert "revoked_at IS NULL" in where
     # Literal-bound UUIDs compile without dashes.
     assert USER.id.hex in where
@@ -92,9 +88,7 @@ async def test_only_approvals_that_still_describe_the_tool_are_counted():
 
     await api.count_approval_holders(tool_key="send_email", user=USER, db=db)
 
-    where = str(db.statements[-1].whereclause.compile(
-        compile_kwargs={"literal_binds": True}
-    ))
+    where = str(db.statements[-1].whereclause.compile(compile_kwargs={"literal_binds": True}))
     assert fingerprint(SCHEMA) in where
 
 
@@ -109,12 +103,8 @@ async def test_an_unresolvable_shape_counts_every_live_row(monkeypatch):
     monkeypatch.setattr(api, "_resolve_schema", _unknown)
     db = _DB(count=2)
 
-    result = await api.count_approval_holders(
-        tool_key="send_email", user=USER, db=db
-    )
+    result = await api.count_approval_holders(tool_key="send_email", user=USER, db=db)
 
-    where = str(db.statements[-1].whereclause.compile(
-        compile_kwargs={"literal_binds": True}
-    ))
+    where = str(db.statements[-1].whereclause.compile(compile_kwargs={"literal_binds": True}))
     assert "schema_fingerprint" not in where
     assert result["others"] == 2

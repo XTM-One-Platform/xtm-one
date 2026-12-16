@@ -260,7 +260,9 @@ def _answered(flag: bool | None) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_an_answer_whose_listener_run_is_queued_is_queued_not_unapplied_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_answer_whose_listener_run_is_queued_is_queued_not_unapplied_5416(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Acceptance 1: a Gate answered listener run queued 20 minutes.
     wid = uuid.uuid4()
     monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value={wid}))
@@ -284,7 +286,9 @@ async def test_answers_a_serial_inbox_takes_next_are_queued_5416(monkeypatch: py
 
 
 @pytest.mark.asyncio
-async def test_a_consumer_gone_since_the_answer_with_nothing_in_flight_is_unapplied_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_consumer_gone_since_the_answer_with_nothing_in_flight_is_unapplied_5416(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     wid = uuid.uuid4()
     monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value=set()))
     monkeypatch.setattr(consumers, "has_answer_consumer", AsyncMock(return_value=False))
@@ -293,7 +297,9 @@ async def test_a_consumer_gone_since_the_answer_with_nothing_in_flight_is_unappl
 
 
 @pytest.mark.asyncio
-async def test_a_flagged_answer_is_unapplied_and_an_unflagged_one_is_not_reported_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_flagged_answer_is_unapplied_and_an_unflagged_one_is_not_reported_5416(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Acceptance 3: no consumer at answer time, flagged true, reported as before.
     # Acceptance 4 as amended by the brief: no legacy path, an answer without the flag is not reported.
     flagged, unflagged = uuid.uuid4(), uuid.uuid4()

@@ -190,6 +190,5 @@ def test_every_user_id_column_without_a_foreign_key_is_moved_by_the_merge():
                 continue
             if col.name.endswith("user_id"):
                 assert (table.name, col.name) in listed, (
-                    f"{table.name}.{col.name} holds a user id with no foreign key: "
-                    "the user merge does not move it"
+                    f"{table.name}.{col.name} holds a user id with no foreign key: the user merge does not move it"
                 )

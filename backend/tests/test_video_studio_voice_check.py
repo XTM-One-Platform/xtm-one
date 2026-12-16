@@ -151,7 +151,9 @@ class _Transcriber:
         assert audio[:4] == b"RIFF"
         self.calls += 1
         text = self.heard.pop(0)
-        timed = tuple(TranscribedWord(w, round(0.3 * i, 3), round(0.3 * (i + 1), 3)) for i, w in enumerate(text.split()))
+        timed = tuple(
+            TranscribedWord(w, round(0.3 * i, 3), round(0.3 * (i + 1), 3)) for i, w in enumerate(text.split())
+        )
         return Transcript(text, timed if words else ())
 
 
@@ -362,7 +364,9 @@ def test_a_voice_already_at_the_slowest_speed_skips_the_slower_take(world):
 
 
 def test_a_model_listing_no_other_voice_leaves_the_narration_failed_and_says_why(world):
-    spoken = asyncio.run(voice_check.speak_checked(_speaker([BAD, BAD, BAD], voices=VOICES[:1]), LINE, workdir=world.workdir))
+    spoken = asyncio.run(
+        voice_check.speak_checked(_speaker([BAD, BAD, BAD], voices=VOICES[:1]), LINE, workdir=world.workdir)
+    )
     assert spoken.status == voice_check.FAILED and not spoken.fallback and spoken.voice_change is None
     assert spoken.reason.endswith("no other voice tried: tts-test lists no other voice")
 
@@ -379,7 +383,10 @@ def test_the_closest_voice_shares_the_most_traits_and_the_provider_order_breaks_
     # A model describing no voice: the first other voice it lists, said as such.
     bare = [Voice("marin", "Marin"), Voice("cedar", "Cedar"), Voice("ash", "Ash")]
     plain = asyncio.run(voice.closest_voice(target(bare), "marin"))
-    assert plain.voice == "cedar" and plain.why() == "the first other voice its speech model lists, which describes neither it nor Marin"
+    assert (
+        plain.voice == "cedar"
+        and plain.why() == "the first other voice its speech model lists, which describes neither it nor Marin"
+    )
     # No voice named: the target's, else the model's first, is the video's.
     assert asyncio.run(voice.closest_voice(target(VOICES, "cedar"), None)).of == "Cedar"
     assert asyncio.run(voice.closest_voice(target(VOICES), None)).of == "Marin"
@@ -418,7 +425,11 @@ def test_a_take_that_passed_on_the_same_words_is_placed_before_another_voice(wor
     asyncio.run(voice_check.speak_checked(preview, LINE, workdir=world.workdir))
     first = world.records["video|marin|" + LINE.text]["placed"]
     (kept,) = world.passed["said|video|marin|" + LINE.text]
-    assert kept["placed"] == first and kept["scene_id"] == "s1" and kept["origin"] == "render c1f90ad0 (a preview of scene s1)"
+    assert (
+        kept["placed"] == first
+        and kept["scene_id"] == "s1"
+        and kept["origin"] == "render c1f90ad0 (a preview of scene s1)"
+    )
     wider = voice.Line(LINE.scene_id, LINE.text, "The scene before it says this.", None)
     whole = _speaker([BAD])
     spoken = asyncio.run(voice_check.speak_checked(whole, wider, workdir=world.workdir))
@@ -428,7 +439,9 @@ def test_a_take_that_passed_on_the_same_words_is_placed_before_another_voice(wor
     assert whole.transcriber.calls == 1 and world.spoken == [("video", "marin", False), ("video", "marin", False)]
     assert spoken.attempts[1].object_name == first and spoken.attempts[1].origin == kept["origin"]
     assert [w for w, _s, _e in spoken.heard_words] == GOOD.split()
-    assert any("passed its check on the same words in render c1f90ad0 (a preview of scene s1)" in n for n in spoken.notes)
+    assert any(
+        "passed its check on the same words in render c1f90ad0 (a preview of scene s1)" in n for n in spoken.notes
+    )
     record = world.records[f"video|marin|{LINE.text}|The scene before it says this.|None"]
     assert record["status"] == "passed" and record["placed"] == first
     # The next render places it from its own record.
@@ -517,7 +530,9 @@ def test_records_are_added_never_written_over_and_the_newest_decides(monkeypatch
     monkeypatch.setattr(file_storage, "read_range", read)
     asyncio.run(voice_check.save_record("d1", {"status": "failed", "checked_at": "2026-10-20T00:00:00+00:00"}))
     asyncio.run(
-        voice_check.save_record("d1", {"status": "passed", "placed": "v/d1.take-1.wav", "checked_at": "2026-10-20T00:05:00+00:00"})
+        voice_check.save_record(
+            "d1", {"status": "passed", "placed": "v/d1.take-1.wav", "checked_at": "2026-10-20T00:05:00+00:00"}
+        )
     )
     assert len(objects) == 2 and all("/checks/d1/" in name for name in objects)
     assert asyncio.run(voice_check.load_record("d1"))["status"] == "passed"
@@ -618,8 +633,14 @@ def test_the_words_digest_follows_the_voice_and_the_words_never_the_neighbours()
     assert base != voice.text_digest_of(target, voice.Line("s1", "Moscone Centre.", None, None), fable)
     assert base != voice.text_digest_of(target, line, Voiceover(voice="alloy"))
     assert base != voice.text_digest_of(target, line, Voiceover(voice="fable", speed=1.2))
-    assert base != voice.text_digest_of(target, line, fable, lexicon.merge((), [SimpleNamespace(text="Moscone", say="Mos-coh-nee")]))
+    assert base != voice.text_digest_of(
+        target, line, fable, lexicon.merge((), [SimpleNamespace(text="Moscone", say="Mos-coh-nee")])
+    )
     # An entry the narration does not write changes nothing.
-    assert base == voice.text_digest_of(target, line, fable, lexicon.merge((), [SimpleNamespace(text="OpenCTI", say="Open C-T-I")]))
+    assert base == voice.text_digest_of(
+        target, line, fable, lexicon.merge((), [SimpleNamespace(text="OpenCTI", say="Open C-T-I")])
+    )
     # Whereas the narration's cache digest follows its neighbours.
-    assert voice.digest_of(target, line, fable) != voice.digest_of(target, voice.Line("s1", line.text, "Before it.", None), fable)
+    assert voice.digest_of(target, line, fable) != voice.digest_of(
+        target, voice.Line("s1", line.text, "Before it.", None), fable
+    )

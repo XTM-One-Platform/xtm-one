@@ -131,8 +131,7 @@ async def _run_summaries(db: AsyncSession, run_ids: list) -> dict:
         summaries[run_id] = RunSummary(
             total=sum(counts.values()),
             by_status=counts,
-            all_succeeded=bool(counts)
-            and set(counts) <= set(SUCCESS_STEP_STATUSES),
+            all_succeeded=bool(counts) and set(counts) <= set(SUCCESS_STEP_STATUSES),
             confidence=(conf_sum / conf_n) if conf_n else None,
             confidence_samples=conf_n,
         )
@@ -223,7 +222,9 @@ async def plan_source_packs(
                         label=o.label,
                         description=o.description,
                         default=o.default,
-                        choices=[PackChoiceModel(value=c.value, label=c.label, description=c.description) for c in o.choices],
+                        choices=[
+                            PackChoiceModel(value=c.value, label=c.label, description=c.description) for c in o.choices
+                        ],
                     )
                     for o in pack.options_for(subject_type)
                 ],
@@ -299,8 +300,6 @@ async def get_investigation(
         opencti_record=record,
         report_status=report_status(investigation, writing),
     )
-
-
 
 
 @router.get("", response_model=list[InvestigationResponse])
@@ -386,9 +385,7 @@ async def _load_readable(db: AsyncSession, investigation_id: str, user: User) ->
     # Same rule as `get_investigation`: this answers an unknown id with a 404,
     # so a malformed one gets the same answer rather than a 422.
     run_id = parse_path_id(investigation_id, not_found_detail="Investigation not found")
-    investigation = (
-        await db.execute(select(Investigation).where(Investigation.id == run_id))
-    ).scalar_one_or_none()
+    investigation = (await db.execute(select(Investigation).where(Investigation.id == run_id))).scalar_one_or_none()
     if investigation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Investigation not found")
     _assert_readable(investigation, user)
@@ -492,9 +489,7 @@ async def start_continuation(
         # Every one of these is a refusal with a machine-readable reason, not
         # an internal error: the chain is out of allowance, too deep, or the
         # selection matched nothing offerable.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
 
     message = await run_deep_investigation_turn(
         db,

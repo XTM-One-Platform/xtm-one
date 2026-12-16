@@ -66,9 +66,7 @@ def upgrade() -> None:
     if not _has_column(conn):
         terminate_lock_holders(conn, "datasets")
         set_lock_timeout(conn)
-        op.add_column(
-            "datasets", sa.Column("concierge_built", sa.Boolean(), nullable=False, server_default=sa.false())
-        )
+        op.add_column("datasets", sa.Column("concierge_built", sa.Boolean(), nullable=False, server_default=sa.false()))
     if _has_table(conn):
         # A table this revision created before it gained the node agents and
         # flows and the rater index: completed in place.
@@ -97,7 +95,10 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column(
-            "dataset_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+            "dataset_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("datasets.id", ondelete="CASCADE"),
+            nullable=False,
         ),
         sa.Column("case_kind", sa.String(20), nullable=False),
         sa.Column("source_kind", sa.String(20), nullable=False),
@@ -122,9 +123,7 @@ def upgrade() -> None:
     op.create_index("ix_concierge_entry_sources_agent", _TABLE, ["source_agent_id"])
     op.create_index("ix_concierge_entry_sources_flow", _TABLE, ["source_flow_id"])
     op.create_index("ix_concierge_entry_sources_rater", _TABLE, ["source_rater_id"])
-    op.create_index(
-        "ix_concierge_entry_sources_node_agents", _TABLE, ["source_node_agent_ids"], postgresql_using="gin"
-    )
+    op.create_index("ix_concierge_entry_sources_node_agents", _TABLE, ["source_node_agent_ids"], postgresql_using="gin")
     op.create_index("ix_concierge_entry_sources_node_flows", _TABLE, ["source_node_flow_ids"], postgresql_using="gin")
 
 

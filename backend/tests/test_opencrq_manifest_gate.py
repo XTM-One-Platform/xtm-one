@@ -758,7 +758,11 @@ async def _built_kwargs(monkeypatch, provider: str, auth_type: str):
         return []
 
     monkeypatch.setitem(integration_tools.PROVIDER_TOOLS, provider, _record)
-    await integration_tools.build_integration_tools(_Db(), ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"})
+    await integration_tools.build_integration_tools(
+        _Db(),
+        ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
+    )
     [kwargs] = seen
     return kwargs, manifest, integration_id
 
@@ -790,7 +794,9 @@ async def _built(monkeypatch, manifest):
     monkeypatch.setattr(integration_tools, "platforms_reached_internally", AsyncMock(return_value={}))
     monkeypatch.setattr(integration_tools, "_opencrq_manifest", AsyncMock(return_value=manifest))
     return await integration_tools.build_integration_tools(
-        _Db(), ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"}
+        _Db(),
+        ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
     )
 
 
@@ -826,7 +832,9 @@ async def _built_registered(monkeypatch, stored, served):
     )
     monkeypatch.setattr(integration_tools, "registered_procedure_manifest", AsyncMock(return_value=stored))
     return await integration_tools.build_integration_tools(
-        _Db(), ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"}
+        _Db(),
+        ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
     )
 
 

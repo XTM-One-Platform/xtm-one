@@ -34,9 +34,10 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "groupai", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("groupai", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         group_ai_access.invalidate_cache()
         yield session
         group_ai_access.invalidate_cache()
@@ -66,9 +67,7 @@ async def _client(session, user: User) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -134,9 +133,7 @@ async def test_the_member_is_told_which_group_and_the_others_are_not():
 
         async with _client(session, admin) as client:
             for group in (zeta, alpha):
-                assert (
-                    await client.put(f"/api/v1/groups/{group.id}", json={"ai_enabled": False})
-                ).status_code == 200
+                assert (await client.put(f"/api/v1/groups/{group.id}", json={"ai_enabled": False})).status_code == 200
 
         async with _client(session, member) as client:
             me = (await client.get("/api/v1/auth/me")).json()
@@ -192,9 +189,7 @@ async def test_only_an_admin_switches_it():
             yield session
 
         api.dependency_overrides[get_db] = _get_db
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=api), base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
             refused = await client.put(f"/api/v1/groups/{group.id}", json={"ai_enabled": False})
         assert refused.status_code == 403
         await session.refresh(group)

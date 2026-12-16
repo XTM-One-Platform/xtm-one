@@ -113,7 +113,12 @@ async def test_another_standard_id_is_still_refused(monkeypatch: pytest.MonkeyPa
     )
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
         await package_live.verify_package(
-            cast(Any, None), "u-1", _live(GROUPING_C), "approved", approved=APPROVED, previous=_draft(GROUPING_A, DRAFT_D)
+            cast(Any, None),
+            "u-1",
+            _live(GROUPING_C),
+            "approved",
+            approved=APPROVED,
+            previous=_draft(GROUPING_A, DRAFT_D),
         )
 
 
@@ -127,14 +132,24 @@ async def test_a_grouping_rebuilt_in_another_draft_is_still_refused(monkeypatch:
     )
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
         await package_live.verify_package(
-            cast(Any, None), "u-1", _live(GROUPING_B), "approved", approved=APPROVED, previous=_draft(GROUPING_B, DRAFT_E)
+            cast(Any, None),
+            "u-1",
+            _live(GROUPING_B),
+            "approved",
+            approved=APPROVED,
+            previous=_draft(GROUPING_B, DRAFT_E),
         )
     # Refused before any OpenCTI read: the other draft decides it.
     assert reads == []
     # The same Grouping id rebuilt in another draft keeps the former refusal.
     with pytest.raises(rules.CaseRuleError, match=f"draft {DRAFT_E}"):
         await package_live.verify_package(
-            cast(Any, None), "u-1", _live(GROUPING_A), "approved", approved=APPROVED, previous=_draft(GROUPING_A, DRAFT_E)
+            cast(Any, None),
+            "u-1",
+            _live(GROUPING_A),
+            "approved",
+            approved=APPROVED,
+            previous=_draft(GROUPING_A, DRAFT_E),
         )
 
 
@@ -155,7 +170,12 @@ async def test_the_fallback_refuses_an_open_draft_or_no_previous_package(monkeyp
     _opencti(monkeypatch, standard={}, drafts={DRAFT_D: "open"})
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
         await package_live.verify_package(
-            cast(Any, None), "u-1", _live(GROUPING_B), "approved", approved=APPROVED, previous=_draft(GROUPING_A, DRAFT_D)
+            cast(Any, None),
+            "u-1",
+            _live(GROUPING_B),
+            "approved",
+            approved=APPROVED,
+            previous=_draft(GROUPING_A, DRAFT_D),
         )
     _opencti(monkeypatch, standard={}, drafts={DRAFT_D: "validated"})
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
@@ -174,5 +194,10 @@ async def test_no_opencti_access_keeps_the_refusal(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(package_live, "_user_creds", no_creds)
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
         await package_live.verify_package(
-            cast(Any, None), "u-1", _live(GROUPING_B), "approved", approved=APPROVED, previous=_draft(GROUPING_A, DRAFT_D)
+            cast(Any, None),
+            "u-1",
+            _live(GROUPING_B),
+            "approved",
+            approved=APPROVED,
+            previous=_draft(GROUPING_A, DRAFT_D),
         )

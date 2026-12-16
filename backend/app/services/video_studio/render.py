@@ -2813,7 +2813,9 @@ async def check_render(
         except (LeaseLostError, compositor.RenderCancelledError):
             raise
         except Exception as exc:  # a gate that cannot run is said, never a failed preview
-            logger.warning("Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc))
+            logger.warning(
+                "Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc)
+            )
             checks.notes.append(
                 f"The take frames were not watched for flicker at the render's {render_fps:g} fps "
                 f"({format_exception_message(exc)[:160]})."

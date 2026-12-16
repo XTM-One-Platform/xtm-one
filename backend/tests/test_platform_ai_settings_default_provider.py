@@ -130,7 +130,9 @@ def lab(monkeypatch):
     )
 
     async def _admin(_db, _user_id):
-        return SimpleNamespace(id=uuid.UUID(ADMIN_ID), email="admin@example.test", is_admin=True) if state.admin else None
+        return (
+            SimpleNamespace(id=uuid.UUID(ADMIN_ID), email="admin@example.test", is_admin=True) if state.admin else None
+        )
 
     async def _load(_db):
         return state.ps
@@ -154,9 +156,7 @@ def lab(monkeypatch):
     monkeypatch.setattr(settings_api, "log_audit", _audit)
     monkeypatch.setattr(settings_api, "provider_reference_problem", _no_problem)
     monkeypatch.setattr("app.llm.router.validate_selectable_chat_model", _catalog_check)
-    monkeypatch.setattr(
-        "app.services.model_catalog_announcements.record_default_model_change", _no_announcement
-    )
+    monkeypatch.setattr("app.services.model_catalog_announcements.record_default_model_change", _no_announcement)
     monkeypatch.setattr("app.core.config.settings.default_model", "", raising=False)
     monkeypatch.setattr("app.core.config.settings.byollm_activated", False, raising=False)
     monkeypatch.setattr("app.core.config.settings.default_reasoning_effort", "", raising=False)

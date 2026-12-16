@@ -218,9 +218,7 @@ async def _missing_needs(session: WorkspaceSession, root: str, chain: list[Servi
 def _held_by_nested_checkout(root: str, need: str, held: list[str], nested: set[str]) -> bool:
     """Whether *need* lies in a nested checkout under *root* whose tree holds a file at or under it."""
     parts = need.split("/")
-    if not any(
-        _join(root, "/".join([*parts[:depth], RECORD_NAME])) in nested for depth in range(1, len(parts) + 1)
-    ):
+    if not any(_join(root, "/".join([*parts[:depth], RECORD_NAME])) in nested for depth in range(1, len(parts) + 1)):
         return False
     target = _join(root, need)
     return any(is_under(path, target) and path not in nested for path in held)
@@ -271,9 +269,13 @@ async def resolve(
     """
     root, specs = await _declared(session, checkout)
     if not service:
-        raise ChecksError(f"service names a service declared in {CHECKS_FILE} of the checkout. Declared:\n{describe_services(specs)}")
+        raise ChecksError(
+            f"service names a service declared in {CHECKS_FILE} of the checkout. Declared:\n{describe_services(specs)}"
+        )
     if service not in specs:
-        raise ChecksError(f"{service!r} is not declared in {display(_join(root, CHECKS_FILE))}. Declared:\n{describe_services(specs)}")
+        raise ChecksError(
+            f"{service!r} is not declared in {display(_join(root, CHECKS_FILE))}. Declared:\n{describe_services(specs)}"
+        )
     chain = service_chain(specs, service, own_images=frozenset(lab_images))
     image = chain[-1].image or DEFAULT_IMAGE_KEY
     if image not in known_images and image in lab_images:
@@ -376,7 +378,8 @@ async def _answers(sandbox: Any, spec: ServiceSpec) -> bool:
 
     try:
         result = await sandbox.commands.run(
-            _probe_command(spec), opts=RunCommandOpts(working_directory="/tmp", timeout=timedelta(seconds=10))  # noqa: S108
+            _probe_command(spec),
+            opts=RunCommandOpts(working_directory="/tmp", timeout=timedelta(seconds=10)),  # noqa: S108
         )
     except Exception:
         return False
@@ -410,7 +413,11 @@ def start_window_left(held: Held, window: float) -> float:
 
 
 async def _wait_ready(
-    sandbox: Any, spec: ServiceSpec, *, sleep: Sleep = asyncio.sleep, clock: Clock = time.monotonic,
+    sandbox: Any,
+    spec: ServiceSpec,
+    *,
+    sleep: Sleep = asyncio.sleep,
+    clock: Clock = time.monotonic,
     timeout: float | None = None,
 ) -> bool:
     """Whether *spec* answers on its port, and has logged its ``ready_log`` when it declares one, within its timeout.
@@ -506,7 +513,9 @@ async def start_service(
                     await preview.register(held["sandbox_id"], resolved.spec.port, resolved.lifetime)
                     url = held.get("preview_url") or await preview_url(sandbox, resolved.spec.port)
                     return ServiceOutcome(
-                        text=_describe(resolved, held["sandbox_id"], url, ready=True, seconds=0.0, note="already running"),
+                        text=_describe(
+                            resolved, held["sandbox_id"], url, ready=True, seconds=0.0, note="already running"
+                        ),
                         service_id=held["sandbox_id"],
                         preview_url=url,
                         ready=True,
@@ -530,7 +539,9 @@ async def start_service(
     try:
         sandbox = await api.create(resolved.image, float(resolved.lifetime))
     except Exception as exc:
-        return ServiceOutcome(text=f"Error: the service container could not be created: {format_exception_message(exc)}", refused=True)
+        return ServiceOutcome(
+            text=f"Error: the service container could not be created: {format_exception_message(exc)}", refused=True
+        )
     service_id = str(sandbox.id)
     outcome = ServiceOutcome(text="", service_id=service_id)
     keep = False
@@ -539,10 +550,14 @@ async def start_service(
             from opensandbox.models.filesystem import WriteEntry
 
             await remote.install_tool(sandbox)
-            await remote.reconcile(sandbox, workspace, await workspace.entries(refresh=True), ignore=list(IGNORED_PATTERNS))
+            await remote.reconcile(
+                sandbox, workspace, await workspace.entries(refresh=True), ignore=list(IGNORED_PATTERNS)
+            )
             await sandbox.files.create_directories([WriteEntry(path=LOG_DIR, mode=755)])
         except Exception as exc:
-            outcome.text = f"Error: the workspace could not be put in the service container ({format_exception_message(exc)})."
+            outcome.text = (
+                f"Error: the workspace could not be put in the service container ({format_exception_message(exc)})."
+            )
             outcome.refused = True
             outcome.service_id = ""
             return outcome
@@ -563,14 +578,24 @@ async def start_service(
             try:
                 await _launch(sandbox, resolved, spec)
             except Exception as exc:
-                outcome.text = _failed(resolved, service_id, spec, f"could not be started ({format_exception_message(exc)})", clock() - started)
+                outcome.text = _failed(
+                    resolved,
+                    service_id,
+                    spec,
+                    f"could not be started ({format_exception_message(exc)})",
+                    clock() - started,
+                )
                 return outcome
             outcome.started.append(spec.name)
             if not await _wait_ready(sandbox, spec, sleep=sleep, clock=clock):
                 outcome.seconds = clock() - started
                 logged = f" and log {spec.ready_log!r}" if spec.ready_log else ""
                 outcome.text = _failed(
-                    resolved, service_id, spec, f"did not answer on port {spec.port}{logged} within {spec.timeout}s", outcome.seconds
+                    resolved,
+                    service_id,
+                    spec,
+                    f"did not answer on port {spec.port}{logged} within {spec.timeout}s",
+                    outcome.seconds,
                 )
                 return outcome
         outcome.seconds = clock() - started
@@ -585,7 +610,11 @@ async def start_service(
             return outcome
         await preview.register(service_id, resolved.spec.port, resolved.lifetime)
         held = (await _held(workspace)).get(resolved.key) or {}
-        await _remember(workspace, resolved.key, {**held, "preview_url": outcome.preview_url, "ready_seconds": round(outcome.seconds, 1)})
+        await _remember(
+            workspace,
+            resolved.key,
+            {**held, "preview_url": outcome.preview_url, "ready_seconds": round(outcome.seconds, 1)},
+        )
         outcome.text = _describe(resolved, service_id, outcome.preview_url, ready=True, seconds=outcome.seconds)
         await increment_sandbox_usage(effective_quota_user, db=db)
         return outcome
@@ -597,7 +626,9 @@ async def start_service(
             await sandbox.close()
 
 
-def _describe(resolved: ResolvedService, service_id: str, url: str, *, ready: bool, seconds: float, note: str = "") -> str:
+def _describe(
+    resolved: ResolvedService, service_id: str, url: str, *, ready: bool, seconds: float, note: str = ""
+) -> str:
     head = f"{resolved.name}: {'ready' if ready else 'not ready'}" + (f" ({note})" if note else f" in {seconds:.1f}s")
     lines = [head, f"service_id: {service_id}"]
     if url:
@@ -672,7 +703,9 @@ async def service_status(
             lines.append(f"preview_url: {held['preview_url']}")
         if held.get("ready_seconds") is not None:
             lines.append(f"ready after: {held['ready_seconds']}s")
-        return ServiceOutcome(text="\n".join(lines), service_id=held["sandbox_id"], preview_url=held.get("preview_url", ""), ready=ready)
+        return ServiceOutcome(
+            text="\n".join(lines), service_id=held["sandbox_id"], preview_url=held.get("preview_url", ""), ready=ready
+        )
     finally:
         with contextlib.suppress(Exception):
             await sandbox.close()
@@ -782,7 +815,9 @@ async def service_logs(
     key, held = found
     names = list(held.get("services") or [])
     if service and service not in names:
-        return ServiceOutcome(text=f"Error: {service!r} is not one of {', '.join(names) or 'its services'}.", refused=True)
+        return ServiceOutcome(
+            text=f"Error: {service!r} is not one of {', '.join(names) or 'its services'}.", refused=True
+        )
     lines = max(1, min(int(lines or DEFAULT_LOG_LINES), MAX_LOG_LINES))
     api = sandbox_api if sandbox_api is not None else _default_api(user_id)
     try:
@@ -838,6 +873,13 @@ async def audit_service(
         "sandbox_service",
         user_id=user_id,
         workspace_id=workspace_id,
-        summary=f"{action} sandbox service {name or outcome.service_id}" + (f": ready in {outcome.seconds:.1f}s" if outcome.ready and outcome.seconds else ""),
-        details={"action": action, "service": name, "service_id": outcome.service_id, "ready": outcome.ready, "seconds": round(outcome.seconds, 1)},
+        summary=f"{action} sandbox service {name or outcome.service_id}"
+        + (f": ready in {outcome.seconds:.1f}s" if outcome.ready and outcome.seconds else ""),
+        details={
+            "action": action,
+            "service": name,
+            "service_id": outcome.service_id,
+            "ready": outcome.ready,
+            "seconds": round(outcome.seconds, 1),
+        },
     )

@@ -174,9 +174,7 @@ async def test_an_owner_deactivated_after_the_claim_releases_the_slot(monkeypatc
     flow = _flow()
     monkeypatch.setattr(webhooks, "async_session", _webhook_session(flow, [False, True]))
     _quiet_webhook(monkeypatch, webhooks)
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "dedup-key"))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "dedup-key")))
     release = AsyncMock()
     monkeypatch.setattr(webhooks, "_release_webhook_dedup_slot", release)
 
@@ -198,9 +196,7 @@ async def test_a_run_created_as_the_owner_is_deactivated_is_ignored_uncached(mon
         "app.services.flow_triggers.trigger_flow_from_webhook_outcome",
         AsyncMock(side_effect=FlowOwnerDeactivatedError(flow)),
     )
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "dedup-key"))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "dedup-key")))
     release = AsyncMock()
     monkeypatch.setattr(webhooks, "_release_webhook_dedup_slot", release)
 
@@ -218,9 +214,7 @@ async def test_a_run_created_as_the_owner_is_deactivated_is_ignored_uncached(mon
 async def test_create_flow_run_refuses_a_paused_flow_before_adding_anything(monkeypatch):
     from app.services.flow_runner import create_flow_run
 
-    monkeypatch.setattr(
-        assignment_pause, "is_paused_by_deactivated_owner", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(assignment_pause, "is_paused_by_deactivated_owner", AsyncMock(return_value=True))
 
     class _DB:
         def add(self, _row):
@@ -267,9 +261,7 @@ class _PollRedis:
 
 
 @pytest.mark.parametrize("cursor_before", ["cursor-0", None])
-async def test_an_event_polled_for_a_flow_as_its_owner_is_deactivated_is_given_back(
-    monkeypatch, cursor_before
-):
+async def test_an_event_polled_for_a_flow_as_its_owner_is_deactivated_is_given_back(monkeypatch, cursor_before):
     """The event, the cursor the poll advanced and the poll stamp are given
     back, so the poll is fetched again once the owner is back."""
     from app.core import database, security
@@ -300,9 +292,7 @@ async def test_an_event_polled_for_a_flow_as_its_owner_is_deactivated_is_given_b
         async def execute(self, _statement):
             return _One()
 
-    monkeypatch.setattr(
-        flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])])
-    )
+    monkeypatch.setattr(flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])]))
     monkeypatch.setattr(redis_module, "redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(security, "decrypt_value", lambda _v: "token")
     monkeypatch.setattr(database, "release_db_connection_before_loop", AsyncMock())
@@ -314,9 +304,7 @@ async def test_an_event_polled_for_a_flow_as_its_owner_is_deactivated_is_given_b
     )
     monkeypatch.setattr(flow_triggers, "has_active_run", AsyncMock(return_value=False))
     monkeypatch.setattr(flow_triggers, "hold_back_if_ai_required", AsyncMock(return_value=False))
-    monkeypatch.setattr(
-        flow_triggers, "create_flow_run", AsyncMock(side_effect=FlowOwnerDeactivatedError(flow))
-    )
+    monkeypatch.setattr(flow_triggers, "create_flow_run", AsyncMock(side_effect=FlowOwnerDeactivatedError(flow)))
 
     assert await flow_triggers.poll_flow_integration_events(_DB()) == 0
     assert redis.released == ["m-1"] and redis.seen == set()
@@ -347,9 +335,7 @@ def _walker(monkeypatch, *, trigger_type="manual", state=None, parent_run_id=Non
         error=None,
     )
     # Anything past the gate reads the database first (the flow's name).
-    db = SimpleNamespace(
-        commit=AsyncMock(), execute=AsyncMock(side_effect=RuntimeError("past the gate"))
-    )
+    db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(side_effect=RuntimeError("past the gate")))
     check = AsyncMock(return_value=paused)
     monkeypatch.setattr(assignment_pause, "is_flow_paused_by_deactivated_owner", check)
     monkeypatch.setattr(flow_runner, "publish_flow_run_update", AsyncMock())
@@ -421,9 +407,7 @@ async def test_the_adapter_ends_a_skipped_run_cleanly(monkeypatch):
         async def flush(self):
             return None
 
-    monkeypatch.setattr(
-        flow_runner.FlowWalker, "run_burst", AsyncMock(return_value=BurstOutcome(kind="skipped"))
-    )
+    monkeypatch.setattr(flow_runner.FlowWalker, "run_burst", AsyncMock(return_value=BurstOutcome(kind="skipped")))
     result = await FlowAdapter().execute(
         SimpleNamespace(db=_DB(), cancel_event=None), SimpleNamespace(payload={"run_id": str(run.id)})
     )

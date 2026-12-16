@@ -30,8 +30,7 @@ def _fmt_role_def(r: dict[str, Any]) -> str:
 
 def _fmt_role(r: dict[str, Any]) -> str:
     return (
-        f"- {r.get('displayName', 'Unnamed')} | roleId: {r.get('id', '?')} | "
-        f"templateId: {r.get('roleTemplateId', '-')}"
+        f"- {r.get('displayName', 'Unnamed')} | roleId: {r.get('id', '?')} | templateId: {r.get('roleTemplateId', '-')}"
     )
 
 
@@ -51,15 +50,11 @@ def _fmt_principal(p: dict[str, Any]) -> str:
     return f"- {label}{f' <{upn}>' if upn else ''} ({kind}) | id: {p.get('id', '?')}"
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def list_entra_directory_roles() -> str:
-        data, err = await client.get_json(
-            "/directoryRoles", "list activated directory roles"
-        )
+        data, err = await client.get_json("/directoryRoles", "list activated directory roles")
         if err:
             return err
         return fmt_list(
@@ -69,9 +64,7 @@ def register(
             empty_msg="No directory roles are activated in this tenant.",
         )
 
-    async def list_entra_role_definitions(
-        odata_filter: str = "", top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_role_definitions(odata_filter: str = "", top: int = 50, skiptoken: str = "") -> str:
         params: dict[str, Any] = {}
         if odata_filter:
             params["$filter"] = odata_filter
@@ -85,9 +78,7 @@ def register(
         )
         if err:
             return err
-        return fmt_list(
-            items, _fmt_role_def, noun="role definition", skiptoken=next_tok
-        )
+        return fmt_list(items, _fmt_role_def, noun="role definition", skiptoken=next_tok)
 
     async def list_entra_role_assignments(
         principal_id: str = "",
@@ -99,9 +90,7 @@ def register(
         if principal_id:
             filters.append(f"principalId eq '{odata_quote(principal_id)}'")
         if role_definition_id:
-            filters.append(
-                f"roleDefinitionId eq '{odata_quote(role_definition_id)}'"
-            )
+            filters.append(f"roleDefinitionId eq '{odata_quote(role_definition_id)}'")
         params: dict[str, Any] = {}
         if filters:
             params["$filter"] = " and ".join(filters)
@@ -181,17 +170,14 @@ def register(
     async def remove_entra_role_assignment(role_assignment_id: str) -> str:
         _, err = await client.request(
             "delete",
-            f"/roleManagement/directory/roleAssignments/"
-            f"{quote(role_assignment_id, safe='')}",
+            f"/roleManagement/directory/roleAssignments/{quote(role_assignment_id, safe='')}",
             "remove role assignment",
         )
         if err:
             return err
         return f"Removed role assignment {role_assignment_id}."
 
-    async def manage_entra_role(
-        action: str, role_template_id: str = "", top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def manage_entra_role(action: str, role_template_id: str = "", top: int = 50, skiptoken: str = "") -> str:
         if action == "activate_role_template":
             if not role_template_id:
                 return "Error: role_template_id is required to activate a role."
@@ -224,10 +210,7 @@ def register(
                 skiptoken=next_tok,
                 empty_msg="No PIM-eligible role assignments (requires Entra ID P2 / PIM).",
             )
-        return (
-            "Error: unknown action. Valid actions: activate_role_template, "
-            "list_eligible."
-        )
+        return "Error: unknown action. Valid actions: activate_role_template, list_eligible."
 
     handlers = {
         "list_entra_directory_roles": list_entra_directory_roles,
@@ -266,7 +249,7 @@ def register(
                 "properties": {
                     "odata_filter": {
                         "type": "string",
-                        "description": "OData $filter, e.g. \"isBuiltIn eq false\" for custom roles.",
+                        "description": 'OData $filter, e.g. "isBuiltIn eq false" for custom roles.',
                     },
                     "top": {"type": "integer", "default": 50},
                     "skiptoken": {"type": "string"},

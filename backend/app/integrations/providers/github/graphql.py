@@ -213,10 +213,7 @@ def register(
             try:
                 parsed_variables = json.loads(variables)
             except json.JSONDecodeError:
-                return (
-                    "Error: 'variables' must be a valid JSON string "
-                    '(e.g. \'{"owner": "octocat", "number": 1}\').'
-                )
+                return 'Error: \'variables\' must be a valid JSON string (e.g. \'{"owner": "octocat", "number": 1}\').'
         mutation_keys = mutation_response_keys(query)
         guarded = guarded_merge_refusal(query) if mutation_keys else None
         if guarded:
@@ -238,7 +235,10 @@ def register(
                 return text
             if len(text) > _MAX_GRAPHQL_CHARS:
                 hint = "; pass to_workspace_path for the whole answer in the sandbox workspace" if ingest_hint else ""
-                text = text[:_MAX_GRAPHQL_CHARS] + f"\n… (truncated at {_MAX_GRAPHQL_CHARS:,} of {len(text):,} chars{hint})"
+                text = (
+                    text[:_MAX_GRAPHQL_CHARS]
+                    + f"\n… (truncated at {_MAX_GRAPHQL_CHARS:,} of {len(text):,} chars{hint})"
+                )
             return text
 
     async def github_graphql_query(query: str, variables: str = "") -> str:

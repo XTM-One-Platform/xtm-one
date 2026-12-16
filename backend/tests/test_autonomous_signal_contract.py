@@ -118,9 +118,7 @@ async def test_real_waiting_input_status_result_triggers_hitl_coercion(monkeypat
 @pytest.mark.asyncio
 async def test_real_non_waiting_status_result_does_not_trigger_coercion(monkeypatch):
     executor = _executor(monkeypatch)
-    message = await _call(
-        executor, "update_openaev_run_status", run_id="run-1", status="running"
-    )
+    message = await _call(executor, "update_openaev_run_status", run_id="run-1", status="running")
     assert ap.cycle_asked_for_input([message]) is False
 
 

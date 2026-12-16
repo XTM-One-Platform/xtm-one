@@ -121,9 +121,7 @@ class Workspace(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     #: Owner. NULL only for an ownerless/company-seeded row, which is outside
     #: both partial uniques above — see the module docstring.
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -153,9 +151,7 @@ class Workspace(Base):
     #: bookmark pointing at it, and buys nothing — the id is what everything
     #: persisted refers to.
     slug: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str] = mapped_column(
-        Text, nullable=False, default="", server_default=""
-    )
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     icon: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
@@ -164,47 +160,27 @@ class Workspace(Base):
     )
     #: Free-form colour token for the UI (hex or a Tailwind name). Empty means
     #: "let the UI decide" rather than a stored default that would freeze one.
-    color: Mapped[str] = mapped_column(
-        String(30), nullable=False, default="", server_default=""
-    )
+    color: Mapped[str] = mapped_column(String(30), nullable=False, default="", server_default="")
     #: Instructions every agent answering in a conversation filed here
     #: receives. Bounded by the API schema, not the column.
-    instructions: Mapped[str] = mapped_column(
-        Text, nullable=False, default="", server_default=""
-    )
+    instructions: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
 
     #: The one a user lands in when nothing else is chosen. Exactly one per
     #: owner, guaranteed by `uq_workspaces_default_per_user`.
-    is_default: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
     #: Archived workspaces stay readable and keep their contents; they are
     #: hidden from pickers. Whether an archived workspace still serves its
     #: tool state is an open question and belongs to the increment
     #: that adds the scope — nothing here decides it.
-    is_archived: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # ── Three-tier visibility (see the module docstring) ─────────────────
-    is_company_managed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    is_company_managed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -246,9 +222,7 @@ class WorkspaceKnowledgeBase(Base):
         Index("ix_workspace_knowledge_bases_kb", "knowledge_base_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -283,9 +257,7 @@ class WorkspaceSkill(Base):
         Index("ix_workspace_skills_skill", "skill_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -315,9 +287,7 @@ class WorkspaceConversationIndex(Base):
     """
 
     __tablename__ = "workspace_conversation_indexes"
-    __table_args__ = (
-        Index("ix_workspace_conversation_indexes_workspace", "workspace_id"),
-    )
+    __table_args__ = (Index("ix_workspace_conversation_indexes_workspace", "workspace_id"),)
 
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -336,9 +306,7 @@ class WorkspaceConversationIndex(Base):
         nullable=True,
     )
     #: ``MAX(messages.sequence)`` the document covers.
-    indexed_through_sequence: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
-    )
+    indexed_through_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     #: ``indexed`` | ``skipped`` (nothing a person wrote) | ``failed``.
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     #: Logged reason of a failure; never served to other members.

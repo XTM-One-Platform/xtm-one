@@ -322,7 +322,14 @@ class Asked:
 
 
 def asked_of(
-    payload: dict, footage: dict, fps: float, quad: Sequence[Sequence[float]], what: str, *, scene_id: str | None, key: Any = None
+    payload: dict,
+    footage: dict,
+    fps: float,
+    quad: Sequence[Sequence[float]],
+    what: str,
+    *,
+    scene_id: str | None,
+    key: Any = None,
 ) -> Asked:
     """What the tracked insert the plan places as *payload* on *footage* (its planned scene, or the scene's backdrop)
     asks to follow at the footage's *fps*: from the frame it comes in on, where *quad* is given, over every frame its
@@ -594,7 +601,9 @@ async def track_all(
 
     def opened(grey: Any, quad: Any) -> Any:
         """A tracker of the surface *quad* (pixels) shows on *grey* and its bezel; ``None`` on too little detail."""
-        tracker = PlanarTracker(grey, Region(outer=grown(quad, BEZEL_OUTSIDE)), max_points=240, min_distance=5, min_inliers=MIN_INLIERS)
+        tracker = PlanarTracker(
+            grey, Region(outer=grown(quad, BEZEL_OUTSIDE)), max_points=240, min_distance=5, min_inliers=MIN_INLIERS
+        )
         return tracker if tracker.features >= MIN_INLIERS else None
 
     async def follower_of(grey: Any, quad: Any) -> _Follower:
@@ -602,7 +611,9 @@ async def track_all(
         corners = np.asarray(quad, dtype=float)
         return _Follower(await asyncio.to_thread(opened, grey, corners), corners, corners.copy())
 
-    async def placed(one: _Following, follower: _Follower, grey: Any, rgb: Any, frame: int, last: Any) -> tuple[Any, bool]:
+    async def placed(
+        one: _Following, follower: _Follower, grey: Any, rgb: Any, frame: int, last: Any
+    ) -> tuple[Any, bool]:
         """The quad of *one* on footage frame *frame* (*grey*, *rgb*) and whether the bezel read placed it: the
         tracker's when it is sure of it, else the bezel the read finds near where it found it on the frame before, the
         tracker started again from it; neither, :class:`InsertTrackLostError` against *last* (the quad of the frame
@@ -678,14 +689,21 @@ async def track_all(
                                     # Before it comes in: held on the quad after, back to its since, said.
                                     one.held_before = frame - one.asked.back_to + 1
                                     back.extend(np.array(last, dtype=float) for _ in range(one.held_before))
-                                    logger.info("%s: held before it comes in, %d frames: %s", one.asked.what, one.held_before, exc)
+                                    logger.info(
+                                        "%s: held before it comes in, %d frames: %s",
+                                        one.asked.what,
+                                        one.held_before,
+                                        exc,
+                                    )
                                     break
                                 back.append(quad)
                                 if read:
                                     one.by_bezel.append(frame)
                         one.corners.extend([*reversed(back), one.given.copy()])
                         waiting = [other.asked for other in following if other.follower is None]
-                        for frame in [frame for frame in behind if not any(item.back_to <= frame < item.first for item in waiting)]:
+                        for frame in [
+                            frame for frame in behind if not any(item.back_to <= frame < item.first for item in waiting)
+                        ]:
                             behind.pop(frame)
                         continue
                     quad, read = await placed(one, one.follower, grey, rgb, index, one.corners[-1])
@@ -715,7 +733,11 @@ def _boxed(
     xs = [x for quad in rounded for x, _y in quad]
     ys = [y for quad in rounded for _x, y in quad]
     return InsertTrack(
-        first, rounded, (min(xs), min(ys), max(xs), max(ys)), tuple(int(frame) for frame in bezel_read), int(held_before)
+        first,
+        rounded,
+        (min(xs), min(ys), max(xs), max(ys)),
+        tuple(int(frame) for frame in bezel_read),
+        int(held_before),
     )
 
 

@@ -61,9 +61,10 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "convrefs", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("convrefs", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -168,7 +169,11 @@ async def test_a_send_keeps_only_what_its_sender_can_open():
 
         assert [r.id for r in res.references] == [w.q3.id, w.org_read.id]
         assert res.unavailable == 2, "Bob's private conversation and an unknown id"
-        assert res.meta()[0] == {"conversation_id": str(w.q3.id), "title": "Q3 threat report", "key": "q3-threat-report"}
+        assert res.meta()[0] == {
+            "conversation_id": str(w.q3.id),
+            "title": "Q3 threat report",
+            "key": "q3-threat-report",
+        }
         # The WebSocket holds only the sender's id.
         by_id = await resolve_referenced_conversations(
             session, w.alice.id, [str(w.shared.id)], current_conversation_id=w.current.id
@@ -205,9 +210,13 @@ async def test_the_brief_fences_the_referenced_words_and_names_the_reader():
         for fenced in ("Q3 threat report", "Shared with the user by: Bob", "answer in Incident review"):
             at = brief.index(fenced)
             assert brief.rfind("<<UNTRUSTED-", 0, at) > brief.rfind("<<END-UNTRUSTED-", 0, at), fenced
-        assert await build_reference_brief(session, await resolve_referenced_conversations(
-            session, w.alice, [], current_conversation_id=w.current.id
-        )) is None
+        assert (
+            await build_reference_brief(
+                session,
+                await resolve_referenced_conversations(session, w.alice, [], current_conversation_id=w.current.id),
+            )
+            is None
+        )
 
 
 async def _reference(session, w, *convs: Conversation) -> None:
@@ -215,7 +224,10 @@ async def _reference(session, w, *convs: Conversation) -> None:
         session, w.alice, [str(c.id) for c in convs], current_conversation_id=w.current.id
     )
     await store_message(
-        session, w.current.id, "user", "@q3-threat-report what did we decide?",
+        session,
+        w.current.id,
+        "user",
+        "@q3-threat-report what did we decide?",
         metadata_json=with_conversation_refs(None, res),
     )
     await session.commit()
@@ -267,7 +279,7 @@ async def test_a_reference_the_reader_can_no_longer_open_tells_the_model_nothing
 
         [definition], executor = await build_conversation_reader_tool(session, w.alice.id, w.current.id)
         read = executor.handler(READ_CONVERSATION_TOOL)
-        assert definition.description.count(" = \"") == 1, "one reference listed"
+        assert definition.description.count(' = "') == 1, "one reference listed"
         assert f'@q3-threat-report = "{w.q3.id}"' in definition.description
         answers = [
             definition.description,
@@ -354,8 +366,13 @@ async def test_run_agent_chat_puts_the_brief_on_the_message_it_sends_and_offers_
         await session.commit()
 
         await run_agent_chat(
-            session, str(w.alice.id), agent, [], "what did we decide?",
-            conversation_id=str(w.current.id), prebuilt_llm=llm,
+            session,
+            str(w.alice.id),
+            agent,
+            [],
+            "what did we decide?",
+            conversation_id=str(w.current.id),
+            prebuilt_llm=llm,
         )
         plain = loop.await_args.kwargs
         assert READ_CONVERSATION_TOOL not in {t.name for t in plain["tools"] or []}
@@ -363,8 +380,14 @@ async def test_run_agent_chat_puts_the_brief_on_the_message_it_sends_and_offers_
 
         await _reference(session, w, w.q3)
         await run_agent_chat(
-            session, str(w.alice.id), agent, [], "@q3-threat-report what did we decide?",
-            conversation_id=str(w.current.id), prebuilt_llm=llm, reference_brief="THE BRIEF",
+            session,
+            str(w.alice.id),
+            agent,
+            [],
+            "@q3-threat-report what did we decide?",
+            conversation_id=str(w.current.id),
+            prebuilt_llm=llm,
+            reference_brief="THE BRIEF",
         )
         kwargs = loop.await_args.kwargs
         assert _last_user(kwargs).content == "@q3-threat-report what did we decide?\n\nTHE BRIEF"
@@ -373,10 +396,14 @@ async def test_run_agent_chat_puts_the_brief_on_the_message_it_sends_and_offers_
 
         # A later turn of the same conversation: no brief, the reader still there.
         await run_agent_chat(
-            session, str(w.alice.id), agent, [], "and in the other one?",
-            conversation_id=str(w.current.id), prebuilt_llm=llm,
+            session,
+            str(w.alice.id),
+            agent,
+            [],
+            "and in the other one?",
+            conversation_id=str(w.current.id),
+            prebuilt_llm=llm,
         )
         later = loop.await_args.kwargs
         assert _last_user(later).content == "and in the other one?"
         assert READ_CONVERSATION_TOOL in {t.name for t in later["tools"]}
-

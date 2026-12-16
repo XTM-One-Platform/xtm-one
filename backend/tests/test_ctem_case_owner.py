@@ -481,7 +481,9 @@ async def test_the_repair_gives_the_case_to_the_team_alone_and_a_kept_owner_keep
 
     from app.models.ctem_case import CtemCaseEvent
 
-    _sweep(monkeypatch, owner_of.Route(None, "asset group: Payments servers (1 of 1 affected assets)", team=PAYMENTS), [])
+    _sweep(
+        monkeypatch, owner_of.Route(None, "asset group: Payments servers (1 of 1 affected assets)", team=PAYMENTS), []
+    )
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=None)
     db = Session([case], [])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1

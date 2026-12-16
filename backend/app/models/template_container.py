@@ -115,9 +115,7 @@ class TemplateContainer(Base):
         Index("ix_template_containers_kind", "kind"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -130,25 +128,15 @@ class TemplateContainer(Base):
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Group sharing: list of Group UUIDs this entity is shared with.
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
     # rationale and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -184,20 +172,14 @@ class TemplateContainer(Base):
 
     # Escape hatch for consumer-specific structured attributes so a new
     # generative feature never needs a migration to carry its own fields.
-    extra_metadata: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    extra_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # Usage analytics, mirroring ``KnowledgeBase.query_count``. Bumped by the
     # structured search tool so "template search hit rate" is answerable
     # without a separate metrics pipeline.
-    lookup_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=sa.text("0"), nullable=False
-    )
+    lookup_count: Mapped[int] = mapped_column(Integer, default=0, server_default=sa.text("0"), nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

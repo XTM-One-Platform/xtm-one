@@ -159,8 +159,7 @@ def name_flags(text: str, *, sentence_start: bool = True) -> list[bool]:
         starting, cursor = False, match.end()
     capital = [len(word) >= 2 and word.isalpha() and word[0].isupper() for word in words]
     return [
-        capital[i]
-        and (not starts[i] or named(word) or (i + 1 < len(words) and capital[i + 1] and not starts[i + 1]))
+        capital[i] and (not starts[i] or named(word) or (i + 1 < len(words) and capital[i + 1] and not starts[i + 1]))
         for i, word in enumerate(words)
     ]
 
@@ -324,7 +323,9 @@ def spelled_syllables(entry: Entry) -> int | None:
     entry read letter by letter, or whose written form says no more syllables than its reading: nothing to tell apart."""
     if entry.spells_letters:
         return None
-    at_sight = phonetics.syllables(p for word in entry.text.split() for part in phonetics.word_readings(word) for p in part)
+    at_sight = phonetics.syllables(
+        p for word in entry.text.split() for part in phonetics.word_readings(word) for p in part
+    )
     return at_sight if at_sight > phonetics.syllables(entry.phonemes) else None
 
 
@@ -719,7 +720,9 @@ def _name_readings(reference: Sequence[Token], heard: Sequence[Token]) -> dict[i
         if (first, count) not in spans:
             run = heard[first : first + count]
             spans[(first, count)] = (
-                None if len(run) < count or any(t.entry is not None for t in run) else [w for t in run for w in t.raw.split()]
+                None
+                if len(run) < count or any(t.entry is not None for t in run)
+                else [w for t in run for w in t.raw.split()]
             )
         return spans[(first, count)]
 
@@ -835,7 +838,9 @@ def hear(
             continue
         if alignment.reference_heard[index]:
             j = next(j for j, ref in enumerate(alignment.hypothesis_to_reference) if ref == index)
-            hearing.terms.append(_term_heard(token.entry, heard[j], pauses, timed=timed, owner=token.owner, nuclei=nuclei))
+            hearing.terms.append(
+                _term_heard(token.entry, heard[j], pauses, timed=timed, owner=token.owner, nuclei=nuclei)
+            )
             continue
         said, at = _around(heard, alignment.hypothesis_to_reference, index)
         otherwise = bool(said) and plain(said) not in (plain(token.entry.text), plain(token.entry.say))

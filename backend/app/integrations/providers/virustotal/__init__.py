@@ -97,16 +97,11 @@ class VirusTotalIntegration(BaseIntegration):
         return {"name": "VirusTotal", "base_url": VT_API}
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build VirusTotal tools from the bare API key."""
     api_key = (token or "").strip()
     if not api_key:
-        logger.debug(
-            "VirusTotal API key is empty - returning no tools. Edit the "
-            "integration and set the API key."
-        )
+        logger.debug("VirusTotal API key is empty - returning no tools. Edit the integration and set the API key.")
         return []
 
     headers = build_vt_headers(api_key)

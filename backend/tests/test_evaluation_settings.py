@@ -322,9 +322,7 @@ async def test_null_on_a_setting_that_cannot_be_null_changes_nothing():
 async def _counts(s) -> tuple[int, int, int]:
     from sqlalchemy import func
 
-    return tuple(
-        [await s.scalar(select(func.count()).select_from(model)) for model in (Evaluation, Agent, Dataset)]
-    )
+    return tuple([await s.scalar(select(func.count()).select_from(model)) for model in (Evaluation, Agent, Dataset)])
 
 
 def _with_evaluation(package: bytes, agent: dict | None = None, **changes) -> UploadFile:
@@ -364,7 +362,9 @@ def _with_evaluation(package: bytes, agent: dict | None = None, **changes) -> Up
         pytest.param({"scorer_selection": ["oracle"]}, "oracle", id="unknown_scorer"),
         pytest.param({"family": "NOPE"}, "NOPE", id="unknown_family"),
         pytest.param({"agent": {"tags": "red"}}, "agents[0]: tags", id="agent_tags_not_an_object"),
-        pytest.param({"agent": {"output_extractor": "find_json"}}, "agents[0]: output_extractor", id="extractor_not_an_object"),
+        pytest.param(
+            {"agent": {"output_extractor": "find_json"}}, "agents[0]: output_extractor", id="extractor_not_an_object"
+        ),
         pytest.param({"agent": {"is_baseline": "yes"}}, "agents[0]: is_baseline", id="baseline_not_a_boolean"),
     ],
 )
@@ -682,7 +682,12 @@ async def test_quality_weight_is_served_by_nothing_and_an_older_package_naming_i
 _OTHER_SETTINGS = {
     "description": "Changed",
     "family": "PROSE",
-    "trigger_config": {"schedule": "0 1 * * *", "on_agent_change": False, "await_callback": False, "callback_timeout_seconds": 60},
+    "trigger_config": {
+        "schedule": "0 1 * * *",
+        "on_agent_change": False,
+        "await_callback": False,
+        "callback_timeout_seconds": 60,
+    },
     "use_agent_default_model": True,
     "model_ids": ["model-c"],
     "disabled_model_ids": [],

@@ -325,4 +325,3 @@ async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
         (case,) = await _cases(sessions)
         assert case.keys == [f"manual:threat/opencti:{oid}"]
         assert (await _repair(sessions))["threat_keys_normalized"] == 0
-

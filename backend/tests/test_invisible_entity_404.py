@@ -143,7 +143,9 @@ def _entity(*, owner=None, company_managed=False, shares=None):
 
 
 async def _manageable(db, user, entity_id=str(ENTITY_ID)):
-    return await helpers.get_manageable_entity(db, CustomTool, user, entity_id, action="delete", entity_label="Custom tool")
+    return await helpers.get_manageable_entity(
+        db, CustomTool, user, entity_id, action="delete", entity_label="Custom tool"
+    )
 
 
 async def _answer(db, user, entity_id=str(ENTITY_ID)):
@@ -211,7 +213,13 @@ def _client(router, db: _FakeDB, user) -> TestClient:
 
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[deps.get_current_user] = lambda: user
-    for gate in ("require_admin", "require_ai_enabled", "require_agentic_ai_licensed", "require_agentic_ai", "require_chat_enabled"):
+    for gate in (
+        "require_admin",
+        "require_ai_enabled",
+        "require_agentic_ai_licensed",
+        "require_agentic_ai",
+        "require_chat_enabled",
+    ):
         app.dependency_overrides[getattr(deps, gate)] = (lambda: user) if gate == "require_admin" else (lambda: None)
     return TestClient(app, raise_server_exceptions=False)
 
@@ -234,7 +242,9 @@ def _pair(router, method, template, row, user, *, expected):
     ids=["custom-tool", "prompt"],
 )
 def test_deleting_an_invisible_entity_gets_the_unknown_id_404(router, template, detail):
-    _pair(router, "DELETE", template, _entity(owner=uuid.uuid4()), _user(admin=False), expected=(404, {"detail": detail}))
+    _pair(
+        router, "DELETE", template, _entity(owner=uuid.uuid4()), _user(admin=False), expected=(404, {"detail": detail})
+    )
 
 
 @pytest.mark.parametrize("verb", ["approve", "reject"])
@@ -246,7 +256,9 @@ def test_a_command_on_an_invisible_runner_is_answered_like_an_unknown_command(mo
 
     unknown = _client(runners_api.router, _FakeDB(), user).post(f"/api/v1/x/commands/{UNKNOWN_ID}/{verb}", json={})
     # The command row exists; the runner lookup (visibility-filtered) finds nothing.
-    invisible = _client(runners_api.router, _FakeDB(command), user).post(f"/api/v1/x/commands/{ENTITY_ID}/{verb}", json={})
+    invisible = _client(runners_api.router, _FakeDB(command), user).post(
+        f"/api/v1/x/commands/{ENTITY_ID}/{verb}", json={}
+    )
 
     assert (unknown.status_code, unknown.json()) == expected
     assert (invisible.status_code, invisible.json()) == expected

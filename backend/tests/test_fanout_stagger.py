@@ -113,9 +113,7 @@ async def test_fanout_passes_staggered_extra_delay_per_user(monkeypatch):
     seen: list[tuple[uuid.UUID, int]] = []
 
     async def fake_trigger(**kwargs):
-        seen.append(
-            (kwargs["triggered_by_user_id"], kwargs["extra_delay_seconds"])
-        )
+        seen.append((kwargs["triggered_by_user_id"], kwargs["extra_delay_seconds"]))
         return "run-id"
 
     _patch_fanout(monkeypatch, trigger=fake_trigger)
@@ -128,9 +126,7 @@ async def test_fanout_passes_staggered_extra_delay_per_user(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), name="Weekly discovery assessment")
     agent = SimpleNamespace(name="ctem-discovery-analyst")
 
-    triggered = await autonomous._fanout_assignment_to_users(
-        db, assignment, agent, datetime.now(UTC), "0 8 * * 1"
-    )
+    triggered = await autonomous._fanout_assignment_to_users(db, assignment, agent, datetime.now(UTC), "0 8 * * 1")
 
     assert triggered == 3
     assert [d for _, d in seen] == [0, 100, 200]
@@ -157,9 +153,7 @@ async def test_fanout_spread_ignores_deduped_users(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), name="Weekly discovery assessment")
     agent = SimpleNamespace(name="ctem-discovery-analyst")
 
-    triggered = await autonomous._fanout_assignment_to_users(
-        db, assignment, agent, datetime.now(UTC), "0 8 * * 1"
-    )
+    triggered = await autonomous._fanout_assignment_to_users(db, assignment, agent, datetime.now(UTC), "0 8 * * 1")
 
     assert triggered == 2
     assert seen == [0, 150]
@@ -176,16 +170,11 @@ def test_all_seeded_fanout_assignments_retry_on_failure():
     re-run instead of leaving that user without an assessment until the next
     weekly/monthly tick."""
     fanouts = [
-        data
-        for data in BUILTIN_ASSIGNMENTS
-        if data["trigger_type"] == "schedule" and data.get("run_as_all_users")
+        data for data in BUILTIN_ASSIGNMENTS if data["trigger_type"] == "schedule" and data.get("run_as_all_users")
     ]
     assert fanouts, "expected at least one seeded fan-out assignment"
     for data in fanouts:
         assert data.get("retry_on_failure") is True, (
-            f"Seeded fan-out assignment '{data['name']}' must set "
-            "retry_on_failure"
+            f"Seeded fan-out assignment '{data['name']}' must set retry_on_failure"
         )
-        assert data.get("max_retries"), (
-            f"Seeded fan-out assignment '{data['name']}' must set max_retries"
-        )
+        assert data.get("max_retries"), f"Seeded fan-out assignment '{data['name']}' must set max_retries"

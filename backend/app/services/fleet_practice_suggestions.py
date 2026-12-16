@@ -321,7 +321,9 @@ async def practice_suggestions(db: AsyncSession, fleet: Fleet) -> list[dict[str,
         if agent is None or agent_id == orchestrator_id:
             continue
         if orchestrator is not None and not can_consult(
-            target, granting_handover_ids(agent.handover_agent_ids, agent.deprecated_handover_agent_ids), agent.handover_types
+            target,
+            granting_handover_ids(agent.handover_agent_ids, agent.deprecated_handover_agent_ids),
+            agent.handover_types,
         ):
             out.append(
                 _suggestion(

@@ -97,7 +97,9 @@ def test_a_selection_is_read_from_the_element_id_and_an_unusable_one_allows_noth
     forged = {**GENERAL, "metadata": {"team_id": "other-team", "channel_id": "19:secret"}}
     assert teams_channel_scope_from_bindings({TEAMS_CHANNEL_SCOPE_KEY: [forged]}) == SCOPE
     assert teams_channel_scope_from_bindings({TEAMS_CHANNEL_SCOPE_KEY: []}) == ()
-    assert teams_channel_scope_from_bindings({TEAMS_CHANNEL_SCOPE_KEY: [{"id": "no-colon"}, {"id": ":x"}, "junk"]}) == ()
+    assert (
+        teams_channel_scope_from_bindings({TEAMS_CHANNEL_SCOPE_KEY: [{"id": "no-colon"}, {"id": ":x"}, "junk"]}) == ()
+    )
     assert teams_channel_scope_from_bindings({TEAMS_CHANNEL_SCOPE_KEY: "junk"}) == ()
 
 
@@ -106,7 +108,10 @@ def test_assignments_and_handovers_narrow_the_selection():
     narrowed = assignment_element_scope(agent, {TEAMS_CHANNEL_SCOPE_KEY: [OPS]})
     assert [c.channel_id for c in teams_channel_scope_from_bindings(narrowed)] == [OPS_ID]
     handed = {"element_scope": {TEAMS_CHANNEL_SCOPE_KEY: [GENERAL]}}
-    assert teams_channel_scope_from_bindings(agent_run_scope({TEAMS_CHANNEL_SCOPE_KEY: [OPS]}, None, handed).enforced) == ()
+    assert (
+        teams_channel_scope_from_bindings(agent_run_scope({TEAMS_CHANNEL_SCOPE_KEY: [OPS]}, None, handed).enforced)
+        == ()
+    )
     assert teams_channel_scope_from_bindings(agent_run_scope(None, None, handed).enforced) == SCOPE
 
 
@@ -136,8 +141,14 @@ def test_without_a_scope_the_toolbox_is_unchanged():
     [
         ("list_microsoft_channel_messages", {"team_id": TEAM, "channel_id": OPS_ID}),
         ("send_microsoft_channel_message", {"team_id": "other-team", "channel_id": GENERAL_ID, "message": "hi"}),
-        ("reply_microsoft_channel_message", {"team_id": TEAM, "channel_id": OPS_ID, "message_id": "1", "message": "hi"}),
-        ("update_microsoft_channel_message", {"team_id": TEAM, "channel_id": OPS_ID, "message_id": "1", "message": "x"}),
+        (
+            "reply_microsoft_channel_message",
+            {"team_id": TEAM, "channel_id": OPS_ID, "message_id": "1", "message": "hi"},
+        ),
+        (
+            "update_microsoft_channel_message",
+            {"team_id": TEAM, "channel_id": OPS_ID, "message_id": "1", "message": "x"},
+        ),
         ("list_microsoft_channel_members", {"team_id": TEAM, "channel_id": OPS_ID}),
         ("download_microsoft_channel_message_image", {"team_id": TEAM, "channel_id": OPS_ID, "message_id": "1"}),
         ("get_microsoft_channel_meeting_transcript", {"team": "Security", "channel": "Ops"}),

@@ -460,9 +460,7 @@ async def test_a_tool_call_knows_when_the_loop_cancels_it(calls):
     a parallel batch alike."""
     seen: dict[str, float] = {}
     definitions, composite = _timed_executor(seen)
-    llm = _ToolThenAnswerLLM(
-        [ToolCall(id=f"tc-{i}", name="timed_tool", arguments={"i": i}) for i in range(calls)]
-    )
+    llm = _ToolThenAnswerLLM([ToolCall(id=f"tc-{i}", name="timed_tool", arguments={"i": i}) for i in range(calls)])
 
     response = await run_agent_loop(
         llm=llm,

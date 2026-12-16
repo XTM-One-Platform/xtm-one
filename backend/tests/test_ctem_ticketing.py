@@ -29,7 +29,9 @@ _DEFAULTS: dict[uuid.UUID, tb.Behavior] = {}
 
 def _row(org: uuid.UUID, default: dict[str, str]) -> object:
     """The organization version of *org*, whose Default behaviour carries *default* (integration, project)."""
-    _DEFAULTS[org] = tb.Behavior(id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default)
+    _DEFAULTS[org] = tb.Behavior(
+        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default
+    )
     return type("V", (), {"organization_id": org})()
 
 

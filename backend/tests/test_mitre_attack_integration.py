@@ -107,9 +107,7 @@ _BUNDLE = {
             "x_mitre_is_subtechnique": False,
             "x_mitre_platforms": ["Windows", "Linux", "macOS"],
             "x_mitre_detection": "Monitor command-line arguments.",
-            "kill_chain_phases": [
-                {"kill_chain_name": "mitre-attack", "phase_name": "execution"}
-            ],
+            "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "execution"}],
             "modified": "2026-01-15T00:00:00.000Z",
             "external_references": [_ref("T1059", "techniques")],
         },
@@ -120,9 +118,7 @@ _BUNDLE = {
             "description": "Adversaries may abuse PowerShell commands and scripts.",
             "x_mitre_is_subtechnique": True,
             "x_mitre_platforms": ["Windows"],
-            "kill_chain_phases": [
-                {"kill_chain_name": "mitre-attack", "phase_name": "execution"}
-            ],
+            "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "execution"}],
             "modified": "2025-06-01T00:00:00.000Z",
             "external_references": [_ref("T1059.001", "techniques")],
         },
@@ -132,9 +128,7 @@ _BUNDLE = {
             "name": "Scripting",
             "description": "Old scripting technique, replaced by T1059.",
             "revoked": True,
-            "kill_chain_phases": [
-                {"kill_chain_name": "mitre-attack", "phase_name": "execution"}
-            ],
+            "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "execution"}],
             "external_references": [_ref("T1064", "techniques")],
         },
         {
@@ -227,9 +221,7 @@ def test_parse_attack_config_defaults_on_blank_and_dummy_tokens():
 
 
 def test_parse_attack_config_domains_version_and_source():
-    domains, version, source = parse_attack_config(
-        "enterprise, ics-attack||v19.1||https://mirror.example.com/attack/"
-    )
+    domains, version, source = parse_attack_config("enterprise, ics-attack||v19.1||https://mirror.example.com/attack/")
     assert domains == ["enterprise-attack", "ics-attack"]
     assert version == "19.1"
     assert source == "https://mirror.example.com/attack"
@@ -244,9 +236,7 @@ def test_parse_attack_config_domains_version_and_source():
 
 def test_sanitize_source_url_strips_query_and_rejects_unusable():
     # Query and fragment are stripped, trailing slash removed.
-    assert sanitize_source_url("https://mirror.example.com/attack/?a=1#frag") == (
-        "https://mirror.example.com/attack"
-    )
+    assert sanitize_source_url("https://mirror.example.com/attack/?a=1#frag") == ("https://mirror.example.com/attack")
     # Userinfo, non-http(s) schemes, and control characters are rejected.
     assert sanitize_source_url("https://user:pw@mirror.example.com/x") == ""
     assert sanitize_source_url("ftp://mirror.example.com") == ""
@@ -355,13 +345,8 @@ def test_build_store_indexes_ids_types_relationships_and_tactic_order():
     # Matrix tactic_refs define the display order: initial-access first.
     assert store.tactic_order[_TACTIC_IA] < store.tactic_order[_TACTIC_EXEC]
     # Relationships indexed both ways.
-    assert any(
-        r["relationship_type"] == "uses" for r in store.rels_by_source[_GROUP]
-    )
-    assert any(
-        r["relationship_type"] == "mitigates"
-        for r in store.rels_by_target[_TECH_PARENT]
-    )
+    assert any(r["relationship_type"] == "uses" for r in store.rels_by_source[_GROUP])
+    assert any(r["relationship_type"] == "mitigates" for r in store.rels_by_target[_TECH_PARENT])
 
 
 def test_build_store_indexes_names_and_aliases():
@@ -377,11 +362,7 @@ def test_build_store_whitelists_relationship_types():
     bundle = copy.deepcopy(_BUNDLE)
     bundle["objects"].append(_rel("b9", "related-to", _GROUP, _MALWARE))
     store = _build_store("enterprise-attack", "", bundle)
-    rel_types = {
-        r["relationship_type"]
-        for rels in store.rels_by_source.values()
-        for r in rels
-    }
+    rel_types = {r["relationship_type"] for rels in store.rels_by_source.values() for r in rels}
     assert "related-to" not in rel_types
     assert "uses" in rel_types
 
@@ -418,25 +399,19 @@ async def test_stale_cache_served_with_retry_backoff(monkeypatch):
     monkeypatch.setattr(mitre_attack.httpx, "AsyncClient", _FailingClient)
 
     # First call attempts a refresh, fails, and serves the stale cache.
-    got, err = await mitre_attack._get_store(
-        "enterprise-attack", "", DEFAULT_SOURCE_URL
-    )
+    got, err = await mitre_attack._get_store("enterprise-attack", "", DEFAULT_SOURCE_URL)
     assert got is store and err is None
     assert calls["count"] == 1
     assert not store.needs_refresh  # retry deferred
 
     # Subsequent calls inside the back-off window don't retry the download.
-    got, err = await mitre_attack._get_store(
-        "enterprise-attack", "", DEFAULT_SOURCE_URL
-    )
+    got, err = await mitre_attack._get_store("enterprise-attack", "", DEFAULT_SOURCE_URL)
     assert got is store and err is None
     assert calls["count"] == 1
 
     # Once the back-off expires, a refresh is attempted again.
     store.retry_after = time.monotonic() - 1
-    got, err = await mitre_attack._get_store(
-        "enterprise-attack", "", DEFAULT_SOURCE_URL
-    )
+    got, err = await mitre_attack._get_store("enterprise-attack", "", DEFAULT_SOURCE_URL)
     assert got is store and err is None
     assert calls["count"] == 2
 
@@ -766,9 +741,7 @@ async def test_related_group_techniques_with_procedure_examples(monkeypatch):
     assert "S0002" not in result  # related_type filter applied
 
     # Incoming: which groups use T1059?
-    result = await related(
-        attack_id="T1059", relationship="uses", direction="incoming"
-    )
+    result = await related(attack_id="T1059", relationship="uses", direction="incoming")
     assert "G0016" in result and "S0002" in result
 
     # Campaign attribution.
@@ -779,12 +752,8 @@ async def test_related_group_techniques_with_procedure_examples(monkeypatch):
     result = await related(attack_id="C0024", relationship="uses")
     assert "No relationships found" in result
 
-    assert "unknown relationship" in await related(
-        attack_id="G0016", relationship="bogus"
-    )
-    assert "direction must be" in await related(
-        attack_id="G0016", direction="sideways"
-    )
+    assert "unknown relationship" in await related(attack_id="G0016", relationship="bogus")
+    assert "direction must be" in await related(attack_id="G0016", direction="sideways")
     assert "No ATT&CK object found" in await related(attack_id="T9999")
 
 
@@ -832,8 +801,9 @@ def test_the_builder_declares_the_attack_source_its_tools_read() -> None:
     from app.tools.base import CallableToolExecutor
 
     given: list[tuple[str, str]] = []
-    mitre_attack.build_tools("enterprise||17.1||https://mirror.internal/attack", CallableToolExecutor(),
-                             attack_source_sink=given.append)
+    mitre_attack.build_tools(
+        "enterprise||17.1||https://mirror.internal/attack", CallableToolExecutor(), attack_source_sink=given.append
+    )
     assert given == [("https://mirror.internal/attack", "17.1")]
     assert _declares(mitre_attack.build_tools, "attack_source_sink")
     assert not _declares(mitre_attack.build_tools, "platform_names_sink")

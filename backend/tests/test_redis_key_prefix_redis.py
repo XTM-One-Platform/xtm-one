@@ -41,8 +41,16 @@ async def restricted(monkeypatch):
     prefix, user, password = f"test-{token}:", f"test-{token}", uuid.uuid4().hex
     try:
         await admin.execute_command(
-            "ACL", "SETUSER", user, "on", f">{password}", "resetkeys", "resetchannels",
-            f"~{prefix}*", f"&{prefix}*", "+@all",
+            "ACL",
+            "SETUSER",
+            user,
+            "on",
+            f">{password}",
+            "resetkeys",
+            "resetchannels",
+            f"~{prefix}*",
+            f"&{prefix}*",
+            "+@all",
         )
     except ResponseError as exc:  # pragma: no cover - environment dependent
         await admin.aclose()

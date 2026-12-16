@@ -88,7 +88,13 @@ def _document(fps: int, kind: str, phase: float) -> dict:
     seconds = 0.0 if kind == "cut" else FADE
     start = round((2 * fps + phase) / fps, 4)
     scenes = [
-        {"id": "rec", "type": "recording", "start": 0.0, "end": round(start + seconds, 4), "transition_in": {"type": "cut", "duration": 0.0}},
+        {
+            "id": "rec",
+            "type": "recording",
+            "start": 0.0,
+            "end": round(start + seconds, 4),
+            "transition_in": {"type": "cut", "duration": 0.0},
+        },
         {
             "id": "clip",
             "type": "clip",
@@ -99,7 +105,14 @@ def _document(fps: int, kind: str, phase: float) -> dict:
         },
     ]
     duration = scenes[-1]["end"]
-    return {"fps": fps, "frames": math.ceil(duration * fps), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": fps,
+        "frames": math.ceil(duration * fps),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 def _inserts(fps: int) -> dict[str, InsertSource]:
@@ -144,7 +157,9 @@ def _undrawn(audits: dict, placed: dict) -> list[int]:
 
 
 def _flickers(audits: dict, placed: dict, fps: int) -> list:
-    return [finding for finding, _proof in insert_checks.findings(audits, placed, fps=fps) if finding.kind == INSERT_FLICKER]
+    return [
+        finding for finding, _proof in insert_checks.findings(audits, placed, fps=fps) if finding.kind == INSERT_FLICKER
+    ]
 
 
 def _report(audits: dict, placed: dict, fps: int, **kwargs) -> dict:
@@ -176,10 +191,16 @@ def test_a_frame_the_scene_before_still_paints_whole_is_never_judged(fps, kind, 
         assert unseen[0] == first
     if kind != "cut":
         # The first frame of the transition in is the recording's, whichever side of a frame the plan starts it.
-        assert owners.owner(first) == 0 and where.owns[0] == first + 1 and not where.owns_frame(first, {first: [*BOX, 1.0]})
+        assert (
+            owners.owner(first) == 0
+            and where.owns[0] == first + 1
+            and not where.owns_frame(first, {first: [*BOX, 1.0]})
+        )
         assert where.alone == (owners.frames_of(0).stop, where.owns[1])
     assert _undrawn(audits, placed) == [] and _flickers(audits, placed, fps) == []
-    report = _report(audits, placed, fps, presence={KEY: {"frames": 10, "missing": 0, "unjudged": 0, "joins": 0, "joins_missing": 0}})
+    report = _report(
+        audits, placed, fps, presence={KEY: {"frames": 10, "missing": 0, "unjudged": 0, "joins": 0, "joins_missing": 0}}
+    )
     assert report["missing_frames"] == 0 and report["flicker_frames"] == 0
     assert not any("not drawn" in m.text for m in insert_checks.classify(report))
     # Every frame it is judged on its scene's own, past its progress 0, shown at the presence gate's floor or more.
@@ -193,7 +214,9 @@ def test_a_frame_the_scene_before_still_paints_whole_is_never_judged(fps, kind, 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("fps", [30, 60])
 @pytest.mark.parametrize("which", ["first", "middle"])
-def test_the_insert_withheld_on_one_frame_its_scene_owns_is_missed_by_the_page_log_on_exactly_that_frame(fps, kind, phase, which):
+def test_the_insert_withheld_on_one_frame_its_scene_owns_is_missed_by_the_page_log_on_exactly_that_frame(
+    fps, kind, phase, which
+):
     document = _document(fps, kind, phase)
     placed = insert_checks.placed_inserts(document, _inserts(fps))
     judged = placed[KEY].judged_frames(insert_checks.placements_of(_drawn(document)[KEY]))
@@ -220,7 +243,9 @@ def test_a_frame_of_the_transition_in_showing_it_under_the_floor_is_never_counte
     document = _document(fps, kind, 0.5)
     placed = insert_checks.placed_inserts(document, _inserts(fps))
     drawn = _drawn(document)[KEY]
-    faint = [n for n, spot in insert_checks.placements_of(drawn).items() if 0 < spot[4] < insert_checks.PRESENCE_MIN_SHOWN]
+    faint = [
+        n for n, spot in insert_checks.placements_of(drawn).items() if 0 < spot[4] < insert_checks.PRESENCE_MIN_SHOWN
+    ]
     assert faint, "the transition in shows the insert faint on some frames"
     audits = _drawn(document, withheld=set(faint))
     assert _undrawn(audits, placed) == []
@@ -236,7 +261,14 @@ def test_an_insert_s_transition_out_is_judged_only_where_the_page_shows_it_at_th
     gate judges its source there (``Placed.owns_frame``) - never under it."""
     end = round(LENGTH, 4)
     scenes = [
-        {"id": "clip", "type": "clip", "start": 0.0, "end": end, "transition_in": {"type": "cut", "duration": 0.0}, "inserts": [_keyed(fps)]},
+        {
+            "id": "clip",
+            "type": "clip",
+            "start": 0.0,
+            "end": end,
+            "transition_in": {"type": "cut", "duration": 0.0},
+            "inserts": [_keyed(fps)],
+        },
         {
             "id": "rec",
             "type": "recording",
@@ -246,11 +278,22 @@ def test_an_insert_s_transition_out_is_judged_only_where_the_page_shows_it_at_th
         },
     ]
     duration = scenes[-1]["end"]
-    document = {"fps": fps, "frames": math.ceil(duration * fps), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    document = {
+        "fps": fps,
+        "frames": math.ceil(duration * fps),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
     owners = FrameOwners.of(document)
     placed = insert_checks.placed_inserts(document, _inserts(fps), owners=owners)
     mine, leaving = owners.owned(0), range(owners.frames_of(1).start, owners.frames_of(0).stop)
-    assert placed[KEY].owns == (mine.start, mine.stop) and mine.stop == leaving.start + 1 and len(leaving) == round(FADE * fps)
+    assert (
+        placed[KEY].owns == (mine.start, mine.stop)
+        and mine.stop == leaving.start + 1
+        and len(leaving) == round(FADE * fps)
+    )
     assert placed[KEY].alone == placed[KEY].owns and owners.owner(leaving.start) == 0
     assert placed[KEY].expected_frames()[-1] == leaving[-1]
 
@@ -259,7 +302,9 @@ def test_an_insert_s_transition_out_is_judged_only_where_the_page_shows_it_at_th
         return round(1.0 - _in_out(_clamp((n / fps - scenes[1]["start"]) / FADE)), 3) if n in leaving else 1.0
 
     frames = {str(n): {"visibility": 1.0} for n in owners.frames_of(0)}
-    audits = {KEY: {"frames": frames, "evidence": {}, "placed": {str(n): [*BOX, shown(n)] for n in owners.frames_of(0)}}}
+    audits = {
+        KEY: {"frames": frames, "evidence": {}, "placed": {str(n): [*BOX, shown(n)] for n in owners.frames_of(0)}}
+    }
     assert _undrawn(audits, placed) == [] and _report(audits, placed, fps)["flicker_frames"] == 0
     faint = [n for n in leaving if shown(n) < insert_checks.PRESENCE_MIN_SHOWN]
     seen = [n for n in leaving[1:] if shown(n) >= insert_checks.PRESENCE_MIN_SHOWN]
@@ -298,7 +343,11 @@ def test_the_joins_line_says_the_frames_measured_and_the_presence_gate_s_spans_a
     assert "missing" not in report["joins"]
     # The presence gate's join spans, in the MP4's seconds, kept for debugging: the joins line says none of them.
     assert report["joins"]["read"] == {"present": [[1.433, 1.567]], "missing": [[1.367, 1.4]]}
-    (line,) = [m.text for m in insert_checks.classify(report) if m.text.startswith("on its scene's joins with the scenes beside it: ")]
+    (line,) = [
+        m.text
+        for m in insert_checks.classify(report)
+        if m.text.startswith("on its scene's joins with the scenes beside it: ")
+    ]
     assert line == (
         f"on its scene's joins with the scenes beside it: {report['joins']['frames']} frame(s) measured, residual key 0.00% "
         "of the quad at most"

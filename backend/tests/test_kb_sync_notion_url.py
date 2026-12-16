@@ -33,10 +33,7 @@ class TestExtractNotionId:
 
     def test_full_sharing_url_with_workspace_and_query(self):
         """The canonical sharing URL format produced by 'Copy link'."""
-        url = (
-            f"https://www.notion.so/myworkspace/My-Page-Title-{_UUID_WITHOUT_DASHES}"
-            "?source=copy_link"
-        )
+        url = f"https://www.notion.so/myworkspace/My-Page-Title-{_UUID_WITHOUT_DASHES}?source=copy_link"
         assert _extract_notion_id(url) == _UUID_WITH_DASHES
 
     def test_url_without_query_string(self):
@@ -52,17 +49,11 @@ class TestExtractNotionId:
         assert _extract_notion_id(url) == _UUID_WITH_DASHES
 
     def test_url_with_fragment(self):
-        url = (
-            f"https://www.notion.so/workspace/Page-{_UUID_WITHOUT_DASHES}"
-            "#some-heading"
-        )
+        url = f"https://www.notion.so/workspace/Page-{_UUID_WITHOUT_DASHES}#some-heading"
         assert _extract_notion_id(url) == _UUID_WITH_DASHES
 
     def test_url_with_query_and_fragment(self):
-        url = (
-            f"https://www.notion.so/workspace/Page-{_UUID_WITHOUT_DASHES}"
-            "?source=copy_link#heading"
-        )
+        url = f"https://www.notion.so/workspace/Page-{_UUID_WITHOUT_DASHES}?source=copy_link#heading"
         assert _extract_notion_id(url) == _UUID_WITH_DASHES
 
     def test_url_with_hyphenated_title_many_words(self):
@@ -108,10 +99,7 @@ class TestExtractNotionId:
     def test_uuid_in_query_string_is_ignored(self):
         """UUIDs that appear only in the query string should not be extracted."""
         other_hex = "b" * 32
-        url = (
-            f"https://www.notion.so/workspace/plain-page"
-            f"?token={other_hex}"
-        )
+        url = f"https://www.notion.so/workspace/plain-page?token={other_hex}"
         # No 32-char hex in the path → returns unchanged
         result = _extract_notion_id(url)
         assert result == url

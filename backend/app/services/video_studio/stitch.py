@@ -336,7 +336,12 @@ def max_sample_jump(samples: np.ndarray) -> float:
 
 
 def repeated_span(
-    samples: np.ndarray, rate: int, *, around: float | None = None, reach: float = 0.6, lags: Sequence[float] = DUPLICATE_LAGS
+    samples: np.ndarray,
+    rate: int,
+    *,
+    around: float | None = None,
+    reach: float = 0.6,
+    lags: Sequence[float] = DUPLICATE_LAGS,
 ) -> tuple[float, float]:
     """How much a span of *samples* repeats the span just before it: ``(correlation, lag in seconds)``, the highest.
 

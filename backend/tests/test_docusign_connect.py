@@ -61,7 +61,13 @@ class _Redis:
 
 
 def _signer(recipient_id: str, email: str, status: str, signed: str = "") -> dict:
-    return {"recipientId": recipient_id, "name": email.split("@")[0].title(), "email": email, "status": status, "signedDateTime": signed}
+    return {
+        "recipientId": recipient_id,
+        "name": email.split("@")[0].title(),
+        "email": email,
+        "status": status,
+        "signedDateTime": signed,
+    }
 
 
 def _summary(envelope_id: str, status: str, signers: list[dict]) -> dict:
@@ -123,7 +129,9 @@ def test_any_numbered_signature_header_and_any_stored_key_verify_during_a_rotati
     assert docusign_connect.connect_hmac_keys({}) == []
     assert docusign_connect.connect_hmac_keys({"connect_hmac_key": 12}) == []
     # A header that only looks like one is not read.
-    assert not docusign_connect.verify_connect_signature(body, ["new-key"], {"X-DocuSign-Signature-x": headers["X-DocuSign-Signature-2"]})
+    assert not docusign_connect.verify_connect_signature(
+        body, ["new-key"], {"X-DocuSign-Signature-x": headers["X-DocuSign-Signature-2"]}
+    )
 
 
 async def test_the_webhook_refuses_a_docusign_delivery_without_a_key_or_a_valid_signature(monkeypatch):
@@ -155,7 +163,9 @@ async def test_the_webhook_refuses_a_docusign_delivery_without_a_key_or_a_valid_
 
 def test_a_connect_delivery_builds_the_payload_the_poll_builds():
     (event,) = docusign_connect.connect_events(_COMPLETED, "envelope_completed", environment="demo")
-    (polled,) = docusign.envelope_events(_COMPLETED["data"]["envelopeSummary"], "envelope_completed", environment="demo")
+    (polled,) = docusign.envelope_events(
+        _COMPLETED["data"]["envelopeSummary"], "envelope_completed", environment="demo"
+    )
     assert event == polled
     assert event["message_id"] == "env-done:completed"
     assert docusign_connect.connect_events(_COMPLETED, "envelope_declined") == []

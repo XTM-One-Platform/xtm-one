@@ -64,7 +64,7 @@ def test_a_gate_decision_is_filed_with_dedupe_by_key_so_a_resumed_run_files_it_o
     # dedupe the case got a second decision card for the same gate.
     for slug in ("ctem-threat-response-orchestrator", "ctem-vuln-prioritization-orchestrator"):
         persona = _persona(slug)
-        assert "filed with `dedupe` true and `dedupe_by` \"key\"" in persona, slug
+        assert 'filed with `dedupe` true and `dedupe_by` "key"' in persona, slug
 
 
 def test_threat_activity_flagged_in_a_pir_has_one_owner() -> None:

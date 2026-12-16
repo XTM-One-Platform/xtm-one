@@ -27,8 +27,9 @@ def _module():
     return module
 
 
-@pytest.mark.parametrize("target", [("text-embedding-3-large", 1024), ("lab-legacy-embedding-v1", 384),
-                                    ("lab-legacy-embedding-v2", 768)])
+@pytest.mark.parametrize(
+    "target", [("text-embedding-3-large", 1024), ("lab-legacy-embedding-v1", 384), ("lab-legacy-embedding-v2", 768)]
+)
 def test_every_planned_row_is_stale_against_any_target(target):
     module = _module()
     rows = module.plan(target)

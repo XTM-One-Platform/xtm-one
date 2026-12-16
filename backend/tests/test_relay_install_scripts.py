@@ -59,9 +59,7 @@ def test_the_image_build_can_rewrite_their_keys():
     """embed_release_key.py finds exactly one key line and one floor line in each."""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(
-        "embed_release_key", REPO / "apps/runner/dist/embed_release_key.py"
-    )
+    spec = importlib.util.spec_from_file_location("embed_release_key", REPO / "apps/runner/dist/embed_release_key.py")
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)

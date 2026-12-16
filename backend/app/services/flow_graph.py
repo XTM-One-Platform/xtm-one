@@ -202,21 +202,15 @@ def _lone_surrogate_issues(graph: dict[str, Any]) -> list[ValidationIssue]:
 def _validate_shape(graph: Any, issues: list[ValidationIssue]) -> bool:
     """Check the envelope. Returns False when nothing further can be checked."""
     if not isinstance(graph, dict):
-        issues.append(
-            ValidationIssue("graph.malformed", "The graph must be a JSON object.")
-        )
+        issues.append(ValidationIssue("graph.malformed", "The graph must be a JSON object."))
         return False
     for key in ("nodes", "edges"):
         if not isinstance(graph.get(key, []), list):
-            issues.append(
-                ValidationIssue("graph.malformed", f"`{key}` must be a list.")
-            )
+            issues.append(ValidationIssue("graph.malformed", f"`{key}` must be a list."))
             return False
     viewport = graph.get("viewport")
     if viewport is not None and not isinstance(viewport, dict):
-        issues.append(
-            ValidationIssue("graph.malformed", "`viewport` must be a JSON object.")
-        )
+        issues.append(ValidationIssue("graph.malformed", "`viewport` must be a JSON object."))
         return False
     if len(graph.get("nodes", [])) > MAX_NODES:
         issues.append(
@@ -237,24 +231,19 @@ def _validate_shape(graph: Any, issues: list[ValidationIssue]) -> bool:
     return True
 
 
-def _validate_nodes(
-    nodes: list[Any], issues: list[ValidationIssue]
-) -> dict[str, dict[str, Any]]:
+def _validate_nodes(nodes: list[Any], issues: list[ValidationIssue]) -> dict[str, dict[str, Any]]:
     """Validate every node and return the well-formed ones by id."""
     by_id: dict[str, dict[str, Any]] = {}
     for index, node in enumerate(nodes):
         if not isinstance(node, dict):
-            issues.append(
-                ValidationIssue("node.malformed", f"Node #{index} is not an object.")
-            )
+            issues.append(ValidationIssue("node.malformed", f"Node #{index} is not an object."))
             continue
         node_id = node.get("id")
         if not isinstance(node_id, str) or not NODE_ID_RE.match(node_id):
             issues.append(
                 ValidationIssue(
                     "node.invalid_id",
-                    f"Node #{index} has an invalid id — use letters, digits, "
-                    "`-` and `_` only (no dots).",
+                    f"Node #{index} has an invalid id — use letters, digits, `-` and `_` only (no dots).",
                     node_id=node_id if isinstance(node_id, str) else None,
                 )
             )
@@ -282,11 +271,7 @@ def _validate_nodes(
             continue
 
         position = node.get("position")
-        if (
-            not isinstance(position, dict)
-            or not _is_number(position.get("x"))
-            or not _is_number(position.get("y"))
-        ):
+        if not isinstance(position, dict) or not _is_number(position.get("x")) or not _is_number(position.get("y")):
             issues.append(
                 ValidationIssue(
                     "node.invalid_position",
@@ -332,9 +317,7 @@ def auto_layout(graph: dict) -> dict:
     def has_position(node: dict) -> bool:
         pos = node.get("position")
         return (
-            isinstance(pos, dict)
-            and isinstance(pos.get("x"), (int, float))
-            and isinstance(pos.get("y"), (int, float))
+            isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float))
         )
 
     todo = [n for n in nodes if isinstance(n, dict) and not has_position(n)]
@@ -386,11 +369,7 @@ def auto_layout(graph: dict) -> dict:
         node_id = node.get("id") if isinstance(node, dict) else None
         if not node_id or node_id in layer or node_id in capability_targets:
             continue
-        preds = [
-            layer[s_]
-            for s_, targets in exec_out.items()
-            if node_id in targets and s_ in layer
-        ]
+        preds = [layer[s_] for s_, targets in exec_out.items() if node_id in targets and s_ in layer]
         layer[node_id] = (max(preds) + 1) if preds else 0
     for cap_id, target in capability_targets.items():
         layer[cap_id] = max(0, layer.get(target, 1) - 1)
@@ -475,15 +454,11 @@ def _validate_edges(
 
     for index, edge in enumerate(edges):
         if not isinstance(edge, dict):
-            issues.append(
-                ValidationIssue("edge.malformed", f"Edge #{index} is not an object.")
-            )
+            issues.append(ValidationIssue("edge.malformed", f"Edge #{index} is not an object."))
             continue
         edge_id = edge.get("id")
         if not isinstance(edge_id, str) or not edge_id:
-            issues.append(
-                ValidationIssue("edge.invalid_id", f"Edge #{index} has no id.")
-            )
+            issues.append(ValidationIssue("edge.invalid_id", f"Edge #{index} has no id."))
             continue
         if edge_id in seen_ids:
             issues.append(
@@ -583,9 +558,7 @@ def _validate_edges(
         # result from the EVENT payload) stay silent.
         if source_port.id == "handover":
             label = (edge.get("label") or "").strip().lower()
-            if label == "delegate" and _delegate_branch_reads_the_answer(
-                source_id, target_id, nodes_by_id, edges
-            ):
+            if label == "delegate" and _delegate_branch_reads_the_answer(source_id, target_id, nodes_by_id, edges):
                 issues.append(
                     ValidationIssue(
                         "handover.delegate_not_awaited",
@@ -608,8 +581,7 @@ def _validate_edges(
                 issues.append(
                     ValidationIssue(
                         "edge.port_occupied",
-                        f"`{target_kind.label}`'s `{target_port.label}` input "
-                        "accepts a single connection.",
+                        f"`{target_kind.label}`'s `{target_port.label}` input accepts a single connection.",
                         edge_id=edge_id,
                         node_id=target_id,
                     )
@@ -635,7 +607,7 @@ def _flow_call_is_detached(
         source = nodes_by_id.get(edge.get("source") or "")
         if not isinstance(source, dict):
             continue
-        mode = ((source.get("config") or {}).get("handover_mode") or "detached")
+        mode = (source.get("config") or {}).get("handover_mode") or "detached"
         return str(mode).strip() != "wait"
     return False
 
@@ -643,9 +615,7 @@ def _flow_call_is_detached(
 # ─── Reachability ────────────────────────────────────────────────────────────
 
 
-def ancestors(
-    node_id: str, edges: list[dict[str, Any]]
-) -> set[str]:
+def ancestors(node_id: str, edges: list[dict[str, Any]]) -> set[str]:
     """Every node that can reach *node_id*, following edges backwards.
 
     Cycle-safe (``util.loop`` makes cycles legitimate) — the visited set stops
@@ -666,9 +636,7 @@ def ancestors(
     return seen
 
 
-def _descendants_of_triggers(
-    nodes_by_id: dict[str, dict[str, Any]], edges: list[dict[str, Any]]
-) -> set[str]:
+def _descendants_of_triggers(nodes_by_id: dict[str, dict[str, Any]], edges: list[dict[str, Any]]) -> set[str]:
     """Every node reachable from any trigger node."""
     outgoing: dict[str, list[str]] = {}
     for edge in edges:
@@ -682,8 +650,7 @@ def _descendants_of_triggers(
     stack = [
         node_id
         for node_id, node in nodes_by_id.items()
-        if (kind := get_node_kind(node["kind"])) is not None
-        and kind.category == CATEGORY_TRIGGERS
+        if (kind := get_node_kind(node["kind"])) is not None and kind.category == CATEGORY_TRIGGERS
     ]
     seen.update(stack)
     while stack:
@@ -728,11 +695,7 @@ def _iter_strings(value: Any) -> list[str]:
 
 def extract_references(text: str) -> list[str]:
     """The ``{{...}}`` placeholder bodies in *text*, reserved ones excluded."""
-    return [
-        ref
-        for ref in PLACEHOLDER_RE.findall(text)
-        if not ref.startswith(RESERVED_REF_PREFIXES)
-    ]
+    return [ref for ref in PLACEHOLDER_RE.findall(text) if not ref.startswith(RESERVED_REF_PREFIXES)]
 
 
 def _validate_references(
@@ -754,8 +717,7 @@ def _validate_references(
                         issues.append(
                             ValidationIssue(
                                 "ref.malformed",
-                                f"`{{{{{ref}}}}}` must name a node and one of its "
-                                "outputs, e.g. {{step_1.output}}.",
+                                f"`{{{{{ref}}}}}` must name a node and one of its outputs, e.g. {{{{step_1.output}}}}.",
                                 node_id=node_id,
                                 field=field_name,
                             )
@@ -765,8 +727,7 @@ def _validate_references(
                         issues.append(
                             ValidationIssue(
                                 "ref.unknown_node",
-                                f"`{{{{{ref}}}}}` refers to `{target}`, which is "
-                                "not a node in this flow.",
+                                f"`{{{{{ref}}}}}` refers to `{target}`, which is not a node in this flow.",
                                 node_id=node_id,
                                 field=field_name,
                             )
@@ -784,8 +745,7 @@ def _validate_references(
                         issues.append(
                             ValidationIssue(
                                 "ref.not_upstream",
-                                f"`{{{{{ref}}}}}` refers to `{target}`, which does "
-                                "not run before this node.",
+                                f"`{{{{{ref}}}}}` refers to `{target}`, which does not run before this node.",
                                 node_id=node_id,
                                 field=field_name,
                             )
@@ -827,8 +787,7 @@ def _validate_references(
                         issues.append(
                             ValidationIssue(
                                 "ref.unknown_output",
-                                f"`{target}` does not publish `{output_head}` "
-                                f"(it publishes {expected}).",
+                                f"`{target}` does not publish `{output_head}` (it publishes {expected}).",
                                 node_id=node_id,
                                 field=field_name,
                             )
@@ -871,8 +830,7 @@ def _collect_warnings(
     trigger_ids = [
         node_id
         for node_id, node in nodes_by_id.items()
-        if (kind := get_node_kind(node["kind"])) is not None
-        and kind.category == CATEGORY_TRIGGERS
+        if (kind := get_node_kind(node["kind"])) is not None and kind.category == CATEGORY_TRIGGERS
     ]
     if not trigger_ids:
         issues.append(
@@ -899,8 +857,7 @@ def _collect_warnings(
                 issues.append(
                     ValidationIssue(
                         "capability.unwired",
-                        "This capability is not connected to any agent, so it "
-                        "grants nothing.",
+                        "This capability is not connected to any agent, so it grants nothing.",
                         severity=SEVERITY_WARNING,
                         node_id=node_id,
                     )
@@ -912,14 +869,12 @@ def _collect_warnings(
             # Object constants carry their content in object_fields — the
             # scalar emptiness check does not apply to them.
             if (config.get("value_type") or "text") != "object" and (
-                not str(config.get("value") or "").strip()
-                and not str(config.get("variable_id") or "").strip()
+                not str(config.get("value") or "").strip() and not str(config.get("variable_id") or "").strip()
             ):
                 issues.append(
                     ValidationIssue(
                         "primitive.empty",
-                        "This value is empty — set a literal or pick a "
-                        "platform variable.",
+                        "This value is empty — set a literal or pick a platform variable.",
                         severity=SEVERITY_WARNING,
                         node_id=node_id,
                         field="value",
@@ -933,21 +888,14 @@ def _collect_warnings(
             if isinstance(params, list):
                 seen_names: set[str] = set()
                 for item in params:
-                    name = (
-                        str(item.get("name") or "").strip()
-                        if isinstance(item, dict)
-                        else ""
-                    )
+                    name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
                     if not name:
                         continue
-                    if name in seen_names or not re.fullmatch(
-                        r"[A-Za-z_][A-Za-z0-9_]*", name
-                    ):
+                    if name in seen_names or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
                         issues.append(
                             ValidationIssue(
                                 "trigger.invalid_parameters",
-                                f"Parameter `{name}` is duplicated or not a "
-                                "valid identifier (letters, digits, `_`).",
+                                f"Parameter `{name}` is duplicated or not a valid identifier (letters, digits, `_`).",
                                 severity=SEVERITY_WARNING,
                                 node_id=node_id,
                                 field="parameters",
@@ -970,8 +918,7 @@ def _collect_warnings(
                     issues.append(
                         ValidationIssue(
                             "switch.stale_case",
-                            f"The case `{name}` no longer exists on this "
-                            "node — its branch will never run.",
+                            f"The case `{name}` no longer exists on this node — its branch will never run.",
                             severity=SEVERITY_WARNING,
                             node_id=node_id,
                             edge_id=edge.get("id"),
@@ -1007,18 +954,14 @@ def _collect_warnings(
             # flag rather than a silent non-conversational chat entry.
             behind_chat_trigger = any(
                 e.get("target") == node_id
-                and (nodes_by_id.get(e.get("source") or "") or {}).get("kind")
-                == "trigger.chat"
+                and (nodes_by_id.get(e.get("source") or "") or {}).get("kind") == "trigger.chat"
                 for e in edges
             )
-            if behind_chat_trigger and not (node.get("config") or {}).get(
-                "chat_enabled"
-            ):
+            if behind_chat_trigger and not (node.get("config") or {}).get("chat_enabled"):
                 issues.append(
                     ValidationIssue(
                         "agent.chat_disabled_behind_chat_trigger",
-                        "A Chat start point leads here but this agent node's "
-                        "'Enable chat' toggle is off.",
+                        "A Chat start point leads here but this agent node's 'Enable chat' toggle is off.",
                         severity=SEVERITY_WARNING,
                         node_id=node_id,
                         field="chat_enabled",
@@ -1038,18 +981,12 @@ def _collect_warnings(
                 ("workset", "agent.multiple_worksets", "workset node"),
                 ("budget", "agent.multiple_budgets", "budget node"),
             ):
-                wired = [
-                    e
-                    for e in edges
-                    if e.get("target") == node_id
-                    and (e.get("target_handle") or "") == handle
-                ]
+                wired = [e for e in edges if e.get("target") == node_id and (e.get("target_handle") or "") == handle]
                 if len(wired) > 1:
                     issues.append(
                         ValidationIssue(
                             code,
-                            f"This agent has more than one {what} wired; "
-                            "only the first applies.",
+                            f"This agent has more than one {what} wired; only the first applies.",
                             severity=SEVERITY_WARNING,
                             node_id=node_id,
                         )
@@ -1062,15 +999,10 @@ def _collect_warnings(
             # partly ignored, which is worth saying precisely.
             wi_workspaces = {
                 str(
-                    (
-                        (nodes_by_id.get(e.get("source") or "") or {}).get("config")
-                        or {}
-                    ).get("workspace_id")
-                    or ""
+                    ((nodes_by_id.get(e.get("source") or "") or {}).get("config") or {}).get("workspace_id") or ""
                 ).strip()
                 for e in edges
-                if e.get("target") == node_id
-                and (e.get("target_handle") or "") == "work_items"
+                if e.get("target") == node_id and (e.get("target_handle") or "") == "work_items"
             } - {""}
             if len(wi_workspaces) > 1:
                 issues.append(
@@ -1132,12 +1064,7 @@ def _collect_warnings(
         # A node with an LLM wired into it runs in LLM mode, and only that
         # mode's fields are required — asking for a string operator on a
         # question the model answers (or the reverse) would be noise.
-        llm_edges = [
-            e
-            for e in edges
-            if e.get("target") == node_id
-            and (e.get("target_handle") or "") == "llm"
-        ]
+        llm_edges = [e for e in edges if e.get("target") == node_id and (e.get("target_handle") or "") == "llm"]
         llm_wired = bool(llm_edges)
         # First wired wins at run time (the socket is `multiple` only so ONE
         # LLM node can drive several nodes), so a second is silently ignored.
@@ -1146,16 +1073,14 @@ def _collect_warnings(
         # the shared global namespace. Catching it at save time turns a failed
         # run into a field to fill in.
         if (
-            node_kind.kind
-            in ("capability.shared_state", "capability.workset")
+            node_kind.kind in ("capability.shared_state", "capability.workset")
             and str(config.get("scope") or "") == COORDINATION_SCOPE_WORKSPACE
             and not str(config.get("workspace_id") or "").strip()
         ):
             issues.append(
                 ValidationIssue(
                     "node.workspace_scope_unset",
-                    "Scope is a workspace but none is picked — this node will "
-                    "fail rather than fall back to Global.",
+                    "Scope is a workspace but none is picked — this node will fail rather than fall back to Global.",
                     severity=SEVERITY_WARNING,
                     node_id=node_id,
                     field="workspace_id",
@@ -1165,8 +1090,7 @@ def _collect_warnings(
             issues.append(
                 ValidationIssue(
                     "node.multiple_llms",
-                    "This node has more than one LLM wired; only the first "
-                    "applies.",
+                    "This node has more than one LLM wired; only the first applies.",
                     severity=SEVERITY_WARNING,
                     node_id=node_id,
                 )
@@ -1191,9 +1115,7 @@ def _collect_warnings(
         # A Webhook trigger's concurrency outside its range is clamped at run
         # time (an unreadable one means 1): say so rather than let the author
         # believe the flow takes more deliveries at once than it will.
-        if node_kind.kind == "trigger.webhook" and config.get(
-            "max_concurrent_runs"
-        ) not in (None, ""):
+        if node_kind.kind == "trigger.webhook" and config.get("max_concurrent_runs") not in (None, ""):
             limit = concurrent_runs_setting(config.get("max_concurrent_runs"))
             if limit is None or not 1 <= limit <= MAX_WEBHOOK_CONCURRENT_RUNS:
                 issues.append(
@@ -1217,8 +1139,7 @@ def _collect_warnings(
             issues.append(
                 ValidationIssue(
                     "primitive.object_type_missing",
-                    "Pick the declared type this object conforms to — "
-                    "without it the value is empty at run time.",
+                    "Pick the declared type this object conforms to — without it the value is empty at run time.",
                     severity=SEVERITY_WARNING,
                     node_id=node_id,
                     field="object_type_id",
@@ -1228,9 +1149,7 @@ def _collect_warnings(
             if not field_applies(cfg, llm_wired):
                 continue
             value = config.get(cfg.name)
-            if cfg.required and (
-                value is None or value == "" or value == [] or value == {}
-            ):
+            if cfg.required and (value is None or value == "" or value == [] or value == {}):
                 issues.append(
                     ValidationIssue(
                         "node.missing_field",
@@ -1300,14 +1219,11 @@ def _collect_warnings(
                 and "{{" not in value
                 and value not in {o.get("value") for o in cfg.options}
             ):
-                allowed = ", ".join(
-                    str(o.get("value")) for o in cfg.options
-                )
+                allowed = ", ".join(str(o.get("value")) for o in cfg.options)
                 issues.append(
                     ValidationIssue(
                         "node.invalid_option",
-                        f"`{value}` is not a valid choice for "
-                        f"`{cfg.label}` — expected one of: {allowed}.",
+                        f"`{value}` is not a valid choice for `{cfg.label}` — expected one of: {allowed}.",
                         node_id=node_id,
                         field=cfg.name,
                     )
@@ -1419,9 +1335,7 @@ def normalize_graph(graph: Any) -> dict[str, Any]:
 
     # A parent must be an existing group node — anything else dangles and is
     # dropped, so React Flow never receives an orphan parentId.
-    group_ids = {
-        n.get("id") for n in nodes if n.get("kind") == "util.group"
-    }
+    group_ids = {n.get("id") for n in nodes if n.get("kind") == "util.group"}
     for node in nodes:
         if "parent_id" in node and node["parent_id"] not in group_ids:
             del node["parent_id"]

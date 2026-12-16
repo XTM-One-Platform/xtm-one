@@ -238,8 +238,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         # A later page failing should not throw away the
                         # chats already collected — degrade to a partial list.
                         logger.warning(
-                            "list_all_microsoft_chat_messages: chat paging "
-                            "stopped early after %d chat(s): %s",
+                            "list_all_microsoft_chat_messages: chat paging stopped early after %d chat(s): %s",
                             len(chats),
                             err,
                         )
@@ -284,9 +283,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     msgs = [
                         m
                         for m in msgs
-                        if (ts := _parse_graph_timestamp(m.get("createdDateTime")))
-                        is not None
-                        and ts >= since_dt
+                        if (ts := _parse_graph_timestamp(m.get("createdDateTime"))) is not None and ts >= since_dt
                     ]
                 return msgs, None
 
@@ -324,11 +321,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             topic = chat.get("topic") or "(no topic)"
             members_str = _format_chat_participants(chat.get("members", []))
 
-            header = (
-                f"### Chat: {topic} [{chat_type}]\n"
-                f"Participants: {members_str}\n"
-                f"Chat ID: {chat.get('id', '')}"
-            )
+            header = f"### Chat: {topic} [{chat_type}]\nParticipants: {members_str}\nChat ID: {chat.get('id', '')}"
 
             if fetch_err:
                 sections.append(f"{header}\n(Could not fetch messages: {fetch_err})")
@@ -353,8 +346,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ``len(results)`` counts every chat attempted — including the ones
         # whose fetch failed and only produced an error placeholder section.
         summary = (
-            f"Found {total_messages} message(s) in {chats_with_messages} of "
-            f"{len(results)} chat(s){time_note}:\n\n"
+            f"Found {total_messages} message(s) in {chats_with_messages} of {len(results)} chat(s){time_note}:\n\n"
         )
         return summary + "\n\n---\n\n".join(sections)
 
@@ -528,9 +520,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         """
         if err := _validate_teams_chat_id(chat_id, "update_microsoft_chat_message"):
             return err
-        if err := _validate_teams_message_id(
-            message_id, "update_microsoft_chat_message"
-        ):
+        if err := _validate_teams_message_id(message_id, "update_microsoft_chat_message"):
             return err
         requests, err = parse_mentions(mentions, CHAT_MENTION_TYPES)
         if err:
@@ -857,8 +847,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "url": {
                         "type": "string",
                         "description": (
-                            "A Teams message link (https://teams.microsoft.com/l/message/...), "
-                            "instead of the IDs"
+                            "A Teams message link (https://teams.microsoft.com/l/message/...), instead of the IDs"
                         ),
                         "default": "",
                     },
@@ -946,15 +935,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "message_id": {
                         "type": "string",
-                        "description": (
-                            "ID of the message to edit (from send or list)"
-                        ),
+                        "description": ("ID of the message to edit (from send or list)"),
                     },
                     "message": {
                         "type": "string",
                         "description": (
-                            "Replacement body in Markdown. Do NOT wrap in "
-                            "HTML tags and do NOT entity-encode tags."
+                            "Replacement body in Markdown. Do NOT wrap in HTML tags and do NOT entity-encode tags."
                         ),
                     },
                     "content_type": {

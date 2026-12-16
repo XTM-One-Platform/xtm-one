@@ -100,9 +100,7 @@ async def answer_sheet(db: AsyncSession, evaluation: Evaluation) -> list[dict[st
             "position": entry.position,
             "description": entry.description,
             "input_prompt": entry.input_prompt or "",
-            "files": [
-                {"id": str(fid), "filename": names.get(str(fid), "")} for fid in (entry.file_ids or [])
-            ],
+            "files": [{"id": str(fid), "filename": names.get(str(fid), "")} for fid in (entry.file_ids or [])],
         }
         for entry, dataset_name in rows
     ]

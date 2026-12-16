@@ -576,7 +576,9 @@ async def discard_task_checkpoint(task_id: Any) -> None:
         client = await _redis()
         await client.delete(checkpoint_key(task_id))
     except Exception as exc:
-        logger.debug("Could not delete the checkpoint of background task %s: %s", task_id, format_exception_message(exc))
+        logger.debug(
+            "Could not delete the checkpoint of background task %s: %s", task_id, format_exception_message(exc)
+        )
 
 
 def resumes_of(metadata: dict | None) -> list[dict]:

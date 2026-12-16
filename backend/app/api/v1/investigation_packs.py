@@ -82,7 +82,9 @@ logger = logging.getLogger(__name__)
 _NOT_FOUND = "Investigation pack not found"
 
 
-def _to_response(pack: InvestigationPack, *, can_manage: bool, owner_name: str | None = None) -> InvestigationPackResponse:
+def _to_response(
+    pack: InvestigationPack, *, can_manage: bool, owner_name: str | None = None
+) -> InvestigationPackResponse:
     return InvestigationPackResponse(
         id=str(pack.id),
         slug=built_pack_slug(pack.id),
@@ -142,7 +144,9 @@ def _content(pack: InvestigationPack, body: PackFields) -> bool:
     return changed
 
 
-async def _add_version(db: AsyncSession, pack: InvestigationPack, user: User, message: str | None) -> InvestigationPackVersion:
+async def _add_version(
+    db: AsyncSession, pack: InvestigationPack, user: User, message: str | None
+) -> InvestigationPackVersion:
     version = InvestigationPackVersion(
         pack_id=pack.id,
         version_number=pack.version_number,
@@ -217,15 +221,12 @@ async def list_investigation_packs(
     lists every pack for an admin."""
     group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            InvestigationPack, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(InvestigationPack, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     packs = result.scalars().all()
     names = await resolve_owner_names(db, packs)
     return [
-        _to_response(p, can_manage=can_manage(user, p, group_ids), owner_name=names.get(str(p.user_id)))
-        for p in packs
+        _to_response(p, can_manage=can_manage(user, p, group_ids), owner_name=names.get(str(p.user_id))) for p in packs
     ]
 
 
@@ -234,7 +235,9 @@ async def _create(
 ) -> InvestigationPackResponse:
     require_admin_for_company_managed(body, user, "Only admins can create company-managed investigation packs")
     owned = (
-        await db.execute(select(func.count()).select_from(InvestigationPack).where(InvestigationPack.user_id == user.id))
+        await db.execute(
+            select(func.count()).select_from(InvestigationPack).where(InvestigationPack.user_id == user.id)
+        )
     ).scalar_one()
     if owned >= MAX_PACKS_PER_OWNER:
         raise HTTPException(
@@ -376,7 +379,10 @@ async def update_investigation_pack(
         entity_id=pack.id,
         entity_name=pack.name,
         summary=f"Updated investigation pack '{pack.name}'",
-        details={"new_version": pack.version_number if changed else None, "is_company_managed": pack.is_company_managed},
+        details={
+            "new_version": pack.version_number if changed else None,
+            "is_company_managed": pack.is_company_managed,
+        },
         request=request,
     )
     await _commit_as_written(db, pack)

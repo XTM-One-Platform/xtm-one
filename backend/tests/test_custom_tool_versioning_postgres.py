@@ -126,7 +126,9 @@ async def test_a_shared_tool_by_tier_and_its_history():
                 (2, "two", "Editor", True),
                 (1, "Initial version", "Owner", False),
             ]
-            diff = await versions_api.diff_custom_tool_versions(tool_id, from_version=1, to_version=2, user=reader, db=db)
+            diff = await versions_api.diff_custom_tool_versions(
+                tool_id, from_version=1, to_version=2, user=reader, db=db
+            )
             assert (diff.added, diff.removed) == (1, 1)
 
         async with sm() as db:

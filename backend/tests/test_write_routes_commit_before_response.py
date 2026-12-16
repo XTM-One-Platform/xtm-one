@@ -248,13 +248,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "integrations they can see; it never writes"
     ),
     r"db\.run_sync\(\) in app\.services\.resource_exposure\._proposed_a2a_exposure\.<inbound>": (
-        "app.a2a.providers.inbound_integration_ids on the sync session: one SELECT of "
-        "the integrations' A2A directions"
+        "app.a2a.providers.inbound_integration_ids on the sync session: one SELECT of the integrations' A2A directions"
     ),
     r"session captured by AudienceResolver\(\) in app\.services\.(resource_exposure\."
     r"(preview_change|resource_exposure)|integration_exposure\.lent_personal_credentials)": (
-        "the exposure resolvers work out who a credential reaches: every use of the "
-        "session is a SELECT or a get"
+        "the exposure resolvers work out who a credential reaches: every use of the session is a SELECT or a get"
     ),
 }
 
@@ -282,11 +280,7 @@ def route_reports():
     from app.main import application
 
     engine = Engine()
-    return [
-        (route, analyze_route(engine, route))
-        for route in application.routes
-        if isinstance(route, APIRoute)
-    ]
+    return [(route, analyze_route(engine, route)) for route in application.routes if isinstance(route, APIRoute)]
 
 
 @_ONE_WORKER
@@ -308,10 +302,7 @@ def test_every_route_commits_its_writes_before_answering(route_reports):
         allowed = EXEMPTIONS.get(_label(route), (frozenset(), ""))[0]
         unexpected = sorted(d for d in report.pending if writer_of(d) not in allowed)
         if unexpected:
-            failures.append(
-                f"{_label(route)}  ({_where(route)})\n"
-                + "\n".join(f"      {d}" for d in unexpected)
-            )
+            failures.append(f"{_label(route)}  ({_where(route)})\n" + "\n".join(f"      {d}" for d in unexpected))
     assert not failures, (
         "These routes can answer while writes made through the request session are "
         "still uncommitted. get_db commits them only after the response is sent, so "
@@ -340,8 +331,7 @@ def test_the_session_only_escapes_where_it_was_reviewed(route_reports):
     assert not unreviewed, (
         "The request session reaches code the analysis cannot follow. Check that "
         "nothing written through it there can stay uncommitted when the route "
-        "answers, then add the site to REVIEWED_ESCAPES with the reason:\n  "
-        + "\n  ".join(unreviewed)
+        "answers, then add the site to REVIEWED_ESCAPES with the reason:\n  " + "\n  ".join(unreviewed)
     )
     stale = [p for p in REVIEWED_ESCAPES if not any(re.fullmatch(p, e) for e in escapes)]
     assert not stale, "Remove these entries from REVIEWED_ESCAPES:\n  " + "\n  ".join(stale)

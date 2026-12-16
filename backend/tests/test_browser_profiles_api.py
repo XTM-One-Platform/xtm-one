@@ -78,7 +78,10 @@ async def test_an_agent_write_binding_nothing_checks_nothing(monkeypatch):
 
     calls: list = []
     monkeypatch.setattr("app.api.v1.binding_access.refused_additions", _refusing(calls, []))
-    assert await agents._checked_browser_profile_ids(None, SimpleNamespace(), [], baseline=[A], company_managed=False) is None
+    assert (
+        await agents._checked_browser_profile_ids(None, SimpleNamespace(), [], baseline=[A], company_managed=False)
+        is None
+    )
     assert calls == []
 
 

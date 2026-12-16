@@ -17,13 +17,25 @@ FAILED = "eeeeeeee-0000-0000-0000-000000000000"
 
 
 def _media(file_id: str, poster: str) -> dict:
-    return {"file_id": file_id, "poster_file_id": poster, "duration_ms": 6000, "width": 1920, "height": 1080, "has_audio": False}
+    return {
+        "file_id": file_id,
+        "poster_file_id": poster,
+        "duration_ms": 6000,
+        "width": 1920,
+        "height": 1080,
+        "has_audio": False,
+    }
 
 
 def _regenerated_params() -> dict:
     """A ready shot generated again: its take kept, one attempt failed beside it."""
     return {
-        clips.KEPT_TAKE: {"prompt": "old prompt", "model": "m1", "made_at": "2026-11-10T10:00:00+00:00", "frame_qc": {"motion_ssim": 0.9}},
+        clips.KEPT_TAKE: {
+            "prompt": "old prompt",
+            "model": "m1",
+            "made_at": "2026-11-10T10:00:00+00:00",
+            "frame_qc": {"motion_ssim": 0.9},
+        },
         clips.ATTEMPTS: [{"status": "failed", "reason": "camera moved", "file_id": FAILED}],
         frame_qc.QC_KEY: {"motion_ssim": 0.5},
     }
@@ -51,7 +63,9 @@ def test_only_the_newest_previous_takes_are_kept():
     params: dict = {}
     dropped: list[str] = []
     for i in range(clips.MAX_PREVIOUS_TAKES + 2):
-        dropped += clips.keep_previous_take(params, _media(f"{i:08d}-0000-0000-0000-000000000000", f"{i:08d}-1111-0000-0000-000000000000"))
+        dropped += clips.keep_previous_take(
+            params, _media(f"{i:08d}-0000-0000-0000-000000000000", f"{i:08d}-1111-0000-0000-000000000000")
+        )
     assert len(clips.previous_takes(params)) == clips.MAX_PREVIOUS_TAKES
     assert dropped[:2] == ["00000000-0000-0000-0000-000000000000", "00000000-1111-0000-0000-000000000000"]
     assert clips.previous_takes(params)[-1]["file_id"].startswith(f"{clips.MAX_PREVIOUS_TAKES + 1:08d}")
@@ -72,7 +86,9 @@ def _shot(params: dict, status: str = JOB_READY) -> SimpleNamespace:
 
 def test_restore_puts_the_previous_take_back_and_keeps_the_one_it_replaces():
     params = {frame_qc.QC_KEY: {"motion_ssim": 0.5}, "notes": ["new take"]}
-    clips.keep_previous_take(params, _media(OLD, OLD_POSTER), {"prompt": "old prompt", "model": "m1", "frame_qc": {"motion_ssim": 0.9}})
+    clips.keep_previous_take(
+        params, _media(OLD, OLD_POSTER), {"prompt": "old prompt", "model": "m1", "frame_qc": {"motion_ssim": 0.9}}
+    )
     params[frame_qc.QC_KEY] = {"motion_ssim": 0.5}
     columns, notes = clips.restore_previous_take(_shot(params), OLD)
     assert columns["status"] == JOB_READY and columns["file_id"] == OLD and columns["poster_file_id"] == OLD_POSTER

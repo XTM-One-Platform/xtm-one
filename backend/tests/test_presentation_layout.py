@@ -167,7 +167,9 @@ def test_at_the_floor_the_finding_says_what_is_cut_off():
     ratio alone would then understate the problem (the body needed MORE than
     the ratio says), so the finding names the floor and the cut the audit
     measured - what the audience actually loses."""
-    (finding,) = findings_from_observations([_slide(0, [{"kind": "fit", "scale": FIT_FLOOR, "cut": 120}])], _spec(["A"]))
+    (finding,) = findings_from_observations(
+        [_slide(0, [{"kind": "fit", "scale": FIT_FLOOR, "cut": 120}])], _spec(["A"])
+    )
     assert finding.severity == "overloaded"
     assert finding.scale == FIT_FLOOR
     assert "needed at least 186% more height" in finding.message
@@ -292,7 +294,10 @@ def test_the_sparse_remedies_never_stretch_a_block():
         assert "distribute" not in remedy
     # The last slide merges with the previous one; the noun follows the deck.
     spec = _deck(_content("A"), _content("Last", text))
-    assert sparse_remedy(spec, 1, "page") == "Add content to the body, add a footer_block takeaway, or merge with the previous page."
+    assert (
+        sparse_remedy(spec, 1, "page")
+        == "Add content to the body, add a footer_block takeaway, or merge with the previous page."
+    )
     # A footer block already there is not offered again; a lone slide has no neighbour.
     spec = _deck(_content("Only", text, footer_block={"type": "text", "content": "Source"}))
     assert sparse_remedy(spec, 0, "slide") == "Add content to the body."
@@ -342,7 +347,9 @@ def test_the_sparse_measure_reads_the_room_and_only_a_deliberate_placement_silen
     # body; the ROOM is the fit host around it.
     assert '".deck-fit-content > .deck-blocks-slide, .deck-fit-content > .deck-columns-slide"' in LAYOUT_AUDIT_JS
     assert 'const room = host && host.closest(".deck-fit");' in LAYOUT_AUDIT_JS
-    sparse = LAYOUT_AUDIT_JS[LAYOUT_AUDIT_JS.index("The other direction: a content body") : LAYOUT_AUDIT_JS.index('kind: "sparse"')]
+    sparse = LAYOUT_AUDIT_JS[
+        LAYOUT_AUDIT_JS.index("The other direction: a content body") : LAYOUT_AUDIT_JS.index('kind: "sparse"')
+    ]
     code = "\n".join(line for line in sparse.splitlines() if not line.strip().startswith("//"))
     # The one silence: a deliberate placement the spread switch has not
     # overridden. `distribute` appears in the guard ONLY as that override -
@@ -656,7 +663,10 @@ def test_wrapped_titles_are_measured_by_the_audit_script():
     from app.api.v1.schemas.presentation import PresentationLayoutFinding
     from app.services.presentation_export import LAYOUT_AUDIT_JS
 
-    assert ".deck-card-title, .deck-feature-title, .deck-persona-name, .deck-tier-name, .deck-profile-name" in LAYOUT_AUDIT_JS
+    assert (
+        ".deck-card-title, .deck-feature-title, .deck-persona-name, .deck-tier-name, .deck-profile-name"
+        in LAYOUT_AUDIT_JS
+    )
     assert 'findings.push({ kind: "wrapped", lines, block, text: excerpt(title.textContent) });' in LAYOUT_AUDIT_JS
     assert {"top_heavy", "wrapped"} <= set(get_args(layout.FindingKind))
     description = PresentationLayoutFinding.model_fields["kind"].description or ""
@@ -747,7 +757,12 @@ def test_wrap_title_and_wrap_legend_are_measured_by_the_audit_script():
 
 def test_the_presentation_skill_carries_the_one_line_rule():
     skill = (
-        Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "skill_content" / "presentation-design.md"
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "agents"
+        / "seed_data"
+        / "skill_content"
+        / "presentation-design.md"
     ).read_text(encoding="utf-8")
     assert "**Titles and legends on one line.**" in skill
     review = skill.split("## 6. Review pass before you answer", 1)[1]
@@ -832,8 +847,15 @@ def test_a_maps_countries_beyond_its_region_are_named_with_the_remedy():
     from app.services.presentation_export import LAYOUT_AUDIT_JS
 
     beyond = _values(
-        chart=1, chart_kind="map", series=1, categories=6, asked=6, written=4,
-        reason="region", region="europe", countries=["US", "AU"],
+        chart=1,
+        chart_kind="map",
+        series=1,
+        categories=6,
+        asked=6,
+        written=4,
+        reason="region",
+        region="europe",
+        countries=["US", "AU"],
     )
     (finding,) = findings_from_observations([_slide(0, [beyond])], _spec(["Customers"]))
     assert finding.kind == "values" and finding.severity == "dense" and finding.amount == 2
@@ -879,12 +901,16 @@ def test_a_line_too_narrow_for_its_values_is_told_they_were_tried_alternating_to
     line = _values(chart_kind="line", series=1, categories=16, asked=16, written=0, room=22, need=62)
     (finding,) = findings_from_observations([_slide(0, [line])], _spec(["ASP"]))
     assert finding.kind == "values" and finding.severity == "dense"
-    assert finding.message.startswith("values hidden on chart 2 (line, 1 series x 16 categories): 16 of 16 values are not written")
+    assert finding.message.startswith(
+        "values hidden on chart 2 (line, 1 series x 16 categories): 16 of 16 values are not written"
+    )
     assert "the run between two points is 22px and even the smallest label needs 62px" in finding.message
     assert "written alternately above and below the points" in finding.message
     assert "turned on its side" not in finding.message
     assert "fewer categories or series" in finding.message and "show_values false" in finding.message
-    (area,) = findings_from_observations([_slide(0, [_values(chart_kind="area", series=1, categories=16)])], _spec(["A"]))
+    (area,) = findings_from_observations(
+        [_slide(0, [_values(chart_kind="area", series=1, categories=16)])], _spec(["A"])
+    )
     assert "alternately above and below" in area.message
     (bars,) = findings_from_observations([_slide(0, [_values()])], _spec(["A"]))
     assert "turned on its side" in bars.message and "alternately" not in bars.message
@@ -989,7 +1015,10 @@ def test_more_width_is_recommended_only_where_a_full_row_writes_every_value():
     message = _thin_message(wider=True, hidden_series=["Marketplace", "Partners", "Resellers"])
     assert "More height would not write them" in message
     assert "Give the chart more width (a full-width row instead of a column): every value is written there." in message
-    assert 'Otherwise set show_values false on series "Marketplace", "Partners" and "Resellers" to leave their values' in message
+    assert (
+        'Otherwise set show_values false on series "Marketplace", "Partners" and "Resellers" to leave their values'
+        in message
+    )
     # On its side a stack's segments lengthen with width: that is what it says it lacks.
     sideways = _thin_message(horizontal=True, taller=True, reach=9, need=76)
     assert "More width would not write them: even across a full row, the thinnest segment would be 9px long" in sideways
@@ -1180,7 +1209,9 @@ def test_values_left_out_to_stay_upright_name_the_room_and_offer_the_stagger():
     assert finding.kind == "values"
     assert finding.severity == "dense"
     assert finding.amount == 3
-    assert "3 of 21 values are not written - kept upright at the size asked (value_label_fit upright)" in finding.message
+    assert (
+        "3 of 21 values are not written - kept upright at the size asked (value_label_fit upright)" in finding.message
+    )
     assert "the widest needs 59px across and the bars stand 43px apart" in finding.message
     assert finding.message.endswith(layout._VALUES_REMEDIES["upright"])
     assert "Set value_label_fit stagger" in finding.message
@@ -1193,7 +1224,10 @@ def test_a_horizontal_chart_is_told_its_rows_lack_height_and_its_values_past_the
     more width; values with no room past the bars (``short``) more width."""
     narrow = _values(chart_kind="bar", horizontal=True, reason="narrow", room=13, need=18, asked=16, written=0)
     (finding,) = findings_from_observations([_slide(0, [narrow])], _spec(["A"]))
-    assert "16 of 16 values are not written - the rows stand 13px apart and even the smallest value needs 18px across them" in finding.message
+    assert (
+        "16 of 16 values are not written - the rows stand 13px apart and even the smallest value needs 18px across them"
+        in finding.message
+    )
     assert finding.message.endswith(layout._HORIZONTAL_VALUES_REMEDIES["narrow"])
     assert "Set value_label_fit stagger" in finding.message and "more height" in finding.message
     assert "more width" not in finding.message and "turned on its side" not in finding.message
@@ -1214,14 +1248,24 @@ def test_a_butterfly_is_told_its_rows_lack_height_or_its_two_sides_width_never_a
     height; sides too narrow for the values past their bars (``short``) more
     width or the spine's column - never ``value_label_fit``, which it ignores."""
     shape = {"chart": 1, "series": 2, "categories": 7}
-    narrow = _values(chart_kind="butterfly", horizontal=True, reason="narrow", room=14, need=18, asked=14, written=0, **shape)
+    narrow = _values(
+        chart_kind="butterfly", horizontal=True, reason="narrow", room=14, need=18, asked=14, written=0, **shape
+    )
     (finding,) = findings_from_observations([_slide(0, [narrow])], _spec(["A"]))
     assert "values hidden on chart 1 (butterfly, 2 series x 7 categories)" in finding.message
-    assert "14 of 14 values are not written - the rows stand 14px apart and even the smallest value needs 18px across them" in finding.message
+    assert (
+        "14 of 14 values are not written - the rows stand 14px apart and even the smallest value needs 18px across them"
+        in finding.message
+    )
     assert finding.message.endswith(layout._BUTTERFLY_VALUES_REMEDIES["narrow"])
-    short = _values(chart_kind="butterfly", horizontal=True, reason="short", room=61, need=96, asked=14, written=0, **shape)
+    short = _values(
+        chart_kind="butterfly", horizontal=True, reason="short", room=61, need=96, asked=14, written=0, **shape
+    )
     (finding,) = findings_from_observations([_slide(0, [short])], _spec(["A"]))
-    assert "its two sides keep 61px for their bars once the values past them take their room, and need 96px" in finding.message
+    assert (
+        "its two sides keep 61px for their bars once the values past them take their room, and need 96px"
+        in finding.message
+    )
     assert finding.message.endswith(layout._BUTTERFLY_VALUES_REMEDIES["short"])
     assert "spine left" in finding.message
     for message in (layout._BUTTERFLY_VALUES_REMEDIES["narrow"], layout._BUTTERFLY_VALUES_REMEDIES["short"]):
@@ -1249,12 +1293,18 @@ def test_segments_a_stack_kept_upright_are_offered_the_stagger_first():
     stack is not tried, so the finding says so and offers ``stagger``, which
     writes it there; under ``stagger`` that room was tried and is taken."""
     upright = _thin_message(fit="upright", horizontal=True, wider=True)
-    assert "kept at the size asked (value_label_fit upright), segments of the stacks are too thin to hold their value:" in upright
+    assert (
+        "kept at the size asked (value_label_fit upright), segments of the stacks are too thin to hold their value:"
+        in upright
+    )
     assert "room past their stack is taken" not in upright
     assert ". Set value_label_fit stagger to write them past their stack, with a leader, at this size." in upright
     assert "Give the chart more width (a full-width row instead of a column): every value is written there." in upright
     staggered = _thin_message(fit="stagger", horizontal=True)
-    assert "kept at the size asked (value_label_fit stagger), segments of the stacks are too thin to hold their value and the room past their stack is taken" in staggered
+    assert (
+        "kept at the size asked (value_label_fit stagger), segments of the stacks are too thin to hold their value and the room past their stack is taken"
+        in staggered
+    )
     assert "Set value_label_fit stagger" not in staggered
     # Without a fit, the wording is unchanged.
     assert "Set value_label_fit stagger" not in _thin_message()
@@ -1371,8 +1421,17 @@ def test_a_pie_hiding_values_names_its_smallest_slice_and_the_remedies_a_pie_has
     inside the slices; what is still left out is a small slice's. The finding
     names how small, the room it had and what it needed - never a bar's room."""
     outside = _values(
-        chart=1, chart_kind="pie", series=1, categories=6, asked=6, written=5, room=22, need=37, share=0.05,
-        placement="outside", legend_position="right",
+        chart=1,
+        chart_kind="pie",
+        series=1,
+        categories=6,
+        asked=6,
+        written=5,
+        room=22,
+        need=37,
+        share=0.05,
+        placement="outside",
+        legend_position="right",
     )
     (finding,) = findings_from_observations([_slide(0, [outside])], _spec(["Regions"]))
     assert finding.kind == "values" and finding.severity == "dense" and finding.amount == 1
@@ -1420,7 +1479,9 @@ def test_the_audit_reads_a_pies_shrunk_values_and_placement_off_the_facts():
         assert needle in canvas, needle
     figure = (PRESENTATION_DIR / "blocks" / "chart.tsx").read_text(encoding="utf-8")
     # The block's own word - or a classed map's default, right - while a legend is drawn.
-    assert "const placed = legendDrawn && (block.legend_position || position !== \"top\") ? position : undefined;" in figure
+    assert (
+        'const placed = legendDrawn && (block.legend_position || position !== "top") ? position : undefined;' in figure
+    )
     assert "data-legend-position={placed}" in figure
 
 
@@ -2243,7 +2304,9 @@ def test_a_block_that_sets_its_size_is_held_by_the_fit_and_reported_when_let_go(
     grid_rules = re.findall(r"\.deck-root \.deck-metrics[^{]*\{([^}]*)\}", css)
     for body in grid_rules:
         for declaration in body.split(";"):
-            sized = re.search(r"^\s*(font-size|padding|gap|width|min-width|height|margin-top|margin-bottom)\s*:", declaration)
+            sized = re.search(
+                r"^\s*(font-size|padding|gap|width|min-width|height|margin-top|margin-bottom)\s*:", declaration
+            )
             if sized and not re.search(r":\s*0\s*$", declaration):
                 assert "var(--deck-metric-" in declaration, declaration
 

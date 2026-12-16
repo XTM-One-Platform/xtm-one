@@ -66,9 +66,10 @@ def _user(role: str = "user") -> User:
 
 async def _seed(sessionmaker) -> dict:
     async with sessionmaker() as db:
-        users = {name: _user("admin" if name == "admin" else "user") for name in (
-            "owner", "admin", "stranger", "config", "read_only", "member"
-        )}
+        users = {
+            name: _user("admin" if name == "admin" else "user")
+            for name in ("owner", "admin", "stranger", "config", "read_only", "member")
+        }
         db.add_all(users.values())
         await db.flush()
         group = Group(id=uuid.uuid4(), name=f"Billing {uuid.uuid4().hex[:6]}")
@@ -87,7 +88,12 @@ async def _seed(sessionmaker) -> dict:
         await db.flush()
         await create_skill_version(db, skill, author_id=users["owner"].id, commit_message="Initial")
         assignment = Assignment(
-            id=uuid.uuid4(), agent_id=agent.id, user_id=users["owner"].id, name="Nightly", trigger_type="manual", prompt=BASE
+            id=uuid.uuid4(),
+            agent_id=agent.id,
+            user_id=users["owner"].id,
+            name="Nightly",
+            trigger_type="manual",
+            prompt=BASE,
         )
         db.add(assignment)
         await db.commit()
@@ -144,10 +150,17 @@ async def test_who_decides_a_change(proposal_type):
                 user = await db.get(User, seeded[name].id)
                 return proposals.approval_error(handler, target, user, await get_user_group_ids(db, user.id)) is None
 
-        decides = {name: await _decides(name) for name in ("owner", "config", "member", "read_only", "stranger", "admin")}
+        decides = {
+            name: await _decides(name) for name in ("owner", "config", "member", "read_only", "stranger", "admin")
+        }
         # No administrator bypass on a private target (B11).
         assert decides == {
-            "owner": True, "config": True, "member": True, "read_only": False, "stranger": False, "admin": False
+            "owner": True,
+            "config": True,
+            "member": True,
+            "read_only": False,
+            "stranger": False,
+            "admin": False,
         }
 
         async with sessionmaker() as db:
@@ -159,7 +172,11 @@ async def test_who_decides_a_change(proposal_type):
         assert await _decides("config") is False
 
         async with sessionmaker() as db:
-            for model, row_id in ((AgentSkill, seeded["skill"].id), (Agent, seeded["agent"].id), (Assignment, seeded["assignment"].id)):
+            for model, row_id in (
+                (AgentSkill, seeded["skill"].id),
+                (Agent, seeded["agent"].id),
+                (Assignment, seeded["assignment"].id),
+            ):
                 (await db.get(model, row_id)).is_company_managed = True
             await db.commit()
         # Company-managed: administrators, and nobody else.
@@ -179,7 +196,11 @@ async def test_an_approved_change_is_applied_audited_and_rolled_back_on_a_live_r
         async with sessionmaker() as db:
             target_id = _target_id(seeded, proposal_type)
             audited = set((await db.execute(select(AuditLog.action).where(AuditLog.entity_id == target_id))).scalars())
-            versions = int(await db.scalar(select(func.count()).select_from(SkillVersion).where(SkillVersion.skill_id == target_id)))
+            versions = int(
+                await db.scalar(
+                    select(func.count()).select_from(SkillVersion).where(SkillVersion.skill_id == target_id)
+                )
+            )
         assert "update" in audited
         assert versions == (2 if proposal_type == "skill" else 0)
 
@@ -404,7 +425,9 @@ async def test_a_measured_skill_change_queues_its_re_evaluation(monkeypatch, bas
         assert await _text(sessionmaker, seeded, "skill") == BASE
         async with sessionmaker() as db:
             kinds = set(
-                (await db.execute(select(AuditLog.entity_type).where(AuditLog.entity_id == seeded["skill"].id))).scalars()
+                (
+                    await db.execute(select(AuditLog.entity_type).where(AuditLog.entity_id == seeded["skill"].id))
+                ).scalars()
             )
             if copy is not None:
                 # Read: the purge may take the copy at its expiry.

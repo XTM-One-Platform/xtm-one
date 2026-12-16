@@ -61,10 +61,7 @@ def upgrade() -> None:
         # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
         set_lock_timeout(conn)
         # 4. Guarded, constant-default (metadata-only) DDL.
-        op.execute(
-            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} "
-            "VARCHAR(10) NOT NULL DEFAULT 'auto'"
-        )
+        op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} VARCHAR(10) NOT NULL DEFAULT 'auto'")
 
 
 def downgrade() -> None:

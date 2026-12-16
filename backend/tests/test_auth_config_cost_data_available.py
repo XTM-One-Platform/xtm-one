@@ -36,9 +36,7 @@ def _make_client(monkeypatch, cost_data_available: bool) -> TestClient:
 
 
 @pytest.mark.parametrize("cost_data_available", [True, False])
-def test_auth_config_cost_data_available_reflects_setting(
-    monkeypatch, cost_data_available: bool
-):
+def test_auth_config_cost_data_available_reflects_setting(monkeypatch, cost_data_available: bool):
     client = _make_client(monkeypatch, cost_data_available)
     resp = client.get("/api/v1/auth/config")
     assert resp.status_code == 200

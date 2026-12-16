@@ -138,7 +138,9 @@ def test_a_small_limit_never_cuts_what_the_runner_returns_inline(monkeypatch, li
 
 def test_the_read_sizes_mirror_the_runner():
     """The two sizes delivery reasons with are the runner's own constants."""
-    source = (Path(__file__).resolve().parents[2] / "apps" / "runner" / "src" / "capabilities" / "files.rs").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "apps" / "runner" / "src" / "capabilities" / "files.rs").read_text(
+        encoding="utf-8"
+    )
 
     def constant(name: str) -> int:
         match = re.search(rf"const {name}: \w+ = ([\d_]+);", source)
@@ -227,9 +229,7 @@ async def test_the_security_audit_reports_strict_confinement_and_bounded_reads_a
     monkeypatch.setattr(security_audit.settings, "runner_max_result_bytes", 25_000_000)
     monkeypatch.setattr(security_audit.settings, "runner_strict_path_confinement", True)
     findings: list[security_audit.AuditFinding] = []
-    await security_audit._check_runners(
-        _AllowListDb((["/srv/data"], FILE_OPS), (None, FILE_OPS)), findings
-    )
+    await security_audit._check_runners(_AllowListDb((["/srv/data"], FILE_OPS), (None, FILE_OPS)), findings)
     assert _ids(findings) == ["tools.runner_reads_bounded", "tools.runner_path_confinement_strict"]
     assert {finding.severity for finding in findings} == {"pass"}
     assert "(1 runner(s))" in findings[1].title
@@ -258,9 +258,7 @@ async def test_the_security_audit_is_silent_without_an_active_runner(monkeypatch
 
 @pytest.mark.parametrize("limit", [0, -1, -5])
 @pytest.mark.asyncio
-async def test_a_limit_of_zero_or_less_refuses_a_file_result_without_reading_it_all(
-    monkeypatch, limit
-):
+async def test_a_limit_of_zero_or_less_refuses_a_file_result_without_reading_it_all(monkeypatch, limit):
     from fastapi import HTTPException
 
     from app.api.v1 import runners as runners_api
@@ -389,10 +387,7 @@ async def test_the_security_audit_states_the_bound_a_read_really_has(monkeypatch
     [finding] = [f for f in findings if f.id == "tools.runner_reads_bounded"]
     assert f"RUNNER_MAX_RESULT_BYTES is {limit:,}" in finding.description
     if limit < RUNNER_INLINE_TEXT_BYTES:
-        assert (
-            f"never asks a runner for more than {RUNNER_INLINE_TEXT_BYTES:,} bytes"
-            in finding.description
-        )
+        assert f"never asks a runner for more than {RUNNER_INLINE_TEXT_BYTES:,} bytes" in finding.description
     else:
         assert "never asks a runner for more," in finding.description
         assert "inline" not in finding.description

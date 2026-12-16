@@ -699,9 +699,7 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     }
 
 
-async def findings_by_day(
-    db: AsyncSession, organization_id: uuid.UUID, *, since: datetime
-) -> list[dict[str, Any]]:
+async def findings_by_day(db: AsyncSession, organization_id: uuid.UUID, *, since: datetime) -> list[dict[str, Any]]:
     """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
 
     One aggregate, no finding row: rows ``{day, kind, provider, count, closed}``, ``day`` the ISO UTC midnight. Every

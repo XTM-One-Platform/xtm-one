@@ -113,9 +113,7 @@ async def test_a_chain_that_loops_back_to_its_root_ends_and_never_lists_the_root
         child = await _run(session, user, parent=root.id)
         grandchild = await _run(session, user, parent=child.id)
         await session.execute(
-            update(AssignmentRun)
-            .where(AssignmentRun.id == root.id)
-            .values(parent_run_id=grandchild.id)
+            update(AssignmentRun).where(AssignmentRun.id == root.id).values(parent_run_id=grandchild.id)
         )
         await session.commit()
         # A walk that never ends is a statement the database has to cut.
@@ -137,13 +135,9 @@ async def test_a_caller_is_listed_only_the_rows_they_could_open():
         below_private = await _run(session, owner, parent=private.id, company=True)
         await session.commit()
 
-        seen_by_stranger = await get_run_descendants(
-            str(root.id), _caller(stranger), session
-        )
+        seen_by_stranger = await get_run_descendants(str(root.id), _caller(stranger), session)
         seen_by_owner = await get_run_descendants(str(root.id), _caller(owner), session)
-        seen_by_admin = await get_run_descendants(
-            str(root.id), _caller(stranger, admin=True), session
-        )
+        seen_by_admin = await get_run_descendants(str(root.id), _caller(stranger, admin=True), session)
 
         everything = {str(shared.id), str(private.id), str(below_private.id)}
         assert {row.id for row in seen_by_stranger} == {str(shared.id), str(below_private.id)}
@@ -192,9 +186,7 @@ async def test_the_badges_count_a_looping_tree_once():
         child = await _run(session, user, parent=root.id)
         grandchild = await _run(session, user, parent=child.id)
         await session.execute(
-            update(AssignmentRun)
-            .where(AssignmentRun.id == root.id)
-            .values(parent_run_id=grandchild.id)
+            update(AssignmentRun).where(AssignmentRun.id == root.id).values(parent_run_id=grandchild.id)
         )
         await session.commit()
         await session.execute(text("SET statement_timeout = '10s'"))

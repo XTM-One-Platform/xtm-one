@@ -113,9 +113,14 @@ def _offer(resources: CallerResources, kb_rows: Sequence[tuple[str, str, list]])
         "KNOWLEDGE_BASES (id: name): "
         + ("; ".join(f"{kb_id}: {_item(name)}" for kb_id, name, _tags in kb_rows[:40]) or "none"),
         "MCP_TOOLS (server id: server, tool): "
-        + ("; ".join(f"{sid}: {_item(name)}, {_item(tool)}" for sid, name, tool, _arg in resources.mcp_tools) or "none"),
-        "This person " + ("has" if resources.virustotal else "has NO") + " VirusTotal and "
-        + ("can" if resources.opencti else "can NOT") + " read an OpenCTI: a source they lack is still allowed "
+        + (
+            "; ".join(f"{sid}: {_item(name)}, {_item(tool)}" for sid, name, tool, _arg in resources.mcp_tools) or "none"
+        ),
+        "This person "
+        + ("has" if resources.virustotal else "has NO")
+        + " VirusTotal and "
+        + ("can" if resources.opencti else "can NOT")
+        + " read an OpenCTI: a source they lack is still allowed "
         "(whoever runs the pack uses their own), but say so in the reply.",
     ]
     return "\n".join(lines)
@@ -132,11 +137,8 @@ def build_messages(
     system = (
         "You build Deep Investigation packs for threat-intelligence analysts on XTM One: a method as ordered "
         "steps, each read from sources. Change only what the person asks; keep the rest of the current pack as "
-        "it is. Reply with ONLY a JSON object {\"reply\": str (one or two sentences on what you changed), "
-        "\"pack\": PACK}, no fences, no prose.\n\n"
-        + _schema_lines()
-        + "\n\n"
-        + _offer(resources, kb_rows)
+        'it is. Reply with ONLY a JSON object {"reply": str (one or two sentences on what you changed), '
+        '"pack": PACK}, no fences, no prose.\n\n' + _schema_lines() + "\n\n" + _offer(resources, kb_rows)
     )
     messages = [ChatMessage(role="system", content=system)]
     for turn in list(history)[-MAX_HISTORY:]:

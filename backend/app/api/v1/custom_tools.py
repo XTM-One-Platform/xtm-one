@@ -145,17 +145,13 @@ def _to_response(
         source_commit_sha=tool.source_commit_sha if source else None,
         source_url=tool_web_url(source, tool) if source else None,
         call_count=tool.call_count or 0,
-        last_called_at=(
-            tool.last_called_at.isoformat() if tool.last_called_at else None
-        ),
+        last_called_at=(tool.last_called_at.isoformat() if tool.last_called_at else None),
         created_at=tool.created_at.isoformat(),
         updated_at=tool.updated_at.isoformat(),
     )
 
 
-async def _sources_of(
-    db: AsyncSession, tools: list[CustomTool]
-) -> dict[uuid.UUID, CustomToolSource]:
+async def _sources_of(db: AsyncSession, tools: list[CustomTool]) -> dict[uuid.UUID, CustomToolSource]:
     """The repository sources of *tools*, by id (one query)."""
     ids = {t.source_id for t in tools if t.source_id}
     if not ids:
@@ -193,9 +189,7 @@ async def list_custom_tools(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            CustomTool, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(CustomTool, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     tools = result.scalars().all()
     names = await resolve_owner_names(db, tools)
@@ -232,9 +226,7 @@ async def create_custom_tool(
     # (``requires_ai=False``) runs one from a deterministic flow, so blocking
     # authoring left a non-AI flow unrepairable with AI off (FR-014).
     # The licence question is unchanged; only the AI-state refusal is dropped.
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed tools"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed tools")
     test_cases, test_code = _validated_tests(body.test_cases, body.test_code)
 
     tool = CustomTool(
@@ -271,8 +263,7 @@ async def create_custom_tool(
             "is_company_managed": tool.is_company_managed,
             "tags": tool.tags or [],
             "hide_from_chat": tool.hide_from_chat,
-            "has_input_schema": tool.input_schema is not None
-            and bool(tool.input_schema),
+            "has_input_schema": tool.input_schema is not None and bool(tool.input_schema),
         },
     )
     await db.commit()
@@ -294,14 +285,10 @@ async def get_custom_tool(
 ):
     """Get a single custom tool (must be own, group-shared, company-managed, or admin)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    tool = await get_user_custom_tool(
-        db, user.id, tool_id, user_group_ids, is_admin=user.is_admin
-    )
+    tool = await get_user_custom_tool(db, user.id, tool_id, user_group_ids, is_admin=user.is_admin)
     owner_name = None
     if tool.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == tool.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == tool.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         tool,
@@ -333,9 +320,7 @@ async def list_custom_tool_skills(
         .join(AgentSkill, AgentSkill.id == AgentSkillPackageOrigin.skill_id)
         .where(
             AgentSkillPackageOrigin.custom_tool_id == tool.id,
-            user_visible_filter(
-                AgentSkill, user.id, user_group_ids, is_admin=user.is_admin
-            ),
+            user_visible_filter(AgentSkill, user.id, user_group_ids, is_admin=user.is_admin),
         )
         .order_by(AgentSkill.name.asc(), AgentSkillPackageOrigin.resource_path.asc())
     )
@@ -475,9 +460,7 @@ async def update_custom_tool(
     await db.refresh(tool)
     owner_name = None
     if tool.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == tool.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == tool.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         tool,
@@ -497,9 +480,7 @@ async def delete_custom_tool(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a custom tool (creator or admin only)."""
-    tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="delete", entity_label="Custom tool"
-    )
+    tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="delete", entity_label="Custom tool")
     await assert_custom_tool_not_package_origin(db, tool.id, action="deleted")
     if locked := await source_managed_custom_tool_error(db, tool, action="deleted"):
         raise HTTPException(status_code=403, detail=f"{locked}.")
@@ -519,9 +500,7 @@ async def delete_custom_tool(
     # Purge stale references from all agents' custom_tool_ids (pre-filtered by
     # a text ``contains`` so only rows mentioning the id are loaded).
     tid = str(tool.id)
-    agents_result = await db.execute(
-        select(Agent).where(cast(Agent.custom_tool_ids, Text).contains(tid))
-    )
+    agents_result = await db.execute(select(Agent).where(cast(Agent.custom_tool_ids, Text).contains(tid)))
     for agent in agents_result.scalars().all():
         if agent.custom_tool_ids and tid in agent.custom_tool_ids:
             agent.custom_tool_ids = [v for v in agent.custom_tool_ids if v != tid]
@@ -550,9 +529,7 @@ async def upload_tool_test_file(
     )
 
     # Verify access to the tool
-    tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="test", entity_label="Custom tool"
-    )
+    tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="test", entity_label="Custom tool")
     await assert_custom_tool_not_package_origin(db, tool.id)
 
     data = await file.read()
@@ -626,9 +603,7 @@ async def lint_custom_tool_code(
     try:
         return await lint_tool_code(language, body.code or "")
     except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @router.post("/generate-code", response_model=GenerateCodeResponse)
@@ -698,9 +673,7 @@ async def test_custom_tool(
             detail=CUSTOM_TOOLS_DISABLED_MSG,
         )
 
-    tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="test", entity_label="Custom tool"
-    )
+    tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="test", entity_label="Custom tool")
 
     if not tool.js_function:
         return {"status": "error", "message": "No function defined"}
@@ -777,9 +750,7 @@ async def cleanup_tool_test_files(
 
     logger = logging.getLogger(__name__)
 
-    tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="test", entity_label="Custom tool"
-    )
+    tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="test", entity_label="Custom tool")
     await assert_custom_tool_not_package_origin(db, tool.id)
 
     file_ids: list[str] = (body or {}).get("file_ids", [])
@@ -825,9 +796,7 @@ async def run_custom_tool_tests(
     if security_option("disable_custom_tools"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=CUSTOM_TOOLS_DISABLED_MSG)
     body = body or RunCustomToolTestsRequest()
-    tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="test", entity_label="Custom tool"
-    )
+    tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="test", entity_label="Custom tool")
     if not tool.js_function:
         raise HTTPException(status_code=422, detail="The tool has no code to test.")
 
@@ -855,9 +824,7 @@ async def run_custom_tool_tests(
     )
     # A partial run (some cases picked) is not the tool's test status.
     if body.case_names is None and body.include_code_tests:
-        tool = await get_manageable_entity(
-            db, CustomTool, user, tool_id, action="test", entity_label="Custom tool"
-        )
+        tool = await get_manageable_entity(db, CustomTool, user, tool_id, action="test", entity_label="Custom tool")
         store_test_report(tool, report)
         await db.commit()
     return report
@@ -874,7 +841,12 @@ async def detach_custom_tool(
     editable tool, and the source no longer creates or updates it."""
     user_group_ids = await get_user_group_ids(db, user.id)
     tool = await get_manageable_entity(
-        db, CustomTool, user, tool_id, action="edit", entity_label="Custom tool",
+        db,
+        CustomTool,
+        user,
+        tool_id,
+        action="edit",
+        entity_label="Custom tool",
         user_group_ids=user_group_ids,
     )
     source = await _source_of(db, tool)
@@ -944,11 +916,7 @@ async def export_custom_tool(
     safe_name = tool.name.lower().replace(" ", "-")
     return JSONResponse(
         content=bundle,
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"custom-tool-{safe_name}.json"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"custom-tool-{safe_name}.json")},
     )
 
 
@@ -966,13 +934,9 @@ async def import_custom_tool(
 ):
     """Import a custom tool from an export bundle."""
     if body.version != 1:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export version: {body.version}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export version: {body.version}")
     if body.export_type != "custom_tool":
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export type: {body.export_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export type: {body.export_type}")
 
     data = body.custom_tool
     if not data.get("name"):

@@ -364,9 +364,7 @@ async def test_upload_from_source_file_id_forwards_original_bytes(monkeypatch):
     assert captured["file_name"] == "threat-report.pdf"
     assert captured["mime_type"] == "application/pdf"
     inside, outside = fenced_and_open(result.content)
-    assert outside == (
-        "File 'up-1' uploaded successfully.\n  Entity: report--123\n  Status: complete\n"
-    )
+    assert outside == ("File 'up-1' uploaded successfully.\n  Entity: report--123\n  Status: complete\n")
     assert inside.splitlines()[2:-1] == [
         "[source: OpenCTI file details]",
         "Name: threat-report.pdf",
@@ -540,9 +538,7 @@ async def test_upload_source_file_id_normalizes_pdf_name(monkeypatch):
 
     monkeypatch.setattr(pdf_render, "render_text_to_pdf", _fail_render)
 
-    executor = _executor_with_file(
-        filename="auditor.pdf", content_type="application/pdf"
-    )
+    executor = _executor_with_file(filename="auditor.pdf", content_type="application/pdf")
     result = await executor.execute_tool(
         ToolCall(
             id="u6",

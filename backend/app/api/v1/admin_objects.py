@@ -157,16 +157,12 @@ def _runner_details(now: datetime) -> dict[str, ColumnElement]:
 
 def _run_name() -> ColumnElement:
     """A run is named after its assignment; a run with none (a chat handover) by its kind."""
-    assignment_name = (
-        select(Assignment.name).where(Assignment.id == AssignmentRun.assignment_id).scalar_subquery()
-    )
+    assignment_name = select(Assignment.name).where(Assignment.id == AssignmentRun.assignment_id).scalar_subquery()
     return func.coalesce(assignment_name, literal("Assignment run"))
 
 
 def _flow_run_name() -> ColumnElement:
-    return func.coalesce(
-        select(Flow.name).where(Flow.id == FlowRun.flow_id).scalar_subquery(), literal("Flow run")
-    )
+    return func.coalesce(select(Flow.name).where(Flow.id == FlowRun.flow_id).scalar_subquery(), literal("Flow run"))
 
 
 def _last_transition(model: type) -> Callable[[], ColumnElement]:
@@ -180,9 +176,7 @@ def _entity_select(arm: EntityArm, *, now: datetime | None = None):
     unknown = set(details) - set(DETAIL_COLUMNS)
     if unknown:
         raise ValueError(f"{arm.label}: unknown detail columns {sorted(unknown)}")
-    company_managed = (
-        model.is_company_managed if hasattr(model, "is_company_managed") else cast(false(), Boolean)
-    )
+    company_managed = model.is_company_managed if hasattr(model, "is_company_managed") else cast(false(), Boolean)
     columns = [
         model.id.cast(String).label("id"),
         (arm.name() if arm.name else getattr(model, arm.name_column)).label("name"),
@@ -244,9 +238,7 @@ ENTITY_MAP: dict[str, EntityArm] = {
     "evaluation": EntityArm(Evaluation, "evaluation", enabled=evaluation_enabled),
     # Disabled custom variables (Settings > Access and security, or
     # ``DISABLE_CUSTOM_VARIABLES``, which wins) refuse every variable route.
-    "variable": EntityArm(
-        Variable, "variable", enabled=lambda: not security_option("disable_custom_variables")
-    ),
+    "variable": EntityArm(Variable, "variable", enabled=lambda: not security_option("disable_custom_variables")),
     "channel_bot": EntityArm(ChannelBot, "channel_bot"),
     # More arms: what an admin asks about once configuration is
     # found - the work it produced and the places it lives.
@@ -326,11 +318,7 @@ ENTITY_MAP: dict[str, EntityArm] = {
 
 def active_entity_arms() -> dict[str, EntityArm]:
     """The arms offered on this deployment."""
-    return {
-        key: arm
-        for key, arm in ENTITY_MAP.items()
-        if arm.enabled is None or arm.enabled()
-    }
+    return {key: arm for key, arm in ENTITY_MAP.items() if arm.enabled is None or arm.enabled()}
 
 
 def objects_union(arms: list[EntityArm], *, now: datetime):
@@ -398,9 +386,7 @@ def _narrowed(sub, *, search: str | None, user_id: str | None, status: str | Non
 async def list_platform_objects(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-    search: str | None = Query(
-        None, description="Filter by name (case-insensitive substring)"
-    ),
+    search: str | None = Query(None, description="Filter by name (case-insensitive substring)"),
     object_type: str | None = Query(None, description="Filter by entity type, one or several comma-separated"),
     user_id: str | None = Query(None, description="Filter by owner user ID, one or several comma-separated"),
     status: str | None = Query(None, description="Filter by status, one or several comma-separated"),

@@ -85,10 +85,7 @@ def test_gfm_table_renders_as_html_table():
 def test_html_fenced_code_table_stays_code_while_plain_table_renders():
     """A pipe table inside a fenced code block is kept as literal code; a table
     outside the fence still renders as a real HTML table."""
-    body = (
-        "```\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```\n\n"
-        "| Framework | Status |\n| --- | --- |\n| SOC 2 | Ready |\n"
-    )
+    body = "```\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```\n\n| Framework | Status |\n| --- | --- |\n| SOC 2 | Ready |\n"
     html = markdown_to_teams_html(body)
     # In-fence table preserved verbatim as code.
     assert "<pre>" in html and "<code>" in html
@@ -129,11 +126,7 @@ def test_agent_authored_html_table_is_preserved():
 
 def test_agent_authored_html_table_is_still_sanitized():
     """Pass-through HTML is still made safe (scripts / handlers stripped)."""
-    agent_html = (
-        "<table><tr><td>ok</td></tr></table>"
-        "<script>alert('xss')</script>"
-        '<a href="javascript:alert(1)">x</a>'
-    )
+    agent_html = "<table><tr><td>ok</td></tr></table><script>alert('xss')</script><a href=\"javascript:alert(1)\">x</a>"
     content = build_graph_chat_body(agent_html, content_type="html")["content"]
     assert "<table" in content  # legitimate structure kept
     assert "<script" not in content.lower()
@@ -187,9 +180,7 @@ def test_no_literal_markdown_characters_in_visible_html():
 
 def test_links_preserved_exactly_including_query_string():
     html = markdown_to_teams_html(DIGEST_MARKDOWN)
-    assert "https://drata.example.com/d?tab=controls&view=all" in html.replace(
-        "&amp;", "&"
-    )
+    assert "https://drata.example.com/d?tab=controls&view=all" in html.replace("&amp;", "&")
 
 
 def test_existing_html_passes_through_without_double_conversion():
@@ -292,11 +283,7 @@ def test_empty_body_returns_empty_string():
 
 
 def test_script_and_event_handlers_are_stripped():
-    body = (
-        "Hello <script>alert('xss')</script>"
-        '<img src=x onerror="alert(1)">'
-        '<a href="javascript:alert(2)">click</a>'
-    )
+    body = 'Hello <script>alert(\'xss\')</script><img src=x onerror="alert(1)"><a href="javascript:alert(2)">click</a>'
     html = markdown_to_teams_html(body)
     assert "<script" not in html.lower()
     assert "alert('xss')" not in html
@@ -474,10 +461,7 @@ def test_assume_html_true_does_not_force_passthrough_for_markdown():
 def test_real_html_with_html_content_type_still_passes_through():
     """The genuine agent-authored-HTML case is unaffected: real HTML (block
     tags present) is still preserved intact, only sanitized."""
-    agent_html = (
-        "<h2>Report</h2><p><strong>Bold</strong></p>"
-        "<table><tr><td>cell</td></tr></table>"
-    )
+    agent_html = "<h2>Report</h2><p><strong>Bold</strong></p><table><tr><td>cell</td></tr></table>"
     content = build_graph_chat_body(agent_html, content_type="html")["content"]
     assert "<h2>Report</h2>" in content
     assert "<td>cell</td>" in content
@@ -662,10 +646,7 @@ def test_entity_encoded_html_via_graph_body_helper():
 # Autolink - bare URLs and backtick-wrapped URLs become clickable <a>
 # ---------------------------------------------------------------------------
 
-_NOTION_URL = (
-    "https://app.notion.com/p/Communication-Customers-Communication-Hub-"
-    "3cd8fce17f2a811ca9cfe8db5c3cee89"
-)
+_NOTION_URL = "https://app.notion.com/p/Communication-Customers-Communication-Hub-3cd8fce17f2a811ca9cfe8db5c3cee89"
 
 
 def test_bare_https_url_becomes_anchor():
@@ -686,9 +667,7 @@ def test_backtick_wrapped_url_is_a_link_not_code():
 
 
 def test_existing_markdown_link_keeps_label():
-    html = markdown_to_teams_html(
-        "Review the [compliance dashboard](https://drata.example.com/d?tab=controls)."
-    )
+    html = markdown_to_teams_html("Review the [compliance dashboard](https://drata.example.com/d?tab=controls).")
     assert '<a href="https://drata.example.com/d?tab=controls"' in html
     assert "compliance dashboard" in html
     # Destination is not rewritten as the link text.
@@ -779,10 +758,7 @@ def test_mixed_escaped_wrapper_and_fenced_sample_keeps_fence_encoded():
 
 def test_mixed_escaped_wrapper_and_inline_code_keeps_span_encoded():
     """An inline-code mention of escaped tags survives the decode pass."""
-    body = (
-        "&lt;p&gt;Wrap paragraphs explicitly.&lt;/p&gt; "
-        "Mention `&lt;b&gt;bold&lt;/b&gt;` in backticks."
-    )
+    body = "&lt;p&gt;Wrap paragraphs explicitly.&lt;/p&gt; Mention `&lt;b&gt;bold&lt;/b&gt;` in backticks."
     assert looks_like_escaped_html_teams(body)
 
     html = markdown_to_teams_html(body)
@@ -794,10 +770,7 @@ def test_mixed_escaped_wrapper_and_inline_code_keeps_span_encoded():
 
 def test_mixed_double_encoded_wrapper_keeps_fenced_sample_encoded():
     """Two decode passes still never touch a fenced code sample."""
-    body = (
-        _html.escape("&lt;p&gt;Header paragraph.&lt;/p&gt;")
-        + "\n```\n&lt;p&gt;sample&lt;/p&gt;\n```\n"
-    )
+    body = _html.escape("&lt;p&gt;Header paragraph.&lt;/p&gt;") + "\n```\n&lt;p&gt;sample&lt;/p&gt;\n```\n"
     assert looks_like_escaped_html_teams(body)
 
     html = markdown_to_teams_html(body)
@@ -879,14 +852,7 @@ def test_block_layout_is_idempotent():
 # Bold lead-ins followed by lists, with or without a stray tag
 # ---------------------------------------------------------------------------
 
-_BOLD_LEAD_REPLY = (
-    "Short answer: one sentence.\n"
-    "**Heading one**\n"
-    "- item a\n"
-    "- item b\n"
-    "**Heading two**\n"
-    "- item c"
-)
+_BOLD_LEAD_REPLY = "Short answer: one sentence.\n**Heading one**\n- item a\n- item b\n**Heading two**\n- item c"
 
 
 def _assert_bold_lead_html(html: str) -> None:
@@ -915,8 +881,7 @@ def test_html_bold_lead_lines_and_lists_render_as_lists():
 
 
 _STRAY_TAG_SENTENCE = (
-    "Short answer: lists in emails are real <ul> and <li> elements, "
-    "not dashes, and every paragraph is a <p>."
+    "Short answer: lists in emails are real <ul> and <li> elements, not dashes, and every paragraph is a <p>."
 )
 
 
@@ -1017,10 +982,7 @@ def test_inline_code_dash_then_bold_leads_and_lists_keep_their_structure():
 def test_block_tag_named_in_prose_does_not_swallow_the_rest_of_the_message():
     # One "<li>" and no "</li>": left live, nh3 closed it at the very end and
     # Teams showed every later paragraph inside one bullet.
-    body = (
-        "Lists as plain <li> with no spacing. Whether that renders well depends "
-        "on the thread.\n\n" + _PROSE_TAG_TAIL
-    )
+    body = "Lists as plain <li> with no spacing. Whether that renders well depends on the thread.\n\n" + _PROSE_TAG_TAIL
 
     for html in (
         markdown_to_teams_html(body),
@@ -1047,9 +1009,7 @@ def test_block_tag_named_in_plain_prose_is_converted_not_passed_through():
 def test_balanced_tags_and_implicit_html_documents_stay_live():
     # Balanced markup is real HTML; a body opening with a tag keeps its
     # pass-through even when it leaves closing tags implicit.
-    assert "<ul><li>a</li><li>b</li></ul>" in markdown_to_teams_html(
-        "<p>Intro</p><ul><li>a</li><li>b</li></ul>"
-    )
+    assert "<ul><li>a</li><li>b</li></ul>" in markdown_to_teams_html("<p>Intro</p><ul><li>a</li><li>b</li></ul>")
     implicit = markdown_to_teams_html("<p>one<p>two")
     assert "&lt;p&gt;" not in implicit and "one" in implicit and "two" in implicit
     # A tag named in a code span stays code.

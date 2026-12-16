@@ -93,7 +93,7 @@ def holder_parts(holder: str | None) -> tuple[str | None, str | None]:
 def describe_holder(holder: str) -> str:
     """A holder in words, for a skipped run's summary or a log line."""
     if holder.startswith(ACCOUNT_HOLDER_PREFIX):
-        return f"the agent account {holder[len(ACCOUNT_HOLDER_PREFIX):]}"
+        return f"the agent account {holder[len(ACCOUNT_HOLDER_PREFIX) :]}"
     if holder == ASSIGNMENT_HOLDER:
         return "an assignment run of this agent"
     return holder

@@ -217,8 +217,15 @@ async def test_the_list_counts_each_fleets_effective_gates_in_two_reads(monkeypa
 
     built: list[str] = []
     monkeypatch.setattr(catalog, "build_tools_for_provider", lambda p: built.append(p) or [])
+
     def _fleet(**fields):
-        base = {"id": uuid.uuid4(), "is_builtin": False, "approval_pins": {}, "approval_gates": None, "documentation": None}
+        base = {
+            "id": uuid.uuid4(),
+            "is_builtin": False,
+            "approval_pins": {},
+            "approval_gates": None,
+            "documentation": None,
+        }
         return SimpleNamespace(**{**base, **fields})
 
     computed, computed_twin, empty = _fleet(), _fleet(), _fleet()
@@ -302,7 +309,12 @@ async def test_a_new_custom_fleet_starts_at_full_gates_with_the_computed_catalog
 
 
 def test_the_migration_moves_only_custom_fleets_that_declare_no_gate():
-    path = pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions" / "p10153fltpin1_add_fleet_approval_pins.py"
+    path = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "p10153fltpin1_add_fleet_approval_pins.py"
+    )
     spec = importlib.util.spec_from_file_location("p10153fltpin1", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

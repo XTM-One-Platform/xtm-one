@@ -39,9 +39,7 @@ async def _temp_database() -> AsyncIterator[async_sessionmaker]:
 
 async def _two_overlapping_configs(db):
     """Configs A (own key) and B (gateway), both advertising ``SHARED``."""
-    a = LLMProviderConfig(
-        provider="anthropic", api_key_enc="x", available_models=[SHARED]
-    )
+    a = LLMProviderConfig(provider="anthropic", api_key_enc="x", available_models=[SHARED])
     b = LLMProviderConfig(
         provider="anthropic",
         display_name="Gateway",
@@ -160,20 +158,22 @@ async def test_catalog_shrink_only_touches_choices_pinned_to_that_config():
         ps.fallback_model = SHARED
         ps.fallback_provider_id = a.id
         pinned = Agent(
-            name="pinned", llm_provider="anthropic",
-            llm_provider_id=a.id, llm_model=SHARED,
+            name="pinned",
+            llm_provider="anthropic",
+            llm_provider_id=a.id,
+            llm_model=SHARED,
         )
         dropped = Agent(
-            name="dropped", llm_provider="anthropic",
-            llm_provider_id=b.id, llm_model=SHARED,
+            name="dropped",
+            llm_provider="anthropic",
+            llm_provider_id=b.id,
+            llm_model=SHARED,
         )
         db.add_all([pinned, dropped])
         await db.flush()
 
         # B stops advertising the shared model; A still does.
-        await _cleanup_orphaned_model_references(
-            db, b.provider, {SHARED}, provider_id=b.id
-        )
+        await _cleanup_orphaned_model_references(db, b.provider, {SHARED}, provider_id=b.id)
 
         assert ps.fallback_model == SHARED
         assert ps.fallback_provider_id == a.id

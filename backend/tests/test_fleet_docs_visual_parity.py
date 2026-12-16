@@ -134,7 +134,9 @@ def test_a_small_fleet_gets_one_card_per_automation_in_words_switched_off_ones_w
     facts = [gen.automation_facts(a, "Lead") for a in assignments]
     cards = gen.trigger_cards(assignments, facts, 20)
     assert cards[0] == {"module": "schedule", "name": "Weekly review", "filter": "Every Monday at 08:00 (Europe/Paris)"}
-    assert cards[1]["name"] == "Off" and cards[1]["enabled"] is False, "a switched-off automation keeps its card (UX r1 B1)"
+    assert cards[1]["name"] == "Off" and cards[1]["enabled"] is False, (
+        "a switched-off automation keeps its card (UX r1 B1)"
+    )
     assert len(cards) == 2, "an unknown provider gets no card"
 
 
@@ -212,7 +214,9 @@ def test_a_duplicated_built_in_with_switched_off_automations_keeps_triggers_and_
 
 
 def test_prerequisites_derive_nothing_when_the_configuration_states_nothing() -> None:
-    assert gen.derived_prerequisites({"tools": [{"integrations": ["nowhere"]}], "automations": [{"enabled": True}]}) == []
+    assert (
+        gen.derived_prerequisites({"tools": [{"integrations": ["nowhere"]}], "automations": [{"enabled": True}]}) == []
+    )
 
 
 def test_an_enabled_automation_keeps_its_state_through_the_stored_dump() -> None:

@@ -132,9 +132,7 @@ def test_the_credit_is_the_legacy_line_or_the_split_fields_never_both():
 
 def test_the_credit_reads_as_one_line_in_the_order_it_is_drawn():
     assert quote_credit({"attribution": "Bruce Schneier"}) == "Bruce Schneier"
-    assert quote_credit(BLOCK_EXAMPLES["quote"]) == (
-        "Dana Whitlock, VP Security Operations, Contoso Financial"
-    )
+    assert quote_credit(BLOCK_EXAMPLES["quote"]) == ("Dana Whitlock, VP Security Operations, Contoso Financial")
     assert quote_credit({"organization": "Pilot team", "author": "SOC lead"}) == "SOC lead, Pilot team"
     assert quote_credit({"author": "  "}) is None
     assert quote_credit({}) is None
@@ -212,7 +210,11 @@ async def test_the_picture_labels_are_the_readers_facts_of_the_referenced_quote_
 
         def fact(file_id, filename, description):
             return pictures.PictureFacts(
-                file_id=file_id, filename=filename, content_type="image/png", size=1, origin="template asset",
+                file_id=file_id,
+                filename=filename,
+                content_type="image/png",
+                size=1,
+                origin="template asset",
                 description=description,
             )
 
@@ -239,10 +241,24 @@ def test_the_detail_payload_carries_the_picture_labels_and_the_list_shape_does_n
     from app.services.presentations import serialize_presentation
 
     deck = SimpleNamespace(
-        id=uuid.uuid4(), title="Deck", theme="dark", slide_count=1, revision=1, user_id=None,
-        conversation_id=None, assignment_run_id=None, template_container_id=None, is_company_managed=False,
-        shared_group_ids=None, shared_group_permissions=None, shared_user_ids=None, shared_user_permissions=None,
-        access_restricted=False, updated_by_user_id=None, created_at=None, updated_at=None,
+        id=uuid.uuid4(),
+        title="Deck",
+        theme="dark",
+        slide_count=1,
+        revision=1,
+        user_id=None,
+        conversation_id=None,
+        assignment_run_id=None,
+        template_container_id=None,
+        is_company_managed=False,
+        shared_group_ids=None,
+        shared_group_permissions=None,
+        shared_user_ids=None,
+        shared_user_permissions=None,
+        access_restricted=False,
+        updated_by_user_id=None,
+        created_at=None,
+        updated_at=None,
         spec={"title": "Deck", "slides": []},
     )
     labels = {LOGO: {"description": "Contoso Financial logo", "filename": "contoso.svg"}}
@@ -260,7 +276,9 @@ def test_a_picture_the_credit_does_not_name_is_never_announced_as_nothing():
     assert 'alt=""' not in view
     # Every slide host provides the labels, so the viewer and the export page agree.
     for host in ("PresentationDeck.tsx", "StaticSlide.tsx"):
-        assert "<DeckPictureLabelProvider value={presentation.picture_labels ?? NO_PICTURE_LABELS}>" in _read(host), host
+        assert "<DeckPictureLabelProvider value={presentation.picture_labels ?? NO_PICTURE_LABELS}>" in _read(host), (
+            host
+        )
     # The PPTX carries the alt the page announced.
     assert 'item.alt = el.getAttribute("alt").trim()' in EXTRACT_PRIMITIVES_JS
 
@@ -279,7 +297,9 @@ def test_the_editable_pptx_picture_carries_the_alt_the_page_announced():
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     geometry = (1920, 1080, 6350, 0.75)
     captures = {"x0-0": buffer.getvalue(), "x0-1": buffer.getvalue()}
-    _add_image(slide, {"id": "x0-0", "x": 0, "y": 0, "w": 40, "h": 40, "alt": "Contoso Financial logo"}, geometry, captures)
+    _add_image(
+        slide, {"id": "x0-0", "x": 0, "y": 0, "w": 40, "h": 40, "alt": "Contoso Financial logo"}, geometry, captures
+    )
     _add_image(slide, {"id": "x0-1", "x": 50, "y": 0, "w": 40, "h": 40}, geometry, captures)
     named, unnamed = (shape._element.nvPicPr.cNvPr for shape in slide.shapes)
     assert named.get("descr") == "Contoso Financial logo"
@@ -405,7 +425,7 @@ def test_a_hero_that_stepped_down_is_reported_at_the_size_it_is_drawn():
     assert "at size hero" not in finding.message
     assert "set size xl" in finding.message
     # The page says whether it stepped, read off the attribute `fitHeroQuote` writes.
-    assert "stepped: quote.dataset.quoteFit === \"step\"" in LAYOUT_AUDIT_JS
+    assert 'stepped: quote.dataset.quoteFit === "step"' in LAYOUT_AUDIT_JS
 
 
 def test_the_api_contract_names_every_finding_kind_and_what_a_lines_amount_counts():

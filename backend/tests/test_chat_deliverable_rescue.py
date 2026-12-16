@@ -118,9 +118,7 @@ def test_delivered_segment_is_not_duplicated():
         _Msg(role="assistant", content=closer),
     ]
 
-    result = select_best_chat_reply(
-        closer, run_messages, delivered_segments=[segment]
-    )
+    result = select_best_chat_reply(closer, run_messages, delivered_segments=[segment])
 
     assert result == closer
 
@@ -139,9 +137,7 @@ def test_segment_delivered_from_a_tool_round_is_not_duplicated():
         _Msg(role="assistant", content=closer),
     ]
 
-    result = select_best_chat_reply(
-        closer, run_messages, delivered_segments=[answer]
-    )
+    result = select_best_chat_reply(closer, run_messages, delivered_segments=[answer])
 
     assert result == closer
 
@@ -160,9 +156,7 @@ def test_non_delivered_sibling_still_rescued_alongside_delivered_segment():
         _Msg(role="assistant", content=closer),
     ]
 
-    result = select_best_chat_reply(
-        closer, run_messages, delivered_segments=[segment]
-    )
+    result = select_best_chat_reply(closer, run_messages, delivered_segments=[segment])
 
     assert answer in result
     assert segment not in result
@@ -179,8 +173,6 @@ def test_blank_delivered_segments_are_ignored():
         _Msg(role="assistant", content=closer),
     ]
 
-    result = select_best_chat_reply(
-        closer, run_messages, delivered_segments=["", "   "]
-    )
+    result = select_best_chat_reply(closer, run_messages, delivered_segments=["", "   "])
 
     assert answer in result

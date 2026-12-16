@@ -105,7 +105,9 @@ async def test_the_owner_chooses_their_dashboard_and_clears_it() -> None:
             from sqlalchemy import select
 
             details = (
-                (await db.execute(select(AuditLog.details).where(AuditLog.entity_type == "preferences"))).scalars().all()
+                (await db.execute(select(AuditLog.details).where(AuditLog.entity_type == "preferences")))
+                .scalars()
+                .all()
             )
             assert [d.get("home_dashboard_id", "absent") for d in details] == [str(dashboard_id), "absent", None]
 

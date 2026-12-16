@@ -44,9 +44,7 @@ from .formatting import (
 # mean "omit position" (Notion appends at the end by default), start-aliases
 # mean ``page_start``.
 _POSITION_START_ALIASES = frozenset({"start", "top", "page_start", "beginning", "first"})
-_POSITION_END_ALIASES = frozenset(
-    {"", "end", "bottom", "last", "page_end", "default", "append", "none", "null"}
-)
+_POSITION_END_ALIASES = frozenset({"", "end", "bottom", "last", "page_end", "default", "append", "none", "null"})
 
 
 def _resolve_position(
@@ -138,8 +136,7 @@ def _window_page_content(
     body = full_content[start:end]
     header = f"# {title} (characters {start:,}-{end:,} of {total:,})\n" if start > 0 else ""
     footer = (
-        f"\n\n[{total - end:,} characters remain. Call get_notion_page again with "
-        f"offset={end} to continue.]"
+        f"\n\n[{total - end:,} characters remain. Call get_notion_page again with offset={end} to continue.]"
         if end < total
         else ""
     )
@@ -210,8 +207,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             if err:
                 if _is_database_not_page_400(meta_resp):
                     logger.info(
-                        "get_notion_page: %s is a database, not a page — "
-                        "redirecting the agent to the database tools",
+                        "get_notion_page: %s is a database, not a page — redirecting the agent to the database tools",
                         page_id,
                     )
                     return _database_not_page_error(page_id, "get_notion_page")
@@ -220,8 +216,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     # since expected_statuses={400} suppressed the standard
                     # safe_request warning (mirrors resolve_data_source_id).
                     logger.warning(
-                        "get_notion_page: unexpected 400 for %s "
-                        "(not the database-not-page case): %s",
+                        "get_notion_page: unexpected 400 for %s (not the database-not-page case): %s",
                         page_id,
                         err,
                     )
@@ -254,9 +249,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 if props:
                     # Resolve relation page IDs → titles for readability
                     resolved = await _resolve_relation_titles(client, props)
-                    prop_summary = _summarize_properties(
-                        props, resolved_relations=resolved
-                    )
+                    prop_summary = _summarize_properties(props, resolved_relations=resolved)
                     if prop_summary and prop_summary != "No properties":
                         content_lines.append(f"**Properties:** {prop_summary}\n")
                     # Surface empty/unset properties so the agent knows they exist
@@ -316,13 +309,10 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             if err:
                 if _is_database_not_page_400(meta_resp):
-                    return _database_not_page_error(
-                        page_id, "get_notion_page_properties"
-                    )
+                    return _database_not_page_error(page_id, "get_notion_page_properties")
                 if meta_resp is not None and meta_resp.status_code == 400:
                     logger.warning(
-                        "get_notion_page_properties: unexpected 400 for %s "
-                        "(not the database-not-page case): %s",
+                        "get_notion_page_properties: unexpected 400 for %s (not the database-not-page case): %s",
                         page_id,
                         err,
                     )
@@ -365,11 +355,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     lines.append(f"- **{name}** ({prop_type}){id_tag}: _(empty)_")
                 else:
                     # single_summary is "Name: value" — strip the "Name: " prefix
-                    val = (
-                        single_summary.split(": ", 1)[1]
-                        if ": " in single_summary
-                        else single_summary
-                    )
+                    val = single_summary.split(": ", 1)[1] if ": " in single_summary else single_summary
                     lines.append(f"- **{name}** ({prop_type}){id_tag}: {val}")
 
             # Footer with empty property list
@@ -430,9 +416,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ``query_notion_database`` already use for their JSON args.
         extra_props: dict | None = None
         if properties_json is not None and properties_json != "":
-            parsed_props, parse_err = _parse_json_arg(
-                properties_json, what="properties_json", expected="object"
-            )
+            parsed_props, parse_err = _parse_json_arg(properties_json, what="properties_json", expected="object")
             if parse_err:
                 return parse_err
             # ``_parse_json_arg`` accepts dict / list / str-encoded; we
@@ -500,9 +484,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 else:
                     parent = {"database_id": parent_id}
                     logger.debug("create_notion_page: parent is a database (legacy)")
-                properties = {
-                    "title": {"title": [{"type": "text", "text": {"content": title}}]}
-                }
+                properties = {"title": {"title": [{"type": "text", "text": {"content": title}}]}}
             else:
                 # Try as data_source_id directly
                 ds_check, _ = await safe_request(
@@ -520,9 +502,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     logger.debug("create_notion_page: parent is a page")
                     if not _names_existing_resource(None, check_err):
                         await _verify_page_parent(client, parent_id)
-                properties = {
-                    "title": {"title": [{"type": "text", "text": {"content": title}}]}
-                }
+                properties = {"title": {"title": [{"type": "text", "text": {"content": title}}]}}
 
             # ``extra_props`` was parsed + shape-validated above so a bad
             # input fails fast without paying the parent-detect API
@@ -551,9 +531,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             # once the page exists.
             nested: list = []
             if not use_template:
-                body["children"], nested = _split_request_nesting(
-                    all_children[:_NOTION_BLOCK_LIMIT]
-                )
+                body["children"], nested = _split_request_nesting(all_children[:_NOTION_BLOCK_LIMIT])
 
             if template_id:
                 if template_id.lower() == "default":
@@ -619,9 +597,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                             f"{len(all_children)} blocks were added: {append_err}"
                         )
 
-            logger.info(
-                "create_notion_page: created %s (%s)", page_id, page.get("url", "")
-            )
+            logger.info("create_notion_page: created %s (%s)", page_id, page.get("url", ""))
             tmpl_note = (
                 " (template applied asynchronously — page content may take a moment to populate)"
                 if use_template
@@ -664,9 +640,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # requested").  Same error messages as ``create_notion_page`` so a
         # caller switching between the two never sees inconsistent wording.
         if properties_json:
-            parsed_props, parse_err = _parse_json_arg(
-                properties_json, what="properties_json", expected="object"
-            )
+            parsed_props, parse_err = _parse_json_arg(properties_json, what="properties_json", expected="object")
             if parse_err:
                 return parse_err
             # Notion's PATCH /pages/{id} expects ``properties`` as a JSON
@@ -710,10 +684,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 body["erase_content"] = True
 
         if not body:
-            return (
-                "Error: Provide at least one of properties_json, icon_emoji, "
-                "cover_url, is_locked, or template_id."
-            )
+            return "Error: Provide at least one of properties_json, icon_emoji, cover_url, is_locked, or template_id."
 
         async with _client() as client:
             _, err = await safe_request(
@@ -738,9 +709,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 updated.append("lock status")
             if "template" in body:
                 updated.append("template")
-            logger.info(
-                "update_notion_page: updated %s (%s)", page_id, ", ".join(updated)
-            )
+            logger.info("update_notion_page: updated %s (%s)", page_id, ", ".join(updated))
             tmpl_note = (
                 " — template applied asynchronously, content may take a moment to populate"
                 if "template" in body
@@ -748,9 +717,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             return f"Page {page_id} updated ({', '.join(updated)}){tmpl_note}."
 
-    async def move_notion_page(
-        page_id: str, new_parent_id: str, position: str = ""
-    ) -> str:
+    async def move_notion_page(page_id: str, new_parent_id: str, position: str = "") -> str:
         """Move a Notion page to a different parent page or data source.
 
         ``new_parent_id``: the UUID of the new parent page, database, or
@@ -760,9 +727,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         omitted for the bottom of the new parent (default), or the UUID of
         a sibling block to insert after.
         """
-        logger.info(
-            "move_notion_page: page_id=%s new_parent=%s", page_id, new_parent_id
-        )
+        logger.info("move_notion_page: page_id=%s new_parent=%s", page_id, new_parent_id)
         # ── Pre-flight parent validation (no API call) ─────────────────
         # Notion's move API only accepts a page or data source parent.
         # LLMs regularly pass the literal string "workspace" (mirroring
@@ -952,9 +917,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         Use for paginated properties like relations or rollups.
         """
         encoded_prop = quote(unquote(property_id), safe="")
-        logger.info(
-            "retrieve_notion_page_property: page=%s prop=%s", page_id, property_id
-        )
+        logger.info("retrieve_notion_page_property: page=%s prop=%s", page_id, property_id)
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -972,9 +935,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 )
                 return err
             data = resp.json()
-            logger.info(
-                "retrieve_notion_page_property: success for %s/%s", page_id, property_id
-            )
+            logger.info("retrieve_notion_page_property: success for %s/%s", page_id, property_id)
             return json.dumps(data, indent=2, default=str)[:4000]
 
     executor.register("get_notion_page", get_notion_page)

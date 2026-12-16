@@ -31,28 +31,18 @@ class OAuthClient(Base):
 
     __tablename__ = "mcp_oauth_clients"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
-    client_id: Mapped[str] = mapped_column(
-        String(255), unique=True, nullable=False, index=True
-    )
+    client_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     client_secret_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     client_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
     client_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     redirect_uris: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    grant_types: Mapped[list] = mapped_column(
-        JSON, nullable=False, default=lambda: ["authorization_code"]
-    )
-    response_types: Mapped[list] = mapped_column(
-        JSON, nullable=False, default=lambda: ["code"]
-    )
-    token_endpoint_auth_method: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="none"
-    )
+    grant_types: Mapped[list] = mapped_column(JSON, nullable=False, default=lambda: ["authorization_code"])
+    response_types: Mapped[list] = mapped_column(JSON, nullable=False, default=lambda: ["code"])
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(50), nullable=False, default="none")
     scope: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # An ``oauth_a2a`` integration's credential: one registration per PARTNER
@@ -77,6 +67,4 @@ class OAuthClient(Base):
     # NULL for a credential never rotated since the column exists.
     secret_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

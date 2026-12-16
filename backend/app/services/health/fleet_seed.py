@@ -646,9 +646,7 @@ async def fleet_agent_ids(db: AsyncSession) -> list[uuid.UUID]:
     return list(
         (
             await db.execute(
-                select(Agent.id).where(
-                    Agent.health_role.in_(sorted(HEALTH_ROLES)), Agent.is_company_managed.is_(True)
-                )
+                select(Agent.id).where(Agent.health_role.in_(sorted(HEALTH_ROLES)), Agent.is_company_managed.is_(True))
             )
         ).scalars()
     )

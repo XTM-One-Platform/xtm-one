@@ -189,8 +189,12 @@ async def test_persist_tool_artifact_marks_a_fetched_file_and_only_then(monkeypa
 
     def _row():
         return SimpleNamespace(
-            id=uuid.uuid4(), filename="logo.png", content_type="image/png", size=3,
-            s3_object_name="generated/logo.png", source="agent_download",
+            id=uuid.uuid4(),
+            filename="logo.png",
+            content_type="image/png",
+            size=3,
+            s3_object_name="generated/logo.png",
+            source="agent_download",
         )
 
     rows = [_row(), _row()]
@@ -222,17 +226,23 @@ async def test_persist_tool_artifact_handed_a_fetched_row_delivers_it(monkeypatc
     from app.services.builtin_tools._shared import persist_tool_artifact
 
     row = SimpleNamespace(
-        id=uuid.uuid4(), filename="chart.png", content_type="image/png", size=3,
-        s3_object_name="generated/chart.png", source="agent_working",
+        id=uuid.uuid4(),
+        filename="chart.png",
+        content_type="image/png",
+        size=3,
+        s3_object_name="generated/chart.png",
+        source="agent_working",
     )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", AsyncMock(return_value=row)
-    )
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", AsyncMock(return_value=row))
     ctx = FileContext()
     common = {
-        "user_id": str(uuid.uuid4()), "filename": "chart.png", "raw_bytes": b"png",
-        "content_type": "image/png", "conversation_id": str(uuid.uuid4()),
-        "assignment_run_id": None, "file_context": ctx,
+        "user_id": str(uuid.uuid4()),
+        "filename": "chart.png",
+        "raw_bytes": b"png",
+        "content_type": "image/png",
+        "conversation_id": str(uuid.uuid4()),
+        "assignment_run_id": None,
+        "file_context": ctx,
     }
 
     fetched = await persist_tool_artifact(**common, fetched=True)
@@ -253,8 +263,12 @@ async def test_generate_file_handed_a_fetched_row_delivers_it(monkeypatch):
 
     page = _ref("prompt.txt")
     row = SimpleNamespace(
-        id=uuid.UUID(page.file_id), filename="prompt.txt", content_type="text/plain",
-        size=10, s3_object_name="chat/c/prompt.txt", source="agent_working",
+        id=uuid.UUID(page.file_id),
+        filename="prompt.txt",
+        content_type="text/plain",
+        size=10,
+        s3_object_name="chat/c/prompt.txt",
+        source="agent_working",
     )
     persisted: list[dict] = []
 
@@ -334,9 +348,7 @@ async def test_record_result_files_reads_the_delivered_answer():
     ctx.add_fetched(unnamed)
     task = SimpleNamespace(metadata_json={})
 
-    recorded = await sub_agent._record_result_files(
-        task, ctx, set(), answer=f"See [[FILE:{named.file_id}]]"
-    )
+    recorded = await sub_agent._record_result_files(task, ctx, set(), answer=f"See [[FILE:{named.file_id}]]")
 
     assert recorded == [csv.file_id, named.file_id]
     assert task.metadata_json[RESULT_FILE_IDS_KEY] == recorded
@@ -357,8 +369,11 @@ async def test_platform_chat_attaches_a_fetched_file_only_when_the_reply_names_i
     async def _load(ids, **_kwargs):
         return [
             SimpleNamespace(
-                id=uuid.UUID(file_id), filename="f", content_type="application/pdf",
-                size=1, source="agent",
+                id=uuid.UUID(file_id),
+                filename="f",
+                content_type="application/pdf",
+                size=1,
+                source="agent",
             )
             for file_id in ids
         ]
@@ -371,7 +386,10 @@ async def test_platform_chat_attaches_a_fetched_file_only_when_the_reply_names_i
     assert [str(r.id) for r in rows] == [generated.file_id]
 
     rows, _meta = await platform_api._collect_generated_attachments(
-        object(), ctx, set(), conversation_id=uuid.uuid4(),
+        object(),
+        ctx,
+        set(),
+        conversation_id=uuid.uuid4(),
         reply_text=f"Source: [[FILE:{page.file_id}]]",
     )
     assert {str(r.id) for r in rows} == {generated.file_id, page.file_id}
@@ -407,6 +425,7 @@ def _widget_turn(monkeypatch, answer: str, ctx: FileContext, *, withheld: bool =
 
     monkeypatch.setattr(agent_loop_mod, "run_agent_loop", _loop)
     if withheld:
+
         async def _withhold(_text, **_kwargs):
             return prompt_guards.MODEL_OUTPUT_WITHHELD_MESSAGE
 

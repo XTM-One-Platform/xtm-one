@@ -80,9 +80,7 @@ PRIVATE_COMPAT_SURFACE = [
 @pytest.mark.parametrize("name", PUBLIC_SURFACE + PRIVATE_COMPAT_SURFACE)
 def test_facade_exports_name(name: str) -> None:
     module = importlib.import_module("app.services.builtin_tools")
-    assert getattr(module, name, None) is not None, (
-        f"app.services.builtin_tools no longer exposes {name!r}"
-    )
+    assert getattr(module, name, None) is not None, f"app.services.builtin_tools no longer exposes {name!r}"
 
 
 def test_logger_keeps_historical_name() -> None:

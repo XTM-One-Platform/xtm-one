@@ -180,7 +180,9 @@ def _read(**arguments) -> ToolCall:
 
 @pytest.mark.asyncio
 async def test_a_linked_resource_is_read_on_demand_and_stored_as_a_file_of_the_run(persisted):
-    blob = SimpleNamespace(uri="https://docs.example.com/a.pdf", mimeType=None, blob=base64.b64encode(_PDF).decode(), text=None)
+    blob = SimpleNamespace(
+        uri="https://docs.example.com/a.pdf", mimeType=None, blob=base64.b64encode(_PDF).decode(), text=None
+    )
     conn, session = await _linked("docs", [_link(size=len(_PDF))], [blob])
 
     result = await _manager(conn).execute_tool(_read(uri="https://docs.example.com/a.pdf"))

@@ -129,9 +129,7 @@ def _get_pycti_stix2_helper():
             _PYCTI_IMPORT_FAILURE = (type(exc), str(exc))
             raise
 
-        client = OpenCTIApiClient(
-            "http://localhost:0", "dummy", perform_health_check=False
-        )
+        client = OpenCTIApiClient("http://localhost:0", "dummy", perform_health_check=False)
         _PYCTI_STIX2_HELPER = client.stix2
     return _PYCTI_STIX2_HELPER
 
@@ -317,9 +315,7 @@ def _normalize_tlp_markings(bundle: dict) -> tuple[dict, list[str]]:
             # Show what was replaced: a marking declared ``tlp`` but carrying a
             # foreign body (a statement, say) loses it here, and a warning that
             # only prints the new value would hide that.
-            changes.append(
-                f"definition {_compact_json(old_definition)} -> {{'tlp': '{color}'}}"
-            )
+            changes.append(f"definition {_compact_json(old_definition)} -> {{'tlp': '{color}'}}")
         if obj.get("created") != _TLP_SPEC_CREATED:
             obj["created"] = _TLP_SPEC_CREATED
             changes.append(f"created -> '{_TLP_SPEC_CREATED}'")
@@ -388,10 +384,7 @@ def _rewrite_bundle_uuids(bundle: dict) -> tuple[dict, list[str]]:
             if isinstance(old_id, str) and old_id:
                 id_remap[old_id] = new_id
             obj["id"] = new_id
-            warnings.append(
-                f"objects[{idx}] ({obj_type}): repaired invalid id "
-                f"'{old_id or '(missing)'}' → '{new_id}'."
-            )
+            warnings.append(f"objects[{idx}] ({obj_type}): repaired invalid id '{old_id or '(missing)'}' → '{new_id}'.")
 
     # Pass 2: remap all _ref and _refs fields
     if id_remap:

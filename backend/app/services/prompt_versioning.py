@@ -169,9 +169,7 @@ async def _versions_pinned_by_evaluation_runs(
     """
     pinned: set[int] = set()
     try:
-        stmt = select(EvaluationRun).where(
-            EvaluationRun.status.in_(_NON_TERMINAL_EVALUATION_STATUSES)
-        )
+        stmt = select(EvaluationRun).where(EvaluationRun.status.in_(_NON_TERMINAL_EVALUATION_STATUSES))
         if agent_id is not None:
             stmt = stmt.where(EvaluationRun.agent_id == agent_id)
         if prompt_id is not None:
@@ -189,11 +187,7 @@ async def _versions_pinned_by_evaluation_runs(
     for run in runs:
         # Persona pruning (``agent_id is not None and prompt_id is None``):
         # pin the run's ``persona_version_number`` if any.
-        if (
-            prompt_id is None
-            and agent_id is not None
-            and getattr(run, "persona_version_number", None) is not None
-        ):
+        if prompt_id is None and agent_id is not None and getattr(run, "persona_version_number", None) is not None:
             try:
                 version_number = int(run.persona_version_number)
                 if version_number != DEFAULT_PERSONA_SNAPSHOT_MARKER:
@@ -301,9 +295,7 @@ async def _enforce_retention(
     # fail valid pending runs ("missing snapshot: persona v3") as
     # soon as a newer persona version is created.  See
     # ``_versions_pinned_by_evaluation_runs`` for the lookup semantics.
-    pinned_versions = await _versions_pinned_by_evaluation_runs(
-        db, prompt_id=prompt_id, agent_id=agent_id
-    )
+    pinned_versions = await _versions_pinned_by_evaluation_runs(db, prompt_id=prompt_id, agent_id=agent_id)
 
     select_stmt = (
         select(PromptVersion.id, PromptVersion.version_number)
@@ -316,9 +308,7 @@ async def _enforce_retention(
     )
     candidate_result = await db.execute(select_stmt)
     to_prune_ids = [
-        version_id
-        for version_id, version_number in candidate_result.all()
-        if version_number not in pinned_versions
+        version_id for version_id, version_number in candidate_result.all() if version_number not in pinned_versions
     ]
     if to_prune_ids:
         await db.execute(delete(PromptVersion).where(PromptVersion.id.in_(to_prune_ids)))
@@ -338,9 +328,7 @@ async def _next_version_number(
     if not conditions:
         raise ValueError("Either prompt_id or agent_id must be provided")
 
-    current_max = await db.scalar(
-        select(func.max(PromptVersion.version_number)).where(*conditions)
-    )
+    current_max = await db.scalar(select(func.max(PromptVersion.version_number)).where(*conditions))
     return int(current_max or 0) + 1
 
 
@@ -401,12 +389,7 @@ async def list_prompt_versions(
     limit: int,
     offset: int,
 ) -> tuple[list[PromptVersion], int]:
-    total = int(
-        await db.scalar(
-            select(func.count(PromptVersion.id)).where(PromptVersion.prompt_id == prompt_id)
-        )
-        or 0
-    )
+    total = int(await db.scalar(select(func.count(PromptVersion.id)).where(PromptVersion.prompt_id == prompt_id)) or 0)
 
     result = await db.execute(
         select(PromptVersion)
@@ -425,12 +408,7 @@ async def list_agent_persona_versions(
     limit: int,
     offset: int,
 ) -> tuple[list[PromptVersion], int]:
-    total = int(
-        await db.scalar(
-            select(func.count(PromptVersion.id)).where(PromptVersion.agent_id == agent_id)
-        )
-        or 0
-    )
+    total = int(await db.scalar(select(func.count(PromptVersion.id)).where(PromptVersion.agent_id == agent_id)) or 0)
 
     result = await db.execute(
         select(PromptVersion)
@@ -477,11 +455,7 @@ async def get_active_prompt_version_number(
     *,
     prompt_id: uuid.UUID,
 ) -> int | None:
-    value = await db.scalar(
-        select(func.max(PromptVersion.version_number)).where(
-            PromptVersion.prompt_id == prompt_id
-        )
-    )
+    value = await db.scalar(select(func.max(PromptVersion.version_number)).where(PromptVersion.prompt_id == prompt_id))
     return int(value) if value is not None else None
 
 
@@ -511,11 +485,7 @@ async def get_active_agent_persona_version_number(
     *,
     agent_id: uuid.UUID,
 ) -> int | None:
-    value = await db.scalar(
-        select(func.max(PromptVersion.version_number)).where(
-            PromptVersion.agent_id == agent_id
-        )
-    )
+    value = await db.scalar(select(func.max(PromptVersion.version_number)).where(PromptVersion.agent_id == agent_id))
     return int(value) if value is not None else None
 
 
@@ -552,9 +522,7 @@ async def resolve_author_names(
     author_ids = [v.author_id for v in versions if v.author_id is not None]
     if not author_ids:
         return {}
-    rows = await db.execute(
-        select(User.id, User.full_name).where(User.id.in_(author_ids))
-    )
+    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(author_ids)))
     return {str(user_id): full_name for user_id, full_name in rows.all()}
 
 
@@ -642,9 +610,7 @@ async def rollback_prompt_to_version(
 ) -> PromptVersion:
     rollback_commit_message = _normalize_commit_message(commit_message)
     if rollback_commit_message is None:
-        rollback_commit_message = (
-            f"Rollback from version V{target_version.version_number}"
-        )
+        rollback_commit_message = f"Rollback from version V{target_version.version_number}"
 
     prompt.content = target_version.content
     return await create_prompt_version(
@@ -666,9 +632,7 @@ async def rollback_agent_persona_to_version(
 ) -> PromptVersion:
     rollback_commit_message = _normalize_commit_message(commit_message)
     if rollback_commit_message is None:
-        rollback_commit_message = (
-            f"Rollback from version V{target_version.version_number}"
-        )
+        rollback_commit_message = f"Rollback from version V{target_version.version_number}"
 
     agent.persona = target_version.content
     return await create_agent_persona_version(

@@ -26,10 +26,7 @@ from tests.scratch_database import LOCK_WAITERS_IN_THIS_DATABASE, scratch_databa
 pytestmark = pytest.mark.integration
 
 _REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "g5209gadefault_add_ga_default_platform_builder.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "g5209gadefault_add_ga_default_platform_builder.py"
 )
 
 

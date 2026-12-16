@@ -95,9 +95,7 @@ async def test_notion_uses_basic_auth_and_json_body(monkeypatch):
         extra_config_enc=None,
     )
 
-    result = await oauth.exchange_code_for_tokens_with_integration(
-        integration, code="auth-code-123"
-    )
+    result = await oauth.exchange_code_for_tokens_with_integration(integration, code="auth-code-123")
 
     assert result == payload
     assert len(calls) == 1
@@ -117,9 +115,7 @@ async def test_notion_uses_basic_auth_and_json_body(monkeypatch):
     assert "data" not in call["kwargs"]
 
     # Basic auth header = base64("client_id:client_secret").
-    expected_basic = base64.b64encode(
-        b"notion-client-id:notion-client-secret"
-    ).decode("ascii")
+    expected_basic = base64.b64encode(b"notion-client-id:notion-client-secret").decode("ascii")
     headers = call["kwargs"]["headers"]
     assert headers["Authorization"] == f"Basic {expected_basic}"
     assert headers["Accept"] == "application/json"
@@ -140,9 +136,7 @@ async def test_non_notion_uses_form_body_with_credentials(monkeypatch):
         extra_config_enc=None,
     )
 
-    result = await oauth.exchange_code_for_tokens_with_integration(
-        integration, code="auth-code-456"
-    )
+    result = await oauth.exchange_code_for_tokens_with_integration(integration, code="auth-code-456")
 
     assert result == payload
     assert len(calls) == 1

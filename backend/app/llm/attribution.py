@@ -156,9 +156,7 @@ def record_primary_served(owner: object, primary: Any) -> None:
         if (ctx.get("metadata") or {}).get(TRACE_CONFIG_ID_KEY) != mark[1]:
             return
         config_id, label = _provider_identity(primary)
-        enrich_trace_metadata(
-            ctx, {TRACE_CONFIG_ID_KEY: config_id, TRACE_CONFIG_LABEL_KEY: label}
-        )
+        enrich_trace_metadata(ctx, {TRACE_CONFIG_ID_KEY: config_id, TRACE_CONFIG_LABEL_KEY: label})
     except Exception as exc:  # pragma: no cover - tracing must never break a call
         logger.debug(
             "Could not record the recovered primary on the trace: %s",

@@ -72,22 +72,37 @@ _FILE_NAME_EXTENSIONS = (
 )
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # A technique table may set a sub-technique apart from its parent ("T1548 .002").
-    ("attack-pattern-id", re.compile(rf"(?<![A-Za-z0-9])T\d(?:{_BR}\d){{3}}(?:(?:{_BR}| )\.(?:{_BR}\d){{3}})?(?![0-9])", re.IGNORECASE)),
-    ("cve", re.compile(rf"(?<![A-Za-z0-9])CVE{_DASH}\d(?:{_BR}\d){{3}}{_DASH}\d(?:{_BR}\d){{3,6}}(?![0-9])", re.IGNORECASE)),
+    (
+        "attack-pattern-id",
+        re.compile(rf"(?<![A-Za-z0-9])T\d(?:{_BR}\d){{3}}(?:(?:{_BR}| )\.(?:{_BR}\d){{3}})?(?![0-9])", re.IGNORECASE),
+    ),
+    (
+        "cve",
+        re.compile(rf"(?<![A-Za-z0-9])CVE{_DASH}\d(?:{_BR}\d){{3}}{_DASH}\d(?:{_BR}\d){{3,6}}(?![0-9])", re.IGNORECASE),
+    ),
     # A URL wrapped by PDF extraction continues on the next line when that line starts
     # with a URL-like token (a path, a query, an encoded or hex run), never a word.
-    ("url", re.compile(
-        r"(?<![\w])(?:h(?:tt|xx|xt|tx|\*\*)ps?|ftp|fxp)(?:://|\[://\]|\[:\]//)"
-        r"(?:[^\s<>\"')“”‘’]|\r?\n(?=[A-Za-z0-9_\-]*[/?=&%.#_-][^\s<>\"')]))+",
-        re.IGNORECASE,
-    )),
+    (
+        "url",
+        re.compile(
+            r"(?<![\w])(?:h(?:tt|xx|xt|tx|\*\*)ps?|ftp|fxp)(?:://|\[://\]|\[:\]//)"
+            r"(?:[^\s<>\"')“”‘’]|\r?\n(?=[A-Za-z0-9_\-]*[/?=&%.#_-][^\s<>\"')]))+",
+            re.IGNORECASE,
+        ),
+    ),
     # A host and a path written without a scheme ("evil[.]one/gate.php",
     # "174[.]34.164.106:11443/2/x"): a URL, as analysts record it; read like a bare domain,
     # never as a link the report cites. An address's path is not a network's prefix length.
-    ("url", re.compile(
-        rf"(?<![\w@./:-])(?:(?:{_LABEL}{_DOT})+{_TLD}|{_IPV4})(?::\d{{1,5}})?/(?!\d{{1,2}}(?![\w./-]))(?:{_DOT}|[^\s<>\"')\]“”‘’])+",
-    )),
-    ("mac-addr", re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}([:-]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")),
+    (
+        "url",
+        re.compile(
+            rf"(?<![\w@./:-])(?:(?:{_LABEL}{_DOT})+{_TLD}|{_IPV4})(?::\d{{1,5}})?/(?!\d{{1,2}}(?![\w./-]))(?:{_DOT}|[^\s<>\"')\]“”‘’])+",
+        ),
+    ),
+    (
+        "mac-addr",
+        re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}([:-]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"),
+    ),
     ("autonomous-system", re.compile(r"(?<![\w])AS(?:N)?[ ]?(\d{1,10})(?![\w])")),
     ("email-addr", re.compile(rf"(?<![\w.+-])[A-Za-z0-9._%+-]+{_AT}{_BR}(?:{_LABEL}{_DOT})+[A-Za-z]{{2,24}}(?![\w-])")),
     ("sha512", re.compile(_hex(128))),
@@ -96,17 +111,66 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("md5", re.compile(_hex(32))),
     ("ipv4-addr", re.compile(rf"(?<![\d.]){_IPV4}(?:/\d{{1,2}})?(?!\d|\.\d)")),
     ("ipv6-addr", re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:/\d{1,3})?(?![\w:])")),
-    ("file-name", re.compile(rf"(?<![\w.@-])[\w-][\w.-]{{0,120}}\.(?:{_FILE_NAME_EXTENSIONS})(?![\w-])", re.IGNORECASE)),
+    (
+        "file-name",
+        re.compile(rf"(?<![\w.@-])[\w-][\w.-]{{0,120}}\.(?:{_FILE_NAME_EXTENSIONS})(?![\w-])", re.IGNORECASE),
+    ),
     ("windows-registry-key", re.compile(r"(?<![\w])(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC))\\[^\s\"'<>|]+", re.IGNORECASE)),
     ("domain-name", re.compile(_DOMAIN)),
 )
 
 _FILE_EXTENSIONS = frozenset(
     {
-        "exe", "dll", "sys", "bat", "cmd", "ps1", "vbs", "js", "jar", "zip", "rar", "7z", "doc",
-        "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "txt", "log", "png", "jpg", "jpeg", "gif",
-        "lnk", "iso", "img", "msi", "py", "sh", "elf", "bin", "dat", "tmp", "ini", "cfg", "xml",
-        "json", "html", "htm", "php", "asp", "aspx", "hta", "scr", "cpl", "ocx", "so", "apk",
+        "exe",
+        "dll",
+        "sys",
+        "bat",
+        "cmd",
+        "ps1",
+        "vbs",
+        "js",
+        "jar",
+        "zip",
+        "rar",
+        "7z",
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "ppt",
+        "pptx",
+        "pdf",
+        "txt",
+        "log",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "lnk",
+        "iso",
+        "img",
+        "msi",
+        "py",
+        "sh",
+        "elf",
+        "bin",
+        "dat",
+        "tmp",
+        "ini",
+        "cfg",
+        "xml",
+        "json",
+        "html",
+        "htm",
+        "php",
+        "asp",
+        "aspx",
+        "hta",
+        "scr",
+        "cpl",
+        "ocx",
+        "so",
+        "apk",
     }
 )
 
@@ -244,8 +308,10 @@ def _canonical(kind: str, raw: str) -> str | None:
         # A URL's host is a host: a scheme or a defanging says so, whatever its top-level
         # domain also names as a file extension ("hxxp://x-uc[.]a[.]run[.]app").
         named = bool(_SCHEME.match(raw) or _DEFANGED.search(raw))
-        if _canonical("ipv4-addr", host) or _canonical("ipv6-addr", host) or (
-            _HOSTNAME.fullmatch(host) and _domain(host, named)
+        if (
+            _canonical("ipv4-addr", host)
+            or _canonical("ipv6-addr", host)
+            or (_HOSTNAME.fullmatch(host) and _domain(host, named))
         ):
             return value
         return None
@@ -285,6 +351,7 @@ _PASCAL = re.compile(r"(?:[A-Z][a-z]+)+")
 
 def _random_case(label: str) -> bool:
     """A label none of whose hyphen-separated parts is lower, upper or capitalised."""
+
     def plain(part: str) -> bool:
         letters = "".join(c for c in part if c.isalpha())
         # lower, UPPER, Capitalised or PascalCase ("MicrosoftUpdate"); never camelCase or
@@ -329,7 +396,8 @@ def _complete(token: str, file_names: bool = True) -> bool:
     name counted or not)."""
     return any(
         pattern.fullmatch(token) and _canonical(kind, token)
-        for kind, pattern in _PATTERNS if file_names or kind != "file-name"
+        for kind, pattern in _PATTERNS
+        if file_names or kind != "file-name"
     )
 
 
@@ -340,8 +408,8 @@ def _wraps(text: str, start: int, end: int) -> bool:
     """Whether the line break ``text[start:end]`` cuts a token (a PDF wrapping a long
     hash, a table cell wrapping a domain) rather than ends one: two hashes or two
     domains on consecutive lines of a list are two tokens."""
-    before = re.search(r"\S+$", text[max(0, start - 200):start])
-    after = re.match(r"\S+", text[end:end + 200])
+    before = re.search(r"\S+$", text[max(0, start - 200) : start])
+    after = re.match(r"\S+", text[end : end + 200])
     if not before or not after:
         return False
     previous, following = before.group(0), after.group(0).rstrip(".,;:)]")
@@ -375,9 +443,13 @@ def _wraps(text: str, start: int, end: int) -> bool:
     if _complete(previous) and previous[-1].islower() and following[:1].isupper():
         return False
     # Two hex runs that together make a digest's length are one wrapped digest.
-    if _HEX_RUN.fullmatch(previous) and _HEX_RUN.fullmatch(following) and len(previous) + len(following) in _DIGEST_LENGTHS:
+    if (
+        _HEX_RUN.fullmatch(previous)
+        and _HEX_RUN.fullmatch(following)
+        and len(previous) + len(following) in _DIGEST_LENGTHS
+    ):
         return True
-    line = text[text.rfind("\n", 0, start) + 1:start]
+    line = text[text.rfind("\n", 0, start) + 1 : start]
     return not (_complete(previous) and len(line) < 60 and len(following) > 3)
 
 
@@ -389,7 +461,7 @@ def _scan_copy(text: str) -> str:
     chars = list(text)
     for match in re.finditer(r"\r?\n", text):
         if not _wraps(text, match.start(), match.end()):
-            chars[match.start():match.end()] = " " * (match.end() - match.start())
+            chars[match.start() : match.end()] = " " * (match.end() - match.start())
     return "".join(chars)
 
 
@@ -405,7 +477,7 @@ def _unwrapped(raw: str) -> str:
     query or a fragment carries one."""
     path = re.split(r"[?#]", raw, maxsplit=1)[0]
     if "," in path:
-        raw = raw[:path.index(",")]
+        raw = raw[: path.index(",")]
     # A backslash (an escaped string's quote, a Windows path) or a "%" that encodes nothing
     # ("...dat&&%windir%\\system32") is outside the URL: a URL holds neither.
     raw = re.split(r"\\(?!\.)|%(?![0-9A-Fa-f]{2})", raw, maxsplit=1)[0].rstrip("&")
@@ -426,15 +498,19 @@ def find_pattern_entities(text: str) -> list[PatternMatch]:
             raw = _unwrapped(match.group(0)) if kind == "url" else match.group(0)
             value = _canonical(kind, raw)
             if not value or _out_of_context(
-                kind, text[max(0, match.start() - 40):match.start()], text[match.end():match.end() + 3]
+                kind, text[max(0, match.start() - 40) : match.start()], text[match.end() : match.end() + 3]
             ):
                 continue
             end = match.start() + len(raw.rstrip(".,;:"))
             # A bare domain is left out: reports list their indicators as bare domains
             # while defanging only some of them.
-            cited = kind in ("url", "email-addr") and (kind == "email-addr" or _SCHEME.match(raw) is not None) and (
-                bool(_LINK_TARGET.search(text[max(0, match.start() - 12):match.start()]))
-                or (defanging and not _DEFANGED.search(match.group(0)))
+            cited = (
+                kind in ("url", "email-addr")
+                and (kind == "email-addr" or _SCHEME.match(raw) is not None)
+                and (
+                    bool(_LINK_TARGET.search(text[max(0, match.start() - 12) : match.start()]))
+                    or (defanging and not _DEFANGED.search(match.group(0)))
+                )
             )
             found.append(PatternMatch(kind, value, match.start(), end, cited))
     found.sort(key=lambda m: (m.start, -(m.end - m.start)))
@@ -450,7 +526,8 @@ def find_pattern_entities(text: str) -> list[PatternMatch]:
     # A digest inside a URL ("virustotal.com/file/<sha256>/analysis") is also the file's.
     urls = [m for m in kept if m.kind == "url"]
     kept += [
-        m for m in found
+        m
+        for m in found
         if m.kind in _HASHES and m not in kept and any(u.start <= m.start and m.end <= u.end for u in urls)
     ]
     kept.sort(key=lambda m: (m.start, -(m.end - m.start)))

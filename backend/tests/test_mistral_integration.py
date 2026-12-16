@@ -28,9 +28,7 @@ def _patch(monkeypatch, *, data: dict | None = None, err: str | None = None) -> 
     captured: dict = {}
 
     async def _fake(api_key, method, path, action, *, json=None, params=None, client=None):
-        captured.update(
-            api_key=api_key, method=method, path=path, action=action, json=json
-        )
+        captured.update(api_key=api_key, method=method, path=path, action=action, json=json)
         return data, err
 
     monkeypatch.setattr(mistral, "_request", _fake)
@@ -55,9 +53,7 @@ def _chat(text: str) -> dict:
 @pytest.mark.asyncio
 async def test_query_builds_payload_and_formats(monkeypatch):
     captured = _patch(monkeypatch, data=_chat("Bonjour"))
-    out = await _handlers()["query_mistral"](
-        prompt="Hi", system_prompt="be brief", temperature=0.3, max_tokens=200
-    )
+    out = await _handlers()["query_mistral"](prompt="Hi", system_prompt="be brief", temperature=0.3, max_tokens=200)
     assert "Bonjour" in out
     assert "model=mistral-large-latest" in out
     assert captured["path"] == "/chat/completions"
@@ -151,9 +147,7 @@ async def test_compare_requires_models(monkeypatch):
     _no_call(monkeypatch)
     # 'models' omitted entirely: defaults to None and coerces to [], so the
     # handler returns the friendly error instead of raising a TypeError.
-    assert "at least one model" in (
-        await _handlers()["compare_mistral_models"](prompt="hi")
-    ).lower()
+    assert "at least one model" in (await _handlers()["compare_mistral_models"](prompt="hi")).lower()
     # An explicit empty list is rejected the same way.
     out = await _handlers()["compare_mistral_models"](prompt="hi", models=[])
     assert "at least one model" in out.lower()

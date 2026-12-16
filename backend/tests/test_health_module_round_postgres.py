@@ -221,9 +221,7 @@ async def test_the_fleet_data_flow_draws_each_checker_reading_its_modules_integr
                 await db.execute(select(Agent).where(Agent.health_role.in_(CHECKER_ROLE_BY_PROVIDER.values())))
             ).scalars()
         }
-        integrations = {
-            p: (await db.get(PlatformRegistration, rid)).integration_id for p, rid in registrations.items()
-        }
+        integrations = {p: (await db.get(PlatformRegistration, rid)).integration_id for p, rid in registrations.items()}
 
     assert {role: [p for p, _ in pairs] for role, pairs in reads.items()} == {
         CHECKER_ROLE_BY_PROVIDER[p]: [p] for p in module_analyst.MODULE_PROVIDERS

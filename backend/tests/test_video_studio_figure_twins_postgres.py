@@ -64,7 +64,10 @@ async def _slide(db) -> tuple[dict, dict[str, FileAttachment], dict[str, User]]:
         ),
         "aev": _asset(private, admin, "openaev-logo.svg", "OpenAEV logo (mark + wordmark), light-on-dark."),
         "aev_light": _asset(
-            private, admin, "openaev-logo-light.svg", "OpenAEV logo, dark-on-light; openaev-logo.svg is the light-on-dark twin."
+            private,
+            admin,
+            "openaev-logo-light.svg",
+            "OpenAEV logo, dark-on-light; openaev-logo.svg is the light-on-dark twin.",
         ),
         "upload": FileAttachment(
             user_id=author.id,
@@ -81,7 +84,11 @@ async def _slide(db) -> tuple[dict, dict[str, FileAttachment], dict[str, User]]:
         {"id": "aev", "label": "Validation", "logo_file_id": str(files["aev_light"].id)},
         {"id": "own", "label": "Upload", "logo_file_id": str(files["upload"].id)},
     ]
-    return {"layout": "content", "blocks": [{"type": "architecture", "nodes": nodes}]}, files, {"admin": admin, "author": author}
+    return (
+        {"layout": "content", "blocks": [{"type": "architecture", "nodes": nodes}]},
+        files,
+        {"admin": admin, "author": author},
+    )
 
 
 async def test_a_twin_is_read_off_its_template_and_drawn_only_for_who_may_read_it(monkeypatch):

@@ -96,9 +96,7 @@ async def test_a_non_admin_cannot_change_it_on_a_company_managed_agent(monkeypat
     result, created = await _update(monkeypatch, agent, catalog_include_personal_tools="true")
 
     # The REST route's refusal, word for word.
-    assert "Only admins can change the catalog settings of company-managed entities" in (
-        result.content
-    )
+    assert "Only admins can change the catalog settings of company-managed entities" in (result.content)
     assert agent.catalog_include_personal_tools is False
     assert all(c.commits == 0 for c in created)
     assert entries == []

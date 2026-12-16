@@ -52,9 +52,7 @@ class _Recorder:
         self._responses = responses
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
-        self.calls.append(
-            {"method": method, "url": url, "json": kwargs.get("json")}
-        )
+        self.calls.append({"method": method, "url": url, "json": kwargs.get("json")})
         payload = self._responses.pop(0) if self._responses else {}
         resp = AsyncMock()
         resp.json = lambda p=payload: p
@@ -63,9 +61,7 @@ class _Recorder:
 
 def _patched(recorder: _Recorder):
     return (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="tok")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="tok")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -97,8 +93,7 @@ async def test_send_chat_message_uses_bot_framework_not_graph():
     assert urls[0].startswith(f"{teams_bot.GRAPH_API}/users/romain@filigran.io")
     assert urls[1].endswith("/v3/conversations")
     assert not any("/chats" in u for u in urls), (
-        "Graph chat creation / sending must never be attempted (app-only "
-        "tokens cannot send chat messages)"
+        "Graph chat creation / sending must never be attempted (app-only tokens cannot send chat messages)"
     )
     bf_body = recorder.calls[1]["json"]
     assert bf_body["bot"] == {"id": "client-abc"}
@@ -148,9 +143,7 @@ async def test_send_group_chat_message_posts_to_conversation_activities():
 
     assert "act-1" in result
     call = recorder.calls[0]
-    assert call["url"].endswith(
-        "/v3/conversations/19:groupchat@thread.v2/activities"
-    )
+    assert call["url"].endswith("/v3/conversations/19:groupchat@thread.v2/activities")
     activity = call["json"]
     assert activity["from"] == {"id": "client-abc"}
     assert activity["textFormat"] == "extendedmarkdown"
@@ -206,10 +199,7 @@ async def test_group_chat_interactive_card_stays_card():
         )
 
     activity = recorder.calls[0]["json"]
-    assert (
-        activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
     assert "text" not in activity
     assert activity["summary"] == "Approve?"
 
@@ -238,9 +228,7 @@ async def test_list_chats_uses_app_only_user_scoped_endpoint():
     )
     p1, p2, p3 = _patched(recorder)
     with p1, p2, p3:
-        result = await executor._handlers["list_teams_bot_chats"](
-            user_email="samuel@filigran.io"
-        )
+        result = await executor._handlers["list_teams_bot_chats"](user_email="samuel@filigran.io")
 
     url = recorder.calls[0]["url"]
     assert "/users/samuel@filigran.io/chats" in url
@@ -249,9 +237,7 @@ async def test_list_chats_uses_app_only_user_scoped_endpoint():
     # plain expand only: Graph rejects a nested $select inside $expand for
     # this endpoint (HTTP 400).
     assert "$expand=members" in url
-    assert "members($select=" not in url, (
-        "$expand=members($select=...) is unsupported by Graph /users/{id}/chats"
-    )
+    assert "members($select=" not in url, "$expand=members($select=...) is unsupported by Graph /users/{id}/chats"
     assert "19:groupchat@thread.v2" in result
     assert "Romain Delelis" in result
 
@@ -266,18 +252,12 @@ async def test_path_breaking_tool_inputs_are_rejected_before_any_request():
     p1, p2, p3 = _patched(recorder)
     with p1, p2, p3:
         results = [
-            await executor._handlers["send_teams_bot_chat_message"](
-                user_email="evil/../admin", message="hi"
-            ),
+            await executor._handlers["send_teams_bot_chat_message"](user_email="evil/../admin", message="hi"),
             await executor._handlers["send_teams_bot_group_chat_message"](
                 chat_id="19:x@thread.v2/../other", message="hi"
             ),
-            await executor._handlers["read_teams_bot_chat_messages"](
-                chat_id="19:x@thread.v2#frag"
-            ),
-            await executor._handlers["list_teams_bot_chats"](
-                user_email="user@x.io?$select=id"
-            ),
+            await executor._handlers["read_teams_bot_chat_messages"](chat_id="19:x@thread.v2#frag"),
+            await executor._handlers["list_teams_bot_chats"](user_email="user@x.io?$select=id"),
         ]
 
     assert all(r.startswith("Error: Invalid") for r in results)
@@ -291,9 +271,7 @@ async def test_read_chat_messages_clamps_count():
     recorder = _Recorder([{"value": []}])
     p1, p2, p3 = _patched(recorder)
     with p1, p2, p3:
-        await executor._handlers["read_teams_bot_chat_messages"](
-            chat_id="19:groupchat@thread.v2", count=10_000
-        )
+        await executor._handlers["read_teams_bot_chat_messages"](chat_id="19:groupchat@thread.v2", count=10_000)
 
     assert "$top=50" in recorder.calls[0]["url"]
 
@@ -321,9 +299,7 @@ async def test_read_chat_messages_strips_html():
     )
     p1, p2, p3 = _patched(recorder)
     with p1, p2, p3:
-        result = await executor._handlers["read_teams_bot_chat_messages"](
-            chat_id="19:groupchat@thread.v2"
-        )
+        result = await executor._handlers["read_teams_bot_chat_messages"](chat_id="19:groupchat@thread.v2")
 
     assert "/chats/19:groupchat@thread.v2/messages" in recorder.calls[0]["url"]
     assert "hello world" in result
@@ -347,9 +323,7 @@ async def test_edit_group_chat_message_puts_activity():
     assert "act-1" in result
     call = recorder.calls[0]
     assert call["method"] == "put"
-    assert call["url"].endswith(
-        "/v3/conversations/19:groupchat@thread.v2/activities/act-1"
-    )
+    assert call["url"].endswith("/v3/conversations/19:groupchat@thread.v2/activities/act-1")
     activity = call["json"]
     assert activity["textFormat"] == "extendedmarkdown"
     assert "[https://example.com](https://example.com)" in activity["text"]
@@ -372,9 +346,7 @@ async def test_edit_channel_message_puts_activity():
     assert "Channel message edited" in result
     call = recorder.calls[0]
     assert call["method"] == "put"
-    assert call["url"].endswith(
-        "/v3/conversations/19:channel@thread.tacv2/activities/act-9"
-    )
+    assert call["url"].endswith("/v3/conversations/19:channel@thread.tacv2/activities/act-9")
 
 
 @pytest.mark.asyncio
@@ -391,9 +363,7 @@ async def test_edit_channel_message_routes_chat_conversation():
         )
 
     assert "Group chat message edited" in result
-    assert recorder.calls[0]["url"].endswith(
-        "/v3/conversations/19:groupchat@thread.v2/activities/act-3"
-    )
+    assert recorder.calls[0]["url"].endswith("/v3/conversations/19:groupchat@thread.v2/activities/act-3")
 
 
 @pytest.mark.asyncio
@@ -410,6 +380,5 @@ async def test_edit_channel_thread_reply_keeps_messageid_suffix():
         )
 
     assert recorder.calls[0]["url"].endswith(
-        "/v3/conversations/19:channel@thread.tacv2;messageid=root-1"
-        "/activities/act-4"
+        "/v3/conversations/19:channel@thread.tacv2;messageid=root-1/activities/act-4"
     )

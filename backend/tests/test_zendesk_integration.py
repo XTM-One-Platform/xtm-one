@@ -161,8 +161,11 @@ async def test_create_ticket_body(monkeypatch):
     seen = _mock(monkeypatch, _json({"ticket": _TICKET}, status=201))
     handlers, _ = _build()
     out = await handlers["create_zendesk_ticket"](
-        subject="Patch exposed Exchange", description="CVE-2024-21410 on mail.example.com",
-        priority="urgent", tags=["exposure", "cve 2024"], external_id="finding-9",
+        subject="Patch exposed Exchange",
+        description="CVE-2024-21410 on mail.example.com",
+        priority="urgent",
+        tags=["exposure", "cve 2024"],
+        external_id="finding-9",
     )
     assert seen[0].method == "POST"
     assert str(seen[0].url) == f"{_API}/tickets.json"

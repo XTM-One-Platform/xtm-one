@@ -157,9 +157,7 @@ class _RequestRecorder:
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(self, client, method, url, provider, op, **kwargs):
-        self.calls.append(
-            {"method": method, "url": url, "provider": provider, "op": op, **kwargs}
-        )
+        self.calls.append({"method": method, "url": url, "provider": provider, "op": op, **kwargs})
         return _StubResponse(self.payload), None
 
 
@@ -398,9 +396,7 @@ class _RouteRecorder:
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(self, client, method, url, provider, op, **kwargs):
-        self.calls.append(
-            {"method": method, "url": url, "provider": provider, "op": op, **kwargs}
-        )
+        self.calls.append({"method": method, "url": url, "provider": provider, "op": op, **kwargs})
         for sub, payload in self.routes:
             if sub in url:
                 return _StubResponse(payload), None
@@ -413,9 +409,7 @@ async def _run_named_tool(monkeypatch, name, recorder, **arguments):
     monkeypatch.setattr(ms._common, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name=name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
     return recorder, result
 
 
@@ -531,9 +525,7 @@ async def test_list_microsoft_calendars_reports_shared_calendar(monkeypatch):
         ]
     }
     recorder = _RouteRecorder([("/me/calendars", payload)])
-    _, result = await _run_named_tool(
-        monkeypatch, "list_microsoft_calendars", recorder
-    )
+    _, result = await _run_named_tool(monkeypatch, "list_microsoft_calendars", recorder)
     assert not result.is_error
     assert recorder.calls[0]["url"].endswith("/me/calendars")
     assert "Julien (shared)" in result.content
@@ -601,9 +593,7 @@ async def test_free_busy_defaults_to_self_via_me_lookup(monkeypatch):
             ("/me", {"mail": "me@example.com"}),
         ]
     )
-    _, result = await _run_named_tool(
-        monkeypatch, "get_microsoft_free_busy", recorder
-    )
+    _, result = await _run_named_tool(monkeypatch, "get_microsoft_free_busy", recorder)
     assert not result.is_error
     assert any(c["url"].endswith("/me") for c in recorder.calls)
     sched_call = next(c for c in recorder.calls if "getSchedule" in c["url"])
@@ -628,9 +618,7 @@ async def test_calendar_events_follow_pagination(monkeypatch):
                     "showAs": "busy",
                 }
             ],
-            "@odata.nextLink": (
-                "https://graph.microsoft.com/v1.0/me/calendarView?$skiptoken=p2"
-            ),
+            "@odata.nextLink": ("https://graph.microsoft.com/v1.0/me/calendarView?$skiptoken=p2"),
         },
         {
             "value": [
@@ -711,9 +699,7 @@ async def test_list_microsoft_calendars_follows_pagination(monkeypatch):
             "value": [
                 {"id": "cal-1", "name": "Calendar", "canEdit": True},
             ],
-            "@odata.nextLink": (
-                "https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=p2"
-            ),
+            "@odata.nextLink": ("https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=p2"),
         },
         {
             "value": [
@@ -731,9 +717,7 @@ async def test_list_microsoft_calendars_follows_pagination(monkeypatch):
     monkeypatch.setattr(ms._common, "safe_request", _recorder)
     executor = CallableToolExecutor()
     build_tools(token="dummy", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name="list_microsoft_calendars", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name="list_microsoft_calendars", arguments={}))
     assert not result.is_error
     assert len(calls) == 2
     assert "$skiptoken=p2" in calls[1]
@@ -774,10 +758,7 @@ async def test_get_event_encodes_calendar_and_event_ids(monkeypatch):
         calendar_id="ABC/123==",
     )
     assert not result.is_error
-    assert (
-        "/me/calendars/ABC%2F123%3D%3D/events/AAMk%2Fabc%3D%3D"
-        in recorder.calls[0]["url"]
-    )
+    assert "/me/calendars/ABC%2F123%3D%3D/events/AAMk%2Fabc%3D%3D" in recorder.calls[0]["url"]
 
 
 @pytest.mark.asyncio

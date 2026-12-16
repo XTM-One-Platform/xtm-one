@@ -104,14 +104,16 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         files = [f for f in tree["files"] if not prefix or f["path"] == prefix or f["path"].startswith(prefix + "/")]
         shown = max(1, min(int(limit or _DEFAULT_TREE_LIMIT), _MAX_TREE_LIMIT))
         readmes = [f["path"] for f in tree["files"] if f["path"].rsplit("/", 1)[-1].lower().startswith("readme")]
-        return _json({
-            **{k: tree[k] for k in ("repository", "ref", "commit", "default_branch", "license", "truncated")},
-            "file_count": len(files),
-            "total_bytes": sum(f["size"] for f in files),
-            "readmes": readmes[:20],
-            "files": files[:shown],
-            "files_omitted": max(0, len(files) - shown),
-        })
+        return _json(
+            {
+                **{k: tree[k] for k in ("repository", "ref", "commit", "default_branch", "license", "truncated")},
+                "file_count": len(files),
+                "total_bytes": sum(f["size"] for f in files),
+                "readmes": readmes[:20],
+                "files": files[:shown],
+                "files_omitted": max(0, len(files) - shown),
+            }
+        )
 
     async def _read(repository: str, commit: str, path: str) -> str:
         try:
@@ -134,8 +136,15 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         repository: str, commit: str, paths: list[str], code: str, ref: str = "", preview_entries: int = 3
     ) -> str:
         try:
-            body = _body(GitHubConversionPreviewRequest, repository=repository, commit=commit, ref=ref,
-                         paths=paths, code=code, preview_entries=max(1, min(int(preview_entries or 3), 50)))
+            body = _body(
+                GitHubConversionPreviewRequest,
+                repository=repository,
+                commit=commit,
+                ref=ref,
+                paths=paths,
+                code=code,
+                preview_entries=max(1, min(int(preview_entries or 3), 50)),
+            )
             async with async_session() as db:
                 user = await _admin(db, user_id)
                 if isinstance(user, str):
@@ -151,12 +160,25 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         return _json(result)
 
     async def _import(
-        repository: str, commit: str, paths: list[str], code: str, ref: str = "", name: str = "",
+        repository: str,
+        commit: str,
+        paths: list[str],
+        code: str,
+        ref: str = "",
+        name: str = "",
         is_read_only: bool = False,
     ) -> str:
         try:
-            body = _body(GitHubImportRequest, repository=repository, commit=commit, ref=ref, paths=paths, code=code,
-                         name=name, is_read_only=bool(is_read_only))
+            body = _body(
+                GitHubImportRequest,
+                repository=repository,
+                commit=commit,
+                ref=ref,
+                paths=paths,
+                code=code,
+                name=name,
+                is_read_only=bool(is_read_only),
+            )
             async with async_session() as db:
                 user = await _admin(db, user_id)
                 if isinstance(user, str):
@@ -169,14 +191,16 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         except Exception as exc:
             logger.error("import_github_dataset failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the dataset could not be imported."
-        return _json({
-            "dataset_id": created["id"],
-            "name": created["name"],
-            "family": created["family"],
-            "entry_count": created["entry_count"],
-            "current_version": created["current_version"],
-            "import_source": {k: v for k, v in (created.get("import_source") or {}).items() if k != "script"},
-        })
+        return _json(
+            {
+                "dataset_id": created["id"],
+                "name": created["name"],
+                "family": created["family"],
+                "entry_count": created["entry_count"],
+                "current_version": created["current_version"],
+                "import_source": {k: v for k, v in (created.get("import_source") or {}).items() if k != "script"},
+            }
+        )
 
     repository = {"type": "string", "description": "owner/name or the repository's github.com URL."}
     commit = {"type": "string", "description": "The full commit SHA inspect_github_repository returned."}
@@ -210,13 +234,14 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ToolDefinition(
             name="read_github_file",
             source=_SOURCE,
-            description=(
-                "The first 64 KB of a repository file at a commit, as text (or that it is binary)."
-            ),
+            description=("The first 64 KB of a repository file at a commit, as text (or that it is binary)."),
             input_schema={
                 "type": "object",
-                "properties": {"repository": repository, "commit": commit,
-                               "path": {"type": "string", "description": "The file's path in the repository."}},
+                "properties": {
+                    "repository": repository,
+                    "commit": commit,
+                    "path": {"type": "string", "description": "The file's path in the repository."},
+                },
                 "required": ["repository", "commit", "path"],
             },
         ),
@@ -231,7 +256,10 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
             input_schema={
                 "type": "object",
                 "properties": {
-                    "repository": repository, "commit": commit, "paths": paths, "code": code,
+                    "repository": repository,
+                    "commit": commit,
+                    "paths": paths,
+                    "code": code,
                     "ref": {"type": "string"},
                     "preview_entries": {"type": "integer", "default": 3, "description": "Entries shown, 1 to 50."},
                 },
@@ -248,7 +276,10 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
             input_schema={
                 "type": "object",
                 "properties": {
-                    "repository": repository, "commit": commit, "paths": paths, "code": code,
+                    "repository": repository,
+                    "commit": commit,
+                    "paths": paths,
+                    "code": code,
                     "ref": {"type": "string"},
                     "name": {"type": "string", "description": "The dataset's name; the script's when empty."},
                     "is_read_only": {"type": "boolean", "default": False},

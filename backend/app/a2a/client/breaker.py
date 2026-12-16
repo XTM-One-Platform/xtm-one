@@ -86,8 +86,7 @@ def record_failure(target, classification: Classification) -> bool:
     )
     target.circuit_open_until = datetime.now(UTC) + timedelta(seconds=seconds)
     logger.info(
-        "a2a.client: circuit open for integration %s for %ss after %s consecutive "
-        "transient failures",
+        "a2a.client: circuit open for integration %s for %ss after %s consecutive transient failures",
         target.integration_id,
         seconds,
         target.consecutive_transient_failures,

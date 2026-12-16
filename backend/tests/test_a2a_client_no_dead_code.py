@@ -120,11 +120,7 @@ def _is_route_handler(node) -> bool:
     """
     for dec in getattr(node, "decorator_list", []):
         target = dec.func if isinstance(dec, ast.Call) else dec
-        if (
-            isinstance(target, ast.Attribute)
-            and isinstance(target.value, ast.Name)
-            and target.value.id == "router"
-        ):
+        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "router":
             return True
     return False
 
@@ -140,8 +136,7 @@ def test_every_function_has_a_call_site(rel, haystack):
             names = [
                 s.name
                 for s in node.body
-                if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef)
-                and not s.name.startswith("__")
+                if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef) and not s.name.startswith("__")
             ]
         orphans += [n for n in names if not _referenced(n, haystack)]
     tested_but_unwired = [n for n in orphans if _test_only(n, haystack)]
@@ -162,9 +157,7 @@ def test_every_function_has_a_call_site(rel, haystack):
 @pytest.mark.parametrize("rel", SWEPT)
 def test_every_class_is_referenced(rel, haystack):
     orphans = [
-        node.name
-        for node in _top_level(rel)
-        if isinstance(node, ast.ClassDef) and not _referenced(node.name, haystack)
+        node.name for node in _top_level(rel) if isinstance(node, ast.ClassDef) and not _referenced(node.name, haystack)
     ]
     assert not orphans, f"{rel} defines unreferenced class(es): {orphans}"
 
@@ -174,9 +167,5 @@ def test_the_sweep_covers_every_module_the_feature_added():
     # which would make it the assurance-without-substance it exists to
     # prevent. Checked against the directory rather than a list, so a new
     # module joins the sweep by existing.
-    present = {
-        f"app/a2a/client/{p.name}"
-        for p in (BACKEND / "app/a2a/client").glob("*.py")
-        if p.name != "__init__.py"
-    }
+    present = {f"app/a2a/client/{p.name}" for p in (BACKEND / "app/a2a/client").glob("*.py") if p.name != "__init__.py"}
     assert present <= set(SWEPT), f"not swept: {sorted(present - set(SWEPT))}"

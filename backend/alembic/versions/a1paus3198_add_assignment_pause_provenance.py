@@ -118,8 +118,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -162,17 +161,11 @@ def upgrade() -> None:
         # instead of wedging the queue. The startup runner retries.
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            sa.text(
-                f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {coltype}"
-            )
-        )
+        op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {coltype}"))
 
     # The FK, in two lock-light steps (see the module docstring). Guarded on
     # the users table existing so a partial schema skips rather than aborts.
-    if not _has_table(conn, "users") or not _has_column(
-        conn, _TABLE, "paused_by_user_id"
-    ):
+    if not _has_table(conn, "users") or not _has_column(conn, _TABLE, "paused_by_user_id"):
         return
 
     state = _constraint_state(conn, _FK_NAME)
@@ -224,9 +217,7 @@ def downgrade() -> None:
     if _constraint_state(conn, _FK_NAME) is not None:
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
-        op.execute(
-            sa.text(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_FK_NAME}")
-        )
+        op.execute(sa.text(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_FK_NAME}"))
 
     for column, _coltype in _COLUMNS:
         if not _has_column(conn, _TABLE, column):

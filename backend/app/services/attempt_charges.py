@@ -191,11 +191,7 @@ def without_recorded_charge(trigger_context: dict | None) -> dict | None:
     taken from."""
     if not isinstance(trigger_context, dict):
         return trigger_context
-    return {
-        key: value
-        for key, value in trigger_context.items()
-        if key not in _CHARGE_RECORD_KEYS
-    }
+    return {key: value for key, value in trigger_context.items() if key not in _CHARGE_RECORD_KEYS}
 
 
 def without_charge_state(trigger_context: dict | None) -> dict | None:
@@ -208,9 +204,7 @@ def without_charge_state(trigger_context: dict | None) -> dict | None:
     return {key: value for key, value in context.items() if key != QUOTA_ATTEMPT_FENCE_KEY}
 
 
-async def _locked_trigger_context(
-    db: AsyncSession, run_id: uuid.UUID
-) -> tuple[bool, dict | None]:
+async def _locked_trigger_context(db: AsyncSession, run_id: uuid.UUID) -> tuple[bool, dict | None]:
     """``(exists, trigger_context)`` of run *run_id* as committed, row locked
     until *db* commits.
 
@@ -220,13 +214,17 @@ async def _locked_trigger_context(
     from app.models.assignment import AssignmentRun
 
     contexts = (
-        await db.execute(
-            select(AssignmentRun.trigger_context)
-            .where(AssignmentRun.id == run_id)
-            .with_for_update(key_share=True)
-            .execution_options(autoflush=False)
+        (
+            await db.execute(
+                select(AssignmentRun.trigger_context)
+                .where(AssignmentRun.id == run_id)
+                .with_for_update(key_share=True)
+                .execution_options(autoflush=False)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not contexts:
         return False, None
     return True, contexts[0] if isinstance(contexts[0], dict) else None
@@ -260,18 +258,12 @@ def lost_attempt_charge(
         return None
     if handed_back_at is not None and charge.attempt == handed_back_at == attempt and charge.epoch == epoch:
         return charge
-    if (
-        attempt is not None
-        and charge.attempt is not None
-        and (charge.epoch != epoch or charge.attempt >= attempt)
-    ):
+    if attempt is not None and charge.attempt is not None and (charge.epoch != epoch or charge.attempt >= attempt):
         return None
     return charge
 
 
-async def fence_attempt(
-    db: AsyncSession, run: object, *, attempt: int | None
-) -> tuple[int, int] | None:
+async def fence_attempt(db: AsyncSession, run: object, *, attempt: int | None) -> tuple[int, int] | None:
     """Place this attempt in *run*'s order as it starts: ``(epoch, attempt)``,
     ``None`` for a run not executed by the orchestration engine.
 
@@ -475,8 +467,7 @@ async def settle_recorded_charge(
     await db.commit()
     if not await credit_recorded_charge(run, charge, db=db, reason=reason, cause=cause):
         logger.warning(
-            "Assignment run %s: charge %s could not be credited back now; its "
-            "record stays for the next pass",
+            "Assignment run %s: charge %s could not be credited back now; its record stays for the next pass",
             getattr(run, "id", None),
             charge.charge_id,
         )
@@ -526,9 +517,7 @@ async def claim_charge_record(
     return True
 
 
-async def release_charge_record(
-    db: AsyncSession, run: object, *, charge_id: str
-) -> bool:
+async def release_charge_record(db: AsyncSession, run: object, *, charge_id: str) -> bool:
     """Take this attempt's own charge off *run* before its failure handler
     credits it back, and commit.
 
@@ -546,8 +535,7 @@ async def release_charge_record(
             # Gone, or taken by the re-run or the dead letter, which credits
             # it: never credited here as well.
             logger.info(
-                "Assignment run %s: its charge was credited back when the "
-                "orchestration engine replaced this attempt",
+                "Assignment run %s: its charge was credited back when the orchestration engine replaced this attempt",
                 run.id,
             )
             return False
@@ -555,8 +543,7 @@ async def release_charge_record(
         await db.commit()
     except Exception:
         logger.warning(
-            "Assignment run %s: could not take its charge record, so the failed "
-            "run is not credited back here",
+            "Assignment run %s: could not take its charge record, so the failed run is not credited back here",
             getattr(run, "id", None),
             exc_info=True,
         )
@@ -587,9 +574,7 @@ def _attempt_tokens(task_id: str | uuid.UUID, attempts: range) -> Iterator[str]:
         yield task_receipt_token(task_id, attempt=attempt)
 
 
-async def credit_lost_attempts(
-    task_id: str | uuid.UUID, *, attempt: int, db: AsyncSession | None = None
-) -> int:
+async def credit_lost_attempts(task_id: str | uuid.UUID, *, attempt: int, db: AsyncSession | None = None) -> int:
     """Credit back, free, what the attempts before *attempt* were charged for
     task *task_id*: the engine lost them, and this attempt is charged for the
     task. Each of their receipts is redeemed once, so an attempt still alive
@@ -629,8 +614,6 @@ async def credit_abandoned_task(
         *_attempt_tokens(task_id, range(1, max(attempts, 0) + 1)),
     ]
     for token in tokens:
-        if await refund_agentic_usage_by_receipt(
-            token, reason="abandoned sub-agent task", db=db
-        ):
+        if await refund_agentic_usage_by_receipt(token, reason="abandoned sub-agent task", db=db):
             credited += 1
     return credited

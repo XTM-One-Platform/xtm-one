@@ -1303,9 +1303,7 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
                     format_exception_message(exc) or type(exc).__name__,
                 )
             else:
-                logger.error(
-                    "Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True
-                )
+                logger.error("Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True)
             try:
                 await _record_failure(db, sync_id, exc, interrupted=interrupted, prior=prior, started=started, now=now)
             except Exception:

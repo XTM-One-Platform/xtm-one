@@ -140,9 +140,7 @@ def _quote(value: object) -> str:
     return _title(value)[:MAX_QUOTE_CHARS]
 
 
-def fit_answer(
-    text: str, citations: Sequence[SearchCitation], limit: int
-) -> tuple[str, tuple[SearchCitation, ...]]:
+def fit_answer(text: str, citations: Sequence[SearchCitation], limit: int) -> tuple[str, tuple[SearchCitation, ...]]:
     """Cut the answer to ``limit`` and drop the spans that no longer fit.
 
     The same class of bug `_anchor` exists to prevent, one layer up: the
@@ -170,9 +168,11 @@ def fit_answer(
             kept.append(cite)
             continue
         logger.debug(
-            "search citation for %s dropped its span: [%s, %s) is past the "
-            "%d-character answer cap; the source is kept",
-            cite.url, cite.start, cite.end, limit,
+            "search citation for %s dropped its span: [%s, %s) is past the %d-character answer cap; the source is kept",
+            cite.url,
+            cite.start,
+            cite.end,
+            limit,
         )
         kept.append(replace(cite, quote="", start=None, end=None))
     return cut, tuple(kept)
@@ -202,9 +202,7 @@ def _linkable(url: str) -> bool:
     return url.lower().startswith(_CITATION_SCHEMES)
 
 
-def _anchor(
-    raw: str, citations: list[SearchCitation]
-) -> tuple[str, tuple[SearchCitation, ...]]:
+def _anchor(raw: str, citations: list[SearchCitation]) -> tuple[str, tuple[SearchCitation, ...]]:
     """Return the trimmed answer and its citations re-anchored to it.
 
     Offsets are accumulated against the RAW concatenation of the provider's
@@ -243,9 +241,10 @@ def _anchor(
             anchored.append(replace(cite, start=start, end=end))
         else:
             logger.debug(
-                "citation span %r/%r survives no part of the trimmed answer "
-                "for %s",
-                cite.start, cite.end, cite.url,
+                "citation span %r/%r survives no part of the trimmed answer for %s",
+                cite.start,
+                cite.end,
+                cite.url,
             )
             anchored.append(replace(cite, start=None, end=None))
     return text, tuple(anchored)
@@ -333,11 +332,7 @@ def parse_openai(data: dict) -> SearchAnswer:
                     continue
                 start, end = ann.get("start_index"), ann.get("end_index")
                 quote, abs_start, abs_end = "", None, None
-                if (
-                    isinstance(start, int)
-                    and isinstance(end, int)
-                    and 0 <= start < end <= len(text)
-                ):
+                if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(text):
                     quote = _quote(text[start:end])
                     abs_start, abs_end = base + start, base + end
                 else:
@@ -346,7 +341,9 @@ def parse_openai(data: dict) -> SearchAnswer:
                         # cannot be placed must not be placed at a guess.
                         logger.debug(
                             "discarding unusable citation offsets %r/%r for %s",
-                            start, end, url,
+                            start,
+                            end,
+                            url,
                         )
                 citations.append(
                     SearchCitation(
@@ -375,10 +372,7 @@ def parse(provider: str, data: dict) -> SearchAnswer:
     try:
         parser = PARSERS[provider]
     except KeyError as exc:
-        raise ValueError(
-            f"no web-search parser for provider {provider!r}; "
-            f"known: {sorted(PARSERS)}"
-        ) from exc
+        raise ValueError(f"no web-search parser for provider {provider!r}; known: {sorted(PARSERS)}") from exc
     return parser(data)
 
 
@@ -467,9 +461,7 @@ async def search(
     import httpx
 
     if provider not in PARSERS:
-        raise SearchError(
-            "invalid_response", f"{provider!r} has no web search this code can read"
-        )
+        raise SearchError("invalid_response", f"{provider!r} has no web search this code can read")
     cleaned = (query or "").strip()
     if not cleaned:
         raise SearchError("invalid_response", "a web search needs a question")

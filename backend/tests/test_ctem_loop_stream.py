@@ -131,7 +131,9 @@ async def test_publish_sends_one_frame_per_reader(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_a_burst_of_signals_reads_the_admins_once_and_one_round_trip_each(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_burst_of_signals_reads_the_admins_once_and_one_round_trip_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """#4671: the inbox publishes after every recording; 'publish' was a third of the record phase."""
     redis = FakeRedis()
     reads: list[int] = []

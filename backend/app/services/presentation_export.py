@@ -2529,9 +2529,7 @@ async def _capture_lifted(page, capture_id: str) -> bytes:
     """
     lifted = await page.evaluate(_LIFT_JS, [capture_id, True])
     try:
-        return await page.locator(f'[data-export-id="{capture_id}"]').screenshot(
-            type="png", timeout=CAPTURE_TIMEOUT_MS
-        )
+        return await page.locator(f'[data-export-id="{capture_id}"]').screenshot(type="png", timeout=CAPTURE_TIMEOUT_MS)
     finally:
         if lifted:
             await page.evaluate(_LIFT_JS, [capture_id, False])
@@ -2682,9 +2680,9 @@ async def _render_deck_once(
                         if item.get("lifted"):
                             result.captures[capture_id] = await _capture_lifted(page, capture_id)
                             continue
-                        result.captures[capture_id] = await page.locator(
-                            f'[data-export-id="{capture_id}"]'
-                        ).screenshot(type="png", timeout=CAPTURE_TIMEOUT_MS)
+                        result.captures[capture_id] = await page.locator(f'[data-export-id="{capture_id}"]').screenshot(
+                            type="png", timeout=CAPTURE_TIMEOUT_MS
+                        )
                     except Exception as exc:
                         # One un-capturable visual (0-size after layout,
                         # detached by a re-render) must not sink the deck.

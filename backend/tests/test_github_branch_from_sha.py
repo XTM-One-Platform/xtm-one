@@ -111,5 +111,7 @@ async def test_an_unknown_branch_name_still_names_the_default_branch():
     with patch(_SAFE_REQUEST, new=fake):
         result = await _tool("create_github_branch")(repo="acme/app", branch="feat/x", from_branch="develop")
 
-    assert result == "Branch 'develop' not found in acme/app. The default branch is 'main'. Retry with from_branch='main'."
+    assert (
+        result == "Branch 'develop' not found in acme/app. The default branch is 'main'. Retry with from_branch='main'."
+    )
     assert fake.sent() == [("get", API), ("get", f"{API}/git/ref/heads/develop")]

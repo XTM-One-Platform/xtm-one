@@ -101,9 +101,7 @@ def tool_name_for(integration, target, *, taken=()) -> str:
     name = f"{base}_{declared}" if declared else base
     if name not in taken:
         return name
-    digest = hashlib.sha256(
-        f"{getattr(integration, 'id', '')}:{target.card_url or ''}".encode()
-    ).hexdigest()
+    digest = hashlib.sha256(f"{getattr(integration, 'id', '')}:{target.card_url or ''}".encode()).hexdigest()
     width = 6
     candidate = f"{name}_{digest[:width]}"
     while candidate in taken and width < len(digest):
@@ -153,8 +151,7 @@ def build_delegation_tool(integration, target, *, taken=()) -> ToolDefinition:
                 "message": {
                     "type": "string",
                     "description": (
-                        "The work for the partner, self-contained. The partner "
-                        "has no access to this conversation."
+                        "The work for the partner, self-contained. The partner has no access to this conversation."
                     ),
                 },
                 "continue_task_id": {
@@ -286,10 +283,7 @@ def build_cancel_tool(integration, *, taken=()) -> ToolDefinition:
                 },
                 "collect_task_id": {
                     "type": "string",
-                    "description": (
-                        "The same thing under the name the hand-back gives "
-                        "it. Pass either, not both."
-                    ),
+                    "description": ("The same thing under the name the hand-back gives it. Pass either, not both."),
                 },
             },
             "required": [],
@@ -307,8 +301,7 @@ def _unnamed_cancel() -> str:
     quietly, because naming the tool is the point of naming it.
     """
     logger.warning(
-        "a2a.client: rendering a hand-back with no cancel tool to name; "
-        "the calling agent gets the vague form"
+        "a2a.client: rendering a hand-back with no cancel tool to name; the calling agent gets the vague form"
     )
     return "do it with this partner's cancel tool."
 
@@ -344,9 +337,7 @@ def render_result(
         }
         if result.result_text:
             # Work produced before asking: a partial result, not the question.
-            asked["partial_result"] = guard_partner_text(
-                result.result_text, partner_name=partner_name
-            )
+            asked["partial_result"] = guard_partner_text(result.result_text, partner_name=partner_name)
         return asked
     if result.still_running:
         # Not a failure, and deliberately not reachable through the failure
@@ -404,11 +395,7 @@ def render_result(
             "if_the_user_wants_to_stop": (
                 "Tell the user this work continues at the partner and that "
                 "they can ask you to stop it. Cancel only if they do, and "
-                + (
-                    f"do it by calling {cancel_tool} — with no arguments."
-                    if cancel_tool
-                    else _unnamed_cancel()
-                )
+                + (f"do it by calling {cancel_tool} — with no arguments." if cancel_tool else _unnamed_cancel())
             ),
         }
     if result.outcome == OUTCOME_COMPLETED:
@@ -433,7 +420,5 @@ def render_result(
     failed["reason"] = result.outcome
     failed["detail"] = result.detail or ""
     if result.partner_reason:
-        failed["partner_reason"] = guard_partner_text(
-            result.partner_reason, partner_name=partner_name
-        )
+        failed["partner_reason"] = guard_partner_text(result.partner_reason, partner_name=partner_name)
     return failed

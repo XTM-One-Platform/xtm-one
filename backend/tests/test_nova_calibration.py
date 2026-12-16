@@ -399,9 +399,7 @@ async def test_an_override_saved_for_another_provider_is_not_sent_to_this_one(mo
     _scoring_env(monkeypatch, provider, provider_id="cfg-now")
     rule = SimpleNamespace(semantics={"$s": _Pattern("pattern")})
 
-    await nova_engine._precompute_semantics(
-        None, "prompt", [rule], "mistral-embed", semantic_provider_id="cfg-before"
-    )
+    await nova_engine._precompute_semantics(None, "prompt", [rule], "mistral-embed", semantic_provider_id="cfg-before")
 
     assert set(provider.asked) == {"embed-1"}
 
@@ -491,9 +489,7 @@ async def test_the_scoring_carries_the_length_the_provider_asks_for(monkeypatch,
 
 
 _SEMANTIC_RULE = (
-    'rule Semantic { meta: category = "Test"\n'
-    '  semantics: $s = "a pattern" (0.4)\n'
-    "  condition: semantics.$s }"
+    'rule Semantic { meta: category = "Test"\n  semantics: $s = "a pattern" (0.4)\n  condition: semantics.$s }'
 )
 _KEYWORD_RULE = 'rule Keyword { meta: category = "Test"\n  keywords: $k = "placeholder"\n  condition: keywords.$k }'
 
@@ -534,7 +530,9 @@ def test_a_rule_says_whether_it_has_semantics():
         (None, False, None, None),
     ],
 )
-async def test_the_engine_status_reports_the_scoring_models_calibration(monkeypatch, model, calibrated, ignored, reason):
+async def test_the_engine_status_reports_the_scoring_models_calibration(
+    monkeypatch, model, calibrated, ignored, reason
+):
     async def _models(_db):
         return nova_engine.NovaModels()
 

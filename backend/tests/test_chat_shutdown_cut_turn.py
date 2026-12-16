@@ -198,9 +198,7 @@ async def test_an_sse_turn_cut_by_the_drain_stores_what_it_did(monkeypatch, ws_e
     assert await chat_turn_guard.interrupted_turn(conv_id) is not None
 
 
-@pytest.mark.parametrize(
-    "reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"]
-)
+@pytest.mark.parametrize("reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"])
 async def test_an_sse_turn_cut_says_what_stopped_its_worker(monkeypatch, ws_env, replies, reason):  # noqa: F811
     """A deploy and a recycle are told apart, never "a server restart"."""
     started = asyncio.Event()
@@ -228,10 +226,10 @@ def queued(monkeypatch) -> list[dict]:
     return calls
 
 
-@pytest.mark.parametrize(
-    "reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"]
-)
-async def test_an_sse_turn_cut_by_a_platform_stop_is_queued_for_its_resume(monkeypatch, ws_env, replies, queued, reason):  # noqa: F811
+@pytest.mark.parametrize("reason", [worker_shutdown.STOP, worker_shutdown.RECYCLE], ids=["stop", "recycle"])
+async def test_an_sse_turn_cut_by_a_platform_stop_is_queued_for_its_resume(
+    monkeypatch, ws_env, replies, queued, reason
+):  # noqa: F811
     """No click: the next process resumes the same user message."""
     started = asyncio.Event()
     _patch_general_chat(monkeypatch, _working_general_chat(started))

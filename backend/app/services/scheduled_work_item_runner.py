@@ -278,7 +278,6 @@ async def _credit_cut_turn(token: str | None, reason: str) -> None:
     await refund_agentic_usage_by_receipt(token, reason=reason)
 
 
-
 # ── Exact mode: the agent's tools, for one person ────────────────────────────
 
 
@@ -460,9 +459,7 @@ async def check_exact_action(db, agent, user_id: str, action: dict) -> tuple[dic
     """
     from app.tools.base import ToolCall
 
-    toolset = await resolve_exact_toolset(
-        db, agent, user_id, pinned=action.get("pinned_integrations")
-    )
+    toolset = await resolve_exact_toolset(db, agent, user_id, pinned=action.get("pinned_integrations"))
     definition = toolset.definition(action["tool"])
     if definition is None:
         offered = ", ".join(sorted(toolset.names)[:25]) or "none"
@@ -473,10 +470,7 @@ async def check_exact_action(db, agent, user_id: str, action: dict) -> tuple[dic
         )
     errors = argument_errors(definition, action.get("arguments") or {})
     if errors:
-        return action, (
-            f"The arguments do not fit '{definition.name}', so nothing was scheduled: "
-            + "; ".join(errors)
-        )
+        return action, (f"The arguments do not fit '{definition.name}', so nothing was scheduled: " + "; ".join(errors))
     action = {**action, "tool": definition.name}
     call = ToolCall(id="schedule-check", name=definition.name, arguments=action.get("arguments") or {})
     refusal = await approval_refusal(db, agent, user_id, toolset, call)
@@ -519,13 +513,9 @@ async def _execution_deadline(db, item: _DueItem, now: datetime) -> datetime:
     if item.action_mode == "instruction" and item.owner_agent_id:
         from app.services.sub_agent import resolve_chat_sub_agent_timeout
 
-        per_attempt = int(
-            await resolve_chat_sub_agent_timeout(db, str(item.owner_agent_id)) or per_attempt
-        )
+        per_attempt = int(await resolve_chat_sub_agent_timeout(db, str(item.owner_agent_id)) or per_attempt)
     retry = max(int(settings.scheduled_work_item_retry_seconds or 0), 1)
-    return now + timedelta(
-        seconds=attempts * (per_attempt + retry) + settings.orchestration_grace_seconds
-    )
+    return now + timedelta(seconds=attempts * (per_attempt + retry) + settings.orchestration_grace_seconds)
 
 
 async def publish_transition(
@@ -574,17 +564,21 @@ async def _block(
 async def _mark_missed(db, now: datetime) -> list[uuid.UUID]:
     cutoff = now - swi.grace_window()
     candidates = (
-        await db.execute(
-            select(WorkItem.id)
-            .where(
-                WorkItem.action_mode.is_not(None),
-                WorkItem.status == "open",
-                WorkItem.due_at < cutoff,
+        (
+            await db.execute(
+                select(WorkItem.id)
+                .where(
+                    WorkItem.action_mode.is_not(None),
+                    WorkItem.status == "open",
+                    WorkItem.due_at < cutoff,
+                )
+                .order_by(WorkItem.due_at)
+                .limit(200)
             )
-            .order_by(WorkItem.due_at)
-            .limit(200)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not candidates:
         return []
     minutes = int(swi.grace_window().total_seconds() // 60)
@@ -594,23 +588,27 @@ async def _mark_missed(db, now: datetime) -> list[uuid.UUID]:
         "Reschedule it to run it, or cancel it."
     )
     missed = (
-        await db.execute(
-            update(WorkItem)
-            .where(
-                WorkItem.id.in_(candidates),
-                WorkItem.status == "open",
-                WorkItem.action_mode.is_not(None),
-                WorkItem.due_at < cutoff,
+        (
+            await db.execute(
+                update(WorkItem)
+                .where(
+                    WorkItem.id.in_(candidates),
+                    WorkItem.status == "open",
+                    WorkItem.action_mode.is_not(None),
+                    WorkItem.due_at < cutoff,
+                )
+                .values(
+                    status="blocked",
+                    outcome_code=swi.OUTCOME_MISSED,
+                    result=reason,
+                    last_activity_at=now,
+                )
+                .returning(WorkItem.id)
             )
-            .values(
-                status="blocked",
-                outcome_code=swi.OUTCOME_MISSED,
-                result=reason,
-                last_activity_at=now,
-            )
-            .returning(WorkItem.id)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     await db.commit()
     return list(missed)
 
@@ -624,23 +622,29 @@ async def _settle_from_runs(db, now: datetime) -> list[tuple[uuid.UUID, str, obj
     ``None`` (as for a missed item).
     """
     rows = (
-        await db.execute(
-            select(WorkItem)
-            .where(
-                WorkItem.action_mode.is_not(None),
-                WorkItem.status.in_(("claimed", "in_progress")),
-                WorkItem.last_activity_at < now - timedelta(minutes=2),
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.action_mode.is_not(None),
+                    WorkItem.status.in_(("claimed", "in_progress")),
+                    WorkItem.last_activity_at < now - timedelta(minutes=2),
+                )
+                .order_by(WorkItem.last_activity_at)
+                .limit(100)
+                .with_for_update(skip_locked=True)
             )
-            .order_by(WorkItem.last_activity_at)
-            .limit(100)
-            .with_for_update(skip_locked=True)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     settled: list[tuple[uuid.UUID, str, object, object]] = []
     for item in rows:
         run = (
-            await db.execute(select(AssignmentRun).where(AssignmentRun.id == item.run_id))
-        ).scalar_one_or_none() if item.run_id else None
+            (await db.execute(select(AssignmentRun).where(AssignmentRun.id == item.run_id))).scalar_one_or_none()
+            if item.run_id
+            else None
+        )
         if run is not None and run.status not in _TERMINAL_RUN_STATUSES:
             continue
         previous = item.status
@@ -653,9 +657,7 @@ async def _settle_from_runs(db, now: datetime) -> list[tuple[uuid.UUID, str, obj
             # Its run failed without settling it: the process running it died
             # (a restart, a drain, a crash) and the stale-run sweep ended it.
             # Never the person's to handle: its agent runs it again.
-            await _requeue_in_session(
-                db, item, run, cause=_clip(run.error, 500) or "its worker stopped", now=now
-            )
+            await _requeue_in_session(db, item, run, cause=_clip(run.error, 500) or "its worker stopped", now=now)
         else:
             reason = (
                 "Its run was stopped (an emergency stop or a cancelled run) before it reported "
@@ -682,9 +684,7 @@ _LEFTOVER_BATCH_SIZE = 500
 _leftover_cursor: uuid.UUID | None = None
 
 
-async def _target_statuses(
-    db, served: Any, *, lock: bool = False
-) -> dict[tuple[uuid.UUID, uuid.UUID | None], str]:
+async def _target_statuses(db, served: Any, *, lock: bool = False) -> dict[tuple[uuid.UUID, uuid.UUID | None], str]:
     """The status of each served work item, keyed by (id, person)."""
     wanted = {target for targets in served for target in targets}
     if not wanted:
@@ -732,22 +732,24 @@ async def _cancel_served_leftovers(db, now: datetime) -> list[uuid.UUID]:
     served = {item.id: swi.served_work_item_ids(item) for item in batch}
     statuses = await _target_statuses(db, served.values())
     candidates = {
-        item.id: served[item.id]
-        for item in batch
-        if _settled_targets(served[item.id], item.user_id, statuses)
+        item.id: served[item.id] for item in batch if _settled_targets(served[item.id], item.user_id, statuses)
     }
     if not candidates:
         await db.rollback()
         return []
     rows = (
-        await db.execute(
-            select(WorkItem)
-            .where(WorkItem.id.in_(candidates), WorkItem.status == "blocked")
-            .order_by(WorkItem.id)
-            .with_for_update(skip_locked=True)
-            .execution_options(populate_existing=True)
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.id.in_(candidates), WorkItem.status == "blocked")
+                .order_by(WorkItem.id)
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     # Re-read the targets under a share lock once the rows to cancel are held:
     # a target requeued since the unlocked scan is seen (or waits for this
     # commit), so an action whose work item came back is never cancelled.
@@ -991,16 +993,18 @@ async def _run_time_refusal(db, item: WorkItem) -> _Refusal | None:
     except swi.ScheduledWorkItemError as exc:
         return _Refusal(swi.OUTCOME_VALIDATION, f"Its action is invalid: {exc} Nothing was run.")
     agent = (
-        await db.execute(select(Agent).where(Agent.id == item.owner_agent_id))
-    ).scalar_one_or_none() if item.owner_agent_id else None
+        (await db.execute(select(Agent).where(Agent.id == item.owner_agent_id))).scalar_one_or_none()
+        if item.owner_agent_id
+        else None
+    )
     if agent is None or not agent.enabled:
         return _Refusal(
             swi.OUTCOME_AGENT_UNAVAILABLE,
             "The agent that scheduled it was deleted or disabled, so it was not run.",
         )
     user = (
-        await db.execute(select(User).where(User.id == item.user_id))
-    ).scalar_one_or_none() if item.user_id else None
+        (await db.execute(select(User).where(User.id == item.user_id))).scalar_one_or_none() if item.user_id else None
+    )
     if user is None or not user.is_active:
         return _Refusal(
             swi.OUTCOME_OWNER_DEACTIVATED,
@@ -1018,8 +1022,7 @@ async def _run_time_refusal(db, item: WorkItem) -> _Refusal | None:
     if usable is None:
         return _Refusal(
             swi.OUTCOME_PERMISSION,
-            f"{user.full_name or user.email} can no longer use the agent {agent.name}, "
-            "so it was not run.",
+            f"{user.full_name or user.email} can no longer use the agent {agent.name}, so it was not run.",
         )
     verdict = await agentic_verdict(db)
     if verdict.transient:
@@ -1048,9 +1051,7 @@ async def _execute_exact(agent_id, user_id: str, action: dict, run_id: str) -> _
 
     async with async_session() as db:
         agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one()
-        toolset = await resolve_exact_toolset(
-            db, agent, user_id, pinned=action.get("pinned_integrations")
-        )
+        toolset = await resolve_exact_toolset(db, agent, user_id, pinned=action.get("pinned_integrations"))
         definition = toolset.definition(action["tool"])
         if definition is None:
             return _Executed(
@@ -1065,9 +1066,7 @@ async def _execute_exact(agent_id, user_id: str, action: dict, run_id: str) -> _
         if errors:
             return _Executed(
                 "blocked",
-                f"The stored arguments no longer fit '{definition.name}': "
-                + "; ".join(errors)
-                + ". Nothing was sent.",
+                f"The stored arguments no longer fit '{definition.name}': " + "; ".join(errors) + ". Nothing was sent.",
                 code=swi.OUTCOME_VALIDATION,
             )
         call = ToolCall(
@@ -1222,7 +1221,7 @@ async def _execute_instruction_body(
                 acting_for(user_id),
                 swi.running_one_off(action),
                 inherited_conversation(source_conversation),
-                (next_root_trace(trace_meta) if trace_meta else contextlib.nullcontext()),
+                next_root_trace(trace_meta) if trace_meta else contextlib.nullcontext(),
             ):
                 text, _ = await asyncio.wait_for(
                     run_agent_chat(
@@ -1252,8 +1251,7 @@ async def _execute_instruction_body(
         except TimeoutError:
             return _Executed(
                 "blocked",
-                f"The agent did not finish within {int(timeout)} seconds; what it did before "
-                "the limit was kept.",
+                f"The agent did not finish within {int(timeout)} seconds; what it did before the limit was kept.",
                 code=swi.OUTCOME_EXECUTION,
                 messages=serialize_messages(messages_out),
                 actions=_tool_calls_in(messages_out),
@@ -1594,9 +1592,7 @@ async def _source_conversation(db, item) -> uuid.UUID | None:
 
     found = (
         await db.execute(
-            select(Conversation.id).where(
-                Conversation.id == conversation_id, Conversation.user_id == item.user_id
-            )
+            select(Conversation.id).where(Conversation.id == conversation_id, Conversation.user_id == item.user_id)
         )
     ).scalar_one_or_none()
     return found
@@ -1702,8 +1698,7 @@ async def _requeue_in_session(
     item.claimed_by_agent_id = item.owner_agent_id
     item.last_activity_at = now
     logger.warning(
-        "Scheduled work item %s: run %s cut by restarts (%s); run again for its agent as run %s "
-        "(fresh run %d of %d)",
+        "Scheduled work item %s: run %s cut by restarts (%s); run again for its agent as run %s (fresh run %d of %d)",
         item.id,
         run_id,
         cause,
@@ -1762,9 +1757,7 @@ def superseded_settle(run: AssignmentRun, item: WorkItem, place: tuple[int, int]
     return None
 
 
-async def _settle(
-    run_uuid: uuid.UUID, executed: _Executed, *, place: tuple[int, int] | None = None
-) -> RunOutcome:
+async def _settle(run_uuid: uuid.UUID, executed: _Executed, *, place: tuple[int, int] | None = None) -> RunOutcome:
     from app.core.database import async_session
 
     async with async_session() as db:
@@ -1877,15 +1870,8 @@ async def settle_dead_letter(run_id: str | None, last_error: str | None, attempt
             return
         now = _now()
         previous = item.status if item is not None else None
-        reason = (
-            "It could not be run after "
-            f"{attempts} attempt(s): {last_error or 'the platform gave up on it'}."
-        )
-        if (
-            item is not None
-            and item.status not in ("done", "cancelled", "blocked")
-            and _cut_by_restarts(run)
-        ):
+        reason = f"It could not be run after {attempts} attempt(s): {last_error or 'the platform gave up on it'}."
+        if item is not None and item.status not in ("done", "cancelled", "blocked") and _cut_by_restarts(run):
             kind, _text, _fresh = await _requeue_in_session(
                 db, item, run, cause=_clip(last_error, 500) or "its worker stopped", now=now
             )

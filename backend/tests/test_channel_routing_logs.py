@@ -51,7 +51,9 @@ EMAIL = "analyst@example.com"
 ROUTER_LOGGER = "app.channels.router"
 
 
-def _slack(*, dm: bool = False, mentioned: bool = False, text: str = "Did anyone look at the VPN alerts?") -> InboundMessage:
+def _slack(
+    *, dm: bool = False, mentioned: bool = False, text: str = "Did anyone look at the VPN alerts?"
+) -> InboundMessage:
     metadata: dict = {"channel_type": "im" if dm else "channel"}
     if mentioned:
         metadata["bot_was_mentioned"] = True
@@ -148,9 +150,7 @@ async def test_a_message_every_agent_declines_is_debug_with_each_agents_reason(m
     """The production sample: one agent answers only an @mention, one listens to
     other channels, the General Assistant is not enabled for the channel."""
     caplog.set_level(logging.DEBUG, logger=ROUTER_LOGGER)
-    router = _route(
-        monkeypatch, bot=_bot(), user=_user(), rows=[[MENTION_ONLY], [MENTION_ONLY, ELSEWHERE]]
-    )
+    router = _route(monkeypatch, bot=_bot(), user=_user(), rows=[[MENTION_ONLY], [MENTION_ONLY, ELSEWHERE]])
 
     assert _silent(await router.handle_message(_slack()))
 
@@ -310,8 +310,12 @@ NAME = "Jane Placeholder"
 PHONE = "33612345678"
 # A WhatsApp message id is base64 over a record holding the other party's
 # number in clear (Meta's own examples decode to it): logging one logs the number.
-WAMID = "wamid." + base64.b64encode(b"\x1c\x18\x0b" + PHONE.encode() + b"\x15\x02\x00\x12\x18\x143A4A6599AEE0\x00").decode()
-REPLY_WAMID = "wamid." + base64.b64encode(b"\x1c\x18\x0b" + PHONE.encode() + b"\x15\x02\x00\x11\x18\x125F425A74F130\x00").decode()
+WAMID = (
+    "wamid." + base64.b64encode(b"\x1c\x18\x0b" + PHONE.encode() + b"\x15\x02\x00\x12\x18\x143A4A6599AEE0\x00").decode()
+)
+REPLY_WAMID = (
+    "wamid." + base64.b64encode(b"\x1c\x18\x0b" + PHONE.encode() + b"\x15\x02\x00\x11\x18\x125F425A74F130\x00").decode()
+)
 GROUP_ID = "Y2FwaV9ncm91cDozMzE5ODc2NTQzMjoxMjAzNjM0MDQ2OTQyOTM4NjM="
 TELEGRAM_TOKEN = "123456:AAH-telegram-bot-token"
 
@@ -369,9 +373,7 @@ def _adapter(monkeypatch, module) -> list:
     spawned: list = []
     monkeypatch.setattr(httpx.AsyncClient, "send", _no_network)
     monkeypatch.setattr(module, "spawn_channel_task", lambda coro, **_kw: spawned.append(coro))
-    monkeypatch.setattr(
-        module, "handle_message", AsyncMock(return_value=OutboundMessage(text="", suppress=True))
-    )
+    monkeypatch.setattr(module, "handle_message", AsyncMock(return_value=OutboundMessage(text="", suppress=True)))
     return spawned
 
 
@@ -513,9 +515,7 @@ async def test_the_google_chat_adapter_never_logs_the_text_or_the_senders_name(m
     caplog.set_level(logging.DEBUG, logger="app.channels")
     spawned = _adapter(monkeypatch, google_chat)
     monkeypatch.setattr(google_chat, "GoogleChatChannel", _FakeChannel)
-    monkeypatch.setattr(
-        google_chat, "_get_googlechat_creds", AsyncMock(return_value={"credentials_json": "{}"})
-    )
+    monkeypatch.setattr(google_chat, "_get_googlechat_creds", AsyncMock(return_value={"credentials_json": "{}"}))
     payload = {
         "type": "MESSAGE",
         "space": {"name": "spaces/AAA", "type": "ROOM"},
@@ -543,7 +543,11 @@ def _whatsapp_update(message: dict) -> dict:
 
 def _slack_update(text) -> dict:
     event = {"type": "message", "text": text, "user": "U12345", "channel": "C0123", "channel_type": "channel"}
-    return {"type": "event_callback", "authorizations": [{"user_id": "UBOT"}], "event": {**event, "ts": "1700000000.000100"}}
+    return {
+        "type": "event_callback",
+        "authorizations": [{"user_id": "UBOT"}],
+        "event": {**event, "ts": "1700000000.000100"},
+    }
 
 
 def _teams_update(text, conversation_id="19:chat@thread.v2") -> dict:
@@ -955,9 +959,21 @@ _CHANNELS = _APP / "channels"
 _MESSAGE_TEXT_NAMES = {"text", "original_text", "raw_text", "mention_text", "cmd_text", "entity_text"}
 _MESSAGE_TEXT_ATTRIBUTES = {"text"}
 _PERSONAL_NAMES = _MESSAGE_TEXT_NAMES | {
-    "from_name", "user_name", "sender_name", "contact_name", "first_name", "last_name",
-    "username", "slack_display_name", "display_name", "from_number", "filename", "s3_key",
-    "email", "user_email", "sender_email",
+    "from_name",
+    "user_name",
+    "sender_name",
+    "contact_name",
+    "first_name",
+    "last_name",
+    "username",
+    "slack_display_name",
+    "display_name",
+    "from_number",
+    "filename",
+    "s3_key",
+    "email",
+    "user_email",
+    "sender_email",
 }
 _MESSAGE_OBJECTS = {"inbound", "message", "msg", "event", "activity", "from_user", "sender", "att"}
 _PERSONAL_ATTRIBUTES = _MESSAGE_TEXT_ATTRIBUTES | {"user_email", "display_name", "author", "filename", "url"}
@@ -965,8 +981,17 @@ _PERSONAL_ATTRIBUTES = _MESSAGE_TEXT_ATTRIBUTES | {"user_email", "display_name",
 # message id carries it, and every key the router builds from them does too.
 _WHATSAPP_ID_FILES = {"router.py", "whatsapp.py"}
 _WHATSAPP_ID_NAMES = {
-    "channel_user_id", "channel_thread_id", "msg_id", "group_id",
-    "thread_key", "_thread_key", "_mute_thread_key", "key", "active_key", "muted_key", "identity_key",
+    "channel_user_id",
+    "channel_thread_id",
+    "msg_id",
+    "group_id",
+    "thread_key",
+    "_thread_key",
+    "_mute_thread_key",
+    "key",
+    "active_key",
+    "muted_key",
+    "identity_key",
 }
 _WHATSAPP_ID_ATTRIBUTES = {"channel_user_id", "channel_thread_id", "channel_message_id"}
 _LOGGABLE = {"len", "bool", "log_id", "_log_thread_id", "_log_user_id", "_log_url_host"}

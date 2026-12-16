@@ -366,8 +366,7 @@ def _extract_github_binding_metadata(integ: Integration) -> dict[str, list[str]]
         # vanish — without this log, broken GitHub installation rows
         # produce empty audit fields with no visible cause.
         logger.warning(
-            "Failed to extract GitHub installation metadata for integration "
-            "%s: %s",
+            "Failed to extract GitHub installation metadata for integration %s: %s",
             integ.id,
             format_exception_message(exc),
             exc_info=True,
@@ -469,9 +468,7 @@ _USER_FACING_BASE_URL_PROVIDERS: tuple[str, ...] = (
 )
 
 
-def get_integration_public_url(
-    integ: Integration, platform: RegisteredPlatform | None = None
-) -> str | None:
+def get_integration_public_url(integ: Integration, platform: RegisteredPlatform | None = None) -> str | None:
     """Return the user-facing base URL of an integration, or ``None``.
 
     *platform* is the registration that owns a platform-managed integration
@@ -569,9 +566,7 @@ def get_integration_public_url(
     # they would otherwise compose unpredictably with the per-entity
     # paths the agent appends downstream
     # (e.g. ``{base_url}/dashboard/id/{uuid}``).
-    safe = urlunparse(
-        (parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", "", "")
-    )
+    safe = urlunparse((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", "", ""))
     return safe or None
 
 
@@ -662,9 +657,7 @@ async def _build_a2a_delegation_tool(
         # inbound binding never needs the answer.
         return None
 
-    integration = (
-        await db.execute(select(Integration).where(Integration.id == integration_uuid))
-    ).scalar_one_or_none()
+    integration = (await db.execute(select(Integration).where(Integration.id == integration_uuid))).scalar_one_or_none()
     if integration is None:
         return None
 
@@ -750,10 +743,7 @@ async def _build_a2a_delegation_tool(
                     return {
                         "status": "failed",
                         "reason": "nothing_to_send",
-                        "detail": (
-                            "Provide a message, or a continue_task_id to "
-                            "collect a task that was not ready."
-                        ),
+                        "detail": ("Provide a message, or a continue_task_id to collect a task that was not ready."),
                     }
 
                 # A collect (a task id, nothing to say) is a question, not a
@@ -768,11 +758,7 @@ async def _build_a2a_delegation_tool(
                     message=message,
                     continue_task_id=continue_task_id,
                     calling=calling,
-                    **(
-                        {"ceiling_seconds": app_settings.a2a_client_grace_seconds}
-                        if collecting
-                        else {}
-                    ),
+                    **({"ceiling_seconds": app_settings.a2a_client_grace_seconds} if collecting else {}),
                 )
                 # A task the partner left awaiting input is OUTSTANDING: if this
                 # run ends without continuing it, teardown cancels it at the
@@ -864,8 +850,7 @@ async def _cancel_partner_task(
         return {
             "status": "nothing_to_cancel",
             "detail": (
-                "No task by that id is still running for this conversation. "
-                "It may have finished already."
+                "No task by that id is still running for this conversation. It may have finished already."
                 if narrowed
                 else "Nothing is still running for this conversation. Any "
                 "work sent to the partner has already finished."
@@ -943,7 +928,8 @@ async def cancel_run_partner_tasks(db, run_id) -> None:
         await cancel_outstanding_for(db, run_ref=run_id)
     except Exception:
         logger.warning(
-            "a2a.client: could not cancel partner tasks for run %s", run_id,
+            "a2a.client: could not cancel partner tasks for run %s",
+            run_id,
             exc_info=True,
         )
 
@@ -966,11 +952,7 @@ def _a2a_calling_run(context: dict[str, Any]):
             agent_id=uuid.UUID(str(agent_id)),
             user_id=uuid.UUID(str(user_id)),
             run_ref=uuid.UUID(str(context["run_id"])) if context.get("run_id") else None,
-            conversation_ref=(
-                uuid.UUID(str(context["conversation_id"]))
-                if context.get("conversation_id")
-                else None
-            ),
+            conversation_ref=(uuid.UUID(str(context["conversation_id"])) if context.get("conversation_id") else None),
             # The dispatcher's own record of the item this run works (#600),
             # set by the engine only for an inbox-dispatched run.
             work_item_ref=_optional_uuid(context.get("work_item_id")),
@@ -1220,9 +1202,7 @@ _PERSIST_FILE_PROVIDERS = frozenset(
         "youtrack",
     }
 )
-_PERSIST_FILE_CHANNEL_BOTS = frozenset(
-    {"teams_bot", "slack_bot", "discord_bot", "whatsapp_bot"}
-)
+_PERSIST_FILE_CHANNEL_BOTS = frozenset({"teams_bot", "slack_bot", "discord_bot", "whatsapp_bot"})
 
 #: The build context key of a list the caller gives to collect how each bound
 #: platform names the objects it holds: a provider whose builder declares a
@@ -1351,9 +1331,7 @@ async def _youtube_v3_get(
     params: dict[str, Any],
 ) -> dict[str, Any]:
     if not _youtube_api_key_is_valid(api_key):
-        raise ValueError(
-            "YouTube API key is missing or invalid. Configure a valid API key in the integration."
-        )
+        raise ValueError("YouTube API key is missing or invalid. Configure a valid API key in the integration.")
     url = f"https://www.googleapis.com/youtube/v3/{resource}"
     qp = {k: v for k, v in params.items() if v is not None}
     qp["key"] = api_key
@@ -1374,11 +1352,7 @@ async def _youtube_v3_get(
 
             message = str(error_obj.get("message") or "")
             errors = error_obj.get("errors") or []
-            reasons = {
-                str(err.get("reason") or "")
-                for err in errors
-                if isinstance(err, dict)
-            }
+            reasons = {str(err.get("reason") or "") for err in errors if isinstance(err, dict)}
             # Newer google.rpc.ErrorInfo format carries the reason in details[].
             for detail in error_obj.get("details") or []:
                 if isinstance(detail, dict) and detail.get("reason"):
@@ -1539,12 +1513,8 @@ def _register_custom_youtube_tools(
                 for item in payload.get("items") or []:
                     if not isinstance(item, dict):
                         continue
-                    snippet = (item.get("snippet") or {}).get("topLevelComment", {}).get(
-                        "snippet", {}
-                    )
-                    top_id = (item.get("snippet") or {}).get("topLevelComment", {}).get(
-                        "id"
-                    )
+                    snippet = (item.get("snippet") or {}).get("topLevelComment", {}).get("snippet", {})
+                    top_id = (item.get("snippet") or {}).get("topLevelComment", {}).get("id")
                     comments.append(
                         {
                             "comment_id": top_id,
@@ -1758,20 +1728,15 @@ def _register_custom_declared_tools(
                 validate_execution_spec,
             )
 
-            spec_errors = validate_execution_spec(
-                execution_spec, tool_index=tool_index
-            )
+            spec_errors = validate_execution_spec(execution_spec, tool_index=tool_index)
             if spec_errors:
                 logger.warning(
-                    "Custom tool '%s' (provider '%s') has an invalid execution "
-                    "spec; registering error handler: %s",
+                    "Custom tool '%s' (provider '%s') has an invalid execution spec; registering error handler: %s",
                     tool_name,
                     provider,
                     "; ".join(spec_errors),
                 )
-                executor.register(
-                    tool_name, _make_invalid_spec_handler(tool_name, spec_errors)
-                )
+                executor.register(tool_name, _make_invalid_spec_handler(tool_name, spec_errors))
             else:
                 executor.register(
                     tool_name,
@@ -1856,17 +1821,14 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
                 hallucinated = {k for k in kwargs if k not in accepted}
                 if hallucinated:
                     logger.warning(
-                        "Integration tool '%s' received unexpected kwargs %s; "
-                        "filtering them out before dispatch.",
+                        "Integration tool '%s' received unexpected kwargs %s; filtering them out before dispatch.",
                         call.name,
                         sorted(hallucinated),
                     )
                 kwargs = {k: v for k, v in kwargs.items() if k in accepted}
 
             # Inject file_context if the handler accepts it (same as parent)
-            if self.file_context is not None and self._accepts_file_context.get(
-                call.name, False
-            ):
+            if self.file_context is not None and self._accepts_file_context.get(call.name, False):
                 kwargs["file_context"] = self.file_context
             raw = await handler(**kwargs)
             if isinstance(raw, ToolResult):
@@ -2076,9 +2038,7 @@ async def _refresh_inline_locked(integ: Any, seen_tokens: tuple[str | None, str 
         async def _tokens_unchanged() -> bool:
             return await lock_stored_tokens(db, stored) == seen_tokens
 
-        return await _do_inline_refresh(
-            db, stored, _tokens_unchanged, service_exchange=service_exchange
-        )
+        return await _do_inline_refresh(db, stored, _tokens_unchanged, service_exchange=service_exchange)
 
 
 async def _do_inline_refresh(
@@ -2123,11 +2083,7 @@ async def _do_inline_refresh(
         client_id = decrypt_value(integ.client_id_enc)  # type: ignore[arg-type]  # guarded by caller
         # A service that refreshes its own tokens is never sent the client
         # secret: its vault is not read, so a vault outage does not stop it.
-        client_secret = (
-            ""
-            if service_exchange is not None
-            else (await reveal_field(app_row, "client_secret_enc")) or ""
-        )
+        client_secret = "" if service_exchange is not None else (await reveal_field(app_row, "client_secret_enc")) or ""
         refresh_token = decrypt_value(integ.refresh_token_enc)  # type: ignore[arg-type]  # guarded by caller
 
         params: dict[str, str] = {
@@ -2195,9 +2151,7 @@ async def _do_inline_refresh(
         async with egress_client(**client_options) as client:
             resp = await client.post(token_url, timeout=30, **request_kwargs)
             # A rotated client secret only matters to the standard token request.
-            if service_request is None and (
-                retry_secret := await rotated_client_secret(app_row, client_secret, resp)
-            ):
+            if service_request is None and (retry_secret := await rotated_client_secret(app_row, client_secret, resp)):
                 retry_kwargs = build_token_request(
                     integ.provider, client_id, retry_secret, params, json_provider=is_json_provider
                 )
@@ -2390,7 +2344,9 @@ async def _start_inline_back_off(
 
 
 async def _generate_platform_jwt(
-    db: AsyncSession, user_id: str, audience_url: str,
+    db: AsyncSession,
+    user_id: str,
+    audience_url: str,
 ) -> str | None:
     """Generate a short-lived cross-platform JWT for a platform-managed integration.
 
@@ -2418,9 +2374,7 @@ async def _generate_platform_jwt(
         logger.info("No platform JWT for %r: not a user", user_id)
         return None
 
-    result = await db.execute(
-        select(User.email).where(User.id == caller)
-    )
+    result = await db.execute(select(User.email).where(User.id == caller))
     row = result.one_or_none()
     if not row:
         logger.warning("Cannot generate platform JWT: user %s not found", user_id)
@@ -2577,9 +2531,7 @@ async def _resolve_token(
     exactly like the legacy failed-inline-refresh path.
     """
     if integ is None:
-        result = await db.execute(
-            select(Integration).where(Integration.id == uuid.UUID(integration_id))
-        )
+        result = await db.execute(select(Integration).where(Integration.id == uuid.UUID(integration_id)))
         integ = result.scalar_one_or_none()
     if not integ:
         logger.warning(
@@ -2688,15 +2640,8 @@ async def _resolve_token(
 
         # app-only (client credentials)
         tenant_id = extra.get("tenant_id", "").strip()
-        client_id = (
-            decrypt_value(integ.client_id_enc)
-            if integ.client_id_enc
-            else extra.get("client_id", "").strip()
-        )
-        client_secret = (
-            (await reveal_field(integ, "client_secret_enc"))
-            or extra.get("client_secret", "").strip()
-        )
+        client_id = decrypt_value(integ.client_id_enc) if integ.client_id_enc else extra.get("client_id", "").strip()
+        client_secret = (await reveal_field(integ, "client_secret_enc")) or extra.get("client_secret", "").strip()
         if provider == "sentinel":
             parts = [
                 tenant_id,
@@ -2794,15 +2739,8 @@ async def _resolve_token(
         # joining: a secret copy/pasted into the encrypted column often carries a
         # trailing newline, which would otherwise break the client-credentials
         # token mint in a non-obvious way.
-        client_id = (
-            decrypt_value(integ.client_id_enc)
-            if integ.client_id_enc
-            else extra.get("client_id", "")
-        ).strip()
-        client_secret = (
-            (await reveal_field(integ, "client_secret_enc"))
-            or extra.get("client_secret", "")
-        ).strip()
+        client_id = (decrypt_value(integ.client_id_enc) if integ.client_id_enc else extra.get("client_id", "")).strip()
+        client_secret = ((await reveal_field(integ, "client_secret_enc")) or extra.get("client_secret", "")).strip()
         parts = [tenant_id, client_id, client_secret]
         if all(parts):
             return "||".join(parts)
@@ -2849,15 +2787,8 @@ async def _resolve_token(
             return "__oauth__"
         # app-only (client credentials)
         tenant_id = extra.get("tenant_id", "").strip()
-        client_id = (
-            decrypt_value(integ.client_id_enc)
-            if integ.client_id_enc
-            else extra.get("client_id", "")
-        ).strip()
-        client_secret = (
-            (await reveal_field(integ, "client_secret_enc"))
-            or extra.get("client_secret", "")
-        ).strip()
+        client_id = (decrypt_value(integ.client_id_enc) if integ.client_id_enc else extra.get("client_id", "")).strip()
+        client_secret = ((await reveal_field(integ, "client_secret_enc")) or extra.get("client_secret", "")).strip()
         account_name = (extra.get("account_name") or "").strip()
         if all([tenant_id, client_id, client_secret]):
             # account_name may be "" - only the Data Map tools require it.
@@ -2891,9 +2822,7 @@ async def _resolve_token(
                     format_exception_message(exc),
                 )
         client_id = decrypt_value(integ.client_id_enc) if integ.client_id_enc else ""
-        client_secret = (
-            (await reveal_field(integ, "client_secret_enc")) or ""
-        )
+        client_secret = (await reveal_field(integ, "client_secret_enc")) or ""
         cloud = (extra.get("cloud") or extra.get("base_url") or "").strip()
         base_url = resolve_base_url(cloud)
         if not (client_id and client_secret):
@@ -3079,9 +3008,7 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        secret_access_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        )
+        secret_access_key = (await reveal_field(integ, "api_key_enc")) or ""
         access_key_id = (extra.get("access_key_id") or "").strip()
         region = (extra.get("region") or "us-east-1").strip() or "us-east-1"
         config_set = (extra.get("configuration_set") or "").strip()
@@ -3116,9 +3043,7 @@ async def _resolve_token(
                 )
         # Strip the secret too - a trailing newline/space from a paste would
         # silently break every SigV4 signature.
-        secret_access_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
+        secret_access_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
         access_key_id = (extra.get("access_key_id") or "").strip()
         region = (extra.get("region") or "us-east-1").strip() or "us-east-1"
         if not (access_key_id and secret_access_key):
@@ -3301,8 +3226,7 @@ async def _resolve_token(
                 service_key = (extra.get("service_api_key") or "").strip()
             except Exception as exc:
                 logger.warning(
-                    "Failed to extract service_api_key from extra_config for "
-                    "'%s' (crowdsec): %s",
+                    "Failed to extract service_api_key from extra_config for '%s' (crowdsec): %s",
                     integ.name,
                     format_exception_message(exc),
                 )
@@ -3335,9 +3259,7 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        connect_token = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
+        connect_token = ((await reveal_field(integ, "api_key_enc")) or "").strip()
         connect_url = (extra.get("base_url") or "").strip().rstrip("/")
         events_url = (extra.get("events_base_url") or "").strip().rstrip("/")
         events_token = (extra.get("events_api_key") or "").strip()
@@ -3350,9 +3272,7 @@ async def _resolve_token(
                 "unavailable until both are set.",
                 integ.name,
             )
-        return "||".join(
-            [connect_url, connect_token, events_url, events_token, scim_url, scim_token]
-        )
+        return "||".join([connect_url, connect_token, events_url, events_token, scim_url, scim_token])
 
     # --- Tenable Vulnerability Management (X-ApiKeys access/secret key pair) ---
     # The provider needs the compound ``base_url||access_key||secret_key`` to
@@ -3370,12 +3290,8 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        secret_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
-        base_url = (
-            extra.get("base_url") or "https://cloud.tenable.com"
-        ).strip().rstrip("/")
+        secret_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        base_url = (extra.get("base_url") or "https://cloud.tenable.com").strip().rstrip("/")
         access_key = (extra.get("access_key") or "").strip()
         if not (access_key and secret_key):
             logger.warning(
@@ -3406,9 +3322,7 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        secret_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
+        secret_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
         base_url = (extra.get("base_url") or "").strip().rstrip("/")
         tc_access_id = (extra.get("access_id") or "").strip()
         if not (base_url and tc_access_id and secret_key):
@@ -3443,9 +3357,7 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        secret_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
+        secret_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
         base_url = (extra.get("base_url") or "").strip().rstrip("/")
         cw_access_id = (extra.get("access_id") or "").strip()
         if not (base_url and cw_access_id and secret_key):
@@ -3480,12 +3392,8 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        api_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
-        base_url = (
-            extra.get("base_url") or "https://api.threatstream.com"
-        ).strip().rstrip("/")
+        api_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        base_url = (extra.get("base_url") or "https://api.threatstream.com").strip().rstrip("/")
         anomali_username = (extra.get("username") or "").strip()
         if not (anomali_username and api_key):
             logger.warning(
@@ -3520,12 +3428,8 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        api_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
-        base_url = (
-            extra.get("base_url") or "https://platform.socradar.com/api"
-        ).strip().rstrip("/")
+        api_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        base_url = (extra.get("base_url") or "https://platform.socradar.com/api").strip().rstrip("/")
         socradar_company_id = str(extra.get("company_id") or "").strip()
         if not (socradar_company_id and api_key):
             logger.warning(
@@ -3561,12 +3465,8 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        api_key = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        ).strip()
-        base_url = (
-            extra.get("base_url") or "https://api.doppel.com"
-        ).strip().rstrip("/")
+        api_key = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        base_url = (extra.get("base_url") or "https://api.doppel.com").strip().rstrip("/")
         user_api_key = (extra.get("user_api_key") or "").strip()
         organization_code = (extra.get("organization_code") or "").strip()
         client_id = (extra.get("client_id") or "").strip()
@@ -3580,10 +3480,7 @@ async def _resolve_token(
             )
         # Partial compound (not None) so the provider surfaces an actionable
         # error at call time instead of the tools silently disappearing.
-        return (
-            f"{base_url}||{api_key}||{user_api_key}||{organization_code}"
-            f"||{client_id}||{client_secret}"
-        )
+        return f"{base_url}||{api_key}||{user_api_key}||{organization_code}||{client_id}||{client_secret}"
 
     # --- Qualys VMDR (HTTP Basic auth + the mandatory X-Requested-With header) ---
     # The classic Qualys VM API authenticates with HTTP Basic (username +
@@ -3635,9 +3532,7 @@ async def _resolve_token(
                     format_exception_message(exc),
                 )
         access_key = (await reveal_field(integ, "api_key_enc")) or ""
-        base_url = (
-            extra.get("base_url") or "https://api.sumologic.com/api"
-        ).strip().rstrip("/")
+        base_url = (extra.get("base_url") or "https://api.sumologic.com/api").strip().rstrip("/")
         access_id = (extra.get("access_id") or "").strip()
         if not (access_id and access_key):
             # Still return the compound token (with the empty segment preserved)
@@ -3871,9 +3766,7 @@ async def _resolve_token(
                     integ.name,
                     format_exception_message(exc),
                 )
-        databricks_secret = (
-            (await reveal_field(integ, "api_key_enc")) or ""
-        )
+        databricks_secret = (await reveal_field(integ, "api_key_enc")) or ""
         workspace_url = (extra.get("base_url") or "").strip().rstrip("/")
         databricks_client_id = (extra.get("client_id") or "").strip()
         warehouse_id = (extra.get("warehouse_id") or "").strip()
@@ -3885,10 +3778,7 @@ async def _resolve_token(
                 "secret when a client ID is set - in the API Key field.",
                 integ.name,
             )
-        return (
-            f"{workspace_url}||{databricks_client_id}||{warehouse_id}"
-            f"||{databricks_secret}"
-        )
+        return f"{workspace_url}||{databricks_client_id}||{warehouse_id}||{databricks_secret}"
 
     # --- Kubernetes (service account token, API server URL, optional CA) ---
     # ``base_url||ca_segment||token``: the CA PEM rides base64url-encoded
@@ -3932,9 +3822,7 @@ async def _resolve_token(
             try:
                 extra = await reveal_json_field(integ, "extra_config_enc")
                 if not isinstance(extra, dict):
-                    raise TypeError(
-                        f"extra_config is a {type(extra).__name__}, not an object"
-                    )
+                    raise TypeError(f"extra_config is a {type(extra).__name__}, not an object")
                 project_ref = str(extra.get("project_ref") or "").strip()
                 database_segment = supabase_database_segment(extra)
             except Exception as exc:
@@ -3949,8 +3837,7 @@ async def _resolve_token(
         supabase_token = (await reveal_field(integ, "api_key_enc")) or ""
         if not supabase_token:
             logger.warning(
-                "Integration '%s' (supabase) has no access token. Paste a "
-                "personal access token in the API Key field.",
+                "Integration '%s' (supabase) has no access token. Paste a personal access token in the API Key field.",
                 integ.name,
             )
         return f"{project_ref}||{database_segment}||{supabase_token}"
@@ -3971,8 +3858,7 @@ async def _resolve_token(
             # case); surface the stored token like the legacy
             # failed-inline-refresh path (the tool will get a 401).
             logger.warning(
-                "Parallel token refresh failed earlier for %s (%s) — "
-                "using possibly expired token",
+                "Parallel token refresh failed earlier for %s (%s) — using possibly expired token",
                 integ.name,
                 integ.provider,
             )
@@ -3981,14 +3867,8 @@ async def _resolve_token(
         # Unknown expiry (NULL) is the scheduler's job: it stamps a synthetic
         # TTL via apply_oauth_token_expiry. Treating NULL as "refresh now"
         # here re-hit Notion on every chat turn.
-        if (
-            refreshed_token is None
-            and not refresh_attempted
-            and integ.token_expires_at is not None
-        ):
-            buffer = datetime.now(UTC) + timedelta(
-                minutes=_REFRESH_BUFFER_MINUTES
-            )
+        if refreshed_token is None and not refresh_attempted and integ.token_expires_at is not None:
+            buffer = datetime.now(UTC) + timedelta(minutes=_REFRESH_BUFFER_MINUTES)
             needs_refresh = integ.token_expires_at < buffer
 
         if needs_refresh:
@@ -4059,10 +3939,7 @@ async def _resolve_token(
         # Coerce to str defensively — a malformed extra_config value
         # (list/object via API misuse) must not break tool dispatch with
         # AttributeError.
-        token = "||".join(
-            str(extra.get(key) or "").strip()
-            for key in ("domains", "version", "source_url")
-        )
+        token = "||".join(str(extra.get(key) or "").strip() for key in ("domains", "version", "source_url"))
 
     # RSS: no API key — feed URLs stored in extra_config.feed_urls
     if not token and provider == "rss" and integ.extra_config_enc:
@@ -4109,8 +3986,7 @@ async def _resolve_token(
                 source_url = (extra.get("source_url") or "").strip()
             except Exception as exc:
                 logger.warning(
-                    "Failed to extract source_url from extra_config for '%s' "
-                    "(mitre_atlas): %s",
+                    "Failed to extract source_url from extra_config for '%s' (mitre_atlas): %s",
                     integ.name,
                     format_exception_message(exc),
                 )
@@ -4123,8 +3999,7 @@ async def _resolve_token(
         if integ.auth_type == "platform_managed":
             if not user_id or user_id == "anonymous":
                 logger.warning(
-                    "Platform-managed integration '%s' (%s): no user context "
-                    "available — cannot generate JWT",
+                    "Platform-managed integration '%s' (%s): no user context available — cannot generate JWT",
                     integ.name,
                     integ.provider,
                 )
@@ -4620,11 +4495,7 @@ async def _resolve_token(
             # in normal worker output without becoming noise in steady
             # state (only fires when a real divergence exists post
             # trailing-slash normalisation).
-            if (
-                env_stix_normalized
-                and extra_stix_normalized
-                and env_stix_normalized != extra_stix_normalized
-            ):
+            if env_stix_normalized and extra_stix_normalized and env_stix_normalized != extra_stix_normalized:
                 logger.info(
                     "Integration '%s' (filigran_ai) base_url_stix overridden by "
                     "FILIGRAN_AI_BASE_URL_STIX env: integration row %r → env %r",
@@ -4632,11 +4503,7 @@ async def _resolve_token(
                     extra_stix_raw,
                     env_stix_raw,
                 )
-            if (
-                env_ttp_normalized
-                and extra_ttp_normalized
-                and env_ttp_normalized != extra_ttp_normalized
-            ):
+            if env_ttp_normalized and extra_ttp_normalized and env_ttp_normalized != extra_ttp_normalized:
                 logger.info(
                     "Integration '%s' (filigran_ai) base_url_ttp overridden by "
                     "FILIGRAN_AI_BASE_URL_TTP env: integration row %r → env %r",
@@ -4823,9 +4690,7 @@ async def _refresh_by_id(db: AsyncSession | None, integration_id: str) -> str | 
         return await _try_inline_refresh(fresh_db, integ)
 
 
-def _make_refresh_fn(
-    db: AsyncSession, integration_id: str
-) -> Callable[[], Awaitable[str | None]]:
+def _make_refresh_fn(db: AsyncSession, integration_id: str) -> Callable[[], Awaitable[str | None]]:
     """Create a refresh callback bound to a specific integration."""
 
     async def _refresh() -> str | None:
@@ -4847,9 +4712,7 @@ def oauth_refresh_fn(integration_id: str) -> Callable[[], Awaitable[str | None]]
     return _refresh
 
 
-def _make_platform_jwt_refresh_fn(
-    integration_id: str, user_id: str | None
-) -> Callable[[], Awaitable[str | None]]:
+def _make_platform_jwt_refresh_fn(integration_id: str, user_id: str | None) -> Callable[[], Awaitable[str | None]]:
     """Create a refresh callback that RE-MINTS a platform-managed JWT.
 
     Platform-managed integrations (OpenAEV / OpenCTI / OpenCRQ) authenticate
@@ -4875,9 +4738,7 @@ def _make_platform_jwt_refresh_fn(
         from app.core.platform_identity import platform_token_audience
 
         async with async_session() as fresh_db:
-            result = await fresh_db.execute(
-                select(Integration).where(Integration.id == uuid.UUID(integration_id))
-            )
+            result = await fresh_db.execute(select(Integration).where(Integration.id == uuid.UUID(integration_id)))
             integ = result.scalar_one_or_none()
             if not integ or integ.auth_type != "platform_managed":
                 return None
@@ -4998,9 +4859,7 @@ async def _parallel_refresh_expiring_tokens(
             timeout=_PARALLEL_REFRESH_TIMEOUT_SECS,
         )
 
-    results = await asyncio.gather(
-        *(_one(c) for c in candidates), return_exceptions=True
-    )
+    results = await asyncio.gather(*(_one(c) for c in candidates), return_exceptions=True)
     prefetched: dict[str, str] = {}
     attempted: set[str] = set()
     for integ, res in zip(candidates, results, strict=True):
@@ -5055,9 +4914,7 @@ def _make_hitl_approval_fn(run_id: str) -> Callable[[str], Awaitable[bool]]:
 
             async with async_session() as own_db:
                 result = await own_db.execute(
-                    select(AssignmentRun.human_input_history).where(
-                        AssignmentRun.id == run_id
-                    )
+                    select(AssignmentRun.human_input_history).where(AssignmentRun.id == run_id)
                 )
                 history = result.scalar_one_or_none() or []
         except Exception as exc:  # pragma: no cover - defensive
@@ -5520,9 +5377,7 @@ _AZURE_DELEGATED_SCOPES = frozenset(
 )
 
 
-async def _acquire_azure_delegated_token(
-    integration_id: str, scope: str
-) -> str | None:
+async def _acquire_azure_delegated_token(integration_id: str, scope: str) -> str | None:
     """Redeem a delegated integration's refresh token for a per-audience token.
 
     Microsoft Defender XDR, Microsoft Sentinel, and Microsoft Purview each span
@@ -5767,7 +5622,11 @@ async def _opencrq_manifest(db: AsyncSession, integration_id: str) -> Manifest |
                 return PROBE
             return await registered_procedure_manifest(db, platform)
     except Exception as exc:
-        logger.warning("Could not read the platform registration of integration %s: %s", integration_id, format_exception_message(exc))
+        logger.warning(
+            "Could not read the platform registration of integration %s: %s",
+            integration_id,
+            format_exception_message(exc),
+        )
         return PROBE
 
 
@@ -6444,12 +6303,7 @@ async def pin_bindings(
         for key in [k for k in effective_bindings if k.split("#", 1)[0] == provider]:
             other = effective_bindings.pop(key, None)
             origin = binding_origin_map.pop(key, None)
-            if (
-                pinned_usable
-                and origin == DIRECT_BINDING_ORIGIN
-                and other
-                and str(other) != str(integration_id)
-            ):
+            if pinned_usable and origin == DIRECT_BINDING_ORIGIN and other and str(other) != str(integration_id):
                 kept.append((str(other), origin))
         if pinned_usable:
             effective_bindings[provider] = str(integration_id)
@@ -6632,9 +6486,7 @@ async def _build_integration_tools_inner(
     _meta_cache: dict[str, tuple[str | None, str | None, str | None]] = {}
     _row_cache: dict[str, Integration] = {}
     if _all_integ_ids:
-        _rows_result = await db.execute(
-            select(Integration).where(Integration.id.in_(_all_integ_ids))
-        )
+        _rows_result = await db.execute(select(Integration).where(Integration.id.in_(_all_integ_ids)))
         for _integ_row in _rows_result.scalars().all():
             _row_cache[str(_integ_row.id)] = _integ_row
             _name = (_integ_row.name or "").strip() or None
@@ -6663,9 +6515,7 @@ async def _build_integration_tools_inner(
             from app.api.v1.helpers import get_user_group_ids
 
             _acting_groups = await get_user_group_ids(db, _acting_uuid)
-        _holder = await resolve_token_holder(
-            db, _integ_row, _acting_user_id, user_group_ids=_acting_groups
-        )
+        _holder = await resolve_token_holder(db, _integ_row, _acting_user_id, user_group_ids=_acting_groups)
         if _holder is None:
             _own_account_missing[_iid] = _row_cache.pop(_iid)
         else:
@@ -6693,21 +6543,14 @@ async def _build_integration_tools_inner(
 
     _routes = await load_egress_routes(
         db,
-        [
-            ("integration", _iid, getattr(_row, "relay_group_id", None))
-            for _iid, _row in _row_cache.items()
-        ],
+        [("integration", _iid, getattr(_row, "relay_group_id", None)) for _iid, _row in _row_cache.items()],
     )
 
     # The platforms XTM One reaches on an internal URL: their tools call
     # it, and hand back their links on the platform's registered URL.
     _internally_reached = await platforms_reached_internally(
         db,
-        [
-            _iid
-            for _iid, _row in _row_cache.items()
-            if _row.auth_type == "platform_managed"
-        ],
+        [_iid for _iid, _row in _row_cache.items() if _row.auth_type == "platform_managed"],
     )
 
     # Proactively refresh every expiring bound OAuth token in PARALLEL
@@ -6722,17 +6565,14 @@ async def _build_integration_tools_inner(
             (
                 _prefetched_tokens,
                 _refresh_attempted,
-            ) = await _parallel_refresh_expiring_tokens(
-                db, list(_holders.values())
-            )
+            ) = await _parallel_refresh_expiring_tokens(db, list(_holders.values()))
         except (KeyboardInterrupt, SystemExit):
             raise
         except Exception:
             # Best-effort: a broken parallel pass degrades to the legacy
             # sequential inline refresh inside ``_get_token``.
             logger.warning(
-                "Parallel OAuth refresh pass failed — falling back to "
-                "sequential inline refresh",
+                "Parallel OAuth refresh pass failed — falling back to sequential inline refresh",
                 exc_info=True,
             )
             _prefetched_tokens, _refresh_attempted = {}, set()
@@ -6755,9 +6595,7 @@ async def _build_integration_tools_inner(
         if not _iid or str(_iid) not in _row_cache:
             continue
         _base_provider = _bk.split("#")[0]
-        _provider_instance_counts[_base_provider] = (
-            _provider_instance_counts.get(_base_provider, 0) + 1
-        )
+        _provider_instance_counts[_base_provider] = _provider_instance_counts.get(_base_provider, 0) + 1
     _used_instance_slugs: dict[str, set[str]] = {}
     # A2A tool names handed out so far; the counterpart of ``_used_instance_slugs``.
     _a2a_tool_names: set[str] = set()
@@ -6799,9 +6637,7 @@ async def _build_integration_tools_inner(
             )
             if isinstance(missing_bindings, list):
                 missing_bindings.append(
-                    own_account_not_connected_binding(
-                        _own_account_missing[str(_parsed_id)], binding_key=binding_key
-                    )
+                    own_account_not_connected_binding(_own_account_missing[str(_parsed_id)], binding_key=binding_key)
                 )
             continue
 
@@ -6891,9 +6727,7 @@ async def _build_integration_tools_inner(
             if not builder:
                 if provider.startswith("custom:"):
                     row_result = await db.execute(
-                        select(CustomIntegrationDefinition).where(
-                            CustomIntegrationDefinition.provider_key == provider
-                        )
+                        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == provider)
                     )
                     row = row_result.scalar_one_or_none()
                     if row and not bool(row.enabled):
@@ -6904,8 +6738,7 @@ async def _build_integration_tools_inner(
                         # usable. (Destructive cleanup is the uninstall
                         # endpoint's job.)
                         logger.info(
-                            "Custom provider '%s' is disabled — skipping tool "
-                            "resolution [%s]",
+                            "Custom provider '%s' is disabled — skipping tool resolution [%s]",
                             provider,
                             source_label,
                         )
@@ -6917,9 +6750,7 @@ async def _build_integration_tools_inner(
                         integration_row = _row_cache.get(integration_id)
                         if integration_row is None:
                             integration_row_result = await db.execute(
-                                select(Integration).where(
-                                    Integration.id == uuid.UUID(str(integration_id))
-                                )
+                                select(Integration).where(Integration.id == uuid.UUID(str(integration_id)))
                             )
                             integration_row = integration_row_result.scalar_one_or_none()
                         # The holder's: a person's credential adds what their
@@ -6946,9 +6777,7 @@ async def _build_integration_tools_inner(
                                 # a second instance of the same custom
                                 # provider re-registers the same declared tool
                                 # names on the shared executor.
-                                _c_name, _c_desc, _ = _meta_cache.get(
-                                    integration_id, (None, None, None)
-                                )
+                                _c_name, _c_desc, _ = _meta_cache.get(integration_id, (None, None, None))
                                 try:
                                     custom_defs = _suffix_instance_tools(
                                         custom_defs,
@@ -6980,9 +6809,7 @@ async def _build_integration_tools_inner(
                                 custom_defs = withhold_write_tools(
                                     custom_defs,
                                     executor,
-                                    integration_label=_read_only_label(
-                                        str(integration_id), provider
-                                    ),
+                                    integration_label=_read_only_label(str(integration_id), provider),
                                 )
                             definitions.extend(custom_defs)
                             logger.info(
@@ -7017,21 +6844,15 @@ async def _build_integration_tools_inner(
                 # no-op for them. Give them a JWT re-minter instead so a mid-run
                 # 401 re-issues the short-lived cross-platform JWT (WS2) rather
                 # than surfacing a dead 401 for the rest of the run.
-                _integ_auth_type = _meta_cache.get(
-                    integration_id, (None, None, None)
-                )[2]
+                _integ_auth_type = _meta_cache.get(integration_id, (None, None, None))[2]
                 if _integ_auth_type == "platform_managed":
-                    refresh_fn = _make_platform_jwt_refresh_fn(
-                        integration_id, context.get("user_id")
-                    )
+                    refresh_fn = _make_platform_jwt_refresh_fn(integration_id, context.get("user_id"))
                     executor.remintable.add(str(integration_id))
                 else:
                     # Keyed by the holder: a person's refresh refreshes their
                     # own credential.
                     _holder = _holders.get(integration_id)
-                    refresh_fn = _make_refresh_fn(
-                        db, holder_ref(_holder) if _holder is not None else integration_id
-                    )
+                    refresh_fn = _make_refresh_fn(db, holder_ref(_holder) if _holder is not None else integration_id)
                 _builder_kwargs: dict[str, Any] = {"refresh_fn": refresh_fn}
                 # Forward scope_headers to provider build_tools so providers
                 # can pick up request-scoped headers (e.g. opencti-draft-id).
@@ -7116,22 +6937,14 @@ async def _build_integration_tools_inner(
                 # only durable record of who answered what, so the check has to
                 # read the database — hence a closure bound to this run, in the
                 # same shape as ``persist_file_fn`` above.
-                if (
-                    provider == "opencti"
-                    and context.get("hitl_enabled")
-                    and context.get("run_id")
-                ):
-                    _builder_kwargs["hitl_approval_fn"] = _make_hitl_approval_fn(
-                        str(context["run_id"])
-                    )
+                if provider == "opencti" and context.get("hitl_enabled") and context.get("run_id"):
+                    _builder_kwargs["hitl_approval_fn"] = _make_hitl_approval_fn(str(context["run_id"]))
                 # GitHub write tools record a short-lived self-action marker per
                 # mutated issue/PR so assignments with
                 # ``ignore_self_triggered_events`` can drop the webhook echo of
                 # their own writes (loop protection). See services/github_echo.py.
                 if provider == "github":
-                    _builder_kwargs["self_action_recorder"] = (
-                        _make_github_self_action_recorder(integration_id)
-                    )
+                    _builder_kwargs["self_action_recorder"] = _make_github_self_action_recorder(integration_id)
                     # create_github_pr names the PR on the work item it is
                     # opened for.
                     _record_pr = _make_record_pull_request_fn(context)
@@ -7182,9 +6995,7 @@ async def _build_integration_tools_inner(
                     _builder_kwargs["signature_plan"] = _signature_plan
                     _builder_kwargs["signature_fn"] = _signature_plan.signature_fn()
                 if provider == "microsoft":
-                    _builder_kwargs["sp_token_fn"] = _make_sharepoint_token_fn(
-                        _holder_ref_of(_holders, integration_id)
-                    )
+                    _builder_kwargs["sp_token_fn"] = _make_sharepoint_token_fn(_holder_ref_of(_holders, integration_id))
                     # The Compose style field: the CSS of the text the mail
                     # tools write (empty: Outlook's native compose style).
                     _compose_style = _compose_style_of(_row_cache.get(integration_id))
@@ -7204,14 +7015,10 @@ async def _build_integration_tools_inner(
                 # Microsoft audience (Graph + Defender for Endpoint, or ARM + Log
                 # Analytics) by redeeming the refresh token on demand.
                 if provider in ("defender", "sentinel"):
-                    _integ_auth_type = _meta_cache.get(
-                        integration_id, (None, None, None)
-                    )[2]
+                    _integ_auth_type = _meta_cache.get(integration_id, (None, None, None))[2]
                     if _integ_auth_type == "oauth":
-                        _builder_kwargs["token_acquirer"] = (
-                            _make_azure_delegated_token_fn(
-                                _holder_ref_of(_holders, integration_id)
-                            )
+                        _builder_kwargs["token_acquirer"] = _make_azure_delegated_token_fn(
+                            _holder_ref_of(_holders, integration_id)
                         )
                 # Microsoft Purview spans two audiences (Graph for the compliance
                 # pillar + the Data Map https://purview.azure.net for governance).
@@ -7219,24 +7026,16 @@ async def _build_integration_tools_inner(
                 # redeeming the refresh token; the governance account name (for
                 # the Data Map base URL) is surfaced in both modes.
                 if provider == "purview":
-                    _builder_kwargs["account_name"] = await _get_extra_config_value(
-                        db, integration_id, "account_name"
-                    )
-                    _integ_auth_type = _meta_cache.get(
-                        integration_id, (None, None, None)
-                    )[2]
+                    _builder_kwargs["account_name"] = await _get_extra_config_value(db, integration_id, "account_name")
+                    _integ_auth_type = _meta_cache.get(integration_id, (None, None, None))[2]
                     if _integ_auth_type == "oauth":
-                        _builder_kwargs["token_acquirer"] = (
-                            _make_azure_delegated_token_fn(
-                                _holder_ref_of(_holders, integration_id)
-                            )
+                        _builder_kwargs["token_acquirer"] = _make_azure_delegated_token_fn(
+                            _holder_ref_of(_holders, integration_id)
                         )
                 # OpenAEV: the optional Tenant field picks the tenant on a
                 # multi-tenant platform (empty: chosen from the memberships).
                 if provider == "openaev":
-                    _builder_kwargs["tenant_id"] = await _get_extra_config_value(
-                        db, integration_id, "tenant_id"
-                    )
+                    _builder_kwargs["tenant_id"] = await _get_extra_config_value(db, integration_id, "tenant_id")
                 # OpenCRQ: the connected instance's manifest decides which tools
                 # it can serve, so the provider withholds the others.
                 if provider == "opencrq":
@@ -7268,9 +7067,7 @@ async def _build_integration_tools_inner(
                 if provider in _PERSIST_FILE_PROVIDERS and any(
                     context.get(k) for k in ("user_id", "conversation_id", "run_id")
                 ):
-                    _builder_kwargs["persist_file_fn"] = _make_persist_file_fn(
-                        context, executor
-                    )
+                    _builder_kwargs["persist_file_fn"] = _make_persist_file_fn(context, executor)
                 # Pass integration_id to the Notion provider so it can track
                 # cross-run 404 failures on stale Notion references and emit
                 # an escalated WARNING after repeated misses.
@@ -7301,9 +7098,7 @@ async def _build_integration_tools_inner(
                 if provider == "openapi":
                     _openapi_row = _row_cache.get(integration_id)
                     _openapi_runtime = (
-                        await load_openapi_runtime(db, _openapi_row)
-                        if _openapi_row is not None
-                        else None
+                        await load_openapi_runtime(db, _openapi_row) if _openapi_row is not None else None
                     )
                     if _openapi_runtime is None:
                         logger.warning(
@@ -7346,12 +7141,8 @@ async def _build_integration_tools_inner(
                 if defs and _reached is not None:
                     _show_tool_results_on_public_url(defs, executor, _reached)
                 if defs:
-                    integ_name, integ_desc, _ = _meta_cache.get(
-                        integration_id, (None, None, None)
-                    )
-                    is_multi_instance = (
-                        _provider_instance_counts.get(provider, 0) > 1
-                    )
+                    integ_name, integ_desc, _ = _meta_cache.get(integration_id, (None, None, None))
+                    is_multi_instance = _provider_instance_counts.get(provider, 0) > 1
                     if is_multi_instance:
                         # Every instance is suffixed + re-routed (see
                         # _suffix_instance_tools) so no base-name handler can
@@ -7369,23 +7160,16 @@ async def _build_integration_tools_inner(
                     else:
                         enriched = []
                         for d in defs:
-                            kw: dict[str, object] = {
-                                "entity_id": str(integration_id)
-                            }
+                            kw: dict[str, object] = {"entity_id": str(integration_id)}
                             if integ_desc:
-                                kw["description"] = (
-                                    f"[Integration context: {integ_desc}] "
-                                    f"{d.description}"
-                                )
+                                kw["description"] = f"[Integration context: {integ_desc}] {d.description}"
                             enriched.append(dataclasses.replace(d, **kw))
 
                     if is_read_only_binding(integration_id, _read_only_ids):
                         enriched = withhold_write_tools(
                             enriched,
                             executor,
-                            integration_label=_read_only_label(
-                                str(integration_id), provider
-                            ),
+                            integration_label=_read_only_label(str(integration_id), provider),
                         )
                     definitions.extend(enriched)
                     if isinstance(_names_sink, list):
@@ -7445,9 +7229,7 @@ async def _get_channel_bot_token(
     bot row is returned so callers can enforce bot-level configuration
     (e.g. ``allowed_publish_channels``).
     """
-    result = await db.execute(
-        select(ChannelBot).where(ChannelBot.id == uuid.UUID(channel_bot_id))
-    )
+    result = await db.execute(select(ChannelBot).where(ChannelBot.id == uuid.UUID(channel_bot_id)))
     bot = result.scalar_one_or_none()
     if not bot:
         logger.warning("Channel bot %s not found — skipping tools", channel_bot_id)
@@ -7467,9 +7249,7 @@ async def _get_channel_bot_token(
     # Build the token in the format expected by each provider's tool builder
     if provider == "teams_bot":
         app_id = decrypt_value(bot.client_id_enc) if bot.client_id_enc else ""
-        app_secret = (
-            (await reveal_field(bot, "client_secret_enc")) or ""
-        )
+        app_secret = (await reveal_field(bot, "client_secret_enc")) or ""
         extra = await reveal_json_field(bot, "extra_config_enc") or {}
         tenant_id = extra.get("tenant_id", "")
         # teams_bot builder expects "tenant_id||client_id||client_secret"
@@ -7519,11 +7299,7 @@ def _effective_publish_channels(
     if not agent_list:
         return bot_list, False
     bot_ids = {c.get("id") for c in bot_list if c.get("id")}
-    bot_components = (
-        {teams_channel_component(i) for i in bot_ids if i}
-        if channel_type == "teams"
-        else set()
-    )
+    bot_components = {teams_channel_component(i) for i in bot_ids if i} if channel_type == "teams" else set()
 
     def _matches(entry: dict) -> bool:
         entry_id = entry.get("id")
@@ -7531,9 +7307,7 @@ def _effective_publish_channels(
             return False
         if entry_id in bot_ids:
             return True
-        return bool(
-            bot_components and teams_channel_component(entry_id) in bot_components
-        )
+        return bool(bot_components and teams_channel_component(entry_id) in bot_components)
 
     merged = [c for c in agent_list if _matches(c)]
     return merged, not merged
@@ -7593,9 +7367,7 @@ async def build_channel_tools(
         )
         try:
             try:
-                token, bot = await _get_channel_bot_token(
-                    db, channel_bot_id, provider
-                )
+                token, bot = await _get_channel_bot_token(db, channel_bot_id, provider)
             except Exception as exc:
                 logger.warning(
                     "Failed to get token for channel %s → %s [%s]: %s",
@@ -7658,9 +7430,7 @@ async def build_channel_tools(
                     ctx_source,
                 )
                 extra_kwargs["publish_channels"] = [dict(_BLOCKED_PUBLISH_CHANNEL)]
-                extra_kwargs["read_channels"] = list(
-                    ch_cfg.get("publish_channels", []) or []
-                )
+                extra_kwargs["read_channels"] = list(ch_cfg.get("publish_channels", []) or [])
                 extra_kwargs["publish_blocked"] = True
             elif publish_channels:
                 extra_kwargs["publish_channels"] = publish_channels
@@ -7763,9 +7533,7 @@ def format_channel_context(channel_config: dict[str, dict] | None) -> str:
             # Teams IDs are in "team_id:channel_id" format
             if ":" in ch_id:
                 team_id, channel_id = ch_id.split(":", 1)
-                lines.append(
-                    f"    - #{ch_name}  (team_id: {team_id}, channel_id: {channel_id})"
-                )
+                lines.append(f"    - #{ch_name}  (team_id: {team_id}, channel_id: {channel_id})")
             else:
                 lines.append(f"    - #{ch_name}  (id: {ch_id})")
         sections.append("\n".join(lines))
@@ -7838,9 +7606,7 @@ def is_company_wide_integration(integ: Any) -> bool:
     return getattr(integ, "auth_type", None) == "platform_managed"
 
 
-def is_foreign_personal_integration(
-    integ: Any, acting_user_id: uuid.UUID | str | None
-) -> bool:
+def is_foreign_personal_integration(integ: Any, acting_user_id: uuid.UUID | str | None) -> bool:
     """True when *integ* is **another user's personal** integration.
 
     Company-wide rows are never "foreign" (they are shared on purpose), and an
@@ -7870,9 +7636,7 @@ def drop_foreign_personal_integrations(
     dropped here is a bug upstream (or a caller that forgot to scope its query)
     and is logged at WARNING with enough identity to trace the run.
     """
-    kept = [
-        c for c in candidates if not is_foreign_personal_integration(c, acting_user_id)
-    ]
+    kept = [c for c in candidates if not is_foreign_personal_integration(c, acting_user_id)]
     if len(kept) != len(candidates):
         logger.warning(
             "Per-user binding guard: dropped %d %s integration(s) owned by "
@@ -7991,9 +7755,7 @@ async def template_candidate_filter(
     if company_automation:
         from app.models.user import User
 
-        role = (
-            await db.execute(select(User.role).where(User.id == acting_user_uuid))
-        ).scalar_one_or_none()
+        role = (await db.execute(select(User.role).where(User.id == acting_user_uuid))).scalar_one_or_none()
         is_admin = role == "admin"
     return template_candidate_clause(
         acting_user_uuid,
@@ -8020,9 +7782,7 @@ def classify_template_pick(
     if integ is None:
         return None, None
     owner = getattr(integ, "user_id", None)
-    is_fallback = is_company_wide_integration(integ) and (
-        acting_user_id is None or str(owner) != str(acting_user_id)
-    )
+    is_fallback = is_company_wide_integration(integ) and (acting_user_id is None or str(owner) != str(acting_user_id))
     if not is_fallback:
         return integ, TEMPLATE_ORIGIN_OWN
     logger.info(
@@ -8051,13 +7811,9 @@ def pick_template_integration(
     row, and otherwise falls back to a company-wide one. Returns
     ``(integration, origin)`` — see :func:`classify_template_pick`.
     """
-    candidates = drop_foreign_personal_integrations(
-        candidate_integrations, acting_user_id, provider=provider
-    )
+    candidates = drop_foreign_personal_integrations(candidate_integrations, acting_user_id, provider=provider)
     picked = _prefer_private_integration(candidates, acting_user_id)
-    return classify_template_pick(
-        picked, acting_user_id, provider=provider, context=context
-    )
+    return classify_template_pick(picked, acting_user_id, provider=provider, context=context)
 
 
 #: Background task metadata key: the per-user (template) picks of the run that
@@ -8123,21 +7879,15 @@ async def resolve_template_integration(
     then reports the provider as missing rather than borrowing someone else's
     account.
     """
-    candidates = drop_foreign_personal_integrations(
-        candidate_integrations, acting_user_id, provider=provider
-    )
+    candidates = drop_foreign_personal_integrations(candidate_integrations, acting_user_id, provider=provider)
     if not candidates:
         return None, None
 
     inherited = inherited_template_candidate(candidates, inherited_id)
     if inherited is not None:
         return classify_template_pick(inherited, acting_user_id, provider=provider, context=context)
-    integ = await resolve_integration_by_scope(
-        db, provider, candidates, scope_headers, acting_user_id=acting_user_id
-    )
-    return classify_template_pick(
-        integ, acting_user_id, provider=provider, context=context
-    )
+    integ = await resolve_integration_by_scope(db, provider, candidates, scope_headers, acting_user_id=acting_user_id)
+    return classify_template_pick(integ, acting_user_id, provider=provider, context=context)
 
 
 async def resolve_integration_by_scope(
@@ -8184,11 +7934,7 @@ async def resolve_integration_by_scope(
     if _scope_cfg and _scope_cfg.get("match_key"):
         _match_key = _scope_cfg["match_key"]
         _header_name = _scope_cfg.get("resolve_from_header")
-        _scope_value = (
-            scope_headers.get(_header_name.lower())
-            if scope_headers and _header_name
-            else None
-        )
+        _scope_value = scope_headers.get(_header_name.lower()) if scope_headers and _header_name else None
 
         if _scope_value:
             logger.info(
@@ -8201,6 +7947,7 @@ async def resolve_integration_by_scope(
             _platform_field = _scope_cfg.get("resolve_from_platform")
             if _platform_field:
                 from app.models.platform_registration import PlatformRegistration
+
                 _plat_result = await db.execute(
                     select(PlatformRegistration).where(
                         PlatformRegistration.platform_identifier == provider,
@@ -8229,11 +7976,7 @@ async def resolve_integration_by_scope(
             # URL: either names it.
             _reached = await platforms_reached_internally(
                 db,
-                [
-                    c.id
-                    for c in candidate_integrations
-                    if c.auth_type == "platform_managed"
-                ],
+                [c.id for c in candidate_integrations if c.auth_type == "platform_managed"],
             )
             _matched: list[Integration] = []
             for _integ in candidate_integrations:

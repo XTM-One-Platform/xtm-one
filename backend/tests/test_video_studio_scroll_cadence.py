@@ -197,7 +197,12 @@ def test_a_move_move_hold_cadence_is_stepping_and_a_steady_one_is_not():
     # Moved, moved, held: 10, 20, 0 px a frame.
     held = [*rest, *(10.0 * (k - (k % 3 == 2)) for k in range(1, 121)), *([1200.0] * 5)]
     stepping = scroll_pacing.cadence(held, painted=58.3)
-    assert stepping["stepping"] and stepping["min"] == 0.0 and stepping["max"] == 20.0 and stepping["mean"] == pytest.approx(10.0, abs=0.2)
+    assert (
+        stepping["stepping"]
+        and stepping["min"] == 0.0
+        and stepping["max"] == 20.0
+        and stepping["mean"] == pytest.approx(10.0, abs=0.2)
+    )
     assert not scroll_pacing.even(stepping)
     assert scroll_pacing.cadence_words(stepping) == (
         f" (stepping motion: its scroll moved up to 20 px a frame, stdev {stepping['stdev']:g} px against a "
@@ -245,7 +250,9 @@ def _stepping_take(tmp_path: Path, fps: int) -> tuple[list[tuple[float, str]], d
         Image.fromarray(_view(page, shown)).save(tmp_path / name, quality=95)
         frames.append((round(t, 5), name))
         said[name] = round(shown)
-    samples = [[round(s, 4), _offset(s), 0, []] for s in np.arange(LOG_FROM, LOG_TO + 1e-9, 1 / scroll_pacing.SCROLL_SAMPLE_HZ)]
+    samples = [
+        [round(s, 4), _offset(s), 0, []] for s in np.arange(LOG_FROM, LOG_TO + 1e-9, 1 / scroll_pacing.SCROLL_SAMPLE_HZ)
+    ]
     event = {"step": 1, "action": "scroll", "ok": True, "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples}]}
     return frames, said, [event]
 
@@ -289,7 +296,9 @@ def test_a_scroll_painted_at_its_rate_in_a_move_move_hold_cadence_is_drawn_again
 
     paced = scroll_pacing.pace(frames, events, workdir=str(tmp_path), fps=fps, pixel_ratio=1.0, painted=said)
     [scroll] = events[0]["scrolls"]
-    assert scroll["painted"] >= scroll_pacing.PAINTED_ENOUGH * fps and scroll["paced"] and scroll["fps"] == float(fps), scroll
+    assert (
+        scroll["painted"] >= scroll_pacing.PAINTED_ENOUGH * fps and scroll["paced"] and scroll["fps"] == float(fps)
+    ), scroll
     assert scroll["painted_cadence"]["stepping"] and scroll["painted_cadence"]["min"] == 0.0
     steady = scroll["cadence"]
     assert not steady["stepping"] and steady["mean"] == pytest.approx(DISTANCE / SECONDS / fps, abs=0.5), steady
@@ -308,7 +317,11 @@ def test_a_scroll_painted_at_its_rate_in_a_move_move_hold_cadence_is_drawn_again
 def _wheel_log(fps: int) -> dict:
     """The wheel's turns the recorder logs for the step (``capture``): one a frame of the take, on its clock."""
     sent = list(itertools.accumulate(capture.wheel_deltas(round(DISTANCE), SECONDS, fps)))
-    return {"t0": START, "pixels": round(DISTANCE), "turns": [[0.0, 0], *([round(i / fps, 4), s] for i, s in enumerate(sent))]}
+    return {
+        "t0": START,
+        "pixels": round(DISTANCE),
+        "turns": [[0.0, 0], *([round(i / fps, 4), s] for i, s in enumerate(sent))],
+    }
 
 
 def _late(t: float, k: int, fps: int, kind: str, dropped: int) -> float:
@@ -321,7 +334,9 @@ def _late(t: float, k: int, fps: int, kind: str, dropped: int) -> float:
 
 @pytest.mark.parametrize("kind", ["dropped", "jitter"])
 @pytest.mark.parametrize("fps", [60, 30])
-def test_a_scroll_the_wheel_turned_painted_at_its_rate_by_a_loaded_host_is_drawn_again_on_the_wheel_clock(tmp_path, fps, kind):
+def test_a_scroll_the_wheel_turned_painted_at_its_rate_by_a_loaded_host_is_drawn_again_on_the_wheel_clock(
+    tmp_path, fps, kind
+):
     """A loaded host drops a paint mid-scroll, or paints every other frame late: what it painted carries its load. The
     wheel turned on the take's frame clock, so the scroll is drawn again on it, the same distance every frame."""
     frames, said, events = _stepping_take(tmp_path, fps)
@@ -339,14 +354,18 @@ def test_a_scroll_the_wheel_turned_painted_at_its_rate_by_a_loaded_host_is_drawn
 
     paced = scroll_pacing.pace(frames, events, workdir=str(tmp_path), fps=fps, pixel_ratio=1.0, painted=said)
     [scroll] = events[0]["scrolls"]
-    assert scroll["painted"] >= scroll_pacing.PAINTED_ENOUGH * fps and scroll["paced"] and scroll["fps"] == float(fps), scroll
+    assert (
+        scroll["painted"] >= scroll_pacing.PAINTED_ENOUGH * fps and scroll["paced"] and scroll["fps"] == float(fps)
+    ), scroll
     assert "held" not in scroll and not scroll["cadence"]["stepping"], scroll
     moving = [(t, name) for t, name in paced.frames if START + 0.1 < t < START + SECONDS - 0.1]
     assert len(moving) >= 0.95 * fps * (SECONDS - 0.2) - 1
     moved = shifts(tmp_path, moving, crop)
     assert_steady(moved)
     # On the wheel's clock: every frame the same distance, to the rounding of a pixel.
-    assert max(moved) - min(moved) <= 2 and statistics.fmean(moved) == pytest.approx(DISTANCE / SECONDS / fps, rel=0.05), moved
+    assert max(moved) - min(moved) <= 2 and statistics.fmean(moved) == pytest.approx(
+        DISTANCE / SECONDS / fps, rel=0.05
+    ), moved
 
 
 def test_a_scroll_painted_at_its_rate_and_steady_keeps_its_frames_and_its_cadence(tmp_path):
@@ -369,7 +388,9 @@ def test_the_action_log_says_a_step_whose_scroll_steps():
     take = SimpleNamespace(events=[{"step": 2, "action": "scroll", "t0": 1.0, "t1": 3.0, "scroll_cadence": stepping}])
     [line] = jobs.take_timeline(take)
     assert line["scroll_cadence"] == stepping
-    assert scroll_pacing.cadence_words(line["scroll_cadence"]).startswith(" (stepping motion: its scroll moved up to 21 px a frame")
+    assert scroll_pacing.cadence_words(line["scroll_cadence"]).startswith(
+        " (stepping motion: its scroll moved up to 21 px a frame"
+    )
     # A take recorded before keeps reading: no cadence, nothing said.
     [old] = jobs.take_timeline(SimpleNamespace(events=[{"step": 0, "action": "scroll"}]))
     assert old["scroll_cadence"] is None and scroll_pacing.cadence_words(old["scroll_cadence"]) == ""

@@ -56,7 +56,11 @@ def _fresh_caches(monkeypatch):
 
 
 ME_ROUTE = ("GET", f"{GRAPH}/me")
-ME_BODY = {"mail": ME_MAIL, "userPrincipalName": "sam.example@corp.example", "proxyAddresses": ["SMTP:sam@example.com", "smtp:s.example@example.com", "x500:/o=x"]}
+ME_BODY = {
+    "mail": ME_MAIL,
+    "userPrincipalName": "sam.example@corp.example",
+    "proxyAddresses": ["SMTP:sam@example.com", "smtp:s.example@example.com", "x500:/o=x"],
+}
 
 
 def _provider(monkeypatch, routes) -> tuple[outlook.MicrosoftOutlookProvider, FakeGraph]:
@@ -165,7 +169,9 @@ async def test_the_recipients_say_the_kind_of_conversation_and_whether_the_accou
         ("alice@partner.example", (ME_MAIL,), ("Alice@Partner.example",), 0),
     ],
 )
-async def test_an_email_says_how_many_people_a_reply_reaches_besides_its_sender(monkeypatch, sender, to, cc, recipients):
+async def test_an_email_says_how_many_people_a_reply_reaches_besides_its_sender(
+    monkeypatch, sender, to, cc, recipients
+):
     """What the account bounds before a reply-all goes out."""
     provider, _ = _provider(monkeypatch, {("GET", READ_URL): _email(sender=sender, to=to, cc=cc)})
     event = await provider.event_from_notification(_session(), _notified())
@@ -204,7 +210,9 @@ async def test_an_email_another_agent_account_sent_says_so(monkeypatch):
 
 
 async def test_the_accounts_own_email_from_an_alias_is_its_own(monkeypatch):
-    provider, _ = _provider(monkeypatch, {("GET", READ_URL): _email(sender="s.example@example.com", to=("bob@example.com",))})
+    provider, _ = _provider(
+        monkeypatch, {("GET", READ_URL): _email(sender="s.example@example.com", to=("bob@example.com",))}
+    )
     event = await provider.event_from_notification(_session(), _notified())
     assert event.from_account
 
@@ -264,7 +272,7 @@ BANNER = (
     "https://aka.ms/LearnAboutSenderIdentification ]"
 )
 BANNER_HTML = (
-    '<html><body><table><tr><td><div>Some people who received this message don’t often get email from '
+    "<html><body><table><tr><td><div>Some people who received this message don’t often get email from "
     'tim@partner.example. <a href="https://aka.ms/LearnAboutSenderIdentification">Learn why this is important</a>'
     "</div></td></tr></table>{comment}</body></html>"
 )
@@ -299,19 +307,25 @@ async def test_an_ordinary_email_keeps_the_sender_identification_tip(monkeypatch
 
 
 async def test_a_meeting_invitation_with_a_body_is_still_not_heard(monkeypatch):
-    msg = _email(subject="Weekly sync", body="Agenda attached", **{"@odata.type": "#microsoft.graph.eventMessageRequest"})
+    msg = _email(
+        subject="Weekly sync", body="Agenda attached", **{"@odata.type": "#microsoft.graph.eventMessageRequest"}
+    )
     provider, _ = _provider(monkeypatch, {("GET", READ_URL): msg})
     assert await provider.event_from_notification(_session(), _notified()) is None
 
 
 async def test_a_response_sent_on_behalf_of_someone_names_the_delegate_first(monkeypatch):
-    """"Charles on behalf of Helen": Charles (Graph ``sender``) wrote it; Helen (``from``) still matches a rule."""
-    msg = _email(sender="helen@partner.example", subject="Declined: Weekly sync", body=COUNTER, **{"@odata.type": RESPONSE})
+    """ "Charles on behalf of Helen": Charles (Graph ``sender``) wrote it; Helen (``from``) still matches a rule."""
+    msg = _email(
+        sender="helen@partner.example", subject="Declined: Weekly sync", body=COUNTER, **{"@odata.type": RESPONSE}
+    )
     msg["sender"] = _person("charles@partner.example", "Charles")
     provider, _ = _provider(monkeypatch, {("GET", READ_URL): msg})
     event = await provider.event_from_notification(_session(), _notified())
     assert (event.sender_email, event.sender_id, event.sender_name) == (
-        "charles@partner.example", "charles@partner.example", "Charles"
+        "charles@partner.example",
+        "charles@partner.example",
+        "Charles",
     )
     assert event.sender_addresses == ("charles@partner.example", "helen@partner.example")
 
@@ -336,9 +350,12 @@ async def test_attachments_are_named_for_the_agent(monkeypatch):
         monkeypatch,
         {
             ("GET", READ_URL): _email(hasAttachments=True),
-            ("GET", f"{READ_URL}/attachments"): {"value": [
-                {"name": "figures.xlsx", "isInline": False}, {"name": "logo.png", "isInline": True},
-            ]},
+            ("GET", f"{READ_URL}/attachments"): {
+                "value": [
+                    {"name": "figures.xlsx", "isInline": False},
+                    {"name": "logo.png", "isInline": True},
+                ]
+            },
         },
     )
     event = await provider.event_from_notification(_session(), _notified())
@@ -347,7 +364,9 @@ async def test_attachments_are_named_for_the_agent(monkeypatch):
 
 async def test_a_notification_of_a_change_or_of_something_else_is_not_read(monkeypatch):
     provider, fake = _provider(monkeypatch, {})
-    changed = InboundNotification("s", "c", None, {"resource": f"Users/{ME}/Messages/{MESSAGE_ID}", "changeType": "updated"})
+    changed = InboundNotification(
+        "s", "c", None, {"resource": f"Users/{ME}/Messages/{MESSAGE_ID}", "changeType": "updated"}
+    )
     other = InboundNotification("s", "c", None, {"resource": f"Users/{ME}/Events/x", "changeType": "created"})
     assert await provider.event_from_notification(_session(), changed) is None
     assert await provider.event_from_notification(_session(), other) is None
@@ -375,8 +394,11 @@ async def test_a_subscription_asks_for_immutable_ids_and_the_outlook_lifetime(mo
         monkeypatch, {("POST", f"{GRAPH}/subscriptions"): {"id": "sub-1", "expirationDateTime": "2026-10-19T09:00:00Z"}}
     )
     await provider.create_subscription(
-        _session(), f"/users/{ME}/mailFolders('inbox')/messages",
-        notification_url="https://p/x", lifecycle_url="https://p/x?lifecycle=1", client_state="secret",
+        _session(),
+        f"/users/{ME}/mailFolders('inbox')/messages",
+        notification_url="https://p/x",
+        lifecycle_url="https://p/x?lifecycle=1",
+        client_state="secret",
     )
     (call,) = fake.made("POST", f"{GRAPH}/subscriptions")
     assert call["headers"] == {"Prefer": 'IdType="ImmutableId"'}
@@ -386,21 +408,29 @@ async def test_a_subscription_asks_for_immutable_ids_and_the_outlook_lifetime(mo
 
 def _thread(params, _payload):
     assert params["$filter"] == "conversationId eq 'AAQkADAwATM0MDAAMS0xMDJhLTAwAhAAsampleconversation='"
-    return {"value": [
-        _email("later", body="after", minutes=30),
-        _email("mine", sender=ME_MAIL, to=("alice@partner.example",), body="Here you go", minutes=-10),
-        _email("first", body="Hi Sam", minutes=-20),
-        _email("draft", sender=ME_MAIL, body="unsent", minutes=-5, isDraft=True),
-        _email(MESSAGE_ID),
-    ]}
+    return {
+        "value": [
+            _email("later", body="after", minutes=30),
+            _email("mine", sender=ME_MAIL, to=("alice@partner.example",), body="Here you go", minutes=-10),
+            _email("first", body="Hi Sam", minutes=-20),
+            _email("draft", sender=ME_MAIL, body="unsent", minutes=-5, isDraft=True),
+            _email(MESSAGE_ID),
+        ]
+    }
 
 
 def _event(**overrides) -> AccountEvent:
     values = {
-        "provider": "microsoft_outlook", "conversation_type": "direct", "conversation_id": CONVERSATION,
-        "thread_id": CONVERSATION, "message_id": MESSAGE_ID, "sender_id": "alice@partner.example",
-        "sender_name": "Alice", "text": "Can you send me the figures?",
-        "created_at": datetime(2026, 10, 12, 9, 0, tzinfo=UTC), "route": ROUTE,
+        "provider": "microsoft_outlook",
+        "conversation_type": "direct",
+        "conversation_id": CONVERSATION,
+        "thread_id": CONVERSATION,
+        "message_id": MESSAGE_ID,
+        "sender_id": "alice@partner.example",
+        "sender_name": "Alice",
+        "text": "Can you send me the figures?",
+        "created_at": datetime(2026, 10, 12, 9, 0, tzinfo=UTC),
+        "route": ROUTE,
     }
     values.update(overrides)
     return AccountEvent(**values)
@@ -420,7 +450,7 @@ def _long_thread(count: int, newest_from: str):
     """A thread of *count* emails over Graph pages of 25, newest on the last page, its last one by *newest_from*."""
     emails = [_email(f"m{i:03d}", body=f"email {i}", minutes=i - count) for i in range(count - 1)]
     emails.append(_email("newest", sender=newest_from, to=("alice@partner.example",), body="Mine", minutes=5))
-    pages = [emails[i: i + 25] for i in range(0, count, 25)]
+    pages = [emails[i : i + 25] for i in range(0, count, 25)]
     links = [f"{GRAPH}/me/messages?$skiptoken=page{n}" for n in range(1, len(pages))]
 
     def page(n):
@@ -429,6 +459,7 @@ def _long_thread(count: int, newest_from: str):
             if n < len(links):
                 out["@odata.nextLink"] = links[n]
             return out
+
         return body
 
     routes = {("GET", f"{GRAPH}/me/messages"): page(0)}
@@ -481,8 +512,16 @@ async def test_a_reply_keeps_the_thread_carries_the_signature_and_the_agent_head
     provider, fake = _provider(
         monkeypatch,
         {
-            ("POST", f"{READ_URL}/createReplyAll"): {"id": DRAFT_ID, "body": {"contentType": "html", "content": DRAFT_HTML}},
-            SENT_ITEMS: {"value": [{"body": {"content": "<p>no signature</p>"}}, {"body": {"content": f"<p>x</p>{SIGNATURE}</body>"}}]},
+            ("POST", f"{READ_URL}/createReplyAll"): {
+                "id": DRAFT_ID,
+                "body": {"contentType": "html", "content": DRAFT_HTML},
+            },
+            SENT_ITEMS: {
+                "value": [
+                    {"body": {"content": "<p>no signature</p>"}},
+                    {"body": {"content": f"<p>x</p>{SIGNATURE}</body>"}},
+                ]
+            },
             ("PATCH", draft_url): {},
             ("POST", f"{draft_url}/send"): {},
         },
@@ -490,18 +529,27 @@ async def test_a_reply_keeps_the_thread_carries_the_signature_and_the_agent_head
     sent = await provider.send_reply(_session(), {**ROUTE, "reply_all": True}, "**Sure**, attached.")
     assert sent == DRAFT_ID
     (created,) = fake.made("POST", f"{READ_URL}/createReplyAll")
-    assert created["payload"] == {"message": {"internetMessageHeaders": [{"name": "X-XTM-One-Agent-Account", "value": "reply"}]}}
+    assert created["payload"] == {
+        "message": {"internetMessageHeaders": [{"name": "X-XTM-One-Agent-Account", "value": "reply"}]}
+    }
     (patched,) = fake.made("PATCH", draft_url)
     body = patched["payload"]["body"]["content"]
     assert patched["payload"]["body"]["contentType"] == "HTML"
-    assert body.index("<strong>Sure</strong>") < body.index("Sam Example - CEO") < body.index("<hr") < body.index("quoted")
+    assert (
+        body.index("<strong>Sure</strong>") < body.index("Sam Example - CEO") < body.index("<hr") < body.index("quoted")
+    )
     assert fake.made("POST", f"{draft_url}/send")
 
 
 @pytest.mark.parametrize(
     ("chosen", "shown", "hidden", "reads_sent_mail"),
     [
-        (AccountSignature("given", "<html><body><p>Sam - live banner</p></body></html>"), "Sam - live banner", "CEO", False),
+        (
+            AccountSignature("given", "<html><body><p>Sam - live banner</p></body></html>"),
+            "Sam - live banner",
+            "CEO",
+            False,
+        ),
         (AccountSignature("none"), None, "CEO", False),
         (AccountSignature("own"), "Sam Example - CEO", "live banner", True),
         # A signature service answering something empty: the account's own, never none.
@@ -578,7 +626,12 @@ async def test_a_mailbox_refusing_the_header_gets_the_reply_without_it(monkeypat
     draft_url = f"{GRAPH}/me/messages/{DRAFT_ID}"
     provider, _fake = _provider(
         monkeypatch,
-        {("POST", f"{READ_URL}/createReply"): _create, SENT_ITEMS: {"value": []}, ("PATCH", draft_url): {}, ("POST", f"{draft_url}/send"): {}},
+        {
+            ("POST", f"{READ_URL}/createReply"): _create,
+            SENT_ITEMS: {"value": []},
+            ("PATCH", draft_url): {},
+            ("POST", f"{draft_url}/send"): {},
+        },
     )
     assert await provider.send_reply(_session(), ROUTE, "Hi") == DRAFT_ID
     assert len(attempts) == 2 and attempts[1] == {}

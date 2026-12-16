@@ -69,17 +69,13 @@ class _World:
 async def _world(monkeypatch, *, owned: bool = True):
     monkeypatch.setattr(memory_tools, "_screen_pool", None)
     monkeypatch.setattr("app.services.nova_engine.NOVA_HUNTING_AVAILABLE", False)
-    monkeypatch.setattr(
-        "app.services.builtin_tools.memory._resolve_provider_model", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", AsyncMock(return_value=None))
     monkeypatch.setattr(
         "app.services.persistent_memory.embed_text_with_model",
         AsyncMock(return_value=(None, None)),
     )
     async with (
-        scratch_database(
-            "memguard", tables=ALL_TABLES, extensions=("vector",), refuse_other_databases=True
-        ) as db,
+        scratch_database("memguard", tables=ALL_TABLES, extensions=("vector",), refuse_other_databases=True) as db,
         db.sessions() as session,
     ):
         owner = User(
@@ -131,9 +127,7 @@ async def _world(monkeypatch, *, owned: bool = True):
 
 async def _store(world: _World, content: str, *, user_id: str, source: str) -> str:
     _defs, executor = build_memory_store_tool(str(world.agent_id), user_id, source=source)
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name="store_memory", arguments={"content": content})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name="store_memory", arguments={"content": content}))
     return result.content
 
 
@@ -189,9 +183,7 @@ async def test_a_write_a_user_made_is_audited_under_that_user_as_before(monkeypa
         audits, memories = await _rows(world)
 
     assert [(m.content, m.user_id) for m in memories] == [(_FLAGGED, user_id)]
-    assert [(a.user_id, a.user_email, a.action) for a in audits] == [
-        (user_id, email, "security_alert")
-    ]
+    assert [(a.user_id, a.user_email, a.action) for a in audits] == [(user_id, email, "security_alert")]
     assert audits[0].details["memory_source"] == "chat"
     assert "actor" not in audits[0].details
 
@@ -233,8 +225,7 @@ async def test_an_agent_without_an_owner_logs_a_warning_without_the_content(monk
     assert audits == []
     warnings = [r.getMessage() for r in caplog.records if "no owner" in r.getMessage()]
     assert warnings == [
-        f"Nova rule match on a memory write of agent {world.agent_id}, which has no "
-        "owner to anchor its audit entry on"
+        f"Nova rule match on a memory write of agent {world.agent_id}, which has no owner to anchor its audit entry on"
     ]
     assert all(_FLAGGED not in r.getMessage() for r in caplog.records)
 
@@ -321,10 +312,7 @@ async def test_a_wide_batch_stays_within_the_bound_on_a_small_pool(monkeypatch):
                 engine = _HeldEngine(monkeypatch, parked_after=3)
 
                 answers = await asyncio.gather(
-                    *(
-                        _store(world, f"{_FLAGGED} ({i})", user_id="", source="assignment")
-                        for i in range(30)
-                    )
+                    *(_store(world, f"{_FLAGGED} ({i})", user_id="", source="assignment") for i in range(30))
                 )
                 assert answers == [_STORED] * 30
                 await asyncio.wait_for(engine.parked.wait(), timeout=10)

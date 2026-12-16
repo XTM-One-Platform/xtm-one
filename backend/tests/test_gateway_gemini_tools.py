@@ -50,7 +50,10 @@ def _caller():
 
 def _completion(message: dict, finish: str = "stop") -> dict:
     return {
-        "id": "c", "object": "chat.completion", "created": 1, "model": GEMINI,
+        "id": "c",
+        "object": "chat.completion",
+        "created": 1,
+        "model": GEMINI,
         "choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
     }
@@ -66,7 +69,9 @@ def _stream(*deltas: dict) -> httpx.Response:
         f"data: {json.dumps({**chunk, 'choices': [{'index': 0, 'delta': d, 'finish_reason': None}]})}\n\n"
         for d in deltas
     )
-    return httpx.Response(200, content=(body + "data: [DONE]\n\n").encode(), headers={"content-type": "text/event-stream"})
+    return httpx.Response(
+        200, content=(body + "data: [DONE]\n\n").encode(), headers={"content-type": "text/event-stream"}
+    )
 
 
 class _Gateway:
@@ -79,9 +84,15 @@ class _Gateway:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"object": "list", "data": [
-                {"id": "default", "object": "model", "created": 1, "owned_by": self.owner},
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {"id": "default", "object": "model", "created": 1, "owned_by": self.owner},
+                    ],
+                },
+            )
         self.sent.append(json.loads(request.content))
         return self.answers.pop(0)
 
@@ -117,8 +128,9 @@ def _answer(call: str) -> httpx.Response:
 async def test_gemini_gets_the_direct_providers_schemas(call, model, credential, owner):
     gateway = _Gateway(_answer(call), owner=owner)
     stale = ToolDefinition(name="now", description="Old", input_schema={"type": "object", "properties": {}})
-    await _send(gateway.provider(credential), call, [ChatMessage(role="user", content="Plan it")], model,
-                [stale, DUE, BARE])
+    await _send(
+        gateway.provider(credential), call, [ChatMessage(role="user", content="Plan it")], model, [stale, DUE, BARE]
+    )
     tools = [t["function"] for t in gateway.sent[0]["tools"]]
     assert [t["name"] for t in tools] == ["now", "schedule"]  # duplicates: the last wins
     assert tools[0] == {"name": "now", "description": "Current time"}  # no parameters without properties
@@ -184,18 +196,26 @@ def _kept(call_id: str = "call_0", signature: str = "c2ln", model: str = GEMINI)
 
 @pytest.mark.asyncio
 async def test_a_signature_is_kept_and_sent_back_on_its_call():
-    call = {"id": "call_0", "type": "function", "function": {"name": "now", "arguments": "{}"},
-            "extra_content": SIGNATURE}
-    gateway = _Gateway(httpx.Response(200, json=_completion({"content": None, "tool_calls": [call]}, "tool_calls")),
-                       _ok())
+    call = {
+        "id": "call_0",
+        "type": "function",
+        "function": {"name": "now", "arguments": "{}"},
+        "extra_content": SIGNATURE,
+    }
+    gateway = _Gateway(
+        httpx.Response(200, json=_completion({"content": None, "tool_calls": [call]}, "tool_calls")), _ok()
+    )
     provider = gateway.provider()
     response = await provider.chat([ChatMessage(role="user", content="Time?")], model=GEMINI, tools=[BARE])
     assert response._provider_extra[EXTRA_KEY].signatures == (("call_0", "c2ln"),)
 
     turn = ChatMessage(role="assistant", content="", tool_calls=response.tool_calls)
     turn._provider_extra = response._provider_extra
-    messages = [ChatMessage(role="user", content="Time?"), turn,
-                ChatMessage(role="tool", content="09:00", tool_call_id="call_0")]
+    messages = [
+        ChatMessage(role="user", content="Time?"),
+        turn,
+        ChatMessage(role="tool", content="09:00", tool_call_id="call_0"),
+    ]
     await provider.chat(messages, model=GEMINI, tools=[BARE])
     replayed = next(m for m in gateway.sent[1]["messages"] if m["role"] == "assistant")
     assert replayed["tool_calls"][0]["extra_content"] == SIGNATURE
@@ -204,10 +224,21 @@ async def test_a_signature_is_kept_and_sent_back_on_its_call():
 
 @pytest.mark.asyncio
 async def test_a_streamed_signature_is_kept():
-    gateway = _Gateway(_stream({"tool_calls": [
-        {"index": 0, "id": "call_0", "type": "function", "function": {"name": "now", "arguments": "{}"},
-         "extra_content": SIGNATURE},
-    ]}))
+    gateway = _Gateway(
+        _stream(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call_0",
+                        "type": "function",
+                        "function": {"name": "now", "arguments": "{}"},
+                        "extra_content": SIGNATURE,
+                    },
+                ]
+            }
+        )
+    )
     response = await gateway.provider().chat_stream_with_tools(
         [ChatMessage(role="user", content="Time?")], tools=[BARE], model=GEMINI
     )
@@ -217,11 +248,13 @@ async def test_a_streamed_signature_is_kept():
 @pytest.mark.asyncio
 async def test_turns_reusing_a_call_id_each_get_their_own_signature():
     gateway = _Gateway(_ok())
-    await gateway.provider().chat(_round_of_two_turns(_kept(signature="Zmlyc3Q="), _kept(signature="c2Vjb25k")),
-                                  model=GEMINI, tools=[BARE, DUE])
+    await gateway.provider().chat(
+        _round_of_two_turns(_kept(signature="Zmlyc3Q="), _kept(signature="c2Vjb25k")), model=GEMINI, tools=[BARE, DUE]
+    )
     turns = [m for m in gateway.sent[0]["messages"] if m["role"] == "assistant"]
     assert [t["tool_calls"][0]["extra_content"]["google"]["thought_signature"] for t in turns] == [
-        "Zmlyc3Q=", "c2Vjb25k"
+        "Zmlyc3Q=",
+        "c2Vjb25k",
     ]
 
 
@@ -247,8 +280,7 @@ async def test_a_refused_signature_is_retried_once_without_it():
 @pytest.mark.asyncio
 async def test_a_signature_is_sent_with_thinking_off():
     gateway = _Gateway(_ok())
-    await gateway.provider().chat(_round_of_two_turns(None, _kept()), model=GEMINI, tools=[DUE],
-                                  disable_thinking=True)
+    await gateway.provider().chat(_round_of_two_turns(None, _kept()), model=GEMINI, tools=[DUE], disable_thinking=True)
     replayed = [m for m in gateway.sent[0]["messages"] if m["role"] == "assistant"][-1]
     assert replayed["tool_calls"][0]["extra_content"] == SIGNATURE
 
@@ -382,11 +414,11 @@ async def test_a_signature_the_refusal_named_stays_retired_when_the_retry_is_ref
     assert messages[3]._provider_extra[EXTRA_KEY].signatures_refused
 
 
-
 def _signatures_by_turn(body: dict) -> list[str | None]:
     return [
         (call.get("extra_content") or {}).get("google", {}).get("thought_signature")
-        for m in body["messages"] if m["role"] == "assistant"
+        for m in body["messages"]
+        if m["role"] == "assistant"
         for call in m.get("tool_calls") or []
     ]
 
@@ -414,7 +446,9 @@ async def test_turns_sharing_call_0_keep_their_own_signatures_after_a_size_refus
     await provider.chat(messages, model=GEMINI, tools=[BARE, DUE])
     await provider.chat(messages, model=GEMINI, tools=[BARE, DUE])
     assert [_signatures_by_turn(body) for body in gateway.sent] == [
-        ["Zmlyc3Q=", "c2Vjb25k"], [None, None], ["Zmlyc3Q=", "c2Vjb25k"]
+        ["Zmlyc3Q=", "c2Vjb25k"],
+        [None, None],
+        ["Zmlyc3Q=", "c2Vjb25k"],
     ]
 
 

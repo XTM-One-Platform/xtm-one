@@ -259,9 +259,7 @@ async def test_rollback_agent_persona_to_version_creates_new_head(monkeypatch):
         assert author_id is not None
         return created
 
-    monkeypatch.setattr(
-        svc, "create_agent_persona_version", _fake_create_agent_persona_version
-    )
+    monkeypatch.setattr(svc, "create_agent_persona_version", _fake_create_agent_persona_version)
 
     result = await svc.rollback_agent_persona_to_version(
         SimpleNamespace(),
@@ -295,9 +293,7 @@ async def test_rollback_agent_persona_to_version_sets_default_commit_message(mon
         assert author_id is not None
         return created
 
-    monkeypatch.setattr(
-        svc, "create_agent_persona_version", _fake_create_agent_persona_version
-    )
+    monkeypatch.setattr(svc, "create_agent_persona_version", _fake_create_agent_persona_version)
 
     result = await svc.rollback_agent_persona_to_version(
         SimpleNamespace(),
@@ -381,10 +377,7 @@ async def test_get_agent_persona_version_found_and_missing():
     db.next_execute_values = [[found], []]
     agent_id = uuid.uuid4()
 
-    assert (
-        await svc.get_agent_persona_version(db, agent_id=agent_id, version_number=1)
-        is found
-    )
+    assert await svc.get_agent_persona_version(db, agent_id=agent_id, version_number=1) is found
     assert await svc.get_agent_persona_version(db, agent_id=agent_id, version_number=7) is None
 
 
@@ -512,6 +505,5 @@ async def test_enforce_retention_excludes_versions_pinned_by_pending_evaluation_
     rendered = str(compiled).lower().replace("-", "")
     assert str(evictable_id).replace("-", "") in rendered
     assert str(pinned_id).replace("-", "") not in rendered, (
-        "pinned version (referenced by pending evaluation run) must NOT "
-        f"appear in the DELETE statement: {rendered}"
+        f"pinned version (referenced by pending evaluation run) must NOT appear in the DELETE statement: {rendered}"
     )

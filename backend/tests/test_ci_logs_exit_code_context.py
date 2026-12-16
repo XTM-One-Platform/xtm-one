@@ -18,7 +18,7 @@ def test_a_docker_pull_error_above_the_exit_code_is_kept():
     log = (
         "##[group]Run docker run python:3.12 pytest\n##[endgroup]\n"
         "Unable to find image 'python:3.12' locally\n"
-        "docker: Error response from daemon: Get \"https://registry-1.docker.io/v2/library/python/blobs/sha256:7fac\": "
+        'docker: Error response from daemon: Get "https://registry-1.docker.io/v2/library/python/blobs/sha256:7fac": '
         "502 Bad Gateway.\n"
         "See 'docker run --help'.\n"
         "##[error]Process completed with exit code 125.\n"
@@ -35,12 +35,12 @@ def test_a_vitest_failure_without_a_known_cue_is_kept():
         "##[group]Run yarn test\n##[endgroup]\n"
         " ✓ src/a.test.tsx (3 tests) 120ms\n"
         " ❯ src/ConfigPresetImportWizard.test.tsx > preview > sends one import when Apply is clicked twice\n"
-        "TestingLibraryElementError: Unable to find an accessible element with the role \"button\" and name \"Apply\"\n"
+        'TestingLibraryElementError: Unable to find an accessible element with the role "button" and name "Apply"\n'
         " Test Files  1 failed | 41 passed (42)\n"
         "##[error]Process completed with exit code 1.\n"
     )
     out = _summary(log)
-    assert "Unable to find an accessible element with the role \"button\"" in out
+    assert 'Unable to find an accessible element with the role "button"' in out
     assert "sends one import when Apply is clicked twice" in out
     assert "1 failed | 41 passed" in out
 
@@ -60,8 +60,10 @@ def test_a_playwright_report_above_the_exit_code_is_kept():
 
 
 def test_leading_lines_are_bounded():
-    log = "##[group]Run x\n##[endgroup]\n" + "".join(f"line {i}\n" for i in range(200)) + (
-        "##[error]Process completed with exit code 2.\n"
+    log = (
+        "##[group]Run x\n##[endgroup]\n"
+        + "".join(f"line {i}\n" for i in range(200))
+        + ("##[error]Process completed with exit code 2.\n")
     )
     out = _summary(log)
     assert "line 199" in out

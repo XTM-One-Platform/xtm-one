@@ -911,9 +911,7 @@ async def test_openai_passthrough_traces_a_refusal_answer_as_a_decline(traces):
     provider = _openai([])
     provider.client.chat.completions.create = AsyncMock(return_value=result)
     user = SimpleNamespace(id=uuid.UUID(_USER_ID), email="user@example.com")
-    body = llm_proxy.ChatCompletionRequest(
-        model="auto", messages=[{"role": "user", "content": "hi"}], stream=False
-    )
+    body = llm_proxy.ChatCompletionRequest(model="auto", messages=[{"role": "user", "content": "hi"}], stream=False)
     with (
         patch.object(llm_proxy, "_authenticate_api_key", AsyncMock(return_value=user)),
         patch.object(llm_proxy, "_refuse_unless_chat_enabled", AsyncMock()),

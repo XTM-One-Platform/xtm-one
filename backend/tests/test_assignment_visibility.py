@@ -488,8 +488,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "entries whose owner agent keeps that agent out"
     ),
     ("services/work_item.py", "_narrowed_clause"): (
-        "an agent's narrowing on top of the visible scope: the company-managed "
-        "items whose creator keeps that agent out"
+        "an agent's narrowing on top of the visible scope: the company-managed items whose creator keeps that agent out"
     ),
     ("services/telemetry.py", "refresh_telemetry_data"): "a count",
     ("services/template_container_seed.py", "builtin_container_filter"): "seed",

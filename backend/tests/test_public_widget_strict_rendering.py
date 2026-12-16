@@ -24,9 +24,7 @@ def config_route(monkeypatch):
         yield object()
 
     async def _resolve(_token, _db=None):
-        return SimpleNamespace(
-            name="Support", description="d", icon="bot", web_suggested_prompts=None
-        )
+        return SimpleNamespace(name="Support", description="d", icon="bot", web_suggested_prompts=None)
 
     monkeypatch.setattr(public_chat, "async_session", _session)
     monkeypatch.setattr(public_chat, "_resolve_agent", _resolve)
@@ -38,9 +36,7 @@ async def _config() -> dict:
 
 
 @pytest.mark.parametrize("strict", [False, True])
-async def test_the_rendering_mode_reaches_the_widget_without_a_log_line(
-    config_route, monkeypatch, caplog, strict
-):
+async def test_the_rendering_mode_reaches_the_widget_without_a_log_line(config_route, monkeypatch, caplog, strict):
     # The default is a deliberate choice the Security Audit reports:
     # logging it on every start would be noise.
     monkeypatch.setattr(public_chat.settings, "public_widget_strict_rendering", strict)

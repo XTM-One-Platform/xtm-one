@@ -43,7 +43,6 @@ def _dataset_version_bump_is_a_collaborator(monkeypatch):
     monkeypatch.setattr(datasets_api.dataset_versioning, "bump_version", _bump)
 
 
-
 class _Session:
     """Records what the route does, in order; it must issue no query of its own."""
 

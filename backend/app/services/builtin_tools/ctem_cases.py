@@ -1347,7 +1347,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if expected_state and expected_state not in _STATES:
             return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
         if request_loop and not reason.strip():
-            return "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
+            return (
+                "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
+            )
         bad_id = case_id_shape_error(case_id)
         if bad_id:
             return bad_id
@@ -1431,7 +1433,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     order_refusal = close_at_scoping_refusal(gate_key, case.state, {str(e.kind) for e in before})
                     if not order_refusal:
                         pending = open_evidence_requests(before)
-                        if isinstance(evidence_request, dict) and str(evidence_request.get("status") or "") == "answered":
+                        if (
+                            isinstance(evidence_request, dict)
+                            and str(evidence_request.get("status") or "") == "answered"
+                        ):
                             # The request this same call answers no longer holds the close.
                             answered = " ".join(str(evidence_request.get("what") or "").lower().split())
                             pending = [p for p in pending if " ".join(p.lower().split()) != answered]
@@ -2386,6 +2391,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
         from app.services.work_item import create_work_item
+
         ask = decision_rules.decision_ask(
             case.title,
             parsed,

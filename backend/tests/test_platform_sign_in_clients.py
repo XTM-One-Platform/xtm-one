@@ -87,12 +87,15 @@ def test_a_platform_identifier_unfit_for_a_client_id_is_refused(identifier):
     assert exc.value.status_code == 400
 
 
-@pytest.mark.parametrize(("client_id", "registration_status", "active"), [
-    ("xtm-platform-opencrq", "active", True),
-    ("xtm-platform-opencrq", "unregistered", False),
-    ("xtm-platform-opencrq", None, False),  # purged: no registration row
-    ("mcp-0123456789abcdef", "active", False),
-])
+@pytest.mark.parametrize(
+    ("client_id", "registration_status", "active"),
+    [
+        ("xtm-platform-opencrq", "active", True),
+        ("xtm-platform-opencrq", "unregistered", False),
+        ("xtm-platform-opencrq", None, False),  # purged: no registration row
+        ("mcp-0123456789abcdef", "active", False),
+    ],
+)
 async def test_only_an_active_registration_keeps_its_client_signing_in(client_id, registration_status, active):
     db = _DB(registration_status)
 

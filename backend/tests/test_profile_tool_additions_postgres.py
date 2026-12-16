@@ -55,9 +55,12 @@ def _rows(owner: uuid.UUID, tag: str) -> dict:
         "server": MCPServer(name=f"{tag}-server", user_id=owner),
         "kb": KnowledgeBase(name=f"{tag}-kb", user_id=owner),
         "tool": CustomTool(
-            name=f"{tag}_tool", description="A tool",
+            name=f"{tag}_tool",
+            description="A tool",
             input_schema={"type": "object", "properties": {}},
-            language="javascript", js_function="return 1;", user_id=owner,
+            language="javascript",
+            js_function="return 1;",
+            user_id=owner,
         ),
     }
 
@@ -68,7 +71,8 @@ async def _seed(sessions) -> dict:
         session.add_all([member, colleague, admin])
         await session.flush()
         own, foreign, platform = (
-            _rows(member.id, "member"), _rows(colleague.id, "colleague"),
+            _rows(member.id, "member"),
+            _rows(colleague.id, "colleague"),
             _rows(colleague.id, "platform"),
         )
         session.add_all([*own.values(), *foreign.values(), *platform.values()])
@@ -92,9 +96,7 @@ async def _seed(sessions) -> dict:
 
 async def _save(session, user_id, **fields):
     user = await session.get(User, user_id)
-    return await update_preferences(
-        UserPreferencesRequest(**fields), request=None, user=user, db=session
-    )
+    return await update_preferences(UserPreferencesRequest(**fields), request=None, user=user, db=session)
 
 
 @pytest.mark.asyncio
@@ -110,9 +112,7 @@ async def test_a_save_adding_a_row_its_user_cannot_bind_is_refused(field):
                     await _save(session, w["member"], **{field: [w["own"][kind], extra]})
                 refusals.append(exc.value)
         async with db.sessions() as session:
-            assert await _save(session, w["member"], **{field: [w["own"][kind]]}) == {
-                "status": "ok"
-            }
+            assert await _save(session, w["member"], **{field: [w["own"][kind]]}) == {"status": "ok"}
             saved = getattr(await session.get(User, w["member"]), field)
 
     assert [r.status_code for r in refusals] == [403, 403]

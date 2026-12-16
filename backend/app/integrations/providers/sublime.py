@@ -119,9 +119,7 @@ _REPORT_LABELS = (
 )
 
 # Single-group actions (POST /v0/message-groups/{id}/{action}).
-_GROUP_ACTIONS: frozenset[str] = frozenset(
-    {"trash", "quarantine", "restore", "dismiss"}
-)
+_GROUP_ACTIONS: frozenset[str] = frozenset({"trash", "quarantine", "restore", "dismiss"})
 
 # Consolidated rule lifecycle actions.
 _RULE_ACTIONS: frozenset[str] = frozenset({"activate", "deactivate", "delete"})
@@ -230,9 +228,7 @@ class SublimeIntegration(BaseIntegration):
 
     async def validate_connection(self, token: str) -> bool:
         """Validate the API key with a 1-row rules read (cheap, read-only)."""
-        base_url, api_key = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, api_key = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         if not api_key:
             return False
         api = sublime_api_base(base_url)
@@ -250,9 +246,7 @@ class SublimeIntegration(BaseIntegration):
 
     async def get_user_info(self, token: str) -> dict:
         """Return minimal account context (identity is bound to the API key)."""
-        base_url, _ = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, _ = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         return {"name": "Sublime Security", "base_url": sublime_api_base(base_url)}
 
 
@@ -304,10 +298,7 @@ def _fmt_rule(rule: dict) -> str:
 
 def _group_list_footer(total: Any, offset: int, shown: int) -> str:
     if isinstance(total, int) and total > offset + shown:
-        return (
-            f"\n[Showing {shown} from offset {offset} of {total} - "
-            "pass a higher offset for more]"
-        )
+        return f"\n[Showing {shown} from offset {offset} of {total} - pass a higher offset for more]"
     return ""
 
 
@@ -325,13 +316,10 @@ def build_tools(
     # ``parse_compound_token`` does not normalise - strip each segment so pasted
     # whitespace can't yield a malformed base URL / Authorization header, and so
     # the empty-credential guard treats a whitespace-only key as missing.
-    base_url, api_key = (
-        part.strip() for part in parse_compound_token(token, 2, greedy_last=True)
-    )
+    base_url, api_key = (part.strip() for part in parse_compound_token(token, 2, greedy_last=True))
     if not api_key:
         logger.debug(
-            "Sublime Security API key is empty - returning no tools. Edit the "
-            "integration and set the API key."
+            "Sublime Security API key is empty - returning no tools. Edit the integration and set the API key."
         )
         return []
 
@@ -361,11 +349,7 @@ def build_tools(
                 return err
             data = resp.json() if resp.content else {}
         total = data.get("total") if isinstance(data, dict) else None
-        suffix = (
-            f" The deployment has {total} detection rule(s)."
-            if isinstance(total, int)
-            else ""
-        )
+        suffix = f" The deployment has {total} detection rule(s)." if isinstance(total, int) else ""
         return f"Connected to Sublime Security at {api}. API key is valid.{suffix}"
 
     # ══════════════════════════════════════════════════════════════════════
@@ -451,9 +435,7 @@ def build_tools(
         page_token: str = "",
     ) -> str:
         """Search message groups by free text, attachment hash, or filename."""
-        if query.strip() and (
-            attachment_md5.strip() or attachment_sha256.strip() or file_name.strip()
-        ):
+        if query.strip() and (attachment_md5.strip() or attachment_sha256.strip() or file_name.strip()):
             return (
                 "Error: query is a standalone free-text search - it cannot be "
                 "combined with attachment_md5, attachment_sha256, or "
@@ -477,8 +459,7 @@ def build_tools(
             params["page_token"] = page_token.strip()
         if not params:
             return (
-                "Error: provide at least one search criterion (query, "
-                "attachment_md5, attachment_sha256, or file_name)."
+                "Error: provide at least one search criterion (query, attachment_md5, attachment_sha256, or file_name)."
             )
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
@@ -537,9 +518,7 @@ def build_tools(
             for rule in rules[:10]:
                 tags = rule.get("tags") or []
                 tag_str = f" [{', '.join(map(str, tags[:4]))}]" if tags else ""
-                lines.append(
-                    f"  - {_trunc(rule.get('name'), 90)}{tag_str} (id {rule.get('id', '?')})"
-                )
+                lines.append(f"  - {_trunc(rule.get('name'), 90)}{tag_str} (id {rule.get('id', '?')})")
             if len(rules) > 10:
                 lines.append(f"  ... and {len(rules) - 10} more")
         messages = group.get("messages") or []
@@ -576,12 +555,9 @@ def build_tools(
             lines.append(f"Clicked links ({len(clicks)}):")
             for click in clicks[:5]:
                 events = click.get("clicks") or []
-                lines.append(
-                    f"  - {_trunc(click.get('url'), 100)} ({len(events)} click(s))"
-                )
+                lines.append(f"  - {_trunc(click.get('url'), 100)} ({len(events)} click(s))")
         lines.append(
-            "Use get_sublime_message for per-message detail, "
-            "get_sublime_message_attack_score for the AI verdict."
+            "Use get_sublime_message for per-message detail, get_sublime_message_attack_score for the AI verdict."
         )
         return "\n".join(lines)
 
@@ -597,10 +573,7 @@ def build_tools(
             return "Error: message_group_ids is required (comma-separated canonical ids)."
         cls = classification.lower().strip()
         if cls not in (*_CLASSIFICATIONS, "skip"):
-            return (
-                "Error: classification must be one of "
-                f"{', '.join((*_CLASSIFICATIONS, 'skip'))}."
-            )
+            return f"Error: classification must be one of {', '.join((*_CLASSIFICATIONS, 'skip'))}."
         body: dict[str, Any] = {"message_group_ids": ids, "classification": cls}
         act = action.lower().strip()
         if act:
@@ -629,10 +602,7 @@ def build_tools(
             + "."
         )
         if data.get("task_id"):
-            summary += (
-                f" Actions run asynchronously - track with "
-                f"get_sublime_task(task_id='{data['task_id']}')."
-            )
+            summary += f" Actions run asynchronously - track with get_sublime_task(task_id='{data['task_id']}')."
         return summary
 
     async def manage_sublime_message_group(
@@ -653,9 +623,7 @@ def build_tools(
         cls = classification.lower().strip()
         if cls:
             if cls not in _CLASSIFICATIONS:
-                return (
-                    f"Error: classification must be one of {', '.join(_CLASSIFICATIONS)}."
-                )
+                return f"Error: classification must be one of {', '.join(_CLASSIFICATIONS)}."
             body["classification"] = cls
         label = report_label.lower().strip()
         if label:
@@ -677,20 +645,14 @@ def build_tools(
             if err:
                 return err
             data = resp.json() if resp.content else {}
-        summary = (
-            f"Message group {gid} {act} applied to all messages in the group, "
-            "including future ones."
-        )
+        summary = f"Message group {gid} {act} applied to all messages in the group, including future ones."
         if act == "restore":
             summary = (
                 f"Message group {gid} restored - previously trashed/quarantined "
                 "messages are put back and automatic actions are turned off."
             )
         if isinstance(data, dict) and data.get("task_id"):
-            summary += (
-                f" Runs asynchronously - track with "
-                f"get_sublime_task(task_id='{data['task_id']}')."
-            )
+            summary += f" Runs asynchronously - track with get_sublime_task(task_id='{data['task_id']}')."
         return summary
 
     # ══════════════════════════════════════════════════════════════════════
@@ -722,8 +684,7 @@ def build_tools(
             f"Subject: {_trunc(msg.get('subject'), 140)}",
             f"From: {sender.get('email', '?')}"
             + (f" ({sender.get('display_name')})" if sender.get("display_name") else ""),
-            f"To: {_trunc(', '.join(recipients), 200) or '?'} | "
-            f"Mailbox: {mailbox.get('email', '?')}",
+            f"To: {_trunc(', '.join(recipients), 200) or '?'} | Mailbox: {mailbox.get('email', '?')}",
             f"Created: {_ts(msg.get('created_at'))} | "
             f"Landed in spam: {msg.get('landed_in_spam')} | "
             f"Read: {_ts(msg.get('read_at')) if msg.get('read_at') else 'no'} | "
@@ -824,10 +785,7 @@ def build_tools(
             if err:
                 return err
             task = resp.json() or {}
-        line = (
-            f"Task {task.get('id', tid)}: {task.get('state', '?')} "
-            f"(created {_ts(task.get('created_at'))})"
-        )
+        line = f"Task {task.get('id', tid)}: {task.get('state', '?')} (created {_ts(task.get('created_at'))})"
         if task.get("error"):
             line += f"\nError: {_trunc(task.get('error'), 300)}"
         return line
@@ -855,10 +813,7 @@ def build_tools(
             data = resp.json() if resp.content else {}
         summary = f"Action '{act}' submitted for message {mid}."
         if isinstance(data, dict) and data.get("task_id"):
-            summary += (
-                f" Runs asynchronously - track with "
-                f"get_sublime_task(task_id='{data['task_id']}')."
-            )
+            summary += f" Runs asynchronously - track with get_sublime_task(task_id='{data['task_id']}')."
         return summary
 
     # ══════════════════════════════════════════════════════════════════════
@@ -879,8 +834,7 @@ def build_tools(
             return "Error: source (the MQL query) is required."
         if not range_start_time.strip() or not range_end_time.strip():
             return (
-                "Error: range_start_time and range_end_time are required "
-                "(UTC ISO 8601, e.g. '2026-07-01T00:00:00Z')."
+                "Error: range_start_time and range_end_time are required (UTC ISO 8601, e.g. '2026-07-01T00:00:00Z')."
             )
         body: dict[str, Any] = {
             "source": source.strip(),
@@ -932,8 +886,7 @@ def build_tools(
                     break
             if status == "FAILED":
                 return (
-                    f"Hunt job {hunt_id} FAILED: "
-                    f"{_trunc((st_resp.json() or {}).get('error'), 300) or 'unknown error'}"
+                    f"Hunt job {hunt_id} FAILED: {_trunc((st_resp.json() or {}).get('error'), 300) or 'unknown error'}"
                 )
             if status == "CANCELED":
                 return f"Hunt job {hunt_id} was canceled."
@@ -946,9 +899,7 @@ def build_tools(
         result = await get_sublime_hunt_results(str(hunt_id))
         return f"Hunt job {hunt_id} COMPLETED.\n{result}"
 
-    async def get_sublime_hunt_results(
-        hunt_job_id: str, limit: int = 20, offset: int = 0
-    ) -> str:
+    async def get_sublime_hunt_results(hunt_job_id: str, limit: int = 20, offset: int = 0) -> str:
         """Get a hunt job's status and its matching message groups."""
         hid = hunt_job_id.strip()
         if not hid:
@@ -1076,28 +1027,18 @@ def build_tools(
         if rule.get("tags"):
             lines.append(f"Tags: {_trunc(', '.join(map(str, rule['tags'])), 200)}")
         if rule.get("attack_types"):
-            lines.append(
-                f"Attack types: {_trunc(', '.join(map(str, rule['attack_types'])), 200)}"
-            )
+            lines.append(f"Attack types: {_trunc(', '.join(map(str, rule['attack_types'])), 200)}")
         if rule.get("tactics_and_techniques"):
-            lines.append(
-                "Tactics and techniques: "
-                f"{_trunc(', '.join(map(str, rule['tactics_and_techniques'])), 200)}"
-            )
+            lines.append(f"Tactics and techniques: {_trunc(', '.join(map(str, rule['tactics_and_techniques'])), 200)}")
         if rule.get("false_positives"):
-            lines.append(
-                f"Known false positives: "
-                f"{_trunc('; '.join(map(str, rule['false_positives'])), 300)}"
-            )
+            lines.append(f"Known false positives: {_trunc('; '.join(map(str, rule['false_positives'])), 300)}")
         if rule.get("action_ids"):
             lines.append(f"Attached action ids: {', '.join(map(str, rule['action_ids']))}")
         if rule.get("source"):
             lines.append(f"\nMQL source:\n{str(rule['source'])[:2500]}")
         return "\n".join(lines)
 
-    async def validate_sublime_rule(
-        source: str, name: str = "Draft rule", type: str = "detection"
-    ) -> str:
+    async def validate_sublime_rule(source: str, name: str = "Draft rule", type: str = "detection") -> str:
         """Validate MQL + rule fields without saving anything."""
         if not source.strip():
             return "Error: source (the MQL to validate) is required."
@@ -1128,9 +1069,7 @@ def build_tools(
         if data.get("list"):
             lines.append(f"Lists referenced: {', '.join(map(str, data['list']))}")
         if data.get("is_org_dependent"):
-            lines.append(
-                "Note: the rule depends on org-specific fields, lists, or functions."
-            )
+            lines.append("Note: the rule depends on org-specific fields, lists, or functions.")
         return "\n".join(lines)
 
     def _rule_optional_fields(
@@ -1155,9 +1094,7 @@ def build_tools(
         if references.strip():
             body["references"] = [r.strip() for r in references.split(",") if r.strip()]
         if false_positives.strip():
-            body["false_positives"] = [
-                f.strip() for f in false_positives.split(";") if f.strip()
-            ]
+            body["false_positives"] = [f.strip() for f in false_positives.split(";") if f.strip()]
         return body
 
     async def create_sublime_rule(
@@ -1174,9 +1111,7 @@ def build_tools(
         """Create a detection/DLP/triage rule (validate the MQL first)."""
         if not name.strip() or not source.strip():
             return "Error: name and source (MQL) are both required."
-        optional = _rule_optional_fields(
-            description, severity, tags, references, false_positives
-        )
+        optional = _rule_optional_fields(description, severity, tags, references, false_positives)
         if isinstance(optional, str):
             return optional
         body: dict[str, Any] = {
@@ -1224,9 +1159,7 @@ def build_tools(
                 "replaces the rule definition. Fetch current values with "
                 "get_sublime_rule first."
             )
-        optional = _rule_optional_fields(
-            description, severity, tags, references, false_positives
-        )
+        optional = _rule_optional_fields(description, severity, tags, references, false_positives)
         if isinstance(optional, str):
             return optional
         body: dict[str, Any] = {
@@ -1495,18 +1428,13 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"List {lid} entries OVERWRITTEN with {len(values)} value(s) - "
-                "previous entries were replaced."
-            )
+            return f"List {lid} entries OVERWRITTEN with {len(values)} value(s) - previous entries were replaced."
 
     # ══════════════════════════════════════════════════════════════════════
     # 6. VISIBILITY + ENRICHMENT
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_sublime_user_reports(
-        reported_after: str = "", reported_before: str = "", limit: int = 25
-    ) -> str:
+    async def list_sublime_user_reports(reported_after: str = "", reported_before: str = "", limit: int = 25) -> str:
         """List user phishing reports (who reported what, when, via which channel)."""
         params: dict[str, Any] = {"limit": _clamp(limit, 25, 500)}
         if reported_after.strip():
@@ -1755,10 +1683,7 @@ def build_tools(
                 lines.append(f"  -> {_trunc(hop_url, 150)}")
         logos = data.get("logo_detections") or data.get("logos") or []
         if isinstance(logos, list) and logos:
-            names = [
-                str(logo.get("name", logo)) if isinstance(logo, dict) else str(logo)
-                for logo in logos[:6]
-            ]
+            names = [str(logo.get("name", logo)) if isinstance(logo, dict) else str(logo) for logo in logos[:6]]
             lines.append(f"Brand logos detected: {', '.join(names)}")
         if len(lines) == 1:
             lines.append(f"Raw response: {_trunc(str(data), 800)}")
@@ -2390,10 +2315,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_list",
-            description=(
-                "Get one Sublime list by id with its metadata and entries "
-                "(capped at max_entries)."
-            ),
+            description=("Get one Sublime list by id with its metadata and entries (capped at max_entries)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2446,10 +2368,7 @@ def build_tools(
                     },
                     "entries": {
                         "type": "string",
-                        "description": (
-                            "One value per line, max 2000 chars each "
-                            "(set_entries - replaces ALL entries)"
-                        ),
+                        "description": ("One value per line, max 2000 chars each (set_entries - replaces ALL entries)"),
                     },
                 },
                 "required": ["action"],

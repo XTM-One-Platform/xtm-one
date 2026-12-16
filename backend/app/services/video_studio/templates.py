@@ -107,7 +107,17 @@ AspectRatio = Literal["16:9", "9:16", "1:1", "4:5"]
 SceneType = Literal["title", "statement", "recording", "slide", "figure", "clip", "image", "outro", "motion"]
 OverlayType = Literal["lower_third", "callout", "badge", "caption", "spotlight", "image"]
 ASPECT_RATIOS: tuple[str, ...] = ("16:9", "9:16", "1:1", "4:5")
-SCENE_TYPES: tuple[str, ...] = ("title", "statement", "recording", "slide", "figure", "clip", "image", "outro", "motion")
+SCENE_TYPES: tuple[str, ...] = (
+    "title",
+    "statement",
+    "recording",
+    "slide",
+    "figure",
+    "clip",
+    "image",
+    "outro",
+    "motion",
+)
 #: What a template is made for: the "New video" dialog suggests one per kind of video.
 TEMPLATE_PURPOSES: tuple[str, ...] = ("product_demo", "brand_film", "event", "launch", "explainer", "social")
 TemplatePurpose = Literal["product_demo", "brand_film", "event", "launch", "explainer", "social"]
@@ -676,7 +686,9 @@ def apply_template(authored: dict, template: VideoTemplate | None) -> AppliedTem
     added: list[str] = []
     style = template.style if template is not None else None
     # The video's pace presets what the spec leaves unset before the template's defaults do.
-    spec = pace.with_defaults(copy.deepcopy(authored), authored.get("pace") or (style.defaults.get("pace") if style else None))
+    spec = pace.with_defaults(
+        copy.deepcopy(authored), authored.get("pace") or (style.defaults.get("pace") if style else None)
+    )
     if template is not None and style is not None:
         name = template.name
         for key, value in style.defaults.items():

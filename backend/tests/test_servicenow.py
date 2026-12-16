@@ -34,9 +34,7 @@ _SYS_ID = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
 
 
 class _StubResponse:
-    def __init__(
-        self, payload: Any, *, status_code: int = 200, headers=None, content: bytes = b""
-    ):
+    def __init__(self, payload: Any, *, status_code: int = 200, headers=None, content: bytes = b""):
         self._payload = payload
         self.status_code = status_code
         self.headers = headers or {}
@@ -53,12 +51,8 @@ class _Recorder:
         self._router = router
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(
-        self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs
-    ):
-        self.calls.append(
-            {"method": method, "url": url, "action": action, **kwargs}
-        )
+    async def __call__(self, _client, method, url, _provider, action, *, expected_statuses=None, **kwargs):
+        self.calls.append({"method": method, "url": url, "action": action, **kwargs})
         res = self._router(method, url)
         # Routers return a bare payload, ``(payload, headers)``, or
         # ``(payload, headers, content)`` (the last for raw-bytes endpoints such
@@ -72,9 +66,7 @@ class _Recorder:
         return _StubResponse(payload, headers=headers, content=content), None
 
 
-def _build(
-    monkeypatch, router, *, persist_file_fn=None
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, router, *, persist_file_fn=None) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(router)
     monkeypatch.setattr(common, "safe_request", recorder)
     executor = CallableToolExecutor()
@@ -142,9 +134,7 @@ def test_headers_and_base_url_helpers():
     assert decoded == "svc:pw"
     assert headers["Accept"] == "application/json"
     # Trailing slash stripped; blank base resolves to "" (no default instance).
-    assert servicenow_api_base("https://acme.service-now.com/") == (
-        "https://acme.service-now.com"
-    )
+    assert servicenow_api_base("https://acme.service-now.com/") == ("https://acme.service-now.com")
     assert servicenow_api_base("") == ""
 
 
@@ -250,9 +240,7 @@ async def test_get_incident_by_sys_id_hits_record_endpoint(monkeypatch):
 
     executor, recorder = _build(monkeypatch, router)
     result = await executor.execute_tool(
-        ToolCall(
-            id="c3", name="get_servicenow_incident", arguments={"incident": _SYS_ID}
-        )
+        ToolCall(id="c3", name="get_servicenow_incident", arguments={"incident": _SYS_ID})
     )
     assert not result.is_error
     assert recorder.calls[-1]["url"].endswith(f"/api/now/table/incident/{_SYS_ID}")
@@ -424,11 +412,7 @@ async def test_search_users_builds_or_query(monkeypatch):
         return {"result": [{"name": "John Doe", "user_name": "jdoe", "sys_id": _SYS_ID}]}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(
-            id="c12", name="search_servicenow_users", arguments={"text": "john"}
-        )
-    )
+    result = await executor.execute_tool(ToolCall(id="c12", name="search_servicenow_users", arguments={"text": "john"}))
     assert not result.is_error
     assert "John Doe" in result.content
     q = recorder.calls[-1]["params"]["sysparm_query"]
@@ -471,9 +455,7 @@ async def test_download_attachment_uses_persist_callback(monkeypatch):
             file_id="persisted-sn-1",
         )
 
-    executor, recorder = _build(
-        monkeypatch, _attachment_router, persist_file_fn=_persist
-    )
+    executor, recorder = _build(monkeypatch, _attachment_router, persist_file_fn=_persist)
     result = await executor.execute_tool(
         ToolCall(
             id="d1",
@@ -586,9 +568,7 @@ async def test_add_attachment_names_a_forwarded_file_only_inside_the_block(monke
 @pytest.mark.asyncio
 async def test_add_attachment_enforces_size_limit(monkeypatch):
     # The max-size guard rejects oversized payloads before any request.
-    monkeypatch.setattr(
-        "app.integrations.providers.servicenow.records._MAX_ATTACHMENT_BYTES", 4
-    )
+    monkeypatch.setattr("app.integrations.providers.servicenow.records._MAX_ATTACHMENT_BYTES", 4)
     executor, recorder = _build(monkeypatch, _upload_router)
     handler = executor._handlers["add_servicenow_attachment"]
     result = await handler(table="incident", record=_SYS_ID, content="too large")

@@ -20,9 +20,7 @@ from ._common import (
 )
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def list_jira_comments(issue_key: str, count: int = 30) -> str:
@@ -64,20 +62,13 @@ def register(
         author = (c.get("author") or {}).get("displayName", "?")
         created = c.get("created", "?")
         text = truncate_body(body_text(c.get("body")), _MAX_FULL_COMMENT_CHARS)
-        return (
-            f"Comment {c.get('id', comment_id)} on {issue_key} by {author} "
-            f"({created}):\n{text}"
-        )
+        return f"Comment {c.get('id', comment_id)} on {issue_key} by {author} ({created}):\n{text}"
 
-    async def add_jira_comment(
-        issue_key: str, body: str, is_internal: bool = False
-    ) -> str:
+    async def add_jira_comment(issue_key: str, body: str, is_internal: bool = False) -> str:
         """Add a comment to an issue. Set is_internal=True for an internal (JSM) note."""
         payload: dict[str, Any] = {"body": text_to_adf(body)}
         if is_internal:
-            payload["properties"] = [
-                {"key": "sd.public.comment", "value": {"internal": True}}
-            ]
+            payload["properties"] = [{"key": "sd.public.comment", "value": {"internal": True}}]
         resp, err = await jira_request(
             "post",
             f"{api}/issue/{issue_key}/comment",
@@ -134,17 +125,13 @@ def register(
             author = (w.get("author") or {}).get("displayName", "?")
             spent = w.get("timeSpent", "?")
             started = (w.get("started") or "?")[:10]
-            lines.append(
-                f"  {spent} by {author} on {started} (id: {w.get('id', '?')})"
-            )
+            lines.append(f"  {spent} by {author} on {started} (id: {w.get('id', '?')})")
             note = truncate(body_text(w.get("comment")), 200)
             if note:
                 lines.append(f"    {note}")
         return "\n".join(lines)
 
-    async def add_jira_worklog(
-        issue_key: str, time_spent: str, comment: str = "", started: str = ""
-    ) -> str:
+    async def add_jira_worklog(issue_key: str, time_spent: str, comment: str = "", started: str = "") -> str:
         """Log work on an issue. time_spent like '1h 30m', '2d', '45m'.
 
         started is ISO 8601 (e.g. '2025-01-15T09:00:00.000+0000'); defaults to now.
@@ -247,7 +234,10 @@ def register(
                 "type": "object",
                 "properties": {
                     "issue_key": {"type": "string", "description": "Issue key (e.g. 'PROJ-123')"},
-                    "comment_id": {"type": "string", "description": "Comment id (from list_jira_comments / get_jira_issue)"},
+                    "comment_id": {
+                        "type": "string",
+                        "description": "Comment id (from list_jira_comments / get_jira_issue)",
+                    },
                 },
                 "required": ["issue_key", "comment_id"],
             },

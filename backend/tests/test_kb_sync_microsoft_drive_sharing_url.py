@@ -230,9 +230,7 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
     kb_sync._resolve_drive_sharing_url.assert_awaited_once()
 
     # The only children URL hit must be the resolved one — never the sharing URL embedded in a path
-    assert called_urls == [resolved_start], (
-        f"Expected only [{resolved_start!r}], got {called_urls!r}"
-    )
+    assert called_urls == [resolved_start], f"Expected only [{resolved_start!r}], got {called_urls!r}"
 
     # No documents — empty list returned
     assert doc_ids == []
@@ -362,4 +360,3 @@ async def test_resolve_sharepoint_site_id_accepts_canonical_url():
     # The path-based resolution endpoint must have been called
     expected_url = f"{GRAPH_API}/sites/contoso.sharepoint.com:/sites/my-site"
     client.get.assert_awaited_once_with(expected_url, headers={})
-

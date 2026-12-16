@@ -76,24 +76,18 @@ def test_resolve_base_url_known_clouds():
 def test_resolve_base_url_defaults_and_raw_url():
     assert resolve_base_url("") == "https://api.crowdstrike.com"
     assert resolve_base_url("totally-unknown") == "https://api.crowdstrike.com"
-    assert resolve_base_url("https://api.eu-1.crowdstrike.com/") == (
-        "https://api.eu-1.crowdstrike.com"
-    )
+    assert resolve_base_url("https://api.eu-1.crowdstrike.com/") == ("https://api.eu-1.crowdstrike.com")
 
 
 def test_resolve_base_url_upgrades_http_to_https():
     # The token exchange carries the client secret — never use cleartext HTTP.
-    assert resolve_base_url("http://api.crowdstrike.com") == (
-        "https://api.crowdstrike.com"
-    )
+    assert resolve_base_url("http://api.crowdstrike.com") == ("https://api.crowdstrike.com")
 
 
 def test_resolve_base_url_preserves_raw_url_case():
     # Only the cloud-alias lookup is case-insensitive; a raw URL keeps its case
     # so a case-sensitive path component isn't mangled by lowercasing.
-    assert resolve_base_url("https://api.crowdstrike.com/Custom/Path") == (
-        "https://api.crowdstrike.com/Custom/Path"
-    )
+    assert resolve_base_url("https://api.crowdstrike.com/Custom/Path") == ("https://api.crowdstrike.com/Custom/Path")
 
 
 def test_fql_quote_escapes_quotes_and_backslashes():
@@ -385,9 +379,7 @@ async def test_rtr_reg_requires_query_subcommand(monkeypatch):
 @pytest.mark.asyncio
 async def test_validate_connection_ok(monkeypatch):
     monkeypatch.setattr(cs, "_request_token_with_ttl", _token_ok)
-    ok, message = await validate_connection(
-        "https://api.crowdstrike.com", "cid", "secret"
-    )
+    ok, message = await validate_connection("https://api.crowdstrike.com", "cid", "secret")
     assert ok is True
     assert "connected" in message.lower()
 
@@ -398,9 +390,7 @@ async def test_validate_connection_failure(monkeypatch):
         return None, 0
 
     monkeypatch.setattr(cs, "_request_token_with_ttl", _token_fail)
-    ok, message = await validate_connection(
-        "https://api.crowdstrike.com", "cid", "bad-secret"
-    )
+    ok, message = await validate_connection("https://api.crowdstrike.com", "cid", "bad-secret")
     assert ok is False
     assert "authentication failed" in message.lower()
 

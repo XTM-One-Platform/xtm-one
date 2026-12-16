@@ -34,18 +34,14 @@ def test_plain_cancellation_is_not_a_drain():
 
 
 def test_application_cancel_message_is_not_a_drain():
-    assert not is_graceful_shutdown_cancellation(
-        asyncio.CancelledError("user cancelled the request")
-    )
+    assert not is_graceful_shutdown_cancellation(asyncio.CancelledError("user cancelled the request"))
 
 
 def test_generic_graceful_shutdown_mention_is_not_a_drain():
     # The hint is uvicorn's full distinctive tail ("timeout graceful shutdown
     # exceeded") — an application cancel message that merely mentions
     # "graceful shutdown" must NOT be classified as the bounded drain.
-    assert not is_graceful_shutdown_cancellation(
-        asyncio.CancelledError("app graceful shutdown requested")
-    )
+    assert not is_graceful_shutdown_cancellation(asyncio.CancelledError("app graceful shutdown requested"))
 
 
 def test_drain_message_found_on_context_chain():
@@ -97,9 +93,7 @@ async def test_started_stream_is_completed_cleanly():
 
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        await send(
-            {"type": "http.response.body", "body": b"data: x\n\n", "more_body": True}
-        )
+        await send({"type": "http.response.body", "body": b"data: x\n\n", "more_body": True})
         started.set()
         await asyncio.Event().wait()  # hang like listen_for_disconnect
 
@@ -107,9 +101,7 @@ async def test_started_stream_is_completed_cleanly():
         sent.append(message)
 
     middleware = GracefulShutdownDrainMiddleware(app)
-    task = await _run_cancelled(
-        middleware, _http_scope(), send, started=started, msg=UVICORN_DRAIN_CANCEL_MSG
-    )
+    task = await _run_cancelled(middleware, _http_scope(), send, started=started, msg=UVICORN_DRAIN_CANCEL_MSG)
 
     # The middleware must absorb the drain cancellation (no exception, the
     # task is NOT marked cancelled) and complete the response.
@@ -131,7 +123,10 @@ async def test_unstarted_request_gets_completed_503():
 
     middleware = GracefulShutdownDrainMiddleware(app)
     task = await _run_cancelled(
-        middleware, _http_scope("/api/v1/agents"), send, started=started,
+        middleware,
+        _http_scope("/api/v1/agents"),
+        send,
+        started=started,
         msg=UVICORN_DRAIN_CANCEL_MSG,
     )
 
@@ -159,9 +154,7 @@ async def test_non_drain_cancellation_propagates():
         pass
 
     middleware = GracefulShutdownDrainMiddleware(app)
-    task = await _run_cancelled(
-        middleware, _http_scope(), send, started=started, msg=None
-    )
+    task = await _run_cancelled(middleware, _http_scope(), send, started=started, msg=None)
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -182,9 +175,7 @@ async def test_already_complete_response_sends_nothing_extra():
         sent.append(message)
 
     middleware = GracefulShutdownDrainMiddleware(app)
-    task = await _run_cancelled(
-        middleware, _http_scope(), send, started=started, msg=UVICORN_DRAIN_CANCEL_MSG
-    )
+    task = await _run_cancelled(middleware, _http_scope(), send, started=started, msg=UVICORN_DRAIN_CANCEL_MSG)
 
     assert await task is None
     assert len(sent) == 2  # nothing appended after the completed response
@@ -284,9 +275,7 @@ def test_demoted_record_respects_error_level_floor():
     previous_level = uv_error.level
     uv_error.setLevel(logging.ERROR)
     try:
-        record = _record(
-            "Cancel %s running task(s), timeout graceful shutdown exceeded", 4
-        )
+        record = _record("Cancel %s running task(s), timeout graceful shutdown exceeded", 4)
         assert DemoteRoutineShutdownDrainLogs().filter(record) is False
         assert record.levelno == logging.WARNING
     finally:
@@ -299,7 +288,5 @@ def test_filter_installed_on_uvicorn_error_logger_once():
     setup_logging(log_level="warning", log_format="json")
     setup_logging(log_level="warning", log_format="json")
     uv_error = logging.getLogger("uvicorn.error")
-    installed = [
-        f for f in uv_error.filters if isinstance(f, DemoteRoutineShutdownDrainLogs)
-    ]
+    installed = [f for f in uv_error.filters if isinstance(f, DemoteRoutineShutdownDrainLogs)]
     assert len(installed) == 1

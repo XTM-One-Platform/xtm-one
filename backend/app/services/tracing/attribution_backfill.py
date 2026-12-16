@@ -246,9 +246,7 @@ async def _stamp_day_traces(
     return stamped
 
 
-async def _stamp_day_rollup(
-    db: AsyncSession, day: date, mapping: DepartmentMap, *, walked: bool, rewrite: bool
-) -> int:
+async def _stamp_day_rollup(db: AsyncSession, day: date, mapping: DepartmentMap, *, walked: bool, rewrite: bool) -> int:
     """Stamp the rollup rows of *day* the trace-level stamp has not reached; the rows changed.
 
     The department of a row is resolved when the row is attributed here, and,
@@ -260,10 +258,14 @@ async def _stamp_day_rollup(
 
     await db.execute(text(DAILY_STATS_LOCK_SQL))
     fresh = (
-        await db.execute(
-            select(LLMDailyStats.id).where(LLMDailyStats.date == day, LLMDailyStats.attribution.is_(None))
+        (
+            await db.execute(
+                select(LLMDailyStats.id).where(LLMDailyStats.date == day, LLMDailyStats.attribution.is_(None))
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     changed = (await db.execute(_STAMP_ROLLUP_SQL, {"day": day})).rowcount or 0
     if mapping.configured:
         needs = [LLMDailyStats.id.in_(fresh)] if fresh else []
@@ -273,12 +275,16 @@ async def _stamp_day_rollup(
             needs.append(and_(LLMDailyStats.department_id.is_(None), LLMDailyStats.department_backfilled.is_not(True)))
         if needs:
             persons = (
-                await db.execute(
-                    select(LLMDailyStats.attributed_user_id)
-                    .where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id.is_not(None), or_(*needs))
-                    .distinct()
+                (
+                    await db.execute(
+                        select(LLMDailyStats.attributed_user_id)
+                        .where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id.is_not(None), or_(*needs))
+                        .distinct()
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for person, department_id in (await resolve_user_departments(db, persons, mapping)).items():
                 result = await db.execute(
                     update(LLMDailyStats)
@@ -313,7 +319,9 @@ async def run_attribution_backfill(
         candidates: list[date] = []
         if completed is None and oldest is not None:
             start = (cursor - timedelta(days=1)) if cursor else today
-            candidates = [day for day in (start - timedelta(days=offset) for offset in range(max_days)) if day >= oldest]
+            candidates = [
+                day for day in (start - timedelta(days=offset) for offset in range(max_days)) if day >= oldest
+            ]
         for day in (today - timedelta(days=offset) for offset in range(_RECHECK_DAYS)):
             result.traces += await _stamp_day_traces(db, day, mapping, rewrite_before)
             result.rollup_rows += await _stamp_day_rollup(db, day, mapping, walked=False, rewrite=False)

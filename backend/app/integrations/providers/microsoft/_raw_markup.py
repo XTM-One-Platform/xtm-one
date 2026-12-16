@@ -34,7 +34,9 @@ def _marker_counts(html: str) -> dict[str, int]:
     return {m: lowered.count(m) for m in _MARKERS if m in lowered}
 
 
-def raw_markup_report(html: str, attachments: list[dict[str, Any]], offset: int = 0, list_error: str | None = None) -> str:
+def raw_markup_report(
+    html: str, attachments: list[dict[str, Any]], offset: int = 0, list_error: str | None = None
+) -> str:
     """The raw report of a message: *html* its body, *attachments* as Graph lists them with ``contentId``."""
     html = html or ""
     lines = ["", "Raw markup (include_raw):"]

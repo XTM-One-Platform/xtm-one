@@ -72,9 +72,7 @@ class _ScriptedStreamLLM(BaseLLMProvider):
     # Signature mirrors ``BaseLLMProvider.chat_stream_with_tools`` (optional
     # ``tools``, keyword-only ``on_token``) so the stub stays substitutable
     # for the base class contract.
-    async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None, **kwargs
-    ):
+    async def chat_stream_with_tools(self, messages, tools=None, *, on_token=None, model=None, **kwargs):
         self.calls += 1
         if self.calls == 1:
             await self._stream_text(self.first_text, on_token)
@@ -82,9 +80,7 @@ class _ScriptedStreamLLM(BaseLLMProvider):
                 return ChatResponse(
                     content=self.first_text,
                     model=model or "stub",
-                    tool_calls=[
-                        ToolCall(id="tc-1", name="echo_tool", arguments={"i": 1})
-                    ],
+                    tool_calls=[ToolCall(id="tc-1", name="echo_tool", arguments={"i": 1})],
                     stop_reason="tool_use",
                 )
             return ChatResponse(content=self.first_text, model=model or "stub")
@@ -145,11 +141,7 @@ def _statuses(events: list[dict]) -> list[str]:
 
 
 def _thinking_text(events: list[dict]) -> str:
-    return "".join(
-        str(e.get("content") or "")
-        for e in events
-        if e.get("status") == "thinking_text"
-    )
+    return "".join(str(e.get("content") or "") for e in events if e.get("status") == "thinking_text")
 
 
 @pytest.mark.asyncio
@@ -157,9 +149,7 @@ async def test_short_preamble_goes_to_reasoning_never_to_answer_stream():
     """A short pre-tool preamble must surface as thinking_text and must
     never leak into the live answer stream."""
     assert len(SHORT_PREAMBLE) < _PREAMBLE_HOLDBACK_CHARS
-    llm = _ScriptedStreamLLM(
-        first_text=SHORT_PREAMBLE, first_has_tools=True, answer=FINAL_ANSWER
-    )
+    llm = _ScriptedStreamLLM(first_text=SHORT_PREAMBLE, first_has_tools=True, answer=FINAL_ANSWER)
     response, events, streamed = await _run(llm)
 
     assert SHORT_PREAMBLE in _thinking_text(events)
@@ -174,9 +164,7 @@ async def test_short_preamble_goes_to_reasoning_never_to_answer_stream():
 async def test_long_answer_flushes_to_live_stream_after_holdback():
     """A long final answer must flush to the live stream (preceded by a
     ``streaming`` status) once the hold-back window overflows."""
-    llm = _ScriptedStreamLLM(
-        first_text=FINAL_ANSWER, first_has_tools=False, answer=FINAL_ANSWER
-    )
+    llm = _ScriptedStreamLLM(first_text=FINAL_ANSWER, first_has_tools=False, answer=FINAL_ANSWER)
     response, events, streamed = await _run(llm)
 
     assert llm.calls == 1
@@ -194,9 +182,7 @@ async def test_flushed_text_followed_by_tools_is_retracted():
     still followed — the loop must retract the provisional answer and
     re-surface the text as reasoning."""
     assert len(LONG_TEXT) > _PREAMBLE_HOLDBACK_CHARS
-    llm = _ScriptedStreamLLM(
-        first_text=LONG_TEXT, first_has_tools=True, answer=FINAL_ANSWER
-    )
+    llm = _ScriptedStreamLLM(first_text=LONG_TEXT, first_has_tools=True, answer=FINAL_ANSWER)
     response, events, streamed = await _run(llm)
 
     statuses = _statuses(events)
@@ -214,9 +200,7 @@ async def test_flushed_text_followed_by_tools_is_retracted():
 async def test_short_final_answer_is_replayed_at_loop_end():
     """A final answer that never overflowed the window must still reach the
     user through the answer stream (replayed at loop end)."""
-    llm = _ScriptedStreamLLM(
-        first_text=SHORT_ANSWER, first_has_tools=False, answer=SHORT_ANSWER
-    )
+    llm = _ScriptedStreamLLM(first_text=SHORT_ANSWER, first_has_tools=False, answer=SHORT_ANSWER)
     response, events, streamed = await _run(llm)
 
     assert llm.calls == 1

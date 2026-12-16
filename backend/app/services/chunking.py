@@ -71,9 +71,7 @@ def _get_encoder() -> tiktoken.Encoding:
     if _encoder is None:
         import tiktoken
 
-        _encoder = tiktoken.get_encoding(
-            "cl100k_base"
-        )  # Used by text-embedding-3-large / OpenAI models
+        _encoder = tiktoken.get_encoding("cl100k_base")  # Used by text-embedding-3-large / OpenAI models
     return _encoder
 
 
@@ -134,10 +132,7 @@ def chunk_params_problem(chunk_size: object, chunk_overlap: object) -> str | Non
         return problem
     chunk_size, chunk_overlap = cast(int, chunk_size), cast(int, chunk_overlap)
     if not CHUNK_SIZE_MIN <= chunk_size <= CHUNK_SIZE_MAX:
-        return (
-            f"chunk_size must be between {CHUNK_SIZE_MIN} and {CHUNK_SIZE_MAX} "
-            f"tokens (got {chunk_size})."
-        )
+        return f"chunk_size must be between {CHUNK_SIZE_MIN} and {CHUNK_SIZE_MAX} tokens (got {chunk_size})."
     limit = chunk_overlap_max(chunk_size)
     if not 0 <= chunk_overlap <= limit:
         return (
@@ -176,9 +171,7 @@ def normalize_chunk_params(chunk_size: object, chunk_overlap: object) -> tuple[i
 EMBEDDING_INPUT_TOKENS_MAX = 8191
 
 
-def _split_tokens(
-    tokens: list[int], enc: tiktoken.Encoding, chunk_size: int, chunk_overlap: int
-) -> list[str]:
+def _split_tokens(tokens: list[int], enc: tiktoken.Encoding, chunk_size: int, chunk_overlap: int) -> list[str]:
     """Cut *tokens* into windows of *chunk_size* overlapping by *chunk_overlap*."""
     out: list[str] = []
     start = 0
@@ -260,27 +253,17 @@ def chunk_text(
         if section_tokens > chunk_size:
             # Flush current buffer first
             if current_parts:
-                chunks.extend(
-                    _merged_chunks(
-                        current_parts, current_tokens, enc, chunk_size, chunk_overlap
-                    )
-                )
+                chunks.extend(_merged_chunks(current_parts, current_tokens, enc, chunk_size, chunk_overlap))
 
             # Split oversized section at token boundaries
-            chunks.extend(
-                _split_tokens(enc.encode(section), enc, chunk_size, chunk_overlap)
-            )
+            chunks.extend(_split_tokens(enc.encode(section), enc, chunk_size, chunk_overlap))
             current_parts = []
             current_tokens = 0
             continue
 
         # If adding this section would exceed the limit, flush
         if current_tokens + section_tokens > chunk_size and current_parts:
-            chunks.extend(
-                _merged_chunks(
-                    current_parts, current_tokens, enc, chunk_size, chunk_overlap
-                )
-            )
+            chunks.extend(_merged_chunks(current_parts, current_tokens, enc, chunk_size, chunk_overlap))
             # Keep overlap
             overlap_parts = []
             overlap_count = 0
@@ -299,9 +282,7 @@ def chunk_text(
 
     # Flush remaining
     if current_parts:
-        chunks.extend(
-            _merged_chunks(current_parts, current_tokens, enc, chunk_size, chunk_overlap)
-        )
+        chunks.extend(_merged_chunks(current_parts, current_tokens, enc, chunk_size, chunk_overlap))
 
     return chunks
 

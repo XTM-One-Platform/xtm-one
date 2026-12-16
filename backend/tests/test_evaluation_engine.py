@@ -79,9 +79,7 @@ class _StatusResult:
 
 
 class _FakeSession:
-    def __init__(
-        self, execute_results, cancel_after_entries=None, cancelled_on_refresh=False
-    ):
+    def __init__(self, execute_results, cancel_after_entries=None, cancelled_on_refresh=False):
         self._execute_results = list(execute_results)
         # When set, the per-entry cancellation probe starts answering
         # ``"cancelled"`` once this many entries have been probed -- i.e. the
@@ -105,10 +103,7 @@ class _FakeSession:
                 self.run_locks += 1
                 return _StatusResult(None)
             self.cancellation_probes += 1
-            stopped = (
-                self.cancel_after_entries is not None
-                and self.cancellation_probes > self.cancel_after_entries
-            )
+            stopped = self.cancel_after_entries is not None and self.cancellation_probes > self.cancel_after_entries
             return _StatusResult("cancelled" if stopped else "running")
         if not self._execute_results:
             raise AssertionError("Unexpected extra execute() call")
@@ -150,9 +145,7 @@ def test_get_llm_provider_and_model_uses_router_resolution(monkeypatch):
         _mock_resolve_provider_for_model,
     )
 
-    llm, model = asyncio.run(
-        ee._get_llm_provider_and_model(_FakeSession([]), "gpt-5-mini", user_id="owner")
-    )
+    llm, model = asyncio.run(ee._get_llm_provider_and_model(_FakeSession([]), "gpt-5-mini", user_id="owner"))
 
     assert llm is provider
     assert model == "gpt-5-mini"
@@ -173,9 +166,7 @@ def test_get_evaluator_llm_returns_provider_name_from_llm(monkeypatch):
 
     monkeypatch.setattr(ee, "_get_llm_provider_and_model", _mock_get_llm_provider_and_model)
 
-    resolved_llm, model, provider_name = asyncio.run(
-        ee._get_evaluator_llm(_FakeSession([]), "judge-model")
-    )
+    resolved_llm, model, provider_name = asyncio.run(ee._get_evaluator_llm(_FakeSession([]), "judge-model"))
 
     assert resolved_llm is llm
     assert model == "judge-model"
@@ -190,9 +181,7 @@ def test_get_evaluator_llm_falls_back_to_unknown_provider_name(monkeypatch):
 
     monkeypatch.setattr(ee, "_get_llm_provider_and_model", _mock_get_llm_provider_and_model)
 
-    resolved_llm, model, provider_name = asyncio.run(
-        ee._get_evaluator_llm(_FakeSession([]), "judge-model")
-    )
+    resolved_llm, model, provider_name = asyncio.run(ee._get_evaluator_llm(_FakeSession([]), "judge-model"))
 
     assert resolved_llm is llm_without_provider_name
     assert model == "judge-model"
@@ -360,7 +349,7 @@ def _drive_full_run(
             _EntriesResult(entries),
             _CountResult(2),
             _CountResult(2),
-        ]
+        ],
     )
 
     full_loop_calls = []
@@ -459,9 +448,7 @@ def _drive_full_run(
     async def _mock_close_episodes(_db, *, run_id, **_kwargs):
         close_calls.append(run_id)
 
-    monkeypatch.setattr(
-        evaluation_continuation, "close_episodes_for_cancelled_run", _mock_close_episodes
-    )
+    monkeypatch.setattr(evaluation_continuation, "close_episodes_for_cancelled_run", _mock_close_episodes)
 
     asyncio.run(ee.execute_evaluation_run(db, str(run_id)))
 
@@ -546,29 +533,64 @@ def test_an_evaluation_run_keeps_its_secret_scope_through_judging_and_storage(mo
     variable_id = str(uuid.uuid4())
     run_id = uuid.uuid4()
     run = SimpleNamespace(
-        id=run_id, status="pending", agent_id=uuid.uuid4(), flow_id=None, evaluation_id=uuid.uuid4(), model_id="gpt-test",
+        id=run_id,
+        status="pending",
+        agent_id=uuid.uuid4(),
+        flow_id=None,
+        evaluation_id=uuid.uuid4(),
+        model_id="gpt-test",
         is_default_model=False,
-        persona_version_number=None, prompt_versions=None, skill_versions=None, agent_config_versions=None,
-        placebo_comparison_id=None, arm="real",
-        started_at=None, completed_at=None, completed_entries=0, error=None, score=None, f1_score=None,
-        duration_seconds=None, total_entries=1,
+        persona_version_number=None,
+        prompt_versions=None,
+        skill_versions=None,
+        agent_config_versions=None,
+        placebo_comparison_id=None,
+        arm="real",
+        started_at=None,
+        completed_at=None,
+        completed_entries=0,
+        error=None,
+        score=None,
+        f1_score=None,
+        duration_seconds=None,
+        total_entries=1,
     )
     agent = SimpleNamespace(
-        id=run.agent_id, name="Eval Agent", persona="You are helpful", temperature=0.2, max_iterations=5,
-        knowledge_base_ids=[], integration_bindings={}, integration_allowed_tools={}, mcp_server_ids=[],
+        id=run.agent_id,
+        name="Eval Agent",
+        persona="You are helpful",
+        temperature=0.2,
+        max_iterations=5,
+        knowledge_base_ids=[],
+        integration_bindings={},
+        integration_allowed_tools={},
+        mcp_server_ids=[],
         custom_tool_ids=[],
         output_format=None,
         output_schema=None,
     )
     evaluation = SimpleNamespace(
-        id=run.evaluation_id, execution_mode="full_loop", evaluator_model="judge-model", evaluator_prompt=None,
-        evaluation_instructions=None, sub_score_weights=None, penalty_factor=0.5, run_mode="parallel",
-        trigger_config={"await_callback": True} if await_callback else {}, timeout_seconds=3600,
-        apply_prompt_guards=False, require_tool_approval=False, judge_max_tokens=8192,
+        id=run.evaluation_id,
+        execution_mode="full_loop",
+        evaluator_model="judge-model",
+        evaluator_prompt=None,
+        evaluation_instructions=None,
+        sub_score_weights=None,
+        penalty_factor=0.5,
+        run_mode="parallel",
+        trigger_config={"await_callback": True} if await_callback else {},
+        timeout_seconds=3600,
+        apply_prompt_guards=False,
+        require_tool_approval=False,
+        judge_max_tokens=8192,
     )
     entry = SimpleNamespace(
-        id=uuid.uuid4(), input_prompt="Question", expected_answer="Answer", file_ids=None,
-        evaluation_prompt=None, position=1,
+        id=uuid.uuid4(),
+        input_prompt="Question",
+        expected_answer="Answer",
+        file_ids=None,
+        evaluation_prompt=None,
+        position=1,
     )
     db = _LenientSession(
         execute_results=[
@@ -590,11 +612,19 @@ def test_an_evaluation_run_keeps_its_secret_scope_through_judging_and_storage(mo
     async def _score(*_args, **_kwargs):
         seen["judged"] = redact_known_secrets(f"judging {secret}")
         return {
-            "score": 100.0, "sub_scores": {k: 100 for k in ee.SUB_SCORE_WEIGHTS}, "evaluator_reasoning": "ok",
+            "score": 100.0,
+            "sub_scores": {k: 100 for k in ee.SUB_SCORE_WEIGHTS},
+            "evaluator_reasoning": "ok",
             "is_judge_failure": False,
-            "judge_model": "judge-model", "judge_provider": "openai", "judge_stop_reason": "stop",
-            "judge_truncated": False, "judge_failed_due_to_truncation": False, "judge_usage": {},
-            "judge_system_prompt": "sys", "judge_user_prompt": "usr", "judge_raw_response": "{}",
+            "judge_model": "judge-model",
+            "judge_provider": "openai",
+            "judge_stop_reason": "stop",
+            "judge_truncated": False,
+            "judge_failed_due_to_truncation": False,
+            "judge_usage": {},
+            "judge_system_prompt": "sys",
+            "judge_user_prompt": "usr",
+            "judge_raw_response": "{}",
         }
 
     async def _start(_db, *, run_id, entry_id, correlation_id=None):
@@ -616,8 +646,12 @@ def test_an_evaluation_run_keeps_its_secret_scope_through_judging_and_storage(mo
     monkeypatch.setattr(ee, "score_result", _score)
     # A provider answers the run's model: the fake session lists none.
     monkeypatch.setattr(ee, "run_model_served", _served)
-    for name, fake in (("start_episode", _start), ("append_step", _append), ("finalize_episode", _finalize),
-                       ("pause_for_callback", _pause)):
+    for name, fake in (
+        ("start_episode", _start),
+        ("append_step", _append),
+        ("finalize_episode", _finalize),
+        ("pause_for_callback", _pause),
+    ):
         monkeypatch.setattr(ee.ConversationContinuationService, name, fake)
 
     asyncio.run(ee.execute_evaluation_run(db, str(run_id)))
@@ -703,8 +737,7 @@ def test_a_run_cancelled_during_its_last_entry_is_not_finalised_as_completed(mon
         "check must also run once after the loop, which is the whole point."
     )
     assert o.close_calls == [o.run_id], (
-        "the post-loop stop must re-close episodes too, for the same reason "
-        "the in-loop one does"
+        "the post-loop stop must re-close episodes too, for the same reason the in-loop one does"
     )
 
 
@@ -784,9 +817,7 @@ def test_every_episode_write_in_the_loop_is_under_its_run_lock():
     # transaction boundary or a covered write and weaken this walk with nothing
     # failing.
     source = "\n".join(
-        line
-        for line in inspect.getsource(ee.execute_evaluation_run).split("\n")
-        if not line.strip().startswith("#")
+        line for line in inspect.getsource(ee.execute_evaluation_run).split("\n") if not line.strip().startswith("#")
     )
 
     kinds = {
@@ -882,9 +913,7 @@ def _mock_integration_tool_build(monkeypatch, tool_defs, *, resolved=None):
             bindings, dict.fromkeys(bindings, integration_tools.DIRECT_BINDING_ORIGIN), []
         )
 
-    async def _mock_build_integration_tools(
-        _db, bindings, *, context=None, channel_bot_mode=False
-    ):
+    async def _mock_build_integration_tools(_db, bindings, *, context=None, channel_bot_mode=False):
         del channel_bot_mode
         captured["bindings"] = dict(bindings)
         captured.update(context or {})
@@ -921,9 +950,7 @@ def test_build_evaluation_integration_tools_passes_evaluation_user_id(monkeypatc
     assert captured["acting_user_id"] == str(evaluation_user_id)
     assert captured["user_id"] == str(evaluation_user_id)
     # Real flatten_bindings output: single-element list -> plain provider key.
-    assert captured["bindings"] == {
-        "opencti": agent.integration_bindings["opencti"][0]
-    }
+    assert captured["bindings"] == {"opencti": agent.integration_bindings["opencti"][0]}
     # What the bundle was built from and for whom, checked by the turn.
     assert bundle.bindings == captured["bindings"]
     assert bundle.acting_user_id == str(evaluation_user_id)
@@ -1028,9 +1055,7 @@ def test_build_evaluation_integration_tools_degrades_on_malformed_acting_user_id
 
 
 @pytest.mark.parametrize("company_managed", [False, True])
-def test_build_evaluation_integration_tools_builds_what_the_resolver_gives(
-    monkeypatch, company_managed
-):
+def test_build_evaluation_integration_tools_builds_what_the_resolver_gives(monkeypatch, company_managed):
     """The tools come from the shared resolution only: a binding it
     withheld is never built, a template it resolved is. An evaluation is a
     company automation exactly when its agent is company-managed."""
@@ -1267,8 +1292,7 @@ def _run_prose_evaluation(
 
         run.pinned_dataset_versions = {str(uuid.uuid4()): 1}
         version_rows = [
-            (SimpleNamespace(**vars(entry), entry_id=entry.id, output_schema=None), *rest)
-            for entry, *rest in entries
+            (SimpleNamespace(**vars(entry), entry_id=entry.id, output_schema=None), *rest) for entry, *rest in entries
         ]
 
         async def _pinned_entries(_db, _evaluation_id, _pinned):
@@ -1337,6 +1361,7 @@ def _run_prose_evaluation(
         monkeypatch.setattr(ee, "_find_reusable_prediction", _mock_find_reusable)
 
     if break_run_config:
+
         def _raise(*_args, **_kwargs):
             raise ee.QualityConfigError("prose config unavailable for test")
 
@@ -1362,18 +1387,14 @@ def _metrics_of(result) -> dict:
         ("full-loop", False, "llm_only"),
     ],
 )
-def test_a_run_records_the_mode_it_executes_in_and_its_entries_record_the_same(
-    monkeypatch, stored, skip_llm, recorded
-):
+def test_a_run_records_the_mode_it_executes_in_and_its_entries_record_the_same(monkeypatch, stored, skip_llm, recorded):
     """The run's label and each entry's record read one resolved mode."""
 
     async def _llm_only_answers(*_args, **_kwargs):
         return "THE CAT SAT", [], None, []
 
     monkeypatch.setattr(ee, "_execute_agent_llm_only", _llm_only_answers)
-    run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat"], execution_mode=stored, skip_llm=skip_llm
-    )
+    run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execution_mode=stored, skip_llm=skip_llm)
 
     assert run.execution_mode == recorded
     assert [r.execution_details["execution_mode"] for r in results] == [recorded]
@@ -1531,9 +1552,7 @@ def test_latency_is_timed_around_the_agent_call_not_rebuilt_from_its_steps(monke
         await asyncio.sleep(0.06)
         return "THE CAT SAT", [], None, [], []
 
-    _run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat"], execute_full_loop=_slow_answer_with_no_timeline
-    )
+    _run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_slow_answer_with_no_timeline)
 
     details = results[0].execution_details
     wall_clock = _metrics_of(results[0])["performance.latency.wall_clock"]
@@ -1702,9 +1721,7 @@ def test_a_judge_call_that_raises_is_a_judge_failure_not_the_agents(monkeypatch,
 def test_an_unbuildable_prose_config_degrades_the_whole_run_to_judge_only(monkeypatch):
     """Run-scoped degradation: no deterministic value anywhere, every entry left out with
     the reason, and the run still completes."""
-    run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat", "the cat sat"], break_run_config=True
-    )
+    run, results = _run_prose_evaluation(monkeypatch, ["the cat sat", "the cat sat"], break_run_config=True)
 
     assert run.status == "completed"
     assert run.error is None
@@ -1723,9 +1740,7 @@ def test_a_non_text_reference_costs_only_its_own_entry(monkeypatch):
     why this needs its own test: catching a malformed dataset row at the run level would
     silently cost every other entry its deterministic metrics.
     """
-    run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat", {"not": "text"}, "the cat sat"]
-    )
+    run, results = _run_prose_evaluation(monkeypatch, ["the cat sat", {"not": "text"}, "the cat sat"])
 
     assert run.status == "completed"
     assert len(results) == 3
@@ -1820,9 +1835,7 @@ def _run_classification_evaluation(
         timeout_seconds=3600,
         judge_max_tokens=8192,
     )
-    vocab_per_entry = (
-        label_vocabularies if label_vocabularies is not None else [label_vocabulary] * len(entries)
-    )
+    vocab_per_entry = label_vocabularies if label_vocabularies is not None else [label_vocabulary] * len(entries)
     entry_rows = [
         (
             SimpleNamespace(
@@ -1961,7 +1974,6 @@ def test_multi_dataset_vocabulary_is_unioned_not_first_found_wins(monkeypatch):
     assert micro_2["value"] == 100.0
 
 
-
 def test_a_configured_extractor_is_read_and_applied(monkeypatch):
     """The extractor query's result is CONSUMED, not merely tolerated.
 
@@ -1973,13 +1985,7 @@ def test_a_configured_extractor_is_read_and_applied(monkeypatch):
     The raw answer here is the harvester's merged shape, which as a label set
     would be nonsense; extracted, it is exactly the reference.
     """
-    raw = json.dumps(
-        {
-            "report.pdf": [
-                {"text": "evidence", "predictions": {"T1059.001": 0.9, "T1105": 0.7}}
-            ]
-        }
-    )
+    raw = json.dumps({"report.pdf": [{"text": "evidence", "predictions": {"T1059.001": 0.9, "T1105": 0.7}}]})
     extractor = {
         "source": {"kind": "agent_output"},
         "operations": [
@@ -2094,7 +2100,9 @@ def test_full_loop_has_no_time_to_first_token_without_a_usable_start(monkeypatch
 @pytest.mark.parametrize(
     ("published", "expected"),
     [
-        pytest.param({"tool_names": ["search", "fetch", "search", ""]}, ["fetch", "search"], id="sorted_and_deduplicated"),
+        pytest.param(
+            {"tool_names": ["search", "fetch", "search", ""]}, ["fetch", "search"], id="sorted_and_deduplicated"
+        ),
         pytest.param({"tool_names": []}, [], id="no_tools"),
         # An early return publishes nothing: unknown, never ``[]``, which grades tool selection 100.
         pytest.param({}, None, id="not_published"),
@@ -2183,9 +2191,7 @@ def test_an_entry_records_its_chain_ledger_and_scores_from_it(monkeypatch):
         "spawned_task_ids": [],
     }
 
-    _run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger)
-    )
+    _run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger))
 
     details = results[0].execution_details
     assert details["chain"]["complete"] is True
@@ -2201,9 +2207,7 @@ def test_a_delegated_task_still_running_at_the_bound_leaves_the_chain_incomplete
     ledger = {"calls": [_LEDGER_MODEL_CALL], "spawned_task_ids": [task_id]}
     _script_tasks(monkeypatch, [{task_id: ("running", {})}], bound_seconds=0.0)
 
-    _run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger)
-    )
+    _run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger))
 
     metrics = _metrics_of(results[0])
     chain = results[0].execution_details["chain"]
@@ -2222,9 +2226,7 @@ def test_a_run_cancelled_during_the_wait_stops_waiting_at_once(monkeypatch):
     reads = _script_tasks(monkeypatch, [{task_id: ("running", {})}], bound_seconds=60.0, cancelled_at_poll=2)
 
     started = time.monotonic()
-    _run, results = _run_prose_evaluation(
-        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger)
-    )
+    _run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(ledger))
 
     assert time.monotonic() - started < 5, "the wait ran on to its bound"
     assert reads["n"] == 2
@@ -2251,10 +2253,30 @@ def _step_and_ledger_call(kind: str, *, duration_ms: float, usage: dict | None =
     from app.services.langfuse_tracing import usage_detail_buckets
 
     if kind == "llm":
-        step = {"type": "llm", "description": "LLM call", "duration_ms": duration_ms, "outcome": "success", "model": "gpt-a", "usage": usage}
-        call = {"kind": "model", "name": "llm_call", "model": "gpt-a", "duration_ms": duration_ms, "outcome": "success", "usage": usage_detail_buckets(usage)}
+        step = {
+            "type": "llm",
+            "description": "LLM call",
+            "duration_ms": duration_ms,
+            "outcome": "success",
+            "model": "gpt-a",
+            "usage": usage,
+        }
+        call = {
+            "kind": "model",
+            "name": "llm_call",
+            "model": "gpt-a",
+            "duration_ms": duration_ms,
+            "outcome": "success",
+            "usage": usage_detail_buckets(usage),
+        }
     else:
-        step = {"type": "tool", "description": f"Tool call: {tool}", "duration_ms": duration_ms, "outcome": "success", "tool_name": tool}
+        step = {
+            "type": "tool",
+            "description": f"Tool call: {tool}",
+            "duration_ms": duration_ms,
+            "outcome": "success",
+            "tool_name": tool,
+        }
         call = {"kind": "tool", "name": tool, "duration_ms": duration_ms, "outcome": "success"}
     return step, call
 
@@ -2362,7 +2384,13 @@ def test_the_judge_grades_only_the_agents_own_tool_calls(monkeypatch):
             "judge_raw_response": "{}",
         }
 
-    own_step = {"type": "tool", "description": "Tool call: consult_agent", "duration_ms": 30.0, "outcome": "success", "tool_name": "consult_agent"}
+    own_step = {
+        "type": "tool",
+        "description": "Tool call: consult_agent",
+        "duration_ms": 30.0,
+        "outcome": "success",
+        "tool_name": "consult_agent",
+    }
     ledger_calls = [
         {"kind": "tool", "name": "consult_agent", "duration_ms": 30.0, "outcome": "success"},
         {"kind": "tool", "name": "lookup", "duration_ms": 5.0, "outcome": "success"},  # the helper's
@@ -2393,7 +2421,13 @@ _DELEGATE_CALL = {
 
 
 def _finished(calls=None, spawned=None, **extra) -> tuple[str, dict]:
-    return ("completed", {"ledger": {"calls": list(calls or [_DELEGATE_CALL]), "spawned_task_ids": list(spawned or []), "retries": 0}, **extra})
+    return (
+        "completed",
+        {
+            "ledger": {"calls": list(calls or [_DELEGATE_CALL]), "spawned_task_ids": list(spawned or []), "retries": 0},
+            **extra,
+        },
+    )
 
 
 def test_the_entry_waits_for_a_task_the_agent_did_not_wait_for(monkeypatch):
@@ -2425,7 +2459,10 @@ def test_the_wait_follows_a_continuation_and_a_nested_spawn(monkeypatch):
         monkeypatch,
         [
             {
-                first: ("incomplete", {"ledger": {"calls": [_DELEGATE_CALL], "spawned_task_ids": [nested], "retries": 1}}),
+                first: (
+                    "incomplete",
+                    {"ledger": {"calls": [_DELEGATE_CALL], "spawned_task_ids": [nested], "retries": 1}},
+                ),
                 continuation: _finished(),
                 nested: _finished(),
             }
@@ -2478,10 +2515,24 @@ def test_delegating_never_records_less_cost_than_doing_the_work_alone(monkeypatc
     _script_tasks(monkeypatch, [{task_id: _finished()}])
     delegating = {"calls": [_LEDGER_MODEL_CALL], "spawned_task_ids": [task_id]}
     alone = {"calls": [_LEDGER_MODEL_CALL, _DELEGATE_CALL], "spawned_task_ids": []}
-    price = [{"input_price_per_1m": 2.5, "output_price_per_1m": 10, "cache_read_price_per_1m": None, "cache_write_price_per_1m": None, "currency": "USD", "resolved_model": "gpt-a", "resolved_provider": "openai"}]
+    price = [
+        {
+            "input_price_per_1m": 2.5,
+            "output_price_per_1m": 10,
+            "cache_read_price_per_1m": None,
+            "cache_write_price_per_1m": None,
+            "currency": "USD",
+            "resolved_model": "gpt-a",
+            "resolved_provider": "openai",
+        }
+    ]
 
-    _r, with_task = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(delegating), price_rows=price)
-    _r, by_itself = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(alone), price_rows=price)
+    _r, with_task = _run_prose_evaluation(
+        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(delegating), price_rows=price
+    )
+    _r, by_itself = _run_prose_evaluation(
+        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_publishing(alone), price_rows=price
+    )
 
     def _cost(result):
         return _metrics_of(result)["performance.cost.llm"]["value"]
@@ -2515,7 +2566,14 @@ def _reuse(monkeypatch, details: dict):
 
 def test_a_reused_entry_carries_its_sources_chain_and_scores_from_it(monkeypatch):
     pairs = _no_handover_turn()
-    delegated = {"kind": "model", "name": "llm_call", "model": "gpt-a", "duration_ms": 9.0, "outcome": "success", "usage": {"input": 50, "output": 5, "total": 55}}
+    delegated = {
+        "kind": "model",
+        "name": "llm_call",
+        "model": "gpt-a",
+        "duration_ms": 9.0,
+        "outcome": "success",
+        "usage": {"input": 50, "output": 5, "total": 55},
+    }
     chain = {
         "calls": [call for _step, call in pairs] + [delegated],
         "usage_by_model": [{"model": "gpt-a", "usage": {"input": 750, "output": 90, "total": 840}}],
@@ -2604,7 +2662,12 @@ def test_a_rescore_keeps_the_chain_and_the_figures_scored_from_it(monkeypatch):
         score=0,
         sub_scores=None,
         evaluator_reasoning=None,
-        execution_details={"execution_mode": "full_loop", "traces": [], "chain": chain, "metric_results": dict(performance)},
+        execution_details={
+            "execution_mode": "full_loop",
+            "traces": [],
+            "chain": chain,
+            "metric_results": dict(performance),
+        },
     )
 
     class _RescoreDB:
@@ -2786,7 +2849,9 @@ def _price_chain(monkeypatch, models: list[str | None], resolves: dict[str, dict
             id="a_served_name_resolving_to_the_runs_model",
         ),
         # Only a helper reported usage: its tokens are not priced at the evaluated agent's rates.
-        pytest.param(["gpt-b"], {"gpt-b": _row("gpt-b", 0.1)}, {"gpt-b": [_row("gpt-b", 0.1)]}, id="a_lone_helper_model"),
+        pytest.param(
+            ["gpt-b"], {"gpt-b": _row("gpt-b", 0.1)}, {"gpt-b": [_row("gpt-b", 0.1)]}, id="a_lone_helper_model"
+        ),
         pytest.param(["unknown-model"], {}, {"unknown-model": "run"}, id="a_lone_model_with_no_row"),
         pytest.param(
             ["gpt-a", "unknown-model"], {}, {"gpt-a": "run", "unknown-model": []}, id="one_of_several_with_no_row"
@@ -2834,7 +2899,9 @@ def test_a_full_loop_entry_whose_agent_run_raises_fails_with_its_error(monkeypat
     reads = _script_tasks(monkeypatch, [{t: ("running", {}) for t in ledger["spawned_task_ids"]}], bound_seconds=60.0)
     monkeypatch.setattr(ee, "_execute_agent_llm_only", _llm_only_must_not_run)
 
-    run, results = _run_prose_evaluation(monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_failing_after(ledger))
+    run, results = _run_prose_evaluation(
+        monkeypatch, ["the cat sat"], execute_full_loop=_full_loop_failing_after(ledger)
+    )
 
     [result] = results
     assert result.agent_output == "Error: the tool loop blew up"
@@ -2947,9 +3014,7 @@ async def _llm_only_output(monkeypatch, agent, provider) -> str:
     monkeypatch.setattr(langfuse_tracing, "trace_llm_call", _trace)
     monkeypatch.setattr(langfuse_tracing, "end_trace", lambda *_a, **_k: None)
     monkeypatch.setattr(langfuse_tracing, "get_local_trace_id", lambda *_a, **_k: None)
-    output, _trace_ids, _ttft, _traces = await ee._execute_agent_llm_only(
-        None, agent, "m", "Extract the indicators."
-    )
+    output, _trace_ids, _ttft, _traces = await ee._execute_agent_llm_only(None, agent, "m", "Extract the indicators.")
     return output
 
 
@@ -2963,9 +3028,7 @@ _FENCED = '```json\n{"indicators": ["evil.com"]}\n```'
     [("json", {"indicators": ["evil.com"]}), ("markdown", None)],
     ids=["json-producer", "markdown"],
 )
-async def test_llm_only_delivers_what_the_agent_delivers_in_a_chat(
-    monkeypatch, streams, output_format, delivered
-):
+async def test_llm_only_delivers_what_the_agent_delivers_in_a_chat(monkeypatch, streams, output_format, delivered):
     """Manual test case 13: the same fenced answer scored 100 in Full Loop, which
     delivers bare JSON for an agent declared as a JSON producer, and 0 in LLM Only. Any
     other agent keeps its answer, on both of LLM Only's paths."""
@@ -3113,8 +3176,12 @@ async def test_a_rescore_hands_the_run_back_its_status_and_records_its_suite(mon
         await rescore_as_started(session, run_id)
 
     run, _ = await run_on_postgres(
-        monkeypatch, scorer_selection=["judge"], answers=["a"], family="PROSE",
-        expected_answers=["a"], then=_rescore,
+        monkeypatch,
+        scorer_selection=["judge"],
+        answers=["a"],
+        family="PROSE",
+        expected_answers=["a"],
+        then=_rescore,
     )
 
     assert run.status == previous_status
@@ -3317,7 +3384,10 @@ async def test_a_crash_in_quality_scoring_keeps_the_answer_and_the_judge_verdict
     _crash_quality(monkeypatch)
     with caplog.at_level(logging.ERROR, logger=ee.logger.name):
         run, [result] = await run_on_postgres(
-            monkeypatch, scorer_selection=None, answers=["the cat sat"], family="PROSE",
+            monkeypatch,
+            scorer_selection=None,
+            answers=["the cat sat"],
+            family="PROSE",
             expected_answers=["the cat sat"],
         )
 
@@ -3339,8 +3409,12 @@ async def test_a_crash_in_quality_scoring_never_fails_the_rescore(monkeypatch, c
             assert await rescore_as_started(session, run_id) == 1
 
     run, [result] = await run_on_postgres(
-        monkeypatch, scorer_selection=None, answers=["the cat sat"], family="PROSE",
-        expected_answers=["the cat sat"], then=_rescore_with_a_broken_scorer,
+        monkeypatch,
+        scorer_selection=None,
+        answers=["the cat sat"],
+        family="PROSE",
+        expected_answers=["the cat sat"],
+        then=_rescore_with_a_broken_scorer,
     )
 
     assert run.status == "completed", run.error
@@ -3417,9 +3491,7 @@ async def test_a_pipeline_tool_refusal_is_a_platform_error_not_the_agents_answer
                     "integration_id": str(integration.id),
                 },
             )
-            evaluation = Evaluation(
-                user_id=owner.id, name="Eval", scorer_selection=["judge"], family="CLASSIFICATION"
-            )
+            evaluation = Evaluation(user_id=owner.id, name="Eval", scorer_selection=["judge"], family="CLASSIFICATION")
             dataset = Dataset(name="ds")
             s.add_all([agent, evaluation, dataset])
             await s.flush()
@@ -3449,9 +3521,7 @@ async def test_a_pipeline_tool_refusal_is_a_platform_error_not_the_agents_answer
 
         async with db.sessions() as s:
             stored = await s.get(EvaluationRun, run_id)
-            result = (
-                await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
-            ).scalar_one()
+            result = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one()
 
     message = "No API base URL configured for extract_ttp. Edit the integration and set the appropriate base URL."
     assert result.execution_anomaly_kind == "platform_error"

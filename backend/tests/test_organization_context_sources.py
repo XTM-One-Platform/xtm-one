@@ -28,7 +28,9 @@ def _profile() -> oc.OrganizationProfile:
                 {"name": "laptop-7", "type": "workstation", "source": "manual"},
                 {"name": "db-01", "type": "server", "source": "ciso-office", "external_id": "c1"},
             ],
-            "primary_assets": [{"name": "Billing", "criticality": "critical", "source": "opencrq", "external_id": "j1"}],
+            "primary_assets": [
+                {"name": "Billing", "criticality": "critical", "source": "opencrq", "external_id": "j1"}
+            ],
         }
     )
 

@@ -74,8 +74,17 @@ _CONTENT_ID_NAMESPACE = uuid.UUID("5746c0de-0000-4000-8000-000000005746")
 # ``extensions`` is a common property too, but it is content: a file's id derives from it.
 _COMMON_PROPERTIES = frozenset(
     {
-        "id", "spec_version", "created", "modified", "created_by_ref", "revoked", "labels",
-        "confidence", "lang", "external_references", "object_marking_refs",
+        "id",
+        "spec_version",
+        "created",
+        "modified",
+        "created_by_ref",
+        "revoked",
+        "labels",
+        "confidence",
+        "lang",
+        "external_references",
+        "object_marking_refs",
         "granular_markings",
     }
 )
@@ -90,12 +99,36 @@ _HEX_HASHES = frozenset(
 # in UTC, any sub-second precision.
 _TIMESTAMP_PROPERTIES = frozenset(
     {
-        "created", "modified", "published", "first_observed", "last_observed", "valid_from",
-        "valid_until", "first_seen", "last_seen", "start_time", "stop_time", "start", "end",
-        "date", "ctime", "mtime", "atime", "created_time", "modified_time",
-        "validity_not_before", "validity_not_after", "account_created", "account_expires",
-        "credential_last_changed", "account_first_login", "account_last_login",
-        "analysis_started", "analysis_ended", "submitted", "object_modified",
+        "created",
+        "modified",
+        "published",
+        "first_observed",
+        "last_observed",
+        "valid_from",
+        "valid_until",
+        "first_seen",
+        "last_seen",
+        "start_time",
+        "stop_time",
+        "start",
+        "end",
+        "date",
+        "ctime",
+        "mtime",
+        "atime",
+        "created_time",
+        "modified_time",
+        "validity_not_before",
+        "validity_not_after",
+        "account_created",
+        "account_expires",
+        "credential_last_changed",
+        "account_first_login",
+        "account_last_login",
+        "analysis_started",
+        "analysis_ended",
+        "submitted",
+        "object_modified",
     }
 )
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
@@ -110,9 +143,7 @@ class OpenCtiCanonicalizer:
     def _helper_map(self) -> Mapping[str, Any]:
         """Build the pycti standard-ID helpers lazily (local, no network)."""
         if self._helpers is None:
-            client = OpenCTIApiClient(
-                "http://localhost:0", "dummy", perform_health_check=False
-            )
+            client = OpenCTIApiClient("http://localhost:0", "dummy", perform_health_check=False)
             self._helpers = client.stix2.get_stix_helper()
         return self._helpers
 
@@ -140,9 +171,7 @@ class OpenCtiCanonicalizer:
             if helper is not None:
                 generated = helper.generate_id_from_data(obj)
             else:
-                generated = getattr(
-                    stix2.parse(obj, allow_custom=True, version="2.1"), "id", None
-                )
+                generated = getattr(stix2.parse(obj, allow_custom=True, version="2.1"), "id", None)
         except Exception:  # any failure of a third-party id generator
             return None
         if not isinstance(generated, str) or "--" not in generated:
@@ -173,10 +202,7 @@ class OpenCtiCanonicalizer:
 
         canonical = _latest_versions([_as_imported(_normalized(obj)) for obj in objects])
         position = {obj["id"]: i for i, obj in enumerate(canonical) if isinstance(obj.get("id"), str)}
-        refers_to = [
-            sorted({position[ref] for ref in _references(obj) if ref in position})
-            for obj in canonical
-        ]
+        refers_to = [sorted({position[ref] for ref in _references(obj) if ref in position}) for obj in canonical]
         remap: dict[str, str] = {}
         new_ids: list[object] = [obj.get("id") for obj in canonical]
         # Referenced objects first. Objects that refer to each other (or to themselves) are
@@ -195,10 +221,7 @@ class OpenCtiCanonicalizer:
                 original = canonical[i].get("id")
                 if isinstance(original, str):
                     remap[original] = new_id
-        canonical = [
-            {**_mapped_references(obj, remap, set()), "id": new_ids[i]}
-            for i, obj in enumerate(canonical)
-        ]
+        canonical = [{**_mapped_references(obj, remap, set()), "id": new_ids[i]} for i, obj in enumerate(canonical)]
 
         result = dict(bundle)
         result["objects"] = canonical
@@ -241,8 +264,10 @@ def _as_imported(obj: dict[str, object]) -> dict[str, object]:
         if isinstance(mitre_id, str) and mitre_id:
             return {**obj, "x_mitre_id": mitre_id}
     if obj.get("type") == "location" and "x_opencti_location_type" not in obj:
-        kind = next((label for key, label in (("city", "City"), ("country", "Country"), ("region", "Region"))
-                     if key in obj), "Position")
+        kind = next(
+            (label for key, label in (("city", "City"), ("country", "Country"), ("region", "Region")) if key in obj),
+            "Position",
+        )
         return {**obj, "x_opencti_location_type": kind}
     return obj
 

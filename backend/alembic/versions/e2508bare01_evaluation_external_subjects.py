@@ -48,8 +48,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -70,16 +69,12 @@ def _has_column(conn, table: str, column: str) -> bool:
 
 
 def _has_constraint(conn, name: str) -> bool:
-    return bool(
-        conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar())
 
 
 def _constraint_validated(conn, name: str) -> bool:
     return bool(
-        conn.execute(
-            sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}
-        ).scalar()
+        conn.execute(sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar()
     )
 
 

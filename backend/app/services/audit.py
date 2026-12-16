@@ -271,9 +271,7 @@ async def _log_security_event_of_deleted_user(
     owner_id = None
     if agent_uuid is not None:
         owner_id = (
-            await db.execute(
-                select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid)
-            )
+            await db.execute(select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid))
         ).scalar_one_or_none()
     if owner_id is None:
         logger.warning(

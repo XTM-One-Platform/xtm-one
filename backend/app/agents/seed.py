@@ -89,13 +89,9 @@ SEED_DATA_DIR = pathlib.Path(__file__).parent / "seed_data"
 # disabled is a deployment-configuration decision, not a human one.
 _SEED_ACTOR_LABEL = "XTM One — startup seeding"
 _SEED_DISABLED_DETAILS = (
-    "Disabled by startup seeding: this built-in assignment is switched off "
-    "in the current deployment configuration."
+    "Disabled by startup seeding: this built-in assignment is switched off in the current deployment configuration."
 )
-_SEED_OPT_IN_DETAILS = (
-    "Off until an administrator turns it on: choose the account it runs as, "
-    "then resume it."
-)
+_SEED_OPT_IN_DETAILS = "Off until an administrator turns it on: choose the account it runs as, then resume it."
 
 
 def _seed_commit_message() -> str:
@@ -184,9 +180,7 @@ def _resolve_seed_schema(value: dict | str | None) -> dict | None:
     return None
 
 
-async def seed_builtin_templates(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_templates(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Synchronize built-in templates with the database.
 
     Each template ships in the platform modes its ``platform_targets`` name
@@ -195,9 +189,7 @@ async def seed_builtin_templates(
     built-in template the current mode does not ship is removed.
     Returns the number of templates newly inserted.
     """
-    templates = [
-        tmpl for tmpl in BUILTIN_TEMPLATES if seed_matches_platform(tmpl, platform_mode)
-    ]
+    templates = [tmpl for tmpl in BUILTIN_TEMPLATES if seed_matches_platform(tmpl, platform_mode)]
 
     inserted = 0
     current_slugs = {t["slug"] for t in templates}
@@ -223,9 +215,7 @@ async def seed_builtin_templates(
     for tmpl_data in templates:
         slug = tmpl_data["slug"]
 
-        result = await db.execute(
-            select(AgentTemplate).where(AgentTemplate.slug == slug)
-        )
+        result = await db.execute(select(AgentTemplate).where(AgentTemplate.slug == slug))
         existing = result.scalar_one_or_none()
 
         if existing:
@@ -236,16 +226,10 @@ async def seed_builtin_templates(
                 existing.icon = tmpl_data.get("icon", "Bot")
                 existing.category = tmpl_data.get("category", "general")
                 existing.default_persona = tmpl_data.get("default_persona")
-                existing.default_output_format = tmpl_data.get(
-                    "default_output_format", "markdown"
-                )
+                existing.default_output_format = tmpl_data.get("default_output_format", "markdown")
                 existing.disable_chat = tmpl_data.get("disable_chat", False)
-                existing.required_integrations = tmpl_data.get(
-                    "required_integrations", []
-                )
-                existing.required_integration_types = tmpl_data.get(
-                    "required_integration_types", []
-                )
+                existing.required_integrations = tmpl_data.get("required_integrations", [])
+                existing.required_integration_types = tmpl_data.get("required_integration_types", [])
                 existing.recommended_mcp = tmpl_data.get("recommended_mcp", [])
                 existing.must_be_defined = tmpl_data.get("must_be_defined", [])
                 existing.default_skills = tmpl_data.get("default_skills", [])
@@ -292,11 +276,7 @@ async def seed_builtin_templates(
 
 async def _is_anthropic_enabled(db: AsyncSession) -> bool:
     """Return True if at least one Anthropic LLM provider is configured."""
-    result = await db.execute(
-        select(LLMProviderConfig.id)
-        .where(LLMProviderConfig.provider == "anthropic")
-        .limit(1)
-    )
+    result = await db.execute(select(LLMProviderConfig.id).where(LLMProviderConfig.provider == "anthropic").limit(1))
     return result.scalar_one_or_none() is not None
 
 
@@ -308,9 +288,7 @@ def _resolve_llm_model(data: dict, *, anthropic_enabled: bool) -> str | None:
     return model
 
 
-def _sync_agent_fields(
-    agent: Agent, data: dict, *, anthropic_enabled: bool = False
-) -> None:
+def _sync_agent_fields(agent: Agent, data: dict, *, anthropic_enabled: bool = False) -> None:
     """Overwrite mutable fields on an existing built-in agent."""
     from sqlalchemy.orm.attributes import flag_modified
 
@@ -383,10 +361,18 @@ def _sync_agent_fields(
     # Plain JSON columns may not trigger SQLAlchemy dirty detection on
     # reassignment — force them into the UPDATE statement.
     for attr in (
-        "output_schema", "tool_deny_list", "builtin_tool_ids", "builtin_allowed_tools",
-        "integration_template_bindings", "integration_template_read_only", "prepare_tool_ref",
-        "finalize_tool_ref", "available_channel_types", "tags",
-        "supported_intents", "config",
+        "output_schema",
+        "tool_deny_list",
+        "builtin_tool_ids",
+        "builtin_allowed_tools",
+        "integration_template_bindings",
+        "integration_template_read_only",
+        "prepare_tool_ref",
+        "finalize_tool_ref",
+        "available_channel_types",
+        "tags",
+        "supported_intents",
+        "config",
     ):
         flag_modified(agent, attr)
 
@@ -411,11 +397,9 @@ def _withheld_builtin_agent_slugs() -> set[str]:
     """The built-in agents whose feature flag is off, and those only an unseeded built-in fleet holds."""
     from app.agents.builtin_fleets import UNSEEDED_FLEET_AGENT_SLUGS
 
-    return {
-        slug
-        for slug, flag in FEATURE_GATED_BUILTIN_AGENTS.items()
-        if not is_feature_enabled(flag)
-    } | set(UNSEEDED_FLEET_AGENT_SLUGS)
+    return {slug for slug, flag in FEATURE_GATED_BUILTIN_AGENTS.items() if not is_feature_enabled(flag)} | set(
+        UNSEEDED_FLEET_AGENT_SLUGS
+    )
 
 
 def _without_specialists(persona: str, names: list[str]) -> str:
@@ -461,12 +445,8 @@ def _seeded_builtin_agents() -> list[dict]:
         agent_data["handover_agent_slugs"] = [s for s in handovers if s not in withheld]
         for key in ("handover_type_slugs", "handover_condition_slugs"):
             if key in agent_data:
-                agent_data[key] = {
-                    s: v for s, v in agent_data[key].items() if s not in withheld
-                }
-        persona = _resolve_seed_content(
-            "agent_persona", agent_data.get("persona", agent_data["slug"])
-        )
+                agent_data[key] = {s: v for s, v in agent_data[key].items() if s not in withheld}
+        persona = _resolve_seed_content("agent_persona", agent_data.get("persona", agent_data["slug"]))
         if persona is not None:
             agent_data["persona"] = _without_specialists(persona, names)
         seeded.append(agent_data)
@@ -519,51 +499,27 @@ async def _detach_seed_rows(db: AsyncSession, agent: Agent, slug: str) -> None:
         for assignment in assignments.scalars().all():
             await db.delete(assignment)
 
-    kb_slugs = {
-        kb["slug"]
-        for kb in BUILTIN_KNOWLEDGE_BASES
-        if slug in kb.get("bind_to_agent_slugs", [])
-    }
+    kb_slugs = {kb["slug"] for kb in BUILTIN_KNOWLEDGE_BASES if slug in kb.get("bind_to_agent_slugs", [])}
     if kb_slugs and agent.knowledge_base_ids:
-        kbs = await db.execute(
-            select(KnowledgeBase.id, KnowledgeBase.tags).where(
-                KnowledgeBase.is_builtin.is_(True)
-            )
-        )
+        kbs = await db.execute(select(KnowledgeBase.id, KnowledgeBase.tags).where(KnowledgeBase.is_builtin.is_(True)))
         kb_ids = {str(kid) for kid, tags in kbs.all() if _seed_slug_tag(tags) in kb_slugs}
-        agent.knowledge_base_ids = [
-            kid for kid in agent.knowledge_base_ids if str(kid) not in kb_ids
-        ]
+        agent.knowledge_base_ids = [kid for kid in agent.knowledge_base_ids if str(kid) not in kb_ids]
 
-    skill_slugs = {
-        s["slug"] for s in BUILTIN_SKILLS if slug in s.get("bind_to_agent_slugs", [])
-    }
+    skill_slugs = {s["slug"] for s in BUILTIN_SKILLS if slug in s.get("bind_to_agent_slugs", [])}
     if skill_slugs and agent.skill_ids:
-        skills = await db.execute(
-            select(AgentSkill.id, AgentSkill.tags).where(
-                AgentSkill.is_company_managed.is_(True)
-            )
-        )
-        skill_ids = {
-            str(sid) for sid, tags in skills.all() if _seed_slug_tag(tags) in skill_slugs
-        }
+        skills = await db.execute(select(AgentSkill.id, AgentSkill.tags).where(AgentSkill.is_company_managed.is_(True)))
+        skill_ids = {str(sid) for sid, tags in skills.all() if _seed_slug_tag(tags) in skill_slugs}
         agent.skill_ids = [sid for sid in agent.skill_ids if str(sid) not in skill_ids]
 
     seeded_integrations = {
-        (i["provider"], i["name"])
-        for i in BUILTIN_INTEGRATIONS
-        if slug in i.get("bind_to_agent_slugs", [])
+        (i["provider"], i["name"]) for i in BUILTIN_INTEGRATIONS if slug in i.get("bind_to_agent_slugs", [])
     }
     if seeded_integrations and agent.integration_bindings:
         integrations = await db.execute(
-            select(Integration.id, Integration.provider, Integration.name).where(
-                Integration.is_builtin.is_(True)
-            )
+            select(Integration.id, Integration.provider, Integration.name).where(Integration.is_builtin.is_(True))
         )
         integration_ids = {
-            str(iid)
-            for iid, provider, name in integrations.all()
-            if (provider, name) in seeded_integrations
+            str(iid) for iid, provider, name in integrations.all() if (provider, name) in seeded_integrations
         }
         kept: dict[str, list] = {}
         for provider, ids in agent.integration_bindings.items():
@@ -580,9 +536,7 @@ async def _detach_seed_rows(db: AsyncSession, agent: Agent, slug: str) -> None:
     agent.supported_intents = {}
 
 
-async def seed_builtin_agents(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_agents(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed the pre-packaged standalone agents of *platform_mode*.
 
     Each agent ships in the modes its ``platform_targets`` name
@@ -662,8 +616,7 @@ async def seed_builtin_agents(
             # it as the base and appends a counter (``<slug>-2``, ...).
             moved_to = await generate_unique_agent_slug(db, slug)
             logger.warning(
-                "Built-in agent slug '%s' was held by agent %s (owner %s); "
-                "moved it to '%s' to seed the built-in.",
+                "Built-in agent slug '%s' was held by agent %s (owner %s); moved it to '%s' to seed the built-in.",
                 slug,
                 existing.id,
                 existing.user_id,
@@ -684,9 +637,7 @@ async def seed_builtin_agents(
             if existing.user_id is None and owner_id is not None:
                 existing.user_id = owner_id
             before = versioned_agent_values(existing)
-            _sync_agent_fields(
-                existing, agent_data, anthropic_enabled=anthropic_enabled
-            )
+            _sync_agent_fields(existing, agent_data, anthropic_enabled=anthropic_enabled)
             # Each persona or tracked field the release changed gets a version
             # (no author: the platform wrote it); an unchanged one writes
             # nothing, so a boot with no content change records no version.
@@ -719,9 +670,7 @@ async def seed_builtin_agents(
     if agents:
         slug_to_id: dict[str, str] = {}
         for agent_data in agents:
-            res = await db.execute(
-                select(Agent.id).where(Agent.slug == agent_data["slug"])
-            )
+            res = await db.execute(select(Agent.id).where(Agent.slug == agent_data["slug"]))
             aid = res.scalar_one_or_none()
             if aid:
                 slug_to_id[agent_data["slug"]] = str(aid)
@@ -731,24 +680,16 @@ async def seed_builtin_agents(
             if not handover_slugs:
                 continue
 
-            res = await db.execute(
-                select(Agent).where(Agent.slug == agent_data["slug"])
-            )
+            res = await db.execute(select(Agent).where(Agent.slug == agent_data["slug"]))
             agent_obj = res.scalar_one_or_none()
             if not agent_obj:
                 continue
 
             resolved_ids = [slug_to_id[s] for s in handover_slugs if s in slug_to_id]
             type_map = agent_data.get("handover_type_slugs", {})
-            resolved_types = {
-                slug_to_id[s]: t for s, t in type_map.items() if s in slug_to_id
-            }
+            resolved_types = {slug_to_id[s]: t for s, t in type_map.items() if s in slug_to_id}
             condition_map = agent_data.get("handover_condition_slugs", {})
-            resolved_conditions = {
-                slug_to_id[s]: c
-                for s, c in condition_map.items()
-                if s in slug_to_id
-            }
+            resolved_conditions = {slug_to_id[s]: c for s, c in condition_map.items() if s in slug_to_id}
 
             agent_obj.handover_agent_ids = resolved_ids
             agent_obj.handover_types = resolved_types
@@ -791,9 +732,7 @@ def _sync_seeded_gates(assignment: Any, data: dict) -> None:
         assignment.ignore_self_triggered_events = bool(data["ignore_self_triggered_events"])
 
 
-async def seed_builtin_assignments(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_assignments(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed real Assignment rows on built-in agents (XTM One / dev mode).
 
     Idempotent upsert keyed by (agent slug + assignment name): existing rows are
@@ -927,8 +866,7 @@ async def seed_builtin_assignments(
                 # re-enables this assignment, a boot never does. The stamp
                 # stays, so the resume still finds it.
                 logger.info(
-                    "Built-in assignment '%s' (agent '%s') stays paused: an "
-                    "emergency stop is in effect.",
+                    "Built-in assignment '%s' (agent '%s') stays paused: an emergency stop is in effect.",
                     data["name"],
                     agent_slug,
                 )
@@ -960,9 +898,7 @@ async def seed_builtin_assignments(
                         agent_slug,
                         existing.paused_reason or "unrecorded",
                         existing.paused_by_label or "unrecorded",
-                        existing.paused_at.isoformat()
-                        if existing.paused_at
-                        else "unrecorded",
+                        existing.paused_at.isoformat() if existing.paused_at else "unrecorded",
                     )
                 clear_pause_provenance(existing)
                 if not was_enabled:
@@ -1201,17 +1137,13 @@ async def _sync_kb_sources(
     Upserts sources by (source_type, config) fingerprint and removes stale ones.
     When sources change, purges existing documents so the new sources start fresh.
     """
-    existing_result = await db.execute(
-        select(KBSyncSource).where(KBSyncSource.knowledge_base_id == kb.id)
-    )
+    existing_result = await db.execute(select(KBSyncSource).where(KBSyncSource.knowledge_base_id == kb.id))
     existing_sources = list(existing_result.scalars().all())
 
     def _fingerprint(src_type: str, config: dict) -> str:
         return f"{src_type}:{config.get('repo', config.get('url', ''))}"
 
-    existing_map = {
-        _fingerprint(s.source_type, s.config or {}): s for s in existing_sources
-    }
+    existing_map = {_fingerprint(s.source_type, s.config or {}): s for s in existing_sources}
     desired_fps: set[str] = set()
 
     for sync_data in sync_sources_data:
@@ -1251,14 +1183,8 @@ async def _sync_kb_sources(
 
         from app.models.embedding import Embedding
 
-        emb_deleted = await db.execute(
-            sa_delete(Embedding).where(Embedding.knowledge_base_id == kb.id)
-        )
-        doc_deleted = await db.execute(
-            sa_delete(KnowledgeDocument).where(
-                KnowledgeDocument.knowledge_base_id == kb.id
-            )
-        )
+        emb_deleted = await db.execute(sa_delete(Embedding).where(Embedding.knowledge_base_id == kb.id))
+        doc_deleted = await db.execute(sa_delete(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == kb.id))
         doc_count = doc_deleted.rowcount  # type: ignore[union-attr]
         if doc_count:
             kb.document_count = 0
@@ -1272,9 +1198,7 @@ async def _sync_kb_sources(
             )
 
 
-async def seed_builtin_knowledge_bases(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_knowledge_bases(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed pre-packaged knowledge bases in XTM One mode.
 
     Only runs when ``platform_mode`` is ``"xtm_one"`` or ``"dev"``.  KBs are
@@ -1289,9 +1213,7 @@ async def seed_builtin_knowledge_bases(
     owner_id = await _resolve_seed_owner_id(db) if kbs else None
 
     # Load all existing built-in KBs once and index by slug tag
-    result = await db.execute(
-        select(KnowledgeBase).where(KnowledgeBase.is_builtin.is_(True))
-    )
+    result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.is_builtin.is_(True)))
     all_builtin: list[KnowledgeBase] = list(result.scalars().all())
 
     slug_to_kb: dict[str, KnowledgeBase] = {}
@@ -1421,14 +1343,10 @@ async def seed_builtin_knowledge_bases(
     all_builtin_kb_ids = {str(kb.id) for kb in slug_to_kb.values()}
 
     # Load all built-in agents and sync their knowledge_base_ids
-    builtin_agents_result = await db.execute(
-        select(Agent).where(Agent.is_builtin.is_(True))
-    )
+    builtin_agents_result = await db.execute(select(Agent).where(Agent.is_builtin.is_(True)))
     for agent_row in builtin_agents_result.scalars().all():
         agent_slug = agent_row.slug
-        desired_kb_ids: set[str] = (
-            desired_bindings.get(agent_slug, set()) if agent_slug else set()
-        )
+        desired_kb_ids: set[str] = desired_bindings.get(agent_slug, set()) if agent_slug else set()
         current_ids = list(agent_row.knowledge_base_ids or [])
         updated = False
 
@@ -1440,11 +1358,7 @@ async def seed_builtin_knowledge_bases(
                 logger.info("Bound KB to agent '%s'", agent_row.name)
 
         # Remove stale built-in KB bindings
-        stale = [
-            kid
-            for kid in current_ids
-            if kid in all_builtin_kb_ids and kid not in desired_kb_ids
-        ]
+        stale = [kid for kid in current_ids if kid in all_builtin_kb_ids and kid not in desired_kb_ids]
         for kid in stale:
             current_ids.remove(kid)
             updated = True
@@ -1462,9 +1376,7 @@ async def seed_builtin_knowledge_bases(
 
             for doc_id in docs_to_process:
                 await enqueue_document_processing(doc_id)
-            logger.info(
-                "Enqueued %d seed document(s) for embedding", len(docs_to_process)
-            )
+            logger.info("Enqueued %d seed document(s) for embedding", len(docs_to_process))
         except Exception as e:
             logger.warning("Could not enqueue seed documents for embedding: %s", format_exception_message(e))
 
@@ -1532,9 +1444,7 @@ def _seed_skill_resource_files(skill_data: dict) -> dict[str, bytes]:
                 }
             )
         else:
-            logger.warning(
-                "Seed skill '%s' declares resources but %s does not exist.", slug, root
-            )
+            logger.warning("Seed skill '%s' declares resources but %s does not exist.", slug, root)
     for path, source in (skill_data.get("resource_files") or {}).items():
         seed_file = SEED_DATA_DIR / source
         if seed_file.is_file():
@@ -1570,9 +1480,7 @@ async def _sync_skill_resources(db: AsyncSession, skill: AgentSkill, skill_data:
     from app.services.skill_package_manager import sha256_hex
 
     wanted = _seed_skill_resource_files(skill_data)
-    result = await db.execute(
-        select(AgentSkillResource).where(AgentSkillResource.skill_id == skill.id)
-    )
+    result = await db.execute(select(AgentSkillResource).where(AgentSkillResource.skill_id == skill.id))
     existing = {row.path: row for row in result.scalars().all()}
     for path, row in existing.items():
         if path not in wanted:
@@ -1614,9 +1522,7 @@ def _sync_skill_fields(skill: AgentSkill, data: dict) -> None:
     skill.tags = data.get("tags", ["builtin"])
 
 
-async def seed_builtin_skills(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_skills(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed pre-packaged skills for the current platform mode.
 
     Skills are created with ``is_company_managed=True`` and the admin as
@@ -1630,9 +1536,7 @@ async def seed_builtin_skills(
     owner_id = await _resolve_seed_owner_id(db) if skills else None
 
     # Load existing built-in skills by slug tag
-    result = await db.execute(
-        select(AgentSkill).where(AgentSkill.is_company_managed.is_(True))
-    )
+    result = await db.execute(select(AgentSkill).where(AgentSkill.is_company_managed.is_(True)))
     all_managed: list[AgentSkill] = list(result.scalars().all())
 
     slug_to_skill: dict[str, AgentSkill] = {}
@@ -1666,9 +1570,7 @@ async def seed_builtin_skills(
                 existing.user_id = owner_id
             _sync_skill_fields(existing, skill_data)
             existing.tags = tags_with_slug
-            await version_skill_if_changed(
-                db, existing, author_id=None, commit_message="Built-in skill updated"
-            )
+            await version_skill_if_changed(db, existing, author_id=None, commit_message="Built-in skill updated")
             if _declares_resources(skill_data):
                 await _sync_skill_resources(db, existing, skill_data)
             continue
@@ -1687,9 +1589,7 @@ async def seed_builtin_skills(
         )
         db.add(skill)
         await db.flush()
-        await version_skill_if_changed(
-            db, skill, author_id=None, commit_message="Initial version"
-        )
+        await version_skill_if_changed(db, skill, author_id=None, commit_message="Initial version")
         if _declares_resources(skill_data):
             await _sync_skill_resources(db, skill, skill_data)
         slug_to_skill[slug] = skill
@@ -1709,9 +1609,7 @@ async def seed_builtin_skills(
 
         skill_id_str = str(skill_row.id)
         for agent_slug in agent_slugs:
-            agent_result = await db.execute(
-                select(Agent).where(Agent.slug == agent_slug)
-            )
+            agent_result = await db.execute(select(Agent).where(Agent.slug == agent_slug))
             agent_row = agent_result.scalar_one_or_none()
             if not agent_row:
                 continue
@@ -1720,9 +1618,7 @@ async def seed_builtin_skills(
             if skill_id_str not in current_ids:
                 current_ids.append(skill_id_str)
                 agent_row.skill_ids = current_ids
-                logger.info(
-                    "Bound skill '%s' to agent '%s'", skill_row.name, agent_row.name
-                )
+                logger.info("Bound skill '%s' to agent '%s'", skill_row.name, agent_row.name)
 
     await db.commit()
     if inserted:
@@ -1732,9 +1628,7 @@ async def seed_builtin_skills(
     return inserted
 
 
-async def seed_builtin_integrations(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_integrations(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed pre-packaged integrations in XTM One mode.
 
     Creates company-managed integrations with encrypted credentials on first
@@ -1775,9 +1669,7 @@ async def seed_builtin_integrations(
         return isinstance(tags, list) and "builtin" in tags
 
     # ── Phase 1: Remove stale builtin integrations ──
-    current_fingerprints = {
-        (d["provider"], d["name"]) for d in BUILTIN_INTEGRATIONS
-    }
+    current_fingerprints = {(d["provider"], d["name"]) for d in BUILTIN_INTEGRATIONS}
     stale_result = await db.execute(
         select(Integration).where(
             # access_restricted: bypass - startup seed of the built-in integrations, no acting user.
@@ -1788,9 +1680,7 @@ async def seed_builtin_integrations(
     removed = 0
     for integ in stale_result.scalars().all():
         if _tagged_builtin(integ.tags) and (integ.provider, integ.name) not in current_fingerprints:
-            logger.info(
-                "Removing stale built-in integration: %s (%s)", integ.name, integ.provider
-            )
+            logger.info("Removing stale built-in integration: %s (%s)", integ.name, integ.provider)
             await db.delete(integ)
             removed += 1
     if removed:
@@ -1847,9 +1737,8 @@ async def seed_builtin_integrations(
             integration.api_key_enc = encrypt_value(credentials["api_key"])
         if credentials.get("extra_config"):
             import json as _json
-            integration.extra_config_enc = encrypt_value(
-                _json.dumps(credentials["extra_config"])
-            )
+
+            integration.extra_config_enc = encrypt_value(_json.dumps(credentials["extra_config"]))
 
         # auth_type=none integrations are always connected (no credentials needed)
         if data.get("auth_type") == "none":
@@ -1907,16 +1796,14 @@ async def seed_builtin_integrations(
         for provider, ids in list(bindings.items()):
             expected_ids = expected_for_agent.get(provider, set())
             # Only remove builtin integration IDs that are stale
-            cleaned = [
-                iid for iid in ids
-                if iid not in all_builtin_ids or iid in expected_ids
-            ]
+            cleaned = [iid for iid in ids if iid not in all_builtin_ids or iid in expected_ids]
             if len(cleaned) != len(ids):
                 bindings[provider] = cleaned
                 changed = True
                 logger.info(
                     "Cleaned stale integration bindings for agent '%s' provider '%s'",
-                    slug, provider,
+                    slug,
+                    provider,
                 )
             # Remove empty provider keys
             if not cleaned:
@@ -2008,6 +1895,7 @@ _INTENT_DESCRIPTIONS: dict[str, str] = {
     "cti.stix_consumer": "Consume a STIX 2.1 bundle as the final step of an OpenCTI playbook (summarize, alert, post, dispatch)",
 }
 
+
 def _build_intent_bindings() -> list[dict]:
     """Auto-generate intent bindings from BUILTIN_AGENTS declarations.
 
@@ -2030,31 +1918,33 @@ def _build_intent_bindings() -> list[dict]:
             if isinstance(priority_config, dict):
                 # Per-vertical priorities
                 for vertical, priority in priority_config.items():
-                    bindings.append({
+                    bindings.append(
+                        {
+                            "intent_name": intent_name,
+                            "intent_description": _INTENT_DESCRIPTIONS.get(intent_name),
+                            "agent_slug": slug,
+                            "vertical": vertical,
+                            "priority": priority,
+                        }
+                    )
+            else:
+                # Scalar priority → no vertical scoping
+                bindings.append(
+                    {
                         "intent_name": intent_name,
                         "intent_description": _INTENT_DESCRIPTIONS.get(intent_name),
                         "agent_slug": slug,
-                        "vertical": vertical,
-                        "priority": priority,
-                    })
-            else:
-                # Scalar priority → no vertical scoping
-                bindings.append({
-                    "intent_name": intent_name,
-                    "intent_description": _INTENT_DESCRIPTIONS.get(intent_name),
-                    "agent_slug": slug,
-                    "vertical": None,
-                    "priority": priority_config,
-                })
+                        "vertical": None,
+                        "priority": priority_config,
+                    }
+                )
     return bindings
 
 
 BUILTIN_INTENT_BINDINGS: list[dict] = _build_intent_bindings()
 
 
-async def seed_builtin_intent_bindings(
-    db: AsyncSession, *, platform_mode: str = "copilot"
-) -> int:
+async def seed_builtin_intent_bindings(db: AsyncSession, *, platform_mode: str = "copilot") -> int:
     """Seed pre-packaged intent × agent bindings in XTM One mode.
 
     Ensures referenced intents, verticals, and binding rows exist.
@@ -2069,10 +1959,7 @@ async def seed_builtin_intent_bindings(
 
     # ── Phase 1: Remove stale builtin intent bindings ──
     # Collect current (intent_name, agent_slug, vertical) fingerprints
-    current_fingerprints = {
-        (e["intent_name"], e["agent_slug"], e.get("vertical"))
-        for e in BUILTIN_INTENT_BINDINGS
-    }
+    current_fingerprints = {(e["intent_name"], e["agent_slug"], e.get("vertical")) for e in BUILTIN_INTENT_BINDINGS}
 
     # Resolve builtin agent slugs → IDs
     builtin_slugs = {a["slug"] for a in BUILTIN_AGENTS}
@@ -2094,13 +1981,9 @@ async def seed_builtin_intent_bindings(
     removed_bindings = 0
     for binding in all_bindings_result.scalars().all():
         # Resolve intent name and agent slug for this binding
-        intent_res = await db.execute(
-            select(Intent.name).where(Intent.id == binding.intent_id)
-        )
+        intent_res = await db.execute(select(Intent.name).where(Intent.id == binding.intent_id))
         intent_name = intent_res.scalar_one_or_none()
-        agent_res = await db.execute(
-            select(Agent.slug).where(Agent.id == binding.agent_id)
-        )
+        agent_res = await db.execute(select(Agent.slug).where(Agent.id == binding.agent_id))
         agent_slug = agent_res.scalar_one_or_none()
         if not intent_name or not agent_slug:
             await db.delete(binding)
@@ -2109,7 +1992,9 @@ async def seed_builtin_intent_bindings(
         if (intent_name, agent_slug, binding.vertical) not in current_fingerprints:
             logger.info(
                 "Removing stale intent binding: %s → %s (vertical=%s)",
-                intent_name, agent_slug, binding.vertical or "all",
+                intent_name,
+                agent_slug,
+                binding.vertical or "all",
             )
             await db.delete(binding)
             removed_bindings += 1
@@ -2119,9 +2004,7 @@ async def seed_builtin_intent_bindings(
         all_intents_result = await db.execute(select(Intent))
         for intent in all_intents_result.scalars().all():
             binding_count = await db.execute(
-                select(IntentBinding.id).where(
-                    IntentBinding.intent_id == intent.id
-                ).limit(1)
+                select(IntentBinding.id).where(IntentBinding.intent_id == intent.id).limit(1)
             )
             if not binding_count.scalar_one_or_none():
                 logger.info("Removing orphaned intent: %s", intent.name)
@@ -2146,17 +2029,13 @@ async def seed_builtin_intent_bindings(
         priority = entry.get("priority", 0)
 
         # ── Ensure intent exists (race-safe ON CONFLICT upsert) ──
-        intent, intent_created = await get_or_create_intent(
-            db, intent_name, entry.get("intent_description")
-        )
+        intent, intent_created = await get_or_create_intent(db, intent_name, entry.get("intent_description"))
         if intent_created:
             logger.info("Created intent: %s", intent_name)
 
         # ── Ensure vertical exists (if specified) ──
         if vertical_name:
-            _, vertical_created = await get_or_create_vertical(
-                db, vertical_name, source="builtin"
-            )
+            _, vertical_created = await get_or_create_vertical(db, vertical_name, source="builtin")
             if vertical_created:
                 logger.info("Created vertical: %s", vertical_name)
 
@@ -2173,9 +2052,7 @@ async def seed_builtin_intent_bindings(
 
         # ── Ensure binding exists ──
         vertical_filter = (
-            IntentBinding.vertical == vertical_name
-            if vertical_name is not None
-            else IntentBinding.vertical.is_(None)
+            IntentBinding.vertical == vertical_name if vertical_name is not None else IntentBinding.vertical.is_(None)
         )
         binding_result = await db.execute(
             select(IntentBinding).where(
@@ -2202,7 +2079,10 @@ async def seed_builtin_intent_bindings(
                 await db.flush()
                 logger.info(
                     "Updated binding '%s' → '%s' (vertical=%s): priority=%d",
-                    agent_slug, intent_name, vertical_name or "all", priority,
+                    agent_slug,
+                    intent_name,
+                    vertical_name or "all",
+                    priority,
                 )
             continue
 

@@ -34,7 +34,11 @@ class _Db:
         if "asset_refs IS NULL" in sql:
             return SimpleNamespace(all=lambda: [])
         if "FROM video_projects" in sql:
-            return SimpleNamespace(all=lambda: [], scalars=lambda: SimpleNamespace(all=lambda: [], first=lambda: None), scalar_one=lambda: 0)
+            return SimpleNamespace(
+                all=lambda: [],
+                scalars=lambda: SimpleNamespace(all=lambda: [], first=lambda: None),
+                scalar_one=lambda: 0,
+            )
         if "status NOT IN" in sql:
             rows = list(self.running)
         elif "status IN" in sql:
@@ -54,12 +58,24 @@ def test_the_sweep_keeps_a_take_a_repair_is_made_from(monkeypatch):
     long_ago = now - timedelta(days=90)
     kept_file, other_file = uuid.uuid4(), uuid.uuid4()
     source = VideoTake(
-        id=uuid.UUID(SOURCE), name="Flow", status=JOB_READY, script={}, keep=False,
-        created_at=long_ago, last_used_at=long_ago, file_id=kept_file,
+        id=uuid.UUID(SOURCE),
+        name="Flow",
+        status=JOB_READY,
+        script={},
+        keep=False,
+        created_at=long_ago,
+        last_used_at=long_ago,
+        file_id=kept_file,
     )
     other = VideoTake(
-        id=uuid.uuid4(), name="Other", status=JOB_READY, script={}, keep=False,
-        created_at=long_ago, last_used_at=long_ago, file_id=other_file,
+        id=uuid.uuid4(),
+        name="Other",
+        status=JOB_READY,
+        script={},
+        keep=False,
+        created_at=long_ago,
+        last_used_at=long_ago,
+        file_id=other_file,
     )
     removed: list = []
 
@@ -208,11 +224,22 @@ def _tool_world(monkeypatch):
     from app.services.video_studio import jobs, projects
 
     source = SimpleNamespace(
-        id=uuid.UUID(SOURCE), status=JOB_READY, file_id=uuid.uuid4(), profile_id=None, name="Flow", script={},
-        last_used_at=None, owed_conversation_id=uuid.UUID(CONVERSATION),
+        id=uuid.UUID(SOURCE),
+        status=JOB_READY,
+        file_id=uuid.uuid4(),
+        profile_id=None,
+        name="Flow",
+        script={},
+        last_used_at=None,
+        owed_conversation_id=uuid.UUID(CONVERSATION),
     )
     repaired = SimpleNamespace(
-        id=uuid.uuid4(), status=JOB_FAILED, error="synthetic", profile_id=None, events=[], capture={},
+        id=uuid.uuid4(),
+        status=JOB_FAILED,
+        error="synthetic",
+        profile_id=None,
+        events=[],
+        capture={},
         contact_sheet_file_id=uuid.uuid4(),
     )
     seen = SimpleNamespace(told=[], sheets=[], queued=[])
@@ -272,7 +299,9 @@ def _repair(tool, **arguments):
     from app.tools.base import ToolCall
 
     _definitions, executor = tool.build_video_studio_tools(user_id=OWNER, conversation_id=CONVERSATION)
-    call = ToolCall(id="r1", name="get_video_recording", arguments={"recording_id": SOURCE, "repair": True, **arguments})
+    call = ToolCall(
+        id="r1", name="get_video_recording", arguments={"recording_id": SOURCE, "repair": True, **arguments}
+    )
     return asyncio.run(executor.execute_tool(call))
 
 

@@ -106,7 +106,9 @@ async def test_session_calls_share_the_workspace_with_stateless_calls():
     store = MemoryWorkspaceStore()
     workspace = _workspace(store)
     await _session_call("open('workspace/k.txt','w').write('from the kernel')", workspace)
-    stateless = await code_interpreter.execute_python("print(open('workspace/k.txt').read())", timeout=60, workspace=workspace)
+    stateless = await code_interpreter.execute_python(
+        "print(open('workspace/k.txt').read())", timeout=60, workspace=workspace
+    )
     assert stateless["stdout"].strip() == "from the kernel"
     await workspace.put_bytes("put.txt", b"from a tool")
     back = await _session_call("print(open('workspace/put.txt').read())", workspace)

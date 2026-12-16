@@ -275,8 +275,12 @@ def logo_file_ids(spec: object) -> list[str]:
             if kind == "logo_grid":
                 logos = _items(node.get("items"))
             elif kind == "logo_wall":
-                logos = [logo for group in _items(node.get("groups")) if isinstance(group, dict)
-                         for logo in _items(group.get("logos"))]
+                logos = [
+                    logo
+                    for group in _items(node.get("groups"))
+                    if isinstance(group, dict)
+                    for logo in _items(group.get("logos"))
+                ]
             elif kind in ("timeline", "positioning_map"):
                 logos = [item.get("logo_file_id") for item in _items(node.get("items")) if isinstance(item, dict)]
             elif kind == "formula":
@@ -456,6 +460,7 @@ def fill_description(block: str) -> str:
     bounded card stretch on ``numbered_cards`` - the one root whose cards, not
     its gaps, take the extra height (``measureCardRows`` in ``spread.ts``)."""
     return FILL_CARDS_DESCRIPTION if block == "numbered_cards" else FILL_ROWS_DESCRIPTION
+
 
 #: Bounds. Generous enough for a real deck, small enough that a runaway
 #: generation cannot produce an unusable artifact or an oversized JSON column.
@@ -909,9 +914,7 @@ TEMPLATE_HEROES: tuple[str, ...] = tuple(hero for hero in HERO_VARIANTS if hero 
 # is ONE palette colour used alone, named by its `theme_config` key or its
 # tone - so a brand whose gradient ends in a secondary colour can still open
 # on its primary alone (`accent`, or `gradient_from`).
-HeroTone = Literal[
-    "brand", "accent", "gradient_from", "gradient_to", "info", "success", "warning", "error", "muted"
-]
+HeroTone = Literal["brand", "accent", "gradient_from", "gradient_to", "info", "success", "warning", "error", "muted"]
 HERO_TONES: tuple[str, ...] = typing.get_args(HeroTone)
 # The scrim drawn between a slide's background image and its content,
 # in the slide's scheme: nothing, a soft wash, or a strong one.
@@ -1304,9 +1307,7 @@ class MetricBlock(MetricItem):
 class MetricsGridBlock(_Strict):
     type: Literal["metrics_grid"]
     items: Annotated[list[MetricItem], Field(min_length=1, max_length=MAX_GRID_ITEMS)]
-    columns: Literal[2, 3, 4] | None = Field(
-        default=None, description="omit for auto (min(items, 4))"
-    )
+    columns: Literal[2, 3, 4] | None = Field(default=None, description="omit for auto (min(items, 4))")
     density: Density = "normal"
     size: Size = Field(default="md", description=METRICS_GRID_SIZE_DESCRIPTION)
     variant: MetricVariant = Field(default="card", description=METRIC_VARIANT_DESCRIPTION)
@@ -1839,7 +1840,8 @@ class ChartBlock(_Strict):
         default=None, description='the unit of the right-hand axis, as unit is of the left-hand one ("x", "EUR")'
     )
     secondary_decimals: ChartDecimals | None = Field(
-        default=None, description="the decimals of the right-hand axis, as decimals is of the left-hand one (2 -> 1.27x)"
+        default=None,
+        description="the decimals of the right-hand axis, as decimals is of the left-hand one (2 -> 1.27x)",
     )
     secondary_unit_scale: ChartUnitScale | None = Field(
         default=None,
@@ -1849,9 +1851,12 @@ class ChartBlock(_Strict):
     secondary_target: Number | None = Field(
         default=None, description="a reference line read against the right-hand axis"
     )
-    y_min: Number | None = Field(default=None, description="the value axis' floor, zero or below; omit for the chart's own")
+    y_min: Number | None = Field(
+        default=None, description="the value axis' floor, zero or below; omit for the chart's own"
+    )
     y_max: Number | None = Field(
-        default=None, description="the value axis' top - raise it to give a line room over the bars; omit for the chart's own"
+        default=None,
+        description="the value axis' top - raise it to give a line room over the bars; omit for the chart's own",
     )
     secondary_y_min: Number | None = Field(
         default=None, description="as y_min, for the right-hand axis (below zero lifts its line over the bars)"
@@ -1995,8 +2000,7 @@ class ChartBlock(_Strict):
             with_kind = [index for index, item in enumerate(self.series) if item.kind is not None]
             if with_kind:
                 raise ValueError(
-                    f"series.{with_kind[0]}.kind only applies to a combo chart - "
-                    "drop it, or make the chart a combo."
+                    f"series.{with_kind[0]}.kind only applies to a combo chart - drop it, or make the chart a combo."
                 )
         if kind in MIRRORED_CHART_KINDS:
             self._settle_the_butterfly()
@@ -2024,7 +2028,9 @@ class ChartBlock(_Strict):
         elif kind not in {"bar", "area"} and self.stacked:
             raise ValueError(f"stacked only applies to bar / area charts, not {kind}.")
         if self.horizontal and kind in MIRRORED_CHART_KINDS:
-            raise ValueError("horizontal is a bar chart's switch - a butterfly's bars always run sideways from its spine; drop horizontal.")
+            raise ValueError(
+                "horizontal is a bar chart's switch - a butterfly's bars always run sideways from its spine; drop horizontal."
+            )
         if self.horizontal and kind not in {"bar", "stacked_bar"}:
             raise ValueError(f"horizontal only applies to bar / stacked_bar charts, not {kind}.")
         if self.goal_label is not None and self.target is None:
@@ -2217,9 +2223,7 @@ class ChartBlock(_Strict):
         axis' range: on an axis chart only, the low end under the high one, and
         never cutting off zero or a value the axis plots - a bar, a stack, a
         bridge level, a point, its target. The refusal names the value."""
-        pinned = {
-            name: getattr(self, name) for names in AXIS_RANGE_FIELDS.values() for name in names
-        }
+        pinned = {name: getattr(self, name) for names in AXIS_RANGE_FIELDS.values() for name in names}
         if self.kind in SINGLE_SERIES_CHART_KINDS | MAP_CHART_KINDS:
             named = [name for name, value in pinned.items() if value is not None]
             if named:
@@ -2241,9 +2245,7 @@ class ChartBlock(_Strict):
             if low is None and high is None:
                 continue
             if low is not None and high is not None and low >= high:
-                raise ValueError(
-                    f"{low_name} {_plain_number(low)} must be under {high_name} {_plain_number(high)}."
-                )
+                raise ValueError(f"{low_name} {_plain_number(low)} must be under {high_name} {_plain_number(high)}.")
             named = (
                 "the right-hand axis" if axis == "secondary" else "the left-hand axis" if two_axes else "the value axis"
             )
@@ -2292,7 +2294,9 @@ class ChartBlock(_Strict):
                 reached.append((float(sum(v for v in column if v < 0)), where))
         else:
             for index, item in indexed:
-                reached.extend((float(value), f"series.{index}.values.{category}") for category, value in enumerate(item.values))
+                reached.extend(
+                    (float(value), f"series.{index}.values.{category}") for category, value in enumerate(item.values)
+                )
         target = self.secondary_target if axis == "secondary" else self.target
         if target is not None:
             reached.append((float(target), "secondary_target" if axis == "secondary" else "target"))
@@ -2390,9 +2394,7 @@ class TimelineItem(_Strict):
 
 class TimelineBlock(_Strict):
     type: Literal["timeline"]
-    items: Annotated[
-        list[TimelineItem], Field(min_length=2, max_length=MAX_TIMELINE_ITEMS)
-    ]
+    items: Annotated[list[TimelineItem], Field(min_length=2, max_length=MAX_TIMELINE_ITEMS)]
     style: TimelineStyle = Field(
         default="phases",
         description="phases = horizontal nodes, events = vertical dated list",
@@ -2428,9 +2430,7 @@ class SectionHeaderBlock(_Strict):
 
 class ImageBlock(_Strict):
     type: Literal["image"]
-    file_id: RequiredFileId = Field(
-        description="platform file id (template asset or generated file)"
-    )
+    file_id: RequiredFileId = Field(description="platform file id (template asset or generated file)")
     alt: str | None = Field(default=None, max_length=MAX_TITLE_CHARS)
     fit: Literal["contain", "cover"] = "contain"
     size: MediaSize = "md"
@@ -2741,9 +2741,7 @@ class LogoWallBlock(_Strict):
     """
 
     type: Literal["logo_wall"]
-    groups: Annotated[
-        list[LogoWallGroup], Field(min_length=1, max_length=MAX_LOGO_WALL_GROUPS)
-    ]
+    groups: Annotated[list[LogoWallGroup], Field(min_length=1, max_length=MAX_LOGO_WALL_GROUPS)]
     columns: Literal[1, 2, 3] | None = Field(
         default=None, description="cards per row; omit for auto (<= 3, 2 x 2 for 4)"
     )
@@ -2837,12 +2835,8 @@ class FormulaBlock(_Strict):
     """
 
     type: Literal["formula"]
-    terms: Annotated[
-        list[FormulaTerm], Field(min_length=MIN_FORMULA_TERMS, max_length=MAX_FORMULA_TERMS)
-    ]
-    operators: list[FormulaOperator] | None = Field(
-        default=None, description="one per gap; omit for + ... + ="
-    )
+    terms: Annotated[list[FormulaTerm], Field(min_length=MIN_FORMULA_TERMS, max_length=MAX_FORMULA_TERMS)]
+    operators: list[FormulaOperator] | None = Field(default=None, description="one per gap; omit for + ... + =")
     align: FormulaAlign = Field(default="center", description="a card's mark, title and subtitle")
     fill: bool = Field(default=False, description="the cards take the height left")
 
@@ -2910,9 +2904,7 @@ class ConfigCardsBlock(_Strict):
     """2-4 configuration cards side by side: stacked logo rows, each with a status chip."""
 
     type: Literal["config_cards"]
-    cards: Annotated[
-        list[ConfigCard], Field(min_length=MIN_CONFIG_CARDS, max_length=MAX_CONFIG_CARDS)
-    ]
+    cards: Annotated[list[ConfigCard], Field(min_length=MIN_CONFIG_CARDS, max_length=MAX_CONFIG_CARDS)]
     heading: Label | None = Field(
         default=None, description="a label over the cards with a rule, e.g. Example configurations"
     )
@@ -3170,11 +3162,7 @@ def check_diagram_source(value: str) -> str:
             "script tags or event-handler attributes — plain Mermaid syntax only."
         )
     first_line = next(
-        (
-            line.strip()
-            for line in value.splitlines()
-            if line.strip() and not line.strip().startswith("%%")
-        ),
+        (line.strip() for line in value.splitlines() if line.strip() and not line.strip().startswith("%%")),
         "",
     )
     head = first_line.split(maxsplit=1)[0].lower().rstrip(":") if first_line else ""
@@ -3253,9 +3241,7 @@ class ArchitectureNode(_Strict):
             "so the label stays vertically centred (two ghost cards on one row then align)"
         ),
     )
-    shape: NodeShape = Field(
-        default="card", description="circle = a hub; pill = a compact band or actor"
-    )
+    shape: NodeShape = Field(default="card", description="circle = a hub; pill = a compact band or actor")
     tone: Tone | None = Field(
         default=None,
         description="border, icon and glow colour; default: accent for a core node, neutral otherwise",
@@ -3283,9 +3269,7 @@ class ArchitectureNode(_Strict):
     )
     row: GridIndex = Field(description="grid row, 1 = top (1-6)")
     col: GridIndex = Field(description="grid column, 1 = left (1-6)")
-    col_span: GridIndex = Field(
-        default=1, description="columns spanned: a band across the top, a bus along the bottom"
-    )
+    col_span: GridIndex = Field(default=1, description="columns spanned: a band across the top, a bus along the bottom")
 
     @model_validator(mode="after")
     def _shape_fits_content(self) -> ArchitectureNode:
@@ -3312,7 +3296,9 @@ class ArchitectureNode(_Strict):
             if not self.icon:
                 raise ValueError("icon_tile: false needs an icon to draw inline - set icon, or leave icon_tile out.")
             if self.shape != "card":
-                raise ValueError("icon_tile applies to a card: a pill or a circle draws its icon without a tile already.")
+                raise ValueError(
+                    "icon_tile applies to a card: a pill or a circle draws its icon without a tile already."
+                )
         return self
 
 
@@ -3321,9 +3307,7 @@ class ArchitectureNode(_Strict):
 #: order by :func:`resolve_zone_ref` (mirrored by ``resolveZoneRef`` in
 #: ``blocks/architecture-layout.ts``).
 ZONE_REF_PREFIX = "zone:"
-EdgeEnd = Annotated[
-    str, Field(min_length=1, max_length=len(ZONE_REF_PREFIX) + MAX_ARCHITECTURE_LABEL_CHARS)
-]
+EdgeEnd = Annotated[str, Field(min_length=1, max_length=len(ZONE_REF_PREFIX) + MAX_ARCHITECTURE_LABEL_CHARS)]
 Lane = Annotated[int, Field(ge=1, le=MAX_ARCHITECTURE_LANE)]
 
 
@@ -3349,22 +3333,17 @@ class ArchitectureEdge(_Strict):
             "each at one height on both nodes (lane 1 top / left)"
         ),
     )
-    label: NodeLabel | None = Field(
-        default=None, description="what flows, 1-3 words: 'Threat data', 'Findings'"
-    )
+    label: NodeLabel | None = Field(default=None, description="what flows, 1-3 words: 'Threat data', 'Findings'")
     arrows: EdgeArrows = Field(
         default="end",
         description="end = source -> target; both = an exchange; none = a tie with no direction",
     )
     dashed: bool = Field(default=False, description="optional, planned or asynchronous")
-    tone: Tone | None = Field(
-        default=None, description="default: accent for arrows, muted for a tie with no arrows"
-    )
+    tone: Tone | None = Field(default=None, description="default: accent for arrows, muted for a tie with no arrows")
     route: EdgeRoute = Field(
         default="auto",
         description=(
-            "auto = straight to or from a core node when nothing is in the way and no side is pinned, "
-            "elbows otherwise"
+            "auto = straight to or from a core node when nothing is in the way and no side is pinned, elbows otherwise"
         ),
     )
 
@@ -3449,9 +3428,7 @@ def resolve_zone_ref(ref: str, zones: Sequence[ArchitectureZone]) -> list[int]:
 
 class ArchitectureLegendItem(_Strict):
     label: NodeLabel
-    marker: LegendMarker = Field(
-        default="arrow", description="the symbol drawn before the label"
-    )
+    marker: LegendMarker = Field(default="arrow", description="the symbol drawn before the label")
     tone: Tone | None = None
 
 
@@ -3459,18 +3436,18 @@ class ArchitectureBlock(_Strict):
     """A native architecture / ecosystem diagram — nodes on a grid, labeled edges, zones — drawn as vector graphics in the deck's palette and fonts (no Mermaid)."""
 
     type: Literal["architecture"]
-    nodes: Annotated[
-        list[ArchitectureNode], Field(min_length=2, max_length=MAX_ARCHITECTURE_NODES)
-    ] = Field(description="every node has its own grid cells; the grid is as large as the nodes make it")
+    nodes: Annotated[list[ArchitectureNode], Field(min_length=2, max_length=MAX_ARCHITECTURE_NODES)] = Field(
+        description="every node has its own grid cells; the grid is as large as the nodes make it"
+    )
     edges: Annotated[list[ArchitectureEdge], Field(max_length=MAX_ARCHITECTURE_EDGES)] = Field(
         default_factory=list, description="one entry per direction; the renderer routes them"
     )
     zones: Annotated[list[ArchitectureZone], Field(max_length=MAX_ARCHITECTURE_ZONES)] = Field(
         default_factory=list, description="panels behind the nodes they cover; zones never overlap"
     )
-    legend: Annotated[
-        list[ArchitectureLegendItem], Field(max_length=MAX_ARCHITECTURE_LEGEND_ITEMS)
-    ] = Field(default_factory=list, description="what the arrow styles and tones mean")
+    legend: Annotated[list[ArchitectureLegendItem], Field(max_length=MAX_ARCHITECTURE_LEGEND_ITEMS)] = Field(
+        default_factory=list, description="what the arrow styles and tones mean"
+    )
     caption: Markup | None = None
     size: MediaSize = "md"
     fill: bool = False
@@ -3565,16 +3542,12 @@ class ArchitectureBlock(_Strict):
             cells = zone.cells()
             if zone.row + zone.row_span - 1 > rows or zone.col + zone.col_span - 1 > cols:
                 raise ValueError(
-                    f"{zone.named(index)} runs past the grid the nodes define "
-                    f"({rows} rows x {cols} columns)."
+                    f"{zone.named(index)} runs past the grid the nodes define ({rows} rows x {cols} columns)."
                 )
             # A zone may span empty cells (a panel around a core with free
             # corners is the usual shape) but must group at least one node ...
             if not cells & occupied.keys():
-                raise ValueError(
-                    f"{zone.named(index)} covers no node: a zone is drawn behind "
-                    "the nodes it groups."
-                )
+                raise ValueError(f"{zone.named(index)} covers no node: a zone is drawn behind the nodes it groups.")
             # ... and take every node it touches whole: a panel border drawn
             # through the middle of a spanning band cannot be read either way.
             for node in self.nodes:
@@ -3607,10 +3580,7 @@ class ArchitectureBlock(_Strict):
         zoned: set[tuple[int, int]] = set().union(*(zone.cells() for zone in self.zones))
         for node in self.nodes:
             if node.id not in connected and not node_cells[node.id] & zoned:
-                raise ValueError(
-                    f"node {node.id!r} has no edge and sits in no zone: connect it, group it, "
-                    "or drop it."
-                )
+                raise ValueError(f"node {node.id!r} has no edge and sits in no zone: connect it, group it, or drop it.")
         return self
 
     def _zone_end(self, index: int, end: str, ref: str) -> int:
@@ -3721,8 +3691,7 @@ class OrgChartNode(_Strict):
         if self.kind in _ORG_NAMELESS_KINDS:
             if self.name:
                 raise ValueError(
-                    f"node {node} ({self.kind}) has no one in it yet: drop the name and put the seat's title "
-                    "in role."
+                    f"node {node} ({self.kind}) has no one in it yet: drop the name and put the seat's title in role."
                 )
             if self.photo_file_id:
                 raise ValueError(f"node {node} ({self.kind}) has no one in it yet, so no photo.")
@@ -3792,7 +3761,8 @@ class OrgChartBlock(_Strict):
     )
     orientation: OrgOrientation = Field(default="top_down", description="radial = a leadership wheel around the root")
     style: OrgChartStyle = Field(
-        default="cards", description="hybrid = people as cards over their teams as bubbles; bubbles = every seat a circle"
+        default="cards",
+        description="hybrid = people as cards over their teams as bubbles; bubbles = every seat a circle",
     )
     depth_limit: OrgDepth | None = Field(
         default=None, description="levels drawn, the root as 1; deeper seats roll up into a '+N' on the last drawn"
@@ -3804,7 +3774,8 @@ class OrgChartBlock(_Strict):
         default_factory=list, description="ids whose reports stay open whatever collapses"
     )
     show_counts: bool = Field(
-        default=False, description="the roll-up headcount under each manager, computed from the tree (+N open / +N planned)"
+        default=False,
+        description="the roll-up headcount under each manager, computed from the tree (+N open / +N planned)",
     )
     count_mode: OrgCountMode = Field(
         default="current", description="current = filled seats; target = with open and planned; both = '14 -> 47'"
@@ -4359,9 +4330,7 @@ class ComparisonSideBlock(_Strict):
     label: Markup
     icon: Icon | None = None
     tone: Tone | None = Field(default=None, description="default: left muted, right accent")
-    blocks: Annotated[
-        list[AtomicBlock], Field(min_length=1, max_length=MAX_BLOCKS_PER_CONTAINER)
-    ]
+    blocks: Annotated[list[AtomicBlock], Field(min_length=1, max_length=MAX_BLOCKS_PER_CONTAINER)]
 
 
 class ComparisonBlock(_Strict):
@@ -4488,9 +4457,7 @@ assert set(_BLOCK_MODELS_BY_TAG) == set(BLOCK_TYPES), (  # noqa: S101 - import-t
     set(_BLOCK_MODELS_BY_TAG) ^ set(BLOCK_TYPES)
 )
 #: Catalog order (``BLOCK_TYPES``) — what the reference and the seed list.
-_BLOCK_MODELS: dict[str, type[BaseModel]] = {
-    block: _BLOCK_MODELS_BY_TAG[block] for block in BLOCK_TYPES
-}
+_BLOCK_MODELS: dict[str, type[BaseModel]] = {block: _BLOCK_MODELS_BY_TAG[block] for block in BLOCK_TYPES}
 # Every grid block listed as taking ``fill`` carries the field, with
 # the wording its renderer keeps (the bounded row spread; the card stretch on
 # ``numbered_cards``), and off by default - the list is what the
@@ -4532,8 +4499,8 @@ class Chrome(_Strict):
     )
     show_footer: bool = Field(default=True, description="footer bar on content slides")
     show_slide_numbers: bool = True
-    event_label: Annotated[str, Field(min_length=1, max_length=MAX_LABEL_CHARS)] | None = (
-        Field(default=None, description='e.g. "All Hands - Sept 2026"')
+    event_label: Annotated[str, Field(min_length=1, max_length=MAX_LABEL_CHARS)] | None = Field(
+        default=None, description='e.g. "All Hands - Sept 2026"'
     )
     footer_text: Annotated[str, Field(min_length=1, max_length=MAX_LABEL_CHARS)] | None = (
         # The v1 footer draws the event label and this text only. A deck whose
@@ -4550,7 +4517,7 @@ class Chrome(_Strict):
     #: absent.
     fields: dict[str, str] | None = Field(
         default=None,
-        description="template header/footer variables by key, e.g. {\"classification\": \"Confidential\"}",
+        description='template header/footer variables by key, e.g. {"classification": "Confidential"}',
     )
 
     @field_validator("fields", mode="before")
@@ -4597,17 +4564,13 @@ class _SlideBase(_Strict):
 
     #: Stable identity, assigned by the server when omitted. Keep it
     #: when re-submitting a deck so unchanged slides keep their React key.
-    id: SlideId | None = Field(
-        default=None, description="server-assigned; keep it when editing an existing slide"
-    )
+    id: SlideId | None = Field(default=None, description="server-assigned; keep it when editing an existing slide")
     #: Speaker notes: what the presenter says over the slide. Shown in the
     #: native speaker view (S key) and the notes handout, written as plain
     #: text into the PowerPoint notes pane; never rendered on the slide.
     #: Deliberately NOT markup-validated - a stray ``*`` in something only the
     #: presenter reads must never refuse a deck (``presentation_notes``).
-    notes: str | None = Field(
-        default=None, max_length=MAX_NOTES_CHARS, description="speaker notes"
-    )
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_CHARS, description="speaker notes")
     background_image_file_id: FileId
     #: The colour scheme THIS slide is read in. ``None`` inherits the
     #: deck theme - today's rendering, byte for byte. A value renders the slide
@@ -4778,8 +4741,8 @@ class TitleSlide(_SlideBase):
             "photo_file_id}} - a keynote's one, a co-presented talk's two, a panel's three or four"
         ),
     )
-    icon_strip: Annotated[list[Icon], Field(default_factory=list, max_length=MAX_ICON_STRIP)] = (
-        Field(description="decorative row of icons under the headline")
+    icon_strip: Annotated[list[Icon], Field(default_factory=list, max_length=MAX_ICON_STRIP)] = Field(
+        description="decorative row of icons under the headline"
     )
     align: Literal["start", "center"] = "start"
     #: The cover's backdrop, drawn in the slide's resolved scheme:
@@ -4922,17 +4885,13 @@ class AgendaSlide(_SlideBase):
     @model_validator(mode="after")
     def _current_in_range(self) -> AgendaSlide:
         if self.current is not None and self.current > len(self.items):
-            raise ValueError(
-                f"current={self.current} but the agenda has {len(self.items)} item(s)."
-            )
+            raise ValueError(f"current={self.current} but the agenda has {len(self.items)} item(s).")
         return self
 
     @model_validator(mode="after")
     def _grid_holds_full_rows(self) -> AgendaSlide:
         count = len(self.items)
-        if self.columns == AGENDA_GRID_COLUMNS and not (
-            AGENDA_GRID_MIN_ITEMS <= count <= AGENDA_GRID_MAX_ITEMS
-        ):
+        if self.columns == AGENDA_GRID_COLUMNS and not (AGENDA_GRID_MIN_ITEMS <= count <= AGENDA_GRID_MAX_ITEMS):
             raise ValueError(
                 f"columns={AGENDA_GRID_COLUMNS} needs {AGENDA_GRID_MIN_ITEMS} to "
                 f"{AGENDA_GRID_MAX_ITEMS} items (this agenda has {count}); "
@@ -4967,22 +4926,18 @@ class ContentSlide(_SlideBase):
     layout: Literal["content"]
     title: TitleMarkup | None = None
     subtitle: Markup | None = None
-    blocks: Annotated[
-        list[Block], Field(default_factory=list, max_length=MAX_BLOCKS_PER_SLIDE)
-    ] = Field(description="single-flow body; use EITHER blocks OR columns")
+    blocks: Annotated[list[Block], Field(default_factory=list, max_length=MAX_BLOCKS_PER_SLIDE)] = Field(
+        description="single-flow body; use EITHER blocks OR columns"
+    )
     columns: (
         Annotated[
-            list[
-                Annotated[list[LeafBlock], Field(min_length=1, max_length=MAX_BLOCKS_PER_COLUMN)]
-            ],
+            list[Annotated[list[LeafBlock], Field(min_length=1, max_length=MAX_BLOCKS_PER_COLUMN)]],
             Field(min_length=2, max_length=3),
         ]
         | None
     ) = Field(default=None, description="2-3 columns of leaf blocks")
     ratio: Ratio = Field(default="equal", description="wide_* needs exactly 2 columns")
-    vertical_align: VAlign = Field(
-        default="start", description="stretch = equal-height columns"
-    )
+    vertical_align: VAlign = Field(default="start", description="stretch = equal-height columns")
     distribute: bool = Field(
         default=False,
         description=(
@@ -4993,9 +4948,7 @@ class ContentSlide(_SlideBase):
     )
     equal_height: bool = False
     equal_rows: bool = Field(default=False, description=EQUAL_ROWS_DESCRIPTION)
-    footer_block: LeafBlock | None = Field(
-        default=None, description="one block pinned at the bottom"
-    )
+    footer_block: LeafBlock | None = Field(default=None, description="one block pinned at the bottom")
     hide_footer: bool = Field(default=False, description="hide the chrome footer here")
     #: Bento grid (spec 3.7): the blocks are the cells of a grid that
     #: fills the body, the first image block the large cell.
@@ -5051,7 +5004,13 @@ class TakeawaysSlide(_SlideBase):
 #: org chart (a team's headcount beside its numbers) - not prose, not a
 #: callout; a dashboard that needs a paragraph is a ``content`` slide with a
 #: ``chart`` block in its columns.
-_PANEL_BLOCK_MODELS: tuple[type[BaseModel], ...] = (ChartBlock, TableBlock, MetricBlock, MetricsGridBlock, OrgChartBlock)
+_PANEL_BLOCK_MODELS: tuple[type[BaseModel], ...] = (
+    ChartBlock,
+    TableBlock,
+    MetricBlock,
+    MetricsGridBlock,
+    OrgChartBlock,
+)
 PANEL_BLOCK_TYPES: tuple[str, ...] = tuple(
     typing.get_args(model.model_fields["type"].annotation)[0] for model in _PANEL_BLOCK_MODELS
 )
@@ -5526,10 +5485,7 @@ def validate_spec(payload: object, *, slide_cap: int = DEFAULT_SLIDE_CAP) -> dic
     the ceiling, which the model enforces regardless.
     """
     if not isinstance(payload, dict):
-        raise PresentationSpecError(
-            "The presentation spec must be a JSON object with a 'title' and a "
-            "'slides' array."
-        )
+        raise PresentationSpecError("The presentation spec must be a JSON object with a 'title' and a 'slides' array.")
     try:
         spec = PresentationSpec.model_validate(payload)
     except ValidationError as exc:
@@ -5540,7 +5496,7 @@ def validate_spec(payload: object, *, slide_cap: int = DEFAULT_SLIDE_CAP) -> dic
             f"{_format_errors(problems, total)}\n"
             f"Allowed slide layouts: {', '.join(SLIDE_LAYOUTS)}. Allowed block "
             f"types: {', '.join(BLOCK_TYPES)}. Each accepts a fixed set of keys "
-            "— get_presentation(reference=\"agenda,table\") reads them, "
+            '— get_presentation(reference="agenda,table") reads them, '
             "naming the layouts or blocks to read.",
             problems=problems,
             total=total,
@@ -5558,8 +5514,7 @@ def validate_spec(payload: object, *, slide_cap: int = DEFAULT_SLIDE_CAP) -> dic
             layout=None,
             blocks=(),
             message=(
-                f"at most {cap} {units} for this {whole_noun(data)}, got {count}; "
-                f"{slide_cap_hint(cap, units=units)}"
+                f"at most {cap} {units} for this {whole_noun(data)}, got {count}; {slide_cap_hint(cap, units=units)}"
             ),
         )
         raise PresentationSpecError(
@@ -5584,17 +5539,13 @@ def layout_catalog() -> dict[str, list[str]]:
     document a field the validator rejects.
     """
     return {
-        layout: [name for name in model.model_fields if name != "layout"]
-        for layout, model in _LAYOUT_MODELS.items()
+        layout: [name for name in model.model_fields if name != "layout"] for layout, model in _LAYOUT_MODELS.items()
     }
 
 
 def block_catalog() -> dict[str, list[str]]:
     """Map each block type to the field names it accepts (same contract)."""
-    return {
-        block: [name for name in model.model_fields if name != "type"]
-        for block, model in _BLOCK_MODELS.items()
-    }
+    return {block: [name for name in model.model_fields if name != "type"] for block, model in _BLOCK_MODELS.items()}
 
 
 # ── Agent-facing reference, derived from the models ──────────────────────────
@@ -5662,9 +5613,7 @@ def _type_label(annotation: Any, metadata: list[Any], defs: dict[str, type[BaseM
         for alias, alias_type in _ENUM_ALIASES.items():
             if typing.get_args(alias_type) == typing.get_args(annotation):
                 return alias
-        return "|".join(
-            f'"{v}"' if isinstance(v, str) else str(v) for v in typing.get_args(annotation)
-        )
+        return "|".join(f'"{v}"' if isinstance(v, str) else str(v) for v in typing.get_args(annotation))
     if origin is Annotated:
         inner, *extra = typing.get_args(annotation)
         return _type_label(inner, [*metadata, *extra], defs)
@@ -5724,11 +5673,7 @@ def _describe_field(name: str, info: FieldInfo, defs: dict[str, type[BaseModel]]
 
 
 def _describe_model(model: type[BaseModel], skip: tuple[str, ...], defs: dict) -> str:
-    return ", ".join(
-        _describe_field(name, info, defs)
-        for name, info in model.model_fields.items()
-        if name not in skip
-    )
+    return ", ".join(_describe_field(name, info, defs) for name, info in model.model_fields.items() if name not in skip)
 
 
 def spec_reference() -> str:
@@ -5744,13 +5689,9 @@ def spec_reference() -> str:
     defs: dict[str, type[BaseModel]] = {}
     shared = tuple(name for name in _SlideBase.model_fields)
     layout_lines = [
-        f"- {layout}: {_describe_model(model, ('layout', *shared), defs)}"
-        for layout, model in _LAYOUT_MODELS.items()
+        f"- {layout}: {_describe_model(model, ('layout', *shared), defs)}" for layout, model in _LAYOUT_MODELS.items()
     ]
-    block_lines = [
-        f"- {block}: {_describe_model(model, ('type',), defs)}"
-        for block, model in _BLOCK_MODELS.items()
-    ]
+    block_lines = [f"- {block}: {_describe_model(model, ('type',), defs)}" for block, model in _BLOCK_MODELS.items()]
     # Referenced models, transitively (describing one may pull in another).
     type_lines: list[str] = []
     described: set[str] = set()
@@ -5766,10 +5707,10 @@ def spec_reference() -> str:
     ]
     shared_desc = _describe_model(_SlideBase, (), {})
     return (
-        "SLIDE LAYOUTS (each slide: {\"layout\": ID, ...}; every layout also "
+        'SLIDE LAYOUTS (each slide: {"layout": ID, ...}; every layout also '
         f"accepts {shared_desc}):\n"
         + "\n".join(layout_lines)
-        + "\n\nBLOCKS (each: {\"type\": ID, ...}; Block = any block, LeafBlock = any "
+        + '\n\nBLOCKS (each: {"type": ID, ...}; Block = any block, LeafBlock = any '
         "except columns, AtomicBlock = any except columns/callout/comparison, "
         f"PanelBlock = {'/'.join(PANEL_BLOCK_TYPES)}):\n"
         + "\n".join(block_lines)

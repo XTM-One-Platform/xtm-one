@@ -166,18 +166,12 @@ class MemoryChainContext:
     chain_depth: int
 
 
-_memory_chain: ContextVar[MemoryChainContext | None] = ContextVar(
-    "memory_event_chain", default=None
-)
+_memory_chain: ContextVar[MemoryChainContext | None] = ContextVar("memory_event_chain", default=None)
 
 
-def set_memory_chain_context(
-    flow_id: uuid.UUID | None, chain_depth: int
-) -> Token:
+def set_memory_chain_context(flow_id: uuid.UUID | None, chain_depth: int) -> Token:
     """Bind the running flow to memory writes made under it. Returns the reset token."""
-    return _memory_chain.set(
-        MemoryChainContext(flow_id=flow_id, chain_depth=max(0, int(chain_depth)))
-    )
+    return _memory_chain.set(MemoryChainContext(flow_id=flow_id, chain_depth=max(0, int(chain_depth))))
 
 
 def reset_memory_chain_context(token: Token) -> None:
@@ -238,10 +232,7 @@ async def ensure_memory_event_types(db: AsyncSession) -> None:
             FlowEventType(
                 user_id=None,
                 name=spec["name"],
-                description=(
-                    "Builtin memory event — emitted by the platform after a "
-                    "durable memory write."
-                ),
+                description=("Builtin memory event — emitted by the platform after a durable memory write."),
                 fields=spec["fields"],
                 is_company_managed=True,
             )
@@ -253,11 +244,7 @@ async def _load_type(db: AsyncSession, name: str) -> FlowEventType | None:
     from app.models.flow_event import FlowEventType
 
     return (
-        await db.execute(
-            select(FlowEventType).where(
-                FlowEventType.name == name, FlowEventType.user_id.is_(None)
-            )
-        )
+        await db.execute(select(FlowEventType).where(FlowEventType.name == name, FlowEventType.user_id.is_(None)))
     ).scalar_one_or_none()
 
 
@@ -334,13 +321,10 @@ async def emit_memory_persisted(db: AsyncSession, entry: AgentMemoryEntry) -> No
 
     # The type is admin-editable: coerce against its CURRENT declaration so
     # listeners never receive fields the signature does not promise.
-    payload, errors = coerce_event_fields(
-        list(event_type.fields or []), memory_event_payload(entry)
-    )
+    payload, errors = coerce_event_fields(list(event_type.fields or []), memory_event_payload(entry))
     if errors:
         logger.warning(
-            "Memory event skipped — payload no longer matches the edited "
-            "'%s' declaration: %s",
+            "Memory event skipped — payload no longer matches the edited '%s' declaration: %s",
             event_type.name,
             errors,
         )
@@ -369,9 +353,7 @@ async def emit_memory_persisted(db: AsyncSession, entry: AgentMemoryEntry) -> No
     await _delete_superseded(db, event_type.id, result.event)
 
 
-async def _delete_superseded(
-    db: AsyncSession, event_type_id: uuid.UUID, newest: FlowEvent
-) -> int:
+async def _delete_superseded(db: AsyncSession, event_type_id: uuid.UUID, newest: FlowEvent) -> int:
     """Drop this memory's older emissions now that a newer one exists.
 
     One memory entry emits again every time it is rewritten — the consolidated

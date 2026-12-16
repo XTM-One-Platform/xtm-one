@@ -130,7 +130,13 @@ OWNER = str(uuid.uuid4())
 PR = {"repo": "o/r", "kind": "pull_request", "number": 7, "release_on": "merged_or_closed"}
 ISSUE = {"repo": "o/r", "kind": "issue", "number": 8, "release_on": "closed"}
 DEPLOY = {"repo": "o/r", "kind": "deployment", "number": 7, "release_on": "deployed"}
-RUN = {"repo": "o/r", "kind": "workflow_run", "workflow": "deploy.yml", "after": "2026-11-21T00:00:00Z", "release_on": "succeeded"}
+RUN = {
+    "repo": "o/r",
+    "kind": "workflow_run",
+    "workflow": "deploy.yml",
+    "after": "2026-11-21T00:00:00Z",
+    "release_on": "succeeded",
+}
 
 
 def _blocked(**fields) -> dict:
@@ -154,7 +160,9 @@ def test_an_item_waiting_for_references_waits_and_is_never_not_picked_up():
 def test_an_item_waiting_for_a_person_waits_for_the_answer():
     """#861: the decision card reopens it; alone or with items and references."""
     assert pickup_state(_blocked(needs_human=True), [], NOW) == "waiting_for_person"
-    assert pickup_state(_blocked(needs_human=True, blocked_on=[A], blocked_on_refs=[PR]), [], NOW) == "waiting_for_person"
+    assert (
+        pickup_state(_blocked(needs_human=True, blocked_on=[A], blocked_on_refs=[PR]), [], NOW) == "waiting_for_person"
+    )
 
 
 def test_a_legacy_reason_only_item_stays_blocked():

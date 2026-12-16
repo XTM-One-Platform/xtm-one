@@ -142,18 +142,14 @@ async def test_advisory_requires_a_filter(monkeypatch):
     assert "at least one filter" in await handlers["query_vulncheck_advisory"]()
     # Whitespace-only inputs are stripped BEFORE the truthiness check, so they
     # can neither satisfy the guard nor be sent as empty-string filters.
-    assert "at least one filter" in await handlers["query_vulncheck_advisory"](
-        vendor="   ", product=" \t"
-    )
+    assert "at least one filter" in await handlers["query_vulncheck_advisory"](vendor="   ", product=" \t")
 
 
 @pytest.mark.asyncio
 async def test_query_index_drops_whitespace_only_filters(monkeypatch):
     captured = _capture(monkeypatch, {"data": []})
     handlers, _ = _build()
-    await handlers["query_vulncheck_index"](
-        index="exploits", alias="   ", threat_actor=" ", cursor="  "
-    )
+    await handlers["query_vulncheck_index"](index="exploits", alias="   ", threat_actor=" ", cursor="  ")
     assert "alias" not in captured["params"]
     assert "threat_actor" not in captured["params"]
     # A whitespace-only cursor counts as absent -> first-page request.
@@ -212,9 +208,7 @@ async def test_lookup_cve_falls_back_to_community_index(monkeypatch):
                             "id": "CVE-2024-3400",
                             "descriptions": [{"lang": "en", "value": "PAN-OS bug"}],
                             "metrics": {
-                                "cvssMetricV31": [
-                                    {"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL"}}
-                                ]
+                                "cvssMetricV31": [{"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL"}}]
                             },
                         }
                     ]
@@ -346,9 +340,7 @@ async def test_ip_intel_validates_window_and_detection_id(monkeypatch):
 
     monkeypatch.setattr(vulncheck, "safe_request", _must_not_call)
     handlers, _ = _build()
-    assert "window must be one of" in await handlers["lookup_vulncheck_ip_intel"](
-        window="7d"
-    )
+    assert "window must be one of" in await handlers["lookup_vulncheck_ip_intel"](window="7d")
     assert "detection_id must be one of" in await handlers["lookup_vulncheck_ip_intel"](
         window="3d", detection_id="beacon"
     )
@@ -373,9 +365,7 @@ async def test_ip_intel_targets_window_index(monkeypatch):
         },
     )
     handlers, _ = _build()
-    result = await handlers["lookup_vulncheck_ip_intel"](
-        window="30d", detection_id="c2", country_code="CN"
-    )
+    result = await handlers["lookup_vulncheck_ip_intel"](window="30d", detection_id="c2", country_code="CN")
     assert captured["url"].endswith("/v3/index/ipintel-30d")
     assert captured["params"]["id"] == "c2"
     assert "1.2.3.4" in result
@@ -488,9 +478,7 @@ async def test_cpe_cves_validates_and_lists(monkeypatch):
         monkeypatch,
         {"data": ["CVE-2010-0246", "CVE-2010-0248"], "_meta": {"total_documents": 2}},
     )
-    result = await handlers["get_vulncheck_cpe_cves"](
-        cpe="cpe:/a:microsoft:internet_explorer:8.0.6001:beta"
-    )
+    result = await handlers["get_vulncheck_cpe_cves"](cpe="cpe:/a:microsoft:internet_explorer:8.0.6001:beta")
     assert "2 CVE(s)" in result
     assert "CVE-2010-0246" in result
 
@@ -503,14 +491,10 @@ async def test_search_cpe_requires_a_field_and_validates_part(monkeypatch):
     monkeypatch.setattr(vulncheck, "safe_request", _must_not_call)
     handlers, _ = _build()
     assert "at least one" in await handlers["search_vulncheck_cpe"]()
-    assert "part must be one of" in await handlers["search_vulncheck_cpe"](
-        vendor="x", part="z"
-    )
+    assert "part must be one of" in await handlers["search_vulncheck_cpe"](vendor="x", part="z")
     # Whitespace-only inputs are stripped BEFORE the truthiness check, so they
     # can neither satisfy the guard nor be sent as empty-string params.
-    assert "at least one" in await handlers["search_vulncheck_cpe"](
-        vendor="   ", product=" \t"
-    )
+    assert "at least one" in await handlers["search_vulncheck_cpe"](vendor="   ", product=" \t")
 
 
 @pytest.mark.asyncio
@@ -520,9 +504,7 @@ async def test_identify_drops_whitespace_only_fields(monkeypatch):
 
     monkeypatch.setattr(vulncheck, "safe_request", _must_not_call)
     handlers, _ = _build()
-    assert "at least one" in await handlers["identify_vulncheck_product"](
-        vendor="  ", product=" \t", version="   "
-    )
+    assert "at least one" in await handlers["identify_vulncheck_product"](vendor="  ", product=" \t", version="   ")
 
 
 @pytest.mark.asyncio
@@ -534,18 +516,14 @@ async def test_purls_posts_list_and_formats(monkeypatch):
                 {
                     "purl": "pkg:hex/coherence@0.1.2",
                     "cves": ["CVE-2018-20301"],
-                    "vulnerabilities": [
-                        {"detection": "CVE-2018-20301", "fixed_version": "0.5.2"}
-                    ],
+                    "vulnerabilities": [{"detection": "CVE-2018-20301", "fixed_version": "0.5.2"}],
                 }
             ],
             "_meta": {"total_documents": 1},
         },
     )
     handlers, _ = _build()
-    result = await handlers["lookup_vulncheck_purls"](
-        purls=["pkg:hex/coherence@0.1.2", "  "]
-    )
+    result = await handlers["lookup_vulncheck_purls"](purls=["pkg:hex/coherence@0.1.2", "  "])
     assert captured["method"] == "post"
     assert captured["json"] == ["pkg:hex/coherence@0.1.2"]
     assert "CVE-2018-20301" in result
@@ -589,9 +567,7 @@ async def test_identify_requires_a_field_and_formats_identifiers(monkeypatch):
         return _ListResp(), None
 
     monkeypatch.setattr(vulncheck, "safe_request", _fake)
-    result = await handlers["identify_vulncheck_product"](
-        vendor="Microsoft Corporation", product="Office 2016"
-    )
+    result = await handlers["identify_vulncheck_product"](vendor="Microsoft Corporation", product="Office 2016")
     assert captured["url"].endswith("/v3/identify")
     assert captured["params"]["vendor"] == "Microsoft Corporation"
     assert "microsoft office 2016" in result
@@ -609,13 +585,11 @@ async def test_initial_access_rules_validates_type(monkeypatch):
         raise AssertionError("safe_request must not run for an invalid rule type")
 
     monkeypatch.setattr(vulncheck, "safe_request", _must_not_call)
-    assert "Error" in await handlers["get_vulncheck_initial_access_rules"](
-        rule_type="yara"
-    )
+    assert "Error" in await handlers["get_vulncheck_initial_access_rules"](rule_type="yara")
 
     class _TextResp:
         status_code = 200
-        text = "# comment\nalert tcp any any -> any any (msg:\"rule 1\";)\nalert tcp any any -> any any (msg:\"rule 2\";)\n"
+        text = '# comment\nalert tcp any any -> any any (msg:"rule 1";)\nalert tcp any any -> any any (msg:"rule 2";)\n'
 
     async def _fake(client, method, url, provider, action, **kwargs):
         assert url.endswith("/v3/rules/initial-access/suricata")
@@ -626,9 +600,7 @@ async def test_initial_access_rules_validates_type(monkeypatch):
     assert "2 total" in result
     assert "rule 1" in result
     # A hallucinated non-numeric limit falls back to the default, never raises.
-    result = await handlers["get_vulncheck_initial_access_rules"](
-        rule_type="suricata", limit="lots"
-    )
+    result = await handlers["get_vulncheck_initial_access_rules"](rule_type="suricata", limit="lots")
     assert "2 total" in result
 
 

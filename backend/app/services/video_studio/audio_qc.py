@@ -230,7 +230,10 @@ def _repeat_lag(x: np.ndarray, at: int, coarse: int, hop: int) -> tuple[int, flo
 
 
 def find_stutters(
-    samples: np.ndarray, rate: int = ANALYSIS_RATE, *, voiced: Sequence[tuple[float, float]] | None = None,
+    samples: np.ndarray,
+    rate: int = ANALYSIS_RATE,
+    *,
+    voiced: Sequence[tuple[float, float]] | None = None,
     levels: np.ndarray | None = None,
 ) -> list[Stutter]:
     """Every stutter of *samples*: the same 80-200 ms chunk heard :data:`STUTTER_TIMES` or more times in a row.
@@ -255,7 +258,10 @@ def find_stutters(
             if b - a < (STUTTER_TIMES - 1) * k - window:
                 continue
             times = 1 + (b - a + window) // k
-            if float(levels[a : a + k].std(axis=0).mean()) < CHANGE_DB or float(loud[a : a + times * k].mean()) < LOUD_SHARE:
+            if (
+                float(levels[a : a + k].std(axis=0).mean()) < CHANGE_DB
+                or float(loud[a : a + times * k].mean()) < LOUD_SHARE
+            ):
                 continue
             start, end = a * hop_s, min((a + times * k) * hop_s, len(samples) / rate)
             if voiced is not None:
@@ -265,7 +271,9 @@ def find_stutters(
             lag, correlation = _repeat_lag(x, a * hop, k * hop, hop)
             if correlation < WAVE_CORRELATION:
                 continue
-            found.append(Stutter(round(start, 3), round(end, 3), round(lag / rate, 4), int(times), round(correlation, 3)))
+            found.append(
+                Stutter(round(start, 3), round(end, 3), round(lag / rate, 4), int(times), round(correlation, 3))
+            )
     # A repeat at one lag shows at its multiples too: the shortest period over a span stands for it.
     kept: list[Stutter] = []
     for stutter in sorted(found, key=lambda s: (s.period, -s.times)):
@@ -363,7 +371,9 @@ def _segments(result: Any, words: Sequence[HeardWord], offset: float) -> tuple[t
     return tuple((str(s.text), tuple(group)) for s, group in zip(segments, grouped, strict=True))
 
 
-def _alone(samples: np.ndarray, narration: Narration, window: tuple[float, float], rate: int = ANALYSIS_RATE) -> np.ndarray:
+def _alone(
+    samples: np.ndarray, narration: Narration, window: tuple[float, float], rate: int = ANALYSIS_RATE
+) -> np.ndarray:
     """The *window* of *samples* silent but where *narration* plays: it hears no other narration, however close
     the stem placed it."""
     first = round(window[0] * rate)
@@ -390,7 +400,9 @@ async def transcribe_window(
         step = (end - start) / max(len(text), 1)
         words = [HeardWord(t, start + i * step, start + (i + 1) * step) for i, t in enumerate(text)]
     language = getattr(result, "language", None) or None
-    return HeardWindow(narration.scene_id, start, end, language, _segments(result, words, start), getattr(result, "model", None))
+    return HeardWindow(
+        narration.scene_id, start, end, language, _segments(result, words, start), getattr(result, "model", None)
+    )
 
 
 #: The wall-clock seconds the copy of the audio check's place beside the render may take: a slow store costs that copy.
@@ -505,7 +517,13 @@ class Hallucination:
     why: str
 
     def as_dict(self) -> dict:
-        return {"scene_id": self.scene_id, "at": round(self.at, 3), "end": round(self.end, 3), "text": self.text[:160], "why": self.why}
+        return {
+            "scene_id": self.scene_id,
+            "at": round(self.at, 3),
+            "end": round(self.end, 3),
+            "text": self.text[:160],
+            "why": self.why,
+        }
 
 
 def voice_over_language(
@@ -542,7 +560,9 @@ def _said_from(words: Sequence[HeardWord], phrases: Sequence[str]) -> int | None
     return None
 
 
-def _spoken(window: HeardWindow, narration: Narration, expected: str | None) -> tuple[list[HeardWord], list[Hallucination]]:
+def _spoken(
+    window: HeardWindow, narration: Narration, expected: str | None
+) -> tuple[list[HeardWord], list[Hallucination]]:
     """The words of *window* said, and what its speech-to-text wrote where nobody speaks: the whole window when it was
     heard in another language than *expected* (the voice-over's); else, in each segment, from the first word saying what
     its model is known to write over silence or music (``transcription.known_hallucinations``) to the segment's end -
@@ -567,7 +587,15 @@ def _spoken(window: HeardWindow, narration: Narration, expected: str | None) -> 
         if first is not None:
             gone = words[first:]
             text = " ".join(word.text for word in gone)
-            dropped.append(Hallucination(window.scene_id, gone[0].start, gone[-1].end, text, "what its speech-to-text writes where nobody speaks"))
+            dropped.append(
+                Hallucination(
+                    window.scene_id,
+                    gone[0].start,
+                    gone[-1].end,
+                    text,
+                    "what its speech-to-text writes where nobody speaks",
+                )
+            )
     return kept, dropped
 
 
@@ -584,7 +612,9 @@ class KeptWords:
     language: str | None = None
 
 
-def kept_words(windows: Sequence[HeardWindow], narrations: Sequence[Narration], own: Mapping[str, OwnCheck]) -> KeptWords:
+def kept_words(
+    windows: Sequence[HeardWindow], narrations: Sequence[Narration], own: Mapping[str, OwnCheck]
+) -> KeptWords:
     """What the render's *windows* heard of each narration: its words inside its own placed span (padded by
     :data:`_PAD`), never a hallucination (:func:`_spoken`) - a window is held to the language its narration's own check
     heard it in, else the voice-over's (:func:`voice_over_language`)."""
@@ -660,7 +690,11 @@ def _take_samples(path: str, rate: int = ANALYSIS_RATE) -> np.ndarray:
 
 
 def graded_narrations(
-    spans: Mapping[str, tuple[float, float]], texts: Mapping[str, str], *, offset: float = 0.0, scene_id: str | None = None
+    spans: Mapping[str, tuple[float, float]],
+    texts: Mapping[str, str],
+    *,
+    offset: float = 0.0,
+    scene_id: str | None = None,
 ) -> list[Narration]:
     """The narrations a render's audio check grades, in order, on its MP4's clock: each where the stem placed its take
     (*spans*, ``stitch.Stem.spans``, less *offset*), never its scene's bounds on screen.
@@ -702,7 +736,9 @@ def reused_words(
             logger.info("Narration %s not compared: %s", narration.scene_id, format_exception_message(exc))
             plays = False
         if plays:
-            reused[narration.scene_id] = [HeardWord(w, narration.start + a, narration.start + b) for w, a, b in take.words]
+            reused[narration.scene_id] = [
+                HeardWord(w, narration.start + a, narration.start + b) for w, a, b in take.words
+            ]
         else:
             changed.append(narration.scene_id)
     return reused, changed
@@ -774,7 +810,9 @@ def shared_sentences(narrations: Sequence[tuple[str, str]]) -> list[SharedSenten
     either narration writes it - a ``repeated_sentence`` (:func:`repeated_sentences`) found only after every scene was
     drawn. What a save refuses before any preview.
     """
-    written = [(scene_id, words, sentence) for scene_id, text in narrations for words, sentence in written_sentences(text)]
+    written = [
+        (scene_id, words, sentence) for scene_id, text in narrations for words, sentence in written_sentences(text)
+    ]
     shared: list[SharedSentence] = []
     taken: set[int] = set()
     for index, (scene_id, words, sentence) in enumerate(written):
@@ -865,11 +903,7 @@ def repeated_sentences(heard: Sequence[tuple[str, float, float]], narrations: Se
             if distance is None:
                 continue
             home = _narration_at(narrations, heard[i][1])
-            if (
-                home is not None
-                and home.scene_id not in writers[words]
-                and _says_its_own_text(window, distance, home)
-            ):
+            if home is not None and home.scene_id not in writers[words] and _says_its_own_text(window, distance, home):
                 continue
             hits.append((distance, i))
         taken: list[int] = []
@@ -969,7 +1003,9 @@ def hear_narrations(
     for narration in narrations:
         words = _sorted(heard.get(narration.scene_id, ()))
         transcript = " ".join(word for word, _s, _e in words)
-        hearings.append(hearing_of(narration.text, transcript, lexicon=lexicon, words=words, pauses=pauses, nuclei=nuclei))
+        hearings.append(
+            hearing_of(narration.text, transcript, lexicon=lexicon, words=words, pauses=pauses, nuclei=nuclei)
+        )
     terms, found = heard_terms(hearings, narrations, heard, lexicon, pauses=pauses, nuclei=nuclei)
     return RenderHearing(hearings, terms, found)
 
@@ -1074,7 +1110,14 @@ def transcript_findings(
         rate = min(1.0, alignment.wer)
         errors += min(alignment.errors, alignment.reference_words)
         words += alignment.reference_words
-        scenes.append({"scene_id": narration.scene_id, "wer": round(rate, 4), "at": round(narration.start, 3), "end": round(narration.end, 3)})
+        scenes.append(
+            {
+                "scene_id": narration.scene_id,
+                "wer": round(rate, 4),
+                "at": round(narration.start, 3),
+                "end": round(narration.end, 3),
+            }
+        )
     wer = round(errors / words, 4) if words else 0.0
     findings: list[Finding] = []
     if wer > MAX_WER:
@@ -1084,19 +1127,25 @@ def transcript_findings(
             said = " ".join(word for word, _s, _e in _sorted(heard.get(narration.scene_id, ())))[:200]
             message = (
                 f"{scene['wer']:.0%} of its narration's words are heard wrong (the whole voice-over {wer:.0%}, at most "
-                f"{MAX_WER:.0%}): heard \"{said}\""
+                f'{MAX_WER:.0%}): heard "{said}"'
             )
             check = own.get(narration.scene_id)
             if check is not None and check.passed:
                 transcript = check.transcript[:200]
                 message = (
-                    f"{message} - its own check heard \"{transcript}\" and passed it, which decides its words: an "
+                    f'{message} - its own check heard "{transcript}" and passed it, which decides its words: an '
                     "advisory, listen to it"
                 )
                 data = {"wer": scene["wer"], "advisory": True, "heard": said, "own_transcript": transcript}
-                findings.append(Finding(TRANSCRIPT, narration.start, narration.end, narration.scene_id, message, WARN, data))
+                findings.append(
+                    Finding(TRANSCRIPT, narration.start, narration.end, narration.scene_id, message, WARN, data)
+                )
                 continue
-            findings.append(Finding(TRANSCRIPT, narration.start, narration.end, narration.scene_id, message, FAIL, {"wer": scene["wer"]}))
+            findings.append(
+                Finding(
+                    TRANSCRIPT, narration.start, narration.end, narration.scene_id, message, FAIL, {"wer": scene["wer"]}
+                )
+            )
     return wer, scenes, findings
 
 

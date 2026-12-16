@@ -23,11 +23,7 @@ def _private_api_imports() -> set[tuple[str, str, str]]:
             continue
         for node in walk(module):
             if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[:2] == ["app", "api"]:
-                found.update(
-                    (rel, node.module, alias.name)
-                    for alias in node.names
-                    if alias.name.startswith("_")
-                )
+                found.update((rel, node.module, alias.name) for alias in node.names if alias.name.startswith("_"))
     return found
 
 

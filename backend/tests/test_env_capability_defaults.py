@@ -85,12 +85,16 @@ def test_nothing_is_pinned_under_byollm(monkeypatch):
 
 def _documented_provider_types(variable: str) -> set[str]:
     row = next(
-        line for line in CONFIGURATION_DOCS.read_text(encoding="utf-8").splitlines() if line.startswith(f"| `{variable}` |")
+        line
+        for line in CONFIGURATION_DOCS.read_text(encoding="utf-8").splitlines()
+        if line.startswith(f"| `{variable}` |")
     )
     return {token for token in re.findall(r"`([a-z_]+)`", row) if token in PROVIDER_MAP}
 
 
-@pytest.mark.parametrize(("variable", "key"), [("DEFAULT_DECISION_PROVIDER", "decision"), ("DEFAULT_MUSIC_PROVIDER", "music")])
+@pytest.mark.parametrize(
+    ("variable", "key"), [("DEFAULT_DECISION_PROVIDER", "decision"), ("DEFAULT_MUSIC_PROVIDER", "music")]
+)
 def test_the_docs_list_every_provider_type_that_serves_a_closed_role(variable, key):
     """The decision and music rows list every provider type serving the role,
     no more: they are what an operator picks from."""

@@ -220,6 +220,7 @@ def _may_be_object(schema: dict[str, Any]) -> bool:
         return "items" not in schema
     return False
 
+
 _ARG_CHARS_RE = re.compile(r"[^A-Za-z0-9_]+")
 _CAMEL_1 = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _CAMEL_2 = re.compile(r"([a-z0-9])([A-Z])")
@@ -369,9 +370,7 @@ def safe_argument_name(raw: Any) -> str:
     return text[:64]
 
 
-_FILE_HOW_TO = (
-    "Set file_id to a file available in this conversation, or content to the file's text."
-)
+_FILE_HOW_TO = "Set file_id to a file available in this conversation, or content to the file's text."
 
 
 def file_argument_schema(description: str | None, *, multiple: bool = False) -> dict[str, Any]:
@@ -411,13 +410,17 @@ def _base_tool_name(operation_id: str | None, method: str, path: str) -> str:
         else:
             words.append(snake_case(segment))
     last_is_param = bool(segments) and segments[-1].startswith("{")
-    verb = {
-        "get": "get" if last_is_param else "list",
-        "post": "create",
-        "put": "update",
-        "patch": "update",
-        "delete": "delete",
-    }.get(method) or snake_case(method) or "call"
+    verb = (
+        {
+            "get": "get" if last_is_param else "list",
+            "post": "create",
+            "put": "update",
+            "patch": "update",
+            "delete": "delete",
+        }.get(method)
+        or snake_case(method)
+        or "call"
+    )
     words = [w for w in words if w]
     return "_".join([verb, *words]) if words else f"{verb}_root"
 
@@ -501,9 +504,7 @@ def _absolute_http(url: str, base: str | None) -> str | None:
     return None
 
 
-def _servers(
-    data: dict[str, Any], family: str, source_url: str | None, warnings: list[str]
-) -> list[dict[str, Any]]:
+def _servers(data: dict[str, Any], family: str, source_url: str | None, warnings: list[str]) -> list[dict[str, Any]]:
     """The API's servers as absolute URLs; *source_url* is the document's base URI."""
     source = urlparse(source_url) if source_url else None
     out: list[dict[str, Any]] = []
@@ -586,7 +587,11 @@ class _ArgNamer:
 
 def _is_json_media(media_type: str) -> bool:
     base = media_type.split(";", 1)[0].strip().lower()
-    return base == "application/json" or (base.startswith("application/") and base.endswith("+json")) or base.endswith("/json")
+    return (
+        base == "application/json"
+        or (base.startswith("application/") and base.endswith("+json"))
+        or base.endswith("/json")
+    )
 
 
 def _declares_file(schema: Any) -> bool:
@@ -595,9 +600,7 @@ def _declares_file(schema: Any) -> bool:
         return False
     if schema.get("format") in ("binary", "byte") or schema.get("type") == "file":
         return True
-    return isinstance(schema.get("contentMediaType"), str) or isinstance(
-        schema.get("contentEncoding"), str
-    )
+    return isinstance(schema.get("contentMediaType"), str) or isinstance(schema.get("contentEncoding"), str)
 
 
 def _pick_request_media(content: dict[str, Any]) -> tuple[str, str, Any] | None:
@@ -670,8 +673,15 @@ def _preferred_accept(op: dict[str, Any], data: dict[str, Any], family: str) -> 
 class _ToolBuilder:
     """Builds one operation's tool at a given schema depth."""
 
-    def __init__(self, ctx: _Context, entry: OperationEntry, op: dict[str, Any],
-                 params: list[dict[str, Any]], server_url: str | None, max_depth: int) -> None:
+    def __init__(
+        self,
+        ctx: _Context,
+        entry: OperationEntry,
+        op: dict[str, Any],
+        params: list[dict[str, Any]],
+        server_url: str | None,
+        max_depth: int,
+    ) -> None:
         self.ctx = ctx
         self.entry = entry
         self.op = op
@@ -686,9 +696,7 @@ class _ToolBuilder:
         self.accepts_files = False
 
     def convert(self, schema: Any) -> dict[str, Any] | None:
-        return self.ctx.converter.convert(
-            schema, max_depth=self.max_depth, max_nodes=_MAX_SCHEMA_NODES
-        )
+        return self.ctx.converter.convert(schema, max_depth=self.max_depth, max_nodes=_MAX_SCHEMA_NODES)
 
     def build(self) -> dict[str, Any]:
         for param in sorted(self.params, key=lambda p: _LOCATION_ORDER.get(p["in"], 9)):
@@ -776,7 +784,9 @@ class _ToolBuilder:
         schema = self.convert(self._media(raw_media).get("schema"))
         if schema is None or is_binary_schema(schema):
             if required:
-                raise _UnsupportedOperationError(f"the query string parameter '{name}' accepts no value a tool can send")
+                raise _UnsupportedOperationError(
+                    f"the query string parameter '{name}' accepts no value a tool can send"
+                )
             return
         form = str(media_type).split(";", 1)[0].strip().lower() == "application/x-www-form-urlencoded"
         schema = dict(schema)
@@ -824,9 +834,7 @@ class _ToolBuilder:
                 raise _UnsupportedOperationError(
                     f"the {location} parameter '{name}' uses the unsupported '{effective_style}' style"
                 )
-            self.warnings.append(
-                f"Parameter '{name}' uses the unsupported '{effective_style}' style and was left out."
-            )
+            self.warnings.append(f"Parameter '{name}' uses the unsupported '{effective_style}' style and was left out.")
             return
 
         schema = dict(schema)
@@ -908,7 +916,9 @@ class _ToolBuilder:
             if any(p.get("required") is True for p in body_params + form_params):
                 raise _UnsupportedOperationError(f"{method} requests with a body are not supported")
             return
-        consumes = self.op.get("consumes") if isinstance(self.op.get("consumes"), list) else self.ctx.data.get("consumes")
+        consumes = (
+            self.op.get("consumes") if isinstance(self.op.get("consumes"), list) else self.ctx.data.get("consumes")
+        )
         consumes = [c for c in consumes if isinstance(c, str)] if isinstance(consumes, list) else []
         if body_params:
             param = body_params[0]
@@ -1042,9 +1052,7 @@ class _ToolBuilder:
 
     def _add_file_body(self, media_type: str, *, required: bool, description: str) -> None:
         arg = self.namer.claim("file", "body", "upload")
-        self.properties[arg] = file_argument_schema(
-            description or f"The file sent as the {media_type} request body."
-        )
+        self.properties[arg] = file_argument_schema(description or f"The file sent as the {media_type} request body.")
         self.execution["body_encoding"] = "binary"
         self.execution["body_from"] = arg
         if "*" not in media_type:
@@ -1192,13 +1200,14 @@ def _merge_parameters(
     declared = {p["name"] for p in params if p["in"] == "path"}
     for placeholder in placeholders:
         if placeholder not in declared:
-            params.append({"name": placeholder, "in": "path", "required": True, "type": "string", "schema": {"type": "string"}})
+            params.append(
+                {"name": placeholder, "in": "path", "required": True, "type": "string", "schema": {"type": "string"}}
+            )
             warnings.append(f"Path parameter '{placeholder}' is not declared; it is treated as a string.")
     extra = [p for p in params if p["in"] == "path" and p["name"] not in placeholders]
     if extra:
         warnings.append(
-            "Declared path parameters missing from the path were ignored: "
-            + ", ".join(p["name"] for p in extra)
+            "Declared path parameters missing from the path were ignored: " + ", ".join(p["name"] for p in extra)
         )
     return [p for p in params if not (p["in"] == "path" and p["name"] not in placeholders)]
 
@@ -1230,10 +1239,10 @@ def _build_operation(
 ) -> OperationEntry:
     """One operation; *method* is sent as it is (``GET``, ``QUERY``, a custom ``COPY``)."""
     operation_id = op.get("operationId") if isinstance(op.get("operationId"), str) else None
-    tags = [str(t) for t in op.get("tags") or [] if isinstance(t, str | int)] if isinstance(op.get("tags"), list) else []
-    security = op.get(
-        "security", ctx.top_level_security if ctx.has_top_level_security else None
+    tags = (
+        [str(t) for t in op.get("tags") or [] if isinstance(t, str | int)] if isinstance(op.get("tags"), list) else []
     )
+    security = op.get("security", ctx.top_level_security if ctx.has_top_level_security else None)
     sends_credential, schemes = requirement_schemes(security)
     entry = OperationEntry(
         key=f"{method} {path}",
@@ -1274,7 +1283,10 @@ def _build_operation(
             if len(json.dumps(tool["input_schema"], ensure_ascii=False)) <= MAX_TOOL_SCHEMA_CHARS:
                 break
         else:
-            if tool is not None and len(json.dumps(tool["input_schema"], ensure_ascii=False)) > 2 * MAX_TOOL_SCHEMA_CHARS:
+            if (
+                tool is not None
+                and len(json.dumps(tool["input_schema"], ensure_ascii=False)) > 2 * MAX_TOOL_SCHEMA_CHARS
+            ):
                 raise _UnsupportedOperationError("the operation has too many parameters to describe as one tool")
         entry.warnings.extend(builder_warnings)
         if tool is not None:
@@ -1346,9 +1358,7 @@ def _collect_operations(ctx: _Context, warnings: list[str]) -> list[OperationEnt
             + ("…" if len(unresolved_paths) > _MAX_ISSUES_LISTED else "")
         )
     if capped:
-        warnings.append(
-            f"The spec has more than {MAX_OPERATIONS} operations; the last {capped} were not imported."
-        )
+        warnings.append(f"The spec has more than {MAX_OPERATIONS} operations; the last {capped} were not imported.")
     return entries
 
 

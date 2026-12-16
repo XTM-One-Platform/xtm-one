@@ -420,11 +420,7 @@ def _add_rect(slide, item: dict, geometry, background: tuple[int, int, int]) -> 
         for side, (ex, ey, ew, eh) in sides.items():
             if ew <= 0 or eh <= 0:
                 continue
-            edge_rgb = (
-                blend(colors[side], background, item.get("opacity", 1.0))
-                if colors.get(side)
-                else fallback_rgb
-            )
+            edge_rgb = blend(colors[side], background, item.get("opacity", 1.0)) if colors.get(side) else fallback_rgb
             if edge_rgb is None:
                 continue
             bar = slide.shapes.add_shape(
@@ -457,7 +453,11 @@ def _add_oval(target, item: dict, geometry, background: tuple[int, int, int]) ->
     if (fill is None and line_rgb is None) or w <= 0 or h <= 0:
         return
     shape = target.shapes.add_shape(
-        MSO_SHAPE.OVAL, Emu(int(x * emu_per_px)), Emu(int(y * emu_per_px)), Emu(int(w * emu_per_px)), Emu(int(h * emu_per_px))
+        MSO_SHAPE.OVAL,
+        Emu(int(x * emu_per_px)),
+        Emu(int(y * emu_per_px)),
+        Emu(int(w * emu_per_px)),
+        Emu(int(h * emu_per_px)),
     )
     shape.shadow.inherit = False
     if fill is not None:
@@ -1863,7 +1863,11 @@ def _value_places(measured: list[dict]) -> dict[tuple[int, int], str]:
     places: dict[tuple[int, int], str] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             places[(int(series_index), int(category))] = str(label.get("placement") or "above")
     return places
 
@@ -1906,7 +1910,11 @@ def _label_widths(measured: list[dict]) -> dict[tuple[int, int], float]:
     widths: dict[tuple[int, int], float] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             widths[(int(series_index), int(category))] = _number(label.get("w"))
     return widths
 
@@ -2015,7 +2023,11 @@ def _add_fitted_bar_labels(
     lifts: dict[tuple[int, int], float] = {}
     for label in measured:
         series_index, category = label.get("series"), label.get("category")
-        if label.get("role") == "value" and isinstance(series_index, (int, float)) and isinstance(category, (int, float)):
+        if (
+            label.get("role") == "value"
+            and isinstance(series_index, (int, float))
+            and isinstance(category, (int, float))
+        ):
             lifts[(int(series_index), int(category))] = _number(label.get("lift"))
     width = max(1.0, _number(chart_size[0], 1.0))
     height = max(1.0, _number(chart_size[1], 1.0))
@@ -2421,7 +2433,9 @@ def build_native_pptx(
             for members in _subgroup_runs(run):
                 # A seat of an org chart: its shape, its words and its badge,
                 # one group inside the chart's.
-                inner = target.shapes.add_group_shape() if members[0].get("subgroup") and target is not slide else target
+                inner = (
+                    target.shapes.add_group_shape() if members[0].get("subgroup") and target is not slide else target
+                )
                 for item in members:
                     _add_primitive(
                         inner, item, geometry, background, captures, log, slide_number=index + 1, movies=movies

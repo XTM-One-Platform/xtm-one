@@ -66,17 +66,12 @@ async def test_create_database_resolves_relation_database_id():
         result = await handler(
             parent_page_id="page-1",
             title="Briefs",
-            properties_json=(
-                '{"Name": {"title": {}}, '
-                '"Related Brief": {"relation": {"database_id": "db-target"}}}'
-            ),
+            properties_json=('{"Name": {"title": {}}, "Related Brief": {"relation": {"database_id": "db-target"}}}'),
         )
 
     assert "Database created:" in result
     post_call = next(call for call in calls if call["method"] == "post")
-    relation = post_call["json"]["initial_data_source"]["properties"]["Related Brief"][
-        "relation"
-    ]
+    relation = post_call["json"]["initial_data_source"]["properties"]["Related Brief"]["relation"]
     assert relation == {"data_source_id": "ds-target"}
     assert "database_id" not in relation
 
@@ -106,18 +101,14 @@ async def test_create_database_keeps_existing_relation_data_source_id():
         result = await handler(
             parent_page_id="page-1",
             title="Briefs",
-            properties_json=(
-                '{"Related": {"relation": {"data_source_id": "ds-already"}}}'
-            ),
+            properties_json=('{"Related": {"relation": {"data_source_id": "ds-already"}}}'),
         )
 
     assert "Database created:" in result
     # No resolution round-trip: only the create POST fired.
     assert [c["method"] for c in calls] == ["post"]
     post_call = calls[0]
-    relation = post_call["json"]["initial_data_source"]["properties"]["Related"][
-        "relation"
-    ]
+    relation = post_call["json"]["initial_data_source"]["properties"]["Related"]["relation"]
     assert relation == {"data_source_id": "ds-already"}
 
 
@@ -179,11 +170,7 @@ async def test_create_database_memoizes_relation_resolution():
         )
 
     assert "Database created:" in result
-    resolution_gets = [
-        c
-        for c in calls
-        if c["method"] == "get" and c["url"].endswith("/databases/db-target")
-    ]
+    resolution_gets = [c for c in calls if c["method"] == "get" and c["url"].endswith("/databases/db-target")]
     assert len(resolution_gets) == 1
     post_call = next(call for call in calls if call["method"] == "post")
     props = post_call["json"]["initial_data_source"]["properties"]
@@ -228,9 +215,7 @@ async def test_create_database_strips_whitespace_in_relation_database_id():
     # The resolution GET used the stripped ID (the fake would have raised
     # on a whitespace-polluted URL).
     post_call = next(call for call in calls if call["method"] == "post")
-    relation = post_call["json"]["initial_data_source"]["properties"]["Related"][
-        "relation"
-    ]
+    relation = post_call["json"]["initial_data_source"]["properties"]["Related"]["relation"]
     assert relation == {"data_source_id": "ds-target"}
 
 
@@ -350,11 +335,7 @@ async def test_move_page_to_page_parent_sends_page_id():
     assert "Page moved:" in result
     # Both probes must opt into expected_statuses so benign 404 misses do
     # not spam the warning log on every move.
-    probes = [
-        c
-        for c in calls
-        if c["method"] == "get" and ("/databases/" in c["url"] or "/data_sources/" in c["url"])
-    ]
+    probes = [c for c in calls if c["method"] == "get" and ("/databases/" in c["url"] or "/data_sources/" in c["url"])]
     assert len(probes) == 2
     for probe in probes:
         assert probe.get("expected_statuses") == {400, 404}

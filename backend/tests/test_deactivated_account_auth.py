@@ -197,9 +197,7 @@ async def _run_turn(monkeypatch, account: _Account, *, issued_at: int | None, de
     conversation_id = str(uuid.uuid4())
     connection = HeadlessTurnConnection(conversation_id, {"content": "summarise the knowledge base shared with me"})
     connection.bind(_written)
-    auth = chat_module.ChatConnectionAuth(
-        user_id=account.id, session=SimpleNamespace(), token_issued_at=issued_at
-    )
+    auth = chat_module.ChatConnectionAuth(user_id=account.id, session=SimpleNamespace(), token_issued_at=issued_at)
     if deactivate:
         account.is_active = False
     await chat_module.run_chat_connection(connection, conversation_id, auth)
@@ -297,4 +295,6 @@ async def test_a_send_hands_its_turn_the_issued_at_its_authentication_verified(m
     await response({"type": "http"}, _receive, _send)
     [auth] = seen
     assert (auth.token_issued_at, auth.impersonated_by) == (issued_at, "an-admin")
-    assert await chat_module.resolve_account_rejection(_ChatSession(account), account.id, auth.token_issued_at) == expected
+    assert (
+        await chat_module.resolve_account_rejection(_ChatSession(account), account.id, auth.token_issued_at) == expected
+    )

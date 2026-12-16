@@ -38,7 +38,9 @@ EDIT_ARGS = {"path": "a.py", "edits": [{"find": "old", "replace": "new"}]}
 
 def _round(call_id: str, name: str, result: str | None, **arguments: object) -> list[ChatMessage]:
     messages = [
-        ChatMessage(role="assistant", content="", tool_calls=[ToolCall(id=call_id, name=name, arguments=dict(arguments))])
+        ChatMessage(
+            role="assistant", content="", tool_calls=[ToolCall(id=call_id, name=name, arguments=dict(arguments))]
+        )
     ]
     if result is not None:
         messages.append(ChatMessage(role="tool", content=result, tool_call_id=call_id, name=name))

@@ -219,9 +219,7 @@ class AssignmentResponse(BaseModel):
     #: Integration events the trigger's filter dropped before a run was created.
     events_filtered_count: int = 0
     last_triggered_at: str | None = None
-    webhook_url: str | None = (
-        None  # computed: per-assignment webhook URL (for webhook + integration_event triggers)
-    )
+    webhook_url: str | None = None  # computed: per-assignment webhook URL (for webhook + integration_event triggers)
     integration_webhook_url: str | None = (
         None  # computed: generic integration-level webhook URL (fans out to all matching assignments)
     )
@@ -477,8 +475,7 @@ class UpdateAssignmentRequest(BaseModel):
         if self.trigger_type == "schedule":
             if self.trigger_config is None:
                 raise ValueError(
-                    "trigger_config with a valid 'cron' is required when "
-                    "setting trigger_type to 'schedule'."
+                    "trigger_config with a valid 'cron' is required when setting trigger_type to 'schedule'."
                 )
             validate_schedule_trigger_config(self.trigger_type, self.trigger_config)
         elif self.trigger_config is not None:

@@ -189,12 +189,14 @@ def _gateway(entries: list[dict] | None, *, hang: asyncio.Event | None = None) -
 
 
 async def test_the_gateway_lists_its_marked_models_by_rank():
-    provider = _gateway([
-        _entry(_SONNET),
-        _entry(_SECOND, decline_fallback={"cyber": 2}),
-        _entry(_FIRST, decline_fallback={"cyber": 1, "bio": 1}),
-        _entry("open-weights-3", decline_fallback={"cyber": 2}),
-    ])
+    provider = _gateway(
+        [
+            _entry(_SONNET),
+            _entry(_SECOND, decline_fallback={"cyber": 2}),
+            _entry(_FIRST, decline_fallback={"cyber": 1, "bio": 1}),
+            _entry("open-weights-3", decline_fallback={"cyber": 2}),
+        ]
+    )
 
     assert await provider.marked_decline_fallbacks("cyber", wait=True) == (_FIRST, _SECOND, "open-weights-3")
     assert await provider.marked_decline_fallbacks("bio", wait=True) == (_FIRST,)
@@ -260,7 +262,6 @@ def test_a_single_gateway_is_wrapped_when_it_marks_a_cyber_fallback(monkeypatch,
         assert not provider.has_configured_fallbacks  # the LLM proxy still unwraps it
 
 
-
 def test_the_first_listing_is_read_even_when_another_fallback_wraps(monkeypatch):
     """Aikido on #3587: a static fallback short-circuited the read, so the first decline saw no marks."""
     configs = [SimpleNamespace(id=uuid.uuid4(), provider="anthropic", available_models=[_SONNET], default_model=None)]
@@ -276,6 +277,7 @@ def test_the_first_listing_is_read_even_when_another_fallback_wraps(monkeypatch)
 
     assert isinstance(provider, FailoverLLMProvider)
     assert primary.waited == [True]
+
 
 async def test_a_stale_listing_never_holds_a_run_start():
     hang = asyncio.Event()

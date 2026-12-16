@@ -439,10 +439,7 @@ def _summarize_contract(contract: dict) -> list[str]:
     if contract.get("container_type"):
         lines.append(f"    type: {contract['container_type']}")
     manager_supported = contract.get("manager_supported")
-    lines.append(
-        "    deployable: "
-        + ("yes" if manager_supported else "no (not manager-supported)")
-    )
+    lines.append("    deployable: " + ("yes" if manager_supported else "no (not manager-supported)"))
     if contract.get("short_description"):
         lines.append(f"    {contract['short_description'][:160]}")
     return lines
@@ -462,10 +459,7 @@ def _describe_contract_config(contract: dict) -> list[str]:
     if contract.get("description"):
         lines.append(f"  description: {contract['description'][:400]}")
     manager_supported = contract.get("manager_supported")
-    lines.append(
-        "  deployable: "
-        + ("yes" if manager_supported else "no (not manager-supported)")
-    )
+    lines.append("  deployable: " + ("yes" if manager_supported else "no (not manager-supported)"))
     conf_default = _contract_confidence_default(contract)
     if conf_default is not None:
         lines.append(
@@ -498,18 +492,14 @@ def _describe_contract_config(contract: dict) -> list[str]:
     return lines
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
 
     async def _load_catalogs() -> tuple[list[dict], str | None]:
         """Fetch all catalogs and parse their JSON-string contracts in place."""
-        query = (
-            "query Catalogs { catalogs { id name description contracts } }"
-        )
+        query = "query Catalogs { catalogs { id name description contracts } }"
         data, err = await _gql(query)
         if err:
             return [], err
@@ -564,10 +554,7 @@ def register(
                 )
             lines = [f"Connector catalogs ({len(catalogs)}):"]
             for cat in catalogs:
-                lines.append(
-                    f"- {cat['name']} (id: {cat['id']}) — "
-                    f"{len(cat['contracts'])} connectors"
-                )
+                lines.append(f"- {cat['name']} (id: {cat['id']}) — {len(cat['contracts'])} connectors")
             lines.append(
                 "\nUse action='contracts' (optionally catalog_id / search) to list "
                 "connectors, then action='get' with a slug to see its parameters."
@@ -604,19 +591,13 @@ def register(
                     out.extend(_summarize_contract(c))
                     total += 1
             if not total:
-                return (
-                    "No matching connectors found"
-                    + (f" for '{search}'." if search else ".")
-                )
+                return "No matching connectors found" + (f" for '{search}'." if search else ".")
             return f"Connectors ({total}):" + "\n".join(out)
 
         if action == "get":
             if not slug:
                 return "slug is required for action 'get'. List options with action='contracts'."
-            query = (
-                "query Contract($slug: String!) {"
-                "  contract(slug: $slug) { catalog_id contract } }"
-            )
+            query = "query Contract($slug: String!) {  contract(slug: $slug) { catalog_id contract } }"
             data, err = await _gql(query, {"slug": slug})
             if err:
                 return err
@@ -711,12 +692,9 @@ def register(
             for c in conns:
                 status = c.get("manager_current_status") or "unknown"
                 requested = c.get("manager_requested_status")
-                state = status + (
-                    f" (→{requested})" if requested and requested != status else ""
-                )
+                state = status + (f" (→{requested})" if requested and requested != status else "")
                 lines.append(
-                    f"- {c.get('name')} [{state}] (id: {c.get('id')}) "
-                    f"image: {c.get('manager_contract_image')}"
+                    f"- {c.get('name')} [{state}] (id: {c.get('id')}) image: {c.get('manager_contract_image')}"
                 )
             return "\n".join(lines)
 
@@ -740,8 +718,7 @@ def register(
             lines.append(f"  managed: {bool(c.get('is_managed'))}")
             lines.append(f"  type: {c.get('connector_type')}")
             lines.append(
-                f"  status: {c.get('manager_current_status')} "
-                f"(requested: {c.get('manager_requested_status')})"
+                f"  status: {c.get('manager_current_status')} (requested: {c.get('manager_requested_status')})"
             )
             if c.get("manager_contract_image"):
                 lines.append(f"  image: {c['manager_contract_image']}")
@@ -770,13 +747,9 @@ def register(
                 logs_data, logs_err = await _gql(_LOGS_QUERY, {"id": connector_id})
                 logs_node = None if logs_err else logs_data.get("connector")
                 if logs_node:
-                    recent, _ = _tail_log_lines(
-                        logs_node.get("manager_connector_logs"), _LOG_GET_TAIL
-                    )
+                    recent, _ = _tail_log_lines(logs_node.get("manager_connector_logs"), _LOG_GET_TAIL)
                     if recent:
-                        lines.append(
-                            f"  last {len(recent)} log line(s) (action='logs' for more):"
-                        )
+                        lines.append(f"  last {len(recent)} log line(s) (action='logs' for more):")
                         lines.extend(f"    {line}" for line in recent)
             return "\n".join(lines)
 
@@ -818,10 +791,7 @@ def register(
             lines = [f"{header}", f"Last {len(picked)} log line(s), oldest first:"]
             lines.extend(picked)
             if dropped:
-                lines.append(
-                    f"[{dropped} older line(s) left out to keep the answer under "
-                    f"{_LOG_TOTAL_CAP} characters]"
-                )
+                lines.append(f"[{dropped} older line(s) left out to keep the answer under {_LOG_TOTAL_CAP} characters]")
             return "\n".join(lines)
 
         if action == "deploy":
@@ -910,11 +880,7 @@ def register(
             # overwrite higher-confidence platform data.
             effective_confidence = explicit_confidence
             from_contract = False
-            if (
-                bool(automatic_user)
-                and effective_confidence is None
-                and matched_contract is not None
-            ):
+            if bool(automatic_user) and effective_confidence is None and matched_contract is not None:
                 contract_default = _contract_confidence_default(matched_contract)
                 if contract_default is not None:
                     effective_confidence = contract_default
@@ -936,12 +902,9 @@ def register(
             node = data.get("managedConnectorAdd") or {}
             confidence_note = ""
             if bool(automatic_user) and effective_confidence is not None:
-                source = (
-                    " (the connector contract default)" if from_contract else ""
-                )
+                source = " (the connector contract default)" if from_contract else ""
                 confidence_note = (
-                    " Its service-account user was created with confidence level "
-                    f"{effective_confidence}{source}."
+                    f" Its service-account user was created with confidence level {effective_confidence}{source}."
                 )
             return (
                 f"Deployed connector '{node.get('name')}' (id: {node.get('id')})."
@@ -1019,9 +982,7 @@ def register(
                 "  updateConnectorRequestedStatus(input: $input) {"
                 "    id name manager_requested_status } }"
             )
-            data, err = await _gql(
-                query, {"input": {"id": connector_id, "status": status}}
-            )
+            data, err = await _gql(query, {"input": {"id": connector_id, "status": status}})
             if err:
                 return err
             node = data.get("updateConnectorRequestedStatus") or {}
@@ -1161,7 +1122,7 @@ def register(
                         "type": "string",
                         "description": (
                             "JSON object of the connector's configuration "
-                            "parameters, e.g. {\"ALIENVAULT_API_KEY\": \"...\"}. "
+                            'parameters, e.g. {"ALIENVAULT_API_KEY": "..."}. '
                             "Keys come from query_opencti_catalog get."
                         ),
                     },

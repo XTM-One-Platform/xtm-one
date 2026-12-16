@@ -82,9 +82,7 @@ def _provider(server: _Server) -> AnthropicProvider:
 
 
 def _api_error(status: int, error_type: str, message: str) -> httpx.Response:
-    return httpx.Response(
-        status, json={"type": "error", "error": {"type": error_type, "message": message}}
-    )
+    return httpx.Response(status, json={"type": "error", "error": {"type": error_type, "message": message}})
 
 
 def _message(text: str, model: str = MODEL) -> httpx.Response:
@@ -142,7 +140,11 @@ _DONE = _sse(
     _TEXT_START,
     _delta({"type": "text_delta", "text": "Done."}),
     {"type": "content_block_stop", "index": 0},
-    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 2}},
+    {
+        "type": "message_delta",
+        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+        "usage": {"output_tokens": 2},
+    },
     {"type": "message_stop"},
 )
 
@@ -180,7 +182,9 @@ async def test_the_api_refusal_is_still_learned_and_retried_in_the_adaptive_form
 @pytest.mark.parametrize(
     "echo",
     [
-        pytest.param(lambda sent: httpx.Response(400, json={"detail": "Rejected by policy", "request": sent}), id="json"),
+        pytest.param(
+            lambda sent: httpx.Response(400, json={"detail": "Rejected by policy", "request": sent}), id="json"
+        ),
         pytest.param(
             lambda sent: httpx.Response(
                 400,
@@ -227,8 +231,12 @@ async def test_a_proxy_400_echoing_the_request_never_teaches_the_model_to_refuse
             id="after-a-tool-call-delta",
         ),
         pytest.param(
-            _sse(_START, _block_start({"type": "thinking", "thinking": "", "signature": ""}),
-                 _delta({"type": "thinking_delta", "thinking": "Let me"}), _OVERLOADED),
+            _sse(
+                _START,
+                _block_start({"type": "thinking", "thinking": "", "signature": ""}),
+                _delta({"type": "thinking_delta", "thinking": "Let me"}),
+                _OVERLOADED,
+            ),
             id="after-a-thinking-delta-nobody-reads",
         ),
         pytest.param(_api_error(529, "overloaded_error", "Overloaded"), id="http-529-at-open"),
@@ -259,9 +267,7 @@ async def test_an_overload_before_anything_reached_the_consumer_is_retried(first
 
 @pytest.mark.asyncio
 async def test_an_overload_after_answer_text_reached_the_consumer_fails_as_before():
-    server = _Server(
-        _sse(_START, _TEXT_START, _delta({"type": "text_delta", "text": "Hel"}), _OVERLOADED), _DONE
-    )
+    server = _Server(_sse(_START, _TEXT_START, _delta({"type": "text_delta", "text": "Hel"}), _OVERLOADED), _DONE)
     provider = _provider(server)
     tokens: list[str] = []
 
@@ -337,6 +343,9 @@ async def test_chat_stream_still_fails_on_an_overload_mid_stream():
     provider = _provider(server)
     async with provider.client:
         with pytest.raises(anthropic.APIStatusError):
-            _ = [chunk async for chunk in provider.chat_stream(messages=[ChatMessage(role="user", content="hi")], model=MODEL)]
+            _ = [
+                chunk
+                async for chunk in provider.chat_stream(messages=[ChatMessage(role="user", content="hi")], model=MODEL)
+            ]
 
     assert len(server.sent) == 1

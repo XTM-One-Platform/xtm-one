@@ -183,7 +183,12 @@ class _TextKind:
     ) -> tuple[deps.Subject, deps.Subject]:
         agent_id = experiment.subject_agent_id
         baseline_copy, baseline_agent = await deps.create_agent_copy(
-            db, agent_id=agent_id, created_for=created_for, created_by_agent_id=author_agent_id, persona=None, source_trace_ids=[]
+            db,
+            agent_id=agent_id,
+            created_for=created_for,
+            created_by_agent_id=author_agent_id,
+            persona=None,
+            source_trace_ids=[],
         )
         variant_copy, variant_agent = await deps.create_agent_copy(
             db,
@@ -193,7 +198,9 @@ class _TextKind:
             persona=experiment.variant_text if self.change_type == "persona" else None,
             source_trace_ids=[],
         )
-        overrides = {"skill_substitutes": await _skill_substitute(db, experiment)} if self.change_type == "skill" else None
+        overrides = (
+            {"skill_substitutes": await _skill_substitute(db, experiment)} if self.change_type == "skill" else None
+        )
         return (
             deps.Subject(kind="agent", id=baseline_agent, copy_id=baseline_copy),
             deps.Subject(kind="agent", id=variant_agent, copy_id=variant_copy, overrides=overrides),

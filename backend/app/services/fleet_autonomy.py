@@ -227,9 +227,7 @@ def gate_catalog(level: Any, gates: Iterable[Mapping[str, Any]] | None) -> list[
                 "impact": impact,
                 "source": gate.get("source") or "stored",
                 "pin": gate.get("pin") if gate.get("pin") in APPROVAL_PINS else None,
-                "tools": [
-                    str(t["name"]) for t in gate.get("tools") or () if isinstance(t, Mapping) and t.get("name")
-                ],
+                "tools": [str(t["name"]) for t in gate.get("tools") or () if isinstance(t, Mapping) and t.get("name")],
                 "gated": gate_waits(level, gate),
                 "by_level": {lvl: gate_waits(lvl, gate) for lvl in AUTONOMY_LEVELS},
             }

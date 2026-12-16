@@ -568,9 +568,7 @@ async def conversation_events_response(
             return True
 
         relay = asyncio.create_task(
-            chat_turn_stream.relay_turn_frames(
-                conversation_id, origin=client_id, send=_send, is_closed=lambda: closed
-            ),
+            chat_turn_stream.relay_turn_frames(conversation_id, origin=client_id, send=_send, is_closed=lambda: closed),
             name=f"chat-web-events:{conversation_id}",
         )
         loop = asyncio.get_running_loop()
@@ -1051,12 +1049,8 @@ async def upload_web_chat_file(
 
 
 # ── The package's other reads, served by the existing handlers ────────
-router.add_api_route(
-    "/chat/quota", platform_api.get_platform_chat_quota, methods=["GET"], response_model=None
-)
-router.add_api_route(
-    "/chat/prompts", platform_api.list_platform_chat_prompts_route, methods=["GET"]
-)
+router.add_api_route("/chat/quota", platform_api.get_platform_chat_quota, methods=["GET"], response_model=None)
+router.add_api_route("/chat/prompts", platform_api.list_platform_chat_prompts_route, methods=["GET"])
 router.add_api_route(
     "/chat/suggestions",
     chat_api.get_chat_suggestions,
@@ -1078,9 +1072,7 @@ router.add_api_route(
     platform_api.download_platform_chat_artifact,
     methods=["POST"],
 )
-router.add_api_route(
-    "/chat/workspaces", workspaces_api.list_platform_chat_workspaces, methods=["GET"]
-)
+router.add_api_route("/chat/workspaces", workspaces_api.list_platform_chat_workspaces, methods=["GET"])
 router.add_api_route(
     "/chat/workspaces",
     workspaces_api.create_platform_chat_workspace,

@@ -336,7 +336,11 @@ def _edge_line(field: Any, a: Any, b: Any, inward: Any, band: float, excluded: A
         if blocked[row] or strongest < MIN_GRADIENT:
             continue
         # The local maxima of the gradient that count: the bezel's two edges, a line of the surface's own.
-        peaks = np.nonzero((strength >= PEAK_SHARE * strongest) & (strength >= np.roll(strength, 1)) & (strength > np.roll(strength, -1)))[0]
+        peaks = np.nonzero(
+            (strength >= PEAK_SHARE * strongest)
+            & (strength >= np.roll(strength, 1))
+            & (strength > np.roll(strength, -1))
+        )[0]
         peaks = peaks[(peaks > 0) & (peaks < len(strength) - 1)]
         if len(peaks) == 0:
             continue
@@ -509,7 +513,11 @@ class Flatness:
     def covered(self) -> list[str]:
         """The sides mostly covered by what stands in front: under :data:`MIN_EDGE_VISIBLE` of their readings
         clear, their bow not judged."""
-        return [name for name, share in zip(SIDES, self.visible, strict=True) if share is not None and share < MIN_EDGE_VISIBLE]
+        return [
+            name
+            for name, share in zip(SIDES, self.visible, strict=True)
+            if share is not None and share < MIN_EDGE_VISIBLE
+        ]
 
     def covered_words(self) -> str | None:
         """``right edge mostly covered (34% visible)``: the edges whose bow was not judged; ``None`` for none."""
@@ -529,7 +537,12 @@ class Flatness:
         if bow is None or bow <= FLAT_MAX_SHARE or (seen is not None and seen < MIN_EDGE_VISIBLE):
             return False
         inliers, residual = self.inliers[index], self.residuals[index]
-        return inliers is not None and inliers < BOW_MAX_INLIERS and residual is not None and residual > ALIGNMENT_MAX_SHARE
+        return (
+            inliers is not None
+            and inliers < BOW_MAX_INLIERS
+            and residual is not None
+            and residual > ALIGNMENT_MAX_SHARE
+        )
 
     def edges(self) -> dict[str, dict]:
         """Per side, what its points said: ``{side: {bow, visible, inliers, residual, judged}}`` - ``judged``
@@ -557,8 +570,13 @@ class Flatness:
         """``(difference, words)`` of each pair of opposite sides: a share of the shorter."""
         top, right, bottom, left = self.sides
         found = []
-        for (one, first), (other, second), longer in (((left, "left"), (right, "right"), "taller"), ((top, "top"), (bottom, "bottom"), "wider")):
-            (big, big_name), (small, small_name) = ((one, first), (other, second)) if one >= other else ((other, second), (one, first))
+        for (one, first), (other, second), longer in (
+            ((left, "left"), (right, "right"), "taller"),
+            ((top, "top"), (bottom, "bottom"), "wider"),
+        ):
+            (big, big_name), (small, small_name) = (
+                ((one, first), (other, second)) if one >= other else ((other, second), (one, first))
+            )
             error = big / small - 1.0 if small > 0 else 1.0
             found.append((error, f"{big_name} side {error:.0%} {longer} than {small_name}"))
         return found
@@ -696,7 +714,9 @@ def viewing_angle(quad: Any, size: tuple[float, float]) -> float | None:
         squared = -float((across[:2] / across[2] - middle) @ (down[:2] / down[2] - middle))
         if (FOCAL_RANGE[0] * width) ** 2 <= squared <= (FOCAL_RANGE[1] * width) ** 2:
             focal = squared**0.5
-    to_rays = np.array([[1.0 / focal, 0.0, -middle[0] / focal], [0.0, 1.0 / focal, -middle[1] / focal], [0.0, 0.0, 1.0]])
+    to_rays = np.array(
+        [[1.0 / focal, 0.0, -middle[0] / focal], [0.0, 1.0 / focal, -middle[1] / focal], [0.0, 0.0, 1.0]]
+    )
     first, second = to_rays @ across, to_rays @ down
     normal = np.cross(first / np.linalg.norm(first), second / np.linalg.norm(second))
     sight = to_rays @ (drawn @ np.array([0.5, 0.5, 1.0]))
@@ -708,7 +728,12 @@ def viewing_angle(quad: Any, size: tuple[float, float]) -> float | None:
 
 def shares_of(residuals: Any, width: float) -> tuple[float | None, float | None, float | None, float | None]:
     """*residuals* (pixels, :attr:`Refined.residuals`) as shares of a frame *width* pixels wide."""
-    return _four([None if value is None else round(float(value) / max(float(width), 1.0), 5) for value in residuals or (None,) * 4])
+    return _four(
+        [
+            None if value is None else round(float(value) / max(float(width), 1.0), 5)
+            for value in residuals or (None,) * 4
+        ]
+    )
 
 
 @dataclass(frozen=True)
@@ -804,7 +829,9 @@ def edge_field(
     return np.ascontiguousarray(matte * 255.0, dtype=np.float32), edge_front(matte, seed, band, scale, feather * scale)
 
 
-def read_near(pixels: Any, seed: Any, key: Any = None, tolerance: float | None = None, *, feather: float = 1.5) -> Refined:
+def read_near(
+    pixels: Any, seed: Any, key: Any = None, tolerance: float | None = None, *, feather: float = 1.5
+) -> Refined:
     """The bezel *pixels* (``H x W x 3`` uint8) shows near *seed* (four corners, its pixels): :func:`refine` on the
     field :func:`edge_field` gives, within :data:`BAND` of the frame's width of the seed's edges - what a tracked insert
     keeps on a frame its tracker is not sure of (``insert_tracking``). Read on the part of the frame a refined
@@ -972,7 +999,11 @@ def measure_bezel(
         if shade.name in dict(screens.KEY_CANDIDATES):
             # A named key is the shade the surface shows, as the render keys it (``screen_insert.KeySpec.sampled``).
             shade = screens.sample_key(pixels, corners, shade) or shade
-        widened = screens.spread_tolerance(tolerance, screens.key_spread(pixels, corners, shade)) if tolerance is not None else None
+        widened = (
+            screens.spread_tolerance(tolerance, screens.key_spread(pixels, corners, shade))
+            if tolerance is not None
+            else None
+        )
         return shade, widened
 
     def field_of(seed: Any) -> tuple[Any, Any]:
@@ -1241,4 +1272,9 @@ class Refiner:
 def _shape(refined: Refined) -> dict:
     """What *refined*'s edge points say of its shape: their bows, inliers, residuals and how much of each
     edge was visible, to carry on."""
-    return {"bows": refined.bows, "inliers": refined.inliers, "residuals": refined.residuals, "visible": refined.visible}
+    return {
+        "bows": refined.bows,
+        "inliers": refined.inliers,
+        "residuals": refined.residuals,
+        "visible": refined.visible,
+    }

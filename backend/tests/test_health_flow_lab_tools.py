@@ -107,7 +107,9 @@ def test_a_sandbox_graph_may_only_name_what_its_source_reaches():
         return {"nodes": [{"id": "n", "kind": "integration", "config": {"integration_id": i}} for i in ids]}
 
     assert _reach_refusal(graph(known), {known}) is None
-    assert _reach_refusal(graph(known, foreign), {known}).startswith("Error: the graph names entities its source does not use.")
+    assert _reach_refusal(graph(known, foreign), {known}).startswith(
+        "Error: the graph names entities its source does not use."
+    )
 
 
 async def test_a_turn_s_tools_are_the_concierge_s_only_for_the_calling_agent(monkeypatch):

@@ -55,8 +55,10 @@ def _make_scoped_setup(
         registered_names = allowed_names
     callable_exec = CallableToolExecutor()
     for name in registered_names:
+
         async def _fn(**kwargs):
             return "ok"
+
         callable_exec.register(name, _fn)
     composite = CompositeToolExecutor()
     composite.add_tools([_make_tool(n) for n in registered_names], callable_exec)
@@ -103,19 +105,12 @@ def _quiet_langfuse(monkeypatch):
 
 
 def _has_capability_nudge(messages: list[ChatMessage]) -> bool:
-    return any(
-        getattr(m, "role", None) == "system"
-        and "capability not found" in (m.content or "")
-        for m in messages
-    )
+    return any(getattr(m, "role", None) == "system" and "capability not found" in (m.content or "") for m in messages)
 
 
 def _capability_nudge_count(messages: list[ChatMessage]) -> int:
     return sum(
-        1
-        for m in messages
-        if getattr(m, "role", None) == "system"
-        and "capability not found" in (m.content or "")
+        1 for m in messages if getattr(m, "role", None) == "system" and "capability not found" in (m.content or "")
     )
 
 
@@ -133,9 +128,7 @@ async def test_scoped_executor_error_includes_available_tools():
         registered_names=["search_knowledge", "send_teams_message", "delete_all"],
     )
 
-    result = await scoped.execute_tool(
-        ToolCall(id="t1", name="send_microsoft_teams_channel_message", arguments={})
-    )
+    result = await scoped.execute_tool(ToolCall(id="t1", name="send_microsoft_teams_channel_message", arguments={}))
 
     assert result.is_error is True
     assert TOOL_NOT_AVAILABLE_SENTINEL in result.content
@@ -149,9 +142,7 @@ async def test_scoped_executor_suggests_close_match():
     'Did you mean' suggestion in the error message."""
     scoped, _ = _make_scoped_setup(allowed_names=["send_teams_message"])
 
-    result = await scoped.execute_tool(
-        ToolCall(id="t1", name="send_teams_msg", arguments={})
-    )
+    result = await scoped.execute_tool(ToolCall(id="t1", name="send_teams_msg", arguments={}))
 
     assert result.is_error is True
     assert "send_teams_message" in result.content
@@ -163,9 +154,7 @@ async def test_scoped_executor_no_suggestions_when_no_close_match():
     lists available tools without a 'Did you mean' hint."""
     scoped, _ = _make_scoped_setup(allowed_names=["search_knowledge"])
 
-    result = await scoped.execute_tool(
-        ToolCall(id="t1", name="send_microsoft_teams_channel_message", arguments={})
-    )
+    result = await scoped.execute_tool(ToolCall(id="t1", name="send_microsoft_teams_channel_message", arguments={}))
 
     assert result.is_error is True
     assert TOOL_NOT_AVAILABLE_SENTINEL in result.content
@@ -239,9 +228,7 @@ async def test_scoped_executor_listing_disambiguates_sanitised_collisions():
     allowed = ["teams_send", "teams.send", "teams/send", "search_knowledge"]
     scoped, _ = _make_scoped_setup(allowed_names=allowed)
 
-    result = await scoped.execute_tool(
-        ToolCall(id="t1", name="post_message", arguments={})
-    )
+    result = await scoped.execute_tool(ToolCall(id="t1", name="post_message", arguments={}))
 
     assert result.is_error is True
     assert "teams_send" in result.content
@@ -258,9 +245,7 @@ async def test_scoped_executor_empty_allowed_set():
         registered_names=["some_tool"],
     )
 
-    result = await scoped.execute_tool(
-        ToolCall(id="t1", name="some_tool", arguments={})
-    )
+    result = await scoped.execute_tool(ToolCall(id="t1", name="some_tool", arguments={}))
 
     assert result.is_error is True
     assert TOOL_NOT_AVAILABLE_SENTINEL in result.content
@@ -314,12 +299,10 @@ async def test_capability_not_found_nudge_fires_after_distinct_unavailable_failu
 
     assert response.content == "I cannot send Teams messages."
     assert _has_capability_nudge(messages), (
-        f"Expected capability-not-found nudge after "
-        f"{_MAX_NOT_AVAILABLE_DISTINCT_NAMES} distinct unavailable tool names"
+        f"Expected capability-not-found nudge after {_MAX_NOT_AVAILABLE_DISTINCT_NAMES} distinct unavailable tool names"
     )
     nudge_msgs = [
-        m for m in messages if getattr(m, "role", None) == "system"
-        and "capability not found" in (m.content or "")
+        m for m in messages if getattr(m, "role", None) == "system" and "capability not found" in (m.content or "")
     ]
     assert len(nudge_msgs) == 1
     nudge_content = nudge_msgs[0].content or ""
@@ -369,9 +352,7 @@ async def test_capability_not_found_nudge_fires_only_once(_quiet_langfuse):
         progressive_tools=False,
     )
 
-    assert _capability_nudge_count(messages) == 1, (
-        "capability-not-found nudge must be injected exactly once per run"
-    )
+    assert _capability_nudge_count(messages) == 1, "capability-not-found nudge must be injected exactly once per run"
 
 
 @pytest.mark.asyncio
@@ -445,9 +426,7 @@ async def test_capability_not_found_nudge_not_fired_for_regular_errors(_quiet_la
         progressive_tools=False,
     )
 
-    assert not _has_capability_nudge(messages), (
-        "capability-not-found nudge must not fire for regular tool errors"
-    )
+    assert not _has_capability_nudge(messages), "capability-not-found nudge must not fire for regular tool errors"
 
 
 @pytest.mark.asyncio
@@ -455,9 +434,7 @@ async def test_capability_not_found_nudge_caps_available_tools(_quiet_langfuse):
     """For agents with many bound tools, the nudge must list a capped
     sample with an '... and N more' suffix instead of every tool name."""
     extra = 5
-    allowed = sorted(
-        f"tool_{i:03d}" for i in range(_UNREGISTERED_TOOL_LIST_LIMIT + extra)
-    )
+    allowed = sorted(f"tool_{i:03d}" for i in range(_UNREGISTERED_TOOL_LIST_LIMIT + extra))
     scoped, _ = _make_scoped_setup(allowed_names=allowed)
 
     hallucinated = [
@@ -487,10 +464,7 @@ async def test_capability_not_found_nudge_caps_available_tools(_quiet_langfuse):
     )
 
     nudge_msgs = [
-        m
-        for m in messages
-        if getattr(m, "role", None) == "system"
-        and "capability not found" in (m.content or "")
+        m for m in messages if getattr(m, "role", None) == "system" and "capability not found" in (m.content or "")
     ]
     assert len(nudge_msgs) == 1
     nudge_content = nudge_msgs[0].content or ""

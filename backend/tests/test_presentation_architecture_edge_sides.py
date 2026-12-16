@@ -310,12 +310,17 @@ def _type_line(name: str) -> str:
 def test_the_type_lines_document_the_sides_the_lane_and_the_zone_end():
     edge_line = _type_line("ArchitectureEdge")
     assert "source: text<=45 (node id the edge leaves, or zone:ID (ID = a zone's id, label or index)" in edge_line
-    assert "target: text<=45 (node id it reaches, or zone:ID: it ends on that zone's border, nearest the node)" in edge_line
+    assert (
+        "target: text<=45 (node id it reaches, or zone:ID: it ends on that zone's border, nearest the node)"
+        in edge_line
+    )
     assert "source_side?: EdgeSide (the side it leaves, honoured even facing away" in edge_line
     assert "target_side?: EdgeSide (the side it enters (a zone end: the side of the zone's border))" in edge_line
     assert "lane?: int (1-6: the edges of one pair of nodes on different lanes run parallel" in edge_line
     assert "no side is pinned" in edge_line
-    assert "id?: text<=32 (unique among the zones; an edge end names the zone zone:ID)" in _type_line("ArchitectureZone")
+    assert "id?: text<=32 (unique among the zones; an edge end names the zone zone:ID)" in _type_line(
+        "ArchitectureZone"
+    )
     assert _type_line("EdgeSide") == '- EdgeSide: "top"|"right"|"bottom"|"left"'
 
 
@@ -351,7 +356,7 @@ def test_the_frontend_mirrors_the_side_alias_and_resolves_zone_ends_like_the_val
     assert "const byId = zones.findIndex((zone) => zone.id === key);" in layout
     assert "return byLabel.length === 1 ? byLabel[0] : null;" in layout
     # A digit-only key past the last zone falls through to the labels.
-    assert 'if (/^[0-9]+$/.test(key) && Number(key) < zones.length) return Number(key);' in layout
+    assert "if (/^[0-9]+$/.test(key) && Number(key) < zones.length) return Number(key);" in layout
 
 
 # ── In a real browser: the paint, the layout check and the editable PPTX ────

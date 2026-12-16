@@ -99,8 +99,7 @@ def upgrade() -> None:
 
     rows = conn.execute(
         sa.text(
-            "SELECT fleet_id, context_inclusion, collaboration_instruction FROM fleet_members "
-            "WHERE role = 'connected'"
+            "SELECT fleet_id, context_inclusion, collaboration_instruction FROM fleet_members WHERE role = 'connected'"
         )
     ).all()
     by_fleet: dict[object, list[tuple[str | None, str | None]]] = {}

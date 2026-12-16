@@ -82,15 +82,23 @@ def _artifact_members(data: bytes) -> tuple[list[tuple[str, bytes]], list[str], 
         regular = [i for i in infos if not i.is_dir() and ((i.external_attr >> 16) & 0o170000) in (0, 0o100000)]
         skipped = [f"{i.filename[:120]} (not a regular file)" for i in infos if not i.is_dir() and i not in regular]
         if len(regular) > _MAX_ARTIFACT_MEMBERS:
-            return [], skipped, (
-                f"Error: the artifact holds {len(regular)} files, over the {_MAX_ARTIFACT_MEMBERS} unzipped at most: "
-                "call again with unzip=false to write the zip itself."
+            return (
+                [],
+                skipped,
+                (
+                    f"Error: the artifact holds {len(regular)} files, over the {_MAX_ARTIFACT_MEMBERS} unzipped at most: "
+                    "call again with unzip=false to write the zip itself."
+                ),
             )
         total = sum(i.file_size for i in regular)
         if total > _MAX_ARTIFACT_UNZIPPED_BYTES:
-            return [], skipped, (
-                f"Error: the artifact unzips to {total // (1024 * 1024)} MB, over the "
-                f"{_MAX_ARTIFACT_UNZIPPED_BYTES // (1024 * 1024)} MB unzipped at most: call again with unzip=false."
+            return (
+                [],
+                skipped,
+                (
+                    f"Error: the artifact unzips to {total // (1024 * 1024)} MB, over the "
+                    f"{_MAX_ARTIFACT_UNZIPPED_BYTES // (1024 * 1024)} MB unzipped at most: call again with unzip=false."
+                ),
             )
         files: list[tuple[str, bytes]] = []
         for info in regular:
@@ -1132,7 +1140,13 @@ def register(
             url = f"{_BASE_URL}/repos/{owner}/{name}/actions/artifacts"
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
-                client, "get", url, _PROVIDER, f"list artifacts in {repo}", headers=headers, params={"per_page": max(1, min(count, 100))}
+                client,
+                "get",
+                url,
+                _PROVIDER,
+                f"list artifacts in {repo}",
+                headers=headers,
+                params={"per_page": max(1, min(count, 100))},
             )
             if err:
                 return err
@@ -1229,7 +1243,14 @@ def register(
             envs = resp.json().get("environments", [])
             return _common.format_entity_list(
                 envs,
-                lambda e: f"{e.get('name')}" + (f" ({len(e.get('protection_rules') or [])} protection rule(s))" if e.get("protection_rules") else ""),
+                lambda e: (
+                    f"{e.get('name')}"
+                    + (
+                        f" ({len(e.get('protection_rules') or [])} protection rule(s))"
+                        if e.get("protection_rules")
+                        else ""
+                    )
+                ),
                 noun="environment",
                 empty_msg=f"No environments found in {repo}.",
             )
@@ -1304,14 +1325,26 @@ def register(
         async with egress_client(timeout=30) as client:
             if action == "create":
                 _resp, err = await _common.safe_request(
-                    client, "post", base, _PROVIDER, f"create variable {name}", headers=_json_headers(headers), json={"name": name, "value": value}
+                    client,
+                    "post",
+                    base,
+                    _PROVIDER,
+                    f"create variable {name}",
+                    headers=_json_headers(headers),
+                    json={"name": name, "value": value},
                 )
                 if err:
                     return err
                 return f"Actions variable '{name}' created in {owner}/{repo_name}."
             if action == "update":
                 _resp, err = await _common.safe_request(
-                    client, "patch", f"{base}/{enc_name}", _PROVIDER, f"update variable {name}", headers=_json_headers(headers), json={"name": name, "value": value}
+                    client,
+                    "patch",
+                    f"{base}/{enc_name}",
+                    _PROVIDER,
+                    f"update variable {name}",
+                    headers=_json_headers(headers),
+                    json={"name": name, "value": value},
                 )
                 if err:
                     return err
@@ -1347,7 +1380,10 @@ def register(
             description="List the GitHub Actions workflows defined in a repository (name, active/disabled state, and .github/workflows file path).",
             input_schema={
                 "type": "object",
-                "properties": {"repo": _repo, "count": {"type": "integer", "description": "Max workflows (max 100)", "default": 50}},
+                "properties": {
+                    "repo": _repo,
+                    "count": {"type": "integer", "description": "Max workflows (max 100)", "default": 50},
+                },
                 "required": ["repo"],
             },
             source=_SOURCE,
@@ -1368,14 +1404,38 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": _repo,
-                    "workflow": {"type": "string", "description": "Workflow file name (e.g. 'e2e.yml') or numeric id (optional)", "default": ""},
-                    "status": {"type": "string", "description": "Filter: queued, in_progress, completed, success, failure, cancelled (optional)", "default": ""},
+                    "workflow": {
+                        "type": "string",
+                        "description": "Workflow file name (e.g. 'e2e.yml') or numeric id (optional)",
+                        "default": "",
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": "Filter: queued, in_progress, completed, success, failure, cancelled (optional)",
+                        "default": "",
+                    },
                     "branch": {"type": "string", "description": "Filter by branch name (optional)", "default": ""},
-                    "created": {"type": "string", "description": "Creation date filter, GitHub syntax: '>=2026-11-03T00:00:00Z' or '2026-11-01..2026-11-03' (optional)", "default": ""},
-                    "event": {"type": "string", "description": "Triggering event: push, pull_request, schedule, workflow_dispatch... (optional)", "default": ""},
-                    "head_sha": {"type": "string", "description": "Only runs of this full commit SHA (optional)", "default": ""},
+                    "created": {
+                        "type": "string",
+                        "description": "Creation date filter, GitHub syntax: '>=2026-11-03T00:00:00Z' or '2026-11-01..2026-11-03' (optional)",
+                        "default": "",
+                    },
+                    "event": {
+                        "type": "string",
+                        "description": "Triggering event: push, pull_request, schedule, workflow_dispatch... (optional)",
+                        "default": "",
+                    },
+                    "head_sha": {
+                        "type": "string",
+                        "description": "Only runs of this full commit SHA (optional)",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Runs per page (max 100)", "default": 15},
-                    "page": {"type": "integer", "description": "Page number, from 1 (the answer names the next one)", "default": 1},
+                    "page": {
+                        "type": "integer",
+                        "description": "Page number, from 1 (the answer names the next one)",
+                        "default": 1,
+                    },
                 },
                 "required": ["repo"],
             },
@@ -1470,7 +1530,10 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": _repo,
-                    "workflow_id": {"type": "string", "description": "Workflow file name (e.g. 'ci.yml') or numeric ID"},
+                    "workflow_id": {
+                        "type": "string",
+                        "description": "Workflow file name (e.g. 'ci.yml') or numeric ID",
+                    },
                     "ref": {"type": "string", "description": "Branch or tag to run on (e.g. 'main')"},
                     "inputs": {
                         "type": "object",
@@ -1537,7 +1600,11 @@ def register(
                 "properties": {
                     "repo": _repo,
                     "artifact_id": {"type": "integer", "description": "Artifact ID (from list_github_artifacts)"},
-                    "unzip": {"type": "boolean", "description": "Unzip into the workspace directory (default true)", "default": True},
+                    "unzip": {
+                        "type": "boolean",
+                        "description": "Unzip into the workspace directory (default true)",
+                        "default": True,
+                    },
                 },
                 "required": ["repo", "artifact_id"],
             },
@@ -1557,7 +1624,10 @@ def register(
             description="List the NAMES of a repository's Actions secrets (the API never returns secret values). Use to see which secrets are configured.",
             input_schema={
                 "type": "object",
-                "properties": {"repo": _repo, "count": {"type": "integer", "description": "Max secrets (max 100)", "default": 100}},
+                "properties": {
+                    "repo": _repo,
+                    "count": {"type": "integer", "description": "Max secrets (max 100)", "default": 100},
+                },
                 "required": ["repo"],
             },
             source=_SOURCE,
@@ -1568,7 +1638,10 @@ def register(
             description="List a repository's Actions variables (name + value). Variables are non-secret configuration values used by workflows.",
             input_schema={
                 "type": "object",
-                "properties": {"repo": _repo, "count": {"type": "integer", "description": "Max variables (max 100)", "default": 100}},
+                "properties": {
+                    "repo": _repo,
+                    "count": {"type": "integer", "description": "Max variables (max 100)", "default": 100},
+                },
                 "required": ["repo"],
             },
             source=_SOURCE,

@@ -67,9 +67,7 @@ async def _builtin_skill(session) -> AgentSkill:
     session.add(skill)
     await session.flush()
     session.add(
-        AgentSkillResource(
-            skill_id=skill.id, path="references/steps.md", content=b"step 1", size=6, sha256="0" * 64
-        )
+        AgentSkillResource(skill_id=skill.id, path="references/steps.md", content=b"step 1", size=6, sha256="0" * 64)
     )
     session.add(SkillVersion(skill_id=skill.id, version_number=3, content=skill.content))
     await session.flush()

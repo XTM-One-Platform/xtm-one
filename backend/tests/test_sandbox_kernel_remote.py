@@ -65,7 +65,9 @@ class _Container:
         if opts is not None and getattr(opts, "background", False):
             self.processes.append(subprocess.Popen([sys.executable, *argv[1:]], cwd=self.root, env=env))  # noqa: S603
             return SimpleNamespace(exit_code=None, logs=SimpleNamespace(stdout=[], stderr=[]))
-        done = subprocess.run([sys.executable, *argv[1:]], cwd=self.root, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+        done = subprocess.run(
+            [sys.executable, *argv[1:]], cwd=self.root, env=env, capture_output=True, text=True, check=False
+        )  # noqa: S603
         return SimpleNamespace(
             exit_code=done.returncode,
             logs=SimpleNamespace(stdout=[], stderr=[SimpleNamespace(text=line) for line in done.stderr.splitlines()]),
@@ -124,7 +126,9 @@ def _workspace(store: MemoryWorkspaceStore) -> WorkspaceSession:
 
 
 async def _cell(code: str, workspace: WorkspaceSession, api, **kwargs) -> dict:
-    return await kernel_module.execute_in_remote_kernel(code, timeout=kwargs.pop("timeout", 60), workspace=workspace, sandbox_api=api, **kwargs)
+    return await kernel_module.execute_in_remote_kernel(
+        code, timeout=kwargs.pop("timeout", 60), workspace=workspace, sandbox_api=api, **kwargs
+    )
 
 
 async def test_the_container_kernel_keeps_state_files_and_outputs(api):

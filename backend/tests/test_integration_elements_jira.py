@@ -44,9 +44,7 @@ async def test_list_integration_elements_jira_missing_cloud_id_returns_403(monke
     async def _fake_get_user_integration(*_args, **_kwargs):
         return integration
 
-    monkeypatch.setattr(
-        integration_elements, "get_user_integration", _fake_get_user_integration
-    )
+    monkeypatch.setattr(integration_elements, "get_user_integration", _fake_get_user_integration)
     monkeypatch.setattr(integration_elements, "decrypt_value", lambda _v: "access-tok")
 
     async def _no_extra(_entity, _column):
@@ -61,9 +59,7 @@ async def test_list_integration_elements_jira_missing_cloud_id_returns_403(monke
         provider_called = True
         return []
 
-    monkeypatch.setattr(
-        integration_elements, "_list_provider_elements", _fake_list_provider_elements
-    )
+    monkeypatch.setattr(integration_elements, "_list_provider_elements", _fake_list_provider_elements)
 
     with pytest.raises(HTTPException) as exc:
         await integration_elements.list_integration_elements(
@@ -87,9 +83,7 @@ async def test_list_integration_elements_jira_assembles_compound_token(monkeypat
     async def _fake_get_user_integration(*_args, **_kwargs):
         return integration
 
-    monkeypatch.setattr(
-        integration_elements, "get_user_integration", _fake_get_user_integration
-    )
+    monkeypatch.setattr(integration_elements, "get_user_integration", _fake_get_user_integration)
     monkeypatch.setattr(integration_elements, "decrypt_value", lambda _v: "access-tok")
 
     async def _extra(_entity, _column):
@@ -105,9 +99,7 @@ async def test_list_integration_elements_jira_assembles_compound_token(monkeypat
         captured["token"] = token
         return [{"id": "PROJ"}]
 
-    monkeypatch.setattr(
-        integration_elements, "_list_provider_elements", _fake_list_provider_elements
-    )
+    monkeypatch.setattr(integration_elements, "_list_provider_elements", _fake_list_provider_elements)
 
     result = await integration_elements.list_integration_elements(
         integration_id="int-1",
@@ -126,9 +118,7 @@ async def test_list_provider_elements_jira_plain_token_returns_empty():
     """A plain token without the ``||`` delimiter (cloud_id parses to the whole
     token, jira_token empty) must degrade to [] - never build an empty Bearer
     header / crash."""
-    elements = await _list_provider_elements(
-        "jira", "jira_project", "plain-token-no-delimiter"
-    )
+    elements = await _list_provider_elements("jira", "jira_project", "plain-token-no-delimiter")
     assert elements == []
 
 
@@ -166,14 +156,10 @@ async def test_list_provider_elements_jira_normalizes_whitespace_in_header(monke
     monkeypatch.setattr(httpx, "AsyncClient", _FakeJiraClient)
     _FakeJiraClient.captured = {}
 
-    elements = await _list_provider_elements(
-        "jira", "jira_project", "  cloud-123  ||  access-tok\n"
-    )
+    elements = await _list_provider_elements("jira", "jira_project", "  cloud-123  ||  access-tok\n")
 
     # No projects in the fake response, but importantly no crash and a clean
     # header / URL built from the stripped values.
     assert elements == []
     assert _FakeJiraClient.captured["headers"]["Authorization"] == "Bearer access-tok"
-    assert _FakeJiraClient.captured["url"].startswith(
-        "https://api.atlassian.com/ex/jira/cloud-123/"
-    )
+    assert _FakeJiraClient.captured["url"].startswith("https://api.atlassian.com/ex/jira/cloud-123/")

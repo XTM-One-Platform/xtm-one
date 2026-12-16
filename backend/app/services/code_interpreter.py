@@ -254,9 +254,7 @@ def safe_mount_name(filename: str | None, file_id: str) -> str:
     base = unicodedata.normalize("NFC", base)
     # Non-ASCII only: an ASCII control is a separator the substitution below
     # turns into ``_``, which keeps the words of ``line\nbreak`` apart.
-    base = "".join(
-        ch for ch in base if ch.isascii() or unicodedata.category(ch) not in _MOUNT_NAME_DROPPED_CATEGORIES
-    )
+    base = "".join(ch for ch in base if ch.isascii() or unicodedata.category(ch) not in _MOUNT_NAME_DROPPED_CATEGORIES)
     base = _MOUNT_NAME_BAD_CHARS.sub("_", base).strip(" .")
     stem, dot, ext = base.rpartition(".")
     if not dot or not stem or not _MOUNT_EXTENSION_RE.fullmatch(ext):
@@ -288,7 +286,8 @@ def code_interpreter_offered(tools: Iterable[ToolDefinition] | None) -> bool:
     custom tool replaces it on the surface and mounts nothing.
     """
     return any(
-        getattr(tool, "name", None) == "code_interpreter" and getattr(tool, "source", None) == "builtin:code_interpreter"
+        getattr(tool, "name", None) == "code_interpreter"
+        and getattr(tool, "source", None) == "builtin:code_interpreter"
         for tool in tools or ()
     )
 
@@ -360,6 +359,7 @@ async def _load_inputs_safely(input_files: SandboxInputs | SandboxInputsLoader |
 def code_reads_attachments(code: str) -> bool:
     """Whether *code* names the mount directory as a path - the one case worth a download."""
     return _ATTACHMENTS_REFERENCE_RE.search(code or "") is not None
+
 
 # ---------------------------------------------------------------------------
 # Environment sanitization
@@ -822,9 +822,7 @@ def _collect_output_files(
     skip_dirs = {os.path.normcase(os.path.abspath(path)) for path in exclude_dirs or ()}
     try:
         for root, dirs, files in os.walk(tmp_dir):
-            dirs[:] = [
-                d for d in dirs if os.path.normcase(os.path.abspath(os.path.join(root, d))) not in skip_dirs
-            ]
+            dirs[:] = [d for d in dirs if os.path.normcase(os.path.abspath(os.path.join(root, d))) not in skip_dirs]
             for name in sorted(files):
                 if len(collected) >= MAX_OUTPUT_FILES:
                     return collected
@@ -1380,9 +1378,10 @@ async def _run_opensandbox(
                 return _stage_timeout_result("upload", timeout, started, stages, extra=_large_file_hint(mount))
 
         # Snapshot /tmp before running so we can detect files created by user code
-        _sandbox_scaffold = frozenset(
-            {f"{_sandbox_remote_script_dir}user_code.py", f"{_sandbox_remote_script_dir}_sandbox_wrapper.py"}
-        ) | _mounted_paths
+        _sandbox_scaffold = (
+            frozenset({f"{_sandbox_remote_script_dir}user_code.py", f"{_sandbox_remote_script_dir}_sandbox_wrapper.py"})
+            | _mounted_paths
+        )
         try:
             _before_entries = await sandbox.files.list_directory(DirectoryListEntry(path=_sandbox_remote_script_dir))
             _tmp_before = {e.path for e in _before_entries}

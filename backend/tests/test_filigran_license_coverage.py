@@ -62,8 +62,7 @@ def test_the_detail_names_each_module_and_keeps_the_raw_ids() -> None:
 def test_no_license_serialises_three_uncovered_modules() -> None:
     payload = SubLicenses().model_dump()
     assert payload["modules"] == {
-        name: {"covered": False, "scope": "none", "platform_ids": []}
-        for name in ("opencti", "openaev", "opencrq")
+        name: {"covered": False, "scope": "none", "platform_ids": []} for name in ("opencti", "openaev", "opencrq")
     }
 
 

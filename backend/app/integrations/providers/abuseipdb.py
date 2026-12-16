@@ -252,8 +252,7 @@ def build_tools(
 
         score = data.get("abuseConfidenceScore", 0)
         lines = [
-            f"{_score_icon(score)} {data.get('ipAddress', ip_address)} - "
-            f"abuse confidence score: {score}/100",
+            f"{_score_icon(score)} {data.get('ipAddress', ip_address)} - abuse confidence score: {score}/100",
             f"Country: {data.get('countryCode') or 'N/A'}"
             + (f" ({data.get('countryName')})" if data.get("countryName") else "")
             + f" | ISP: {data.get('isp') or 'N/A'} | Domain: {data.get('domain') or 'N/A'}",
@@ -337,15 +336,11 @@ def build_tools(
             _fmt,
             noun="report",
             total=total,
-            empty_msg=f"No abuse reports for {ip_address} in the last "
-            f"{params['maxAgeInDays']} days.",
+            empty_msg=f"No abuse reports for {ip_address} in the last {params['maxAgeInDays']} days.",
         )
         last_page = data.get("lastPage")
         if last_page and data.get("page", 1) < last_page:
-            out += (
-                f"\n[Page {data.get('page')} of {last_page} - increase page to "
-                "see more reports]"
-            )
+            out += f"\n[Page {data.get('page')} of {last_page} - increase page to see more reports]"
         return out
 
     async def check_abuseipdb_network(
@@ -364,10 +359,7 @@ def build_tools(
             )
         parsed = _parse_cidr(network)
         if parsed is None:
-            return (
-                f"Error: '{network}' is not valid CIDR notation (e.g. "
-                "203.0.113.0/24 or 2001:db8::/32)."
-            )
+            return f"Error: '{network}' is not valid CIDR notation (e.g. 203.0.113.0/24 or 2001:db8::/32)."
         network = parsed
         params = {
             "network": network,
@@ -399,21 +391,15 @@ def build_tools(
         )
         shown = reported[: max(1, _clamp(limit, 1, 500, 25))]
         lines = [
-            f"Network {network}: {data.get('networkAddress', '?')} "
-            f"(netmask {data.get('netmask', '?')})",
+            f"Network {network}: {data.get('networkAddress', '?')} (netmask {data.get('netmask', '?')})",
             f"Address range: {data.get('minAddress', '?')} - {data.get('maxAddress', '?')} | "
             f"Possible hosts: {data.get('numPossibleHosts', '?')} | "
             f"Address space: {data.get('addressSpaceDesc') or 'N/A'}",
         ]
         if not reported:
-            lines.append(
-                f"No reported addresses in this block in the last "
-                f"{params['maxAgeInDays']} days."
-            )
+            lines.append(f"No reported addresses in this block in the last {params['maxAgeInDays']} days.")
         else:
-            lines.append(
-                f"Reported addresses ({len(shown)} of {len(reported)}, worst first):"
-            )
+            lines.append(f"Reported addresses ({len(shown)} of {len(reported)}, worst first):")
             for a in shown:
                 lines.append(
                     f"  {_score_icon(a.get('abuseConfidenceScore'))} "
@@ -452,13 +438,9 @@ def build_tools(
             "limit": max(1, _clamp(limit, 1, 10_000, 100)),
         }
         if only_countries:
-            params["onlyCountries"] = ",".join(
-                c.strip().upper() for c in only_countries.split(",") if c.strip()
-            )
+            params["onlyCountries"] = ",".join(c.strip().upper() for c in only_countries.split(",") if c.strip())
         if except_countries:
-            params["exceptCountries"] = ",".join(
-                c.strip().upper() for c in except_countries.split(",") if c.strip()
-            )
+            params["exceptCountries"] = ",".join(c.strip().upper() for c in except_countries.split(",") if c.strip())
         # Coerce so a string "4"/"6" from the LLM is not silently dropped.
         try:
             ip_version = int(ip_version)
@@ -604,14 +586,9 @@ def build_tools(
         # Normalise the header (case, spaces, quotes) and require all four
         # documented columns so a malformed header fails here with a clear
         # message instead of a harder-to-read API error after the upload.
-        first_line = (
-            csv_content.splitlines()[0].lower().replace(" ", "").replace('"', "")
-        )
+        first_line = csv_content.splitlines()[0].lower().replace(" ", "").replace('"', "")
         if first_line != "ip,categories,reportdate,comment":
-            return (
-                "Error: the first CSV line must be the header "
-                "'IP,Categories,ReportDate,Comment'."
-            )
+            return "Error: the first CSV line must be the header 'IP,Categories,ReportDate,Comment'."
         async with _client(timeout=120) as client:
             resp, err = await safe_request(
                 client,
@@ -663,8 +640,7 @@ def build_tools(
             data = (resp.json() or {}).get("data", {})
         deleted = data.get("numReportsDeleted", 0)
         return (
-            f"Cleared {ip_address}: {deleted} report(s) previously submitted by "
-            "this account were permanently deleted."
+            f"Cleared {ip_address}: {deleted} report(s) previously submitted by this account were permanently deleted."
         )
 
     # ══════════════════════════════════════════════════════════════════════
@@ -810,16 +786,12 @@ def build_tools(
                     "only_countries": {
                         "type": "string",
                         "description": (
-                            "Comma-separated ISO 3166 alpha-2 codes to include "
-                            "(e.g. 'US,CN'). Subscriber feature."
+                            "Comma-separated ISO 3166 alpha-2 codes to include (e.g. 'US,CN'). Subscriber feature."
                         ),
                     },
                     "except_countries": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated ISO 3166 alpha-2 codes to exclude. "
-                            "Subscriber feature."
-                        ),
+                        "description": ("Comma-separated ISO 3166 alpha-2 codes to exclude. Subscriber feature."),
                     },
                     "ip_version": {
                         "type": "integer",
@@ -864,22 +836,19 @@ def build_tools(
                     "categories": {
                         "type": "string",
                         "description": (
-                            "Comma-separated category ids (1-23), e.g. '18,22'. "
-                            "See list_abuseipdb_categories."
+                            "Comma-separated category ids (1-23), e.g. '18,22'. See list_abuseipdb_categories."
                         ),
                     },
                     "comment": {
                         "type": "string",
                         "description": (
-                            "Descriptive evidence (server logs, ports, timestamps). "
-                            "Public - remove any PII."
+                            "Descriptive evidence (server logs, ports, timestamps). Public - remove any PII."
                         ),
                     },
                     "timestamp": {
                         "type": "string",
                         "description": (
-                            "ISO 8601 datetime of the attack (e.g. "
-                            "2026-07-04T11:25:11-04:00). Defaults to now."
+                            "ISO 8601 datetime of the attack (e.g. 2026-07-04T11:25:11-04:00). Defaults to now."
                         ),
                     },
                 },

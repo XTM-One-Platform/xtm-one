@@ -105,9 +105,7 @@ def _user(user_id: uuid.UUID, *, role: str = "user") -> User:
 
 
 def _users(*, admin: uuid.UUID | None = None) -> list[User]:
-    return [
-        _user(uid, role="admin" if uid == admin else "user") for uid in (OWNER, COLLEAGUE, RUN_AS)
-    ]
+    return [_user(uid, role="admin" if uid == admin else "user") for uid in (OWNER, COLLEAGUE, RUN_AS)]
 
 
 def _integration(case: str) -> Integration:
@@ -180,9 +178,7 @@ def _assignment(agent, *, integration_id=None, user_id=OWNER, run_as_user_id=Non
 
 
 @pytest.mark.parametrize(("case", "seen"), PARAMS)
-async def test_worked_on_main_the_poller_delivers_a_pinned_integration_whoever_sees_it(
-    monkeypatch, caplog, case, seen
-):
+async def test_worked_on_main_the_poller_delivers_a_pinned_integration_whoever_sees_it(monkeypatch, caplog, case, seen):
     integration = _integration(case)
     agent = _agent()
     wf = _assignment(agent, integration_id=integration.id)
@@ -250,9 +246,7 @@ async def test_worked_on_main_an_ownerless_company_managed_assignment_keeps_the_
     await event_poller.poll_integration_events(db)
 
     assert polled == [str(wf.id)]
-    integration_reads = [
-        stmt for stmt in db.statements if stmt.column_descriptions[0]["entity"] is Integration
-    ]
+    integration_reads = [stmt for stmt in db.statements if stmt.column_descriptions[0]["entity"] is Integration]
     assert len(integration_reads) == 1, "no acting user: no visibility query"
 
 
@@ -324,9 +318,7 @@ async def test_one_visibility_lookup_per_user_and_integration_in_a_tick(monkeypa
     await event_poller.poll_integration_events(db)
 
     assert sorted(polled) == sorted(str(wf.id) for wf in assignments)
-    integration_reads = [
-        stmt for stmt in db.statements if stmt.column_descriptions[0]["entity"] is Integration
-    ]
+    integration_reads = [stmt for stmt in db.statements if stmt.column_descriptions[0]["entity"] is Integration]
     # One OAuth-gated load per assignment, one visibility lookup in all.
     assert len(integration_reads) == len(assignments) + 1
 
@@ -354,25 +346,20 @@ def test_there_is_no_strict_mode_to_withhold_the_events():
 
 def test_the_acting_user_is_the_run_as_user_then_the_owner_then_the_agent_owner():
     agent = SimpleNamespace(user_id=COLLEAGUE)
-    assert access.assignment_acting_user_id(
-        SimpleNamespace(run_as_user_id=RUN_AS, user_id=OWNER), agent
-    ) == RUN_AS
-    assert access.assignment_acting_user_id(
-        SimpleNamespace(run_as_user_id=None, user_id=OWNER), agent
-    ) == OWNER
-    assert access.assignment_acting_user_id(
-        SimpleNamespace(run_as_user_id=None, user_id=None), agent
-    ) == COLLEAGUE
-    assert access.assignment_acting_user_id(
-        SimpleNamespace(run_as_user_id=None, user_id=None), SimpleNamespace(user_id=None)
-    ) is None
+    assert access.assignment_acting_user_id(SimpleNamespace(run_as_user_id=RUN_AS, user_id=OWNER), agent) == RUN_AS
+    assert access.assignment_acting_user_id(SimpleNamespace(run_as_user_id=None, user_id=OWNER), agent) == OWNER
+    assert access.assignment_acting_user_id(SimpleNamespace(run_as_user_id=None, user_id=None), agent) == COLLEAGUE
+    assert (
+        access.assignment_acting_user_id(
+            SimpleNamespace(run_as_user_id=None, user_id=None), SimpleNamespace(user_id=None)
+        )
+        is None
+    )
 
 
 def test_the_trigger_integration_is_the_pinned_one_else_the_first_binding():
     agent = SimpleNamespace(integration_bindings={"microsoft": ["bound-1", "bound-2"]})
-    assert access.trigger_integration_id(
-        {"provider": "microsoft", "integration_id": "pinned"}, agent
-    ) == "pinned"
+    assert access.trigger_integration_id({"provider": "microsoft", "integration_id": "pinned"}, agent) == "pinned"
     assert access.trigger_integration_id({"provider": "microsoft"}, agent) == "bound-1"
     assert access.trigger_integration_id({"provider": "slack"}, agent) is None
     assert access.trigger_integration_id(None, agent) is None
@@ -386,9 +373,7 @@ def test_the_trigger_integration_is_the_pinned_one_else_the_first_binding():
 def _flow_poller(monkeypatch, *, integration, owner=OWNER, users=None):
     from app.services import flow_triggers
 
-    flow = SimpleNamespace(
-        id=uuid.uuid4(), name="Mailbox flow", user_id=owner, graph={}, status="active"
-    )
+    flow = SimpleNamespace(id=uuid.uuid4(), name="Mailbox flow", user_id=owner, graph={}, status="active")
     node = {
         "id": "trigger-1",
         "kind": "trigger.integration_event",
@@ -402,9 +387,7 @@ def _flow_poller(monkeypatch, *, integration, owner=OWNER, users=None):
 
     redis = AsyncMock()
     redis.get.return_value = None
-    monkeypatch.setattr(
-        flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])])
-    )
+    monkeypatch.setattr(flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])]))
     monkeypatch.setattr("app.core.redis.redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr("app.core.security.decrypt_value", lambda value: f"plain:{value}")
     monkeypatch.setattr("app.services.event_poller._poll_provider", _poll)
@@ -414,9 +397,7 @@ def _flow_poller(monkeypatch, *, integration, owner=OWNER, users=None):
 
 
 @pytest.mark.parametrize(("case", "seen"), PARAMS)
-async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integration(
-    monkeypatch, caplog, case, seen
-):
+async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integration(monkeypatch, caplog, case, seen):
     flow_triggers, db, polled, flow = _flow_poller(monkeypatch, integration=_integration(case))
 
     with caplog.at_level(logging.WARNING, logger=access.__name__):
@@ -427,9 +408,7 @@ async def test_worked_on_main_the_flow_poller_delivers_whoever_sees_the_integrat
 
 
 async def test_a_flow_node_its_owner_cannot_see_is_named_once_an_hour(monkeypatch, caplog):
-    flow_triggers, db, polled, flow = _flow_poller(
-        monkeypatch, integration=_integration("hidden_group_share")
-    )
+    flow_triggers, db, polled, flow = _flow_poller(monkeypatch, integration=_integration("hidden_group_share"))
 
     with caplog.at_level(logging.WARNING, logger=access.__name__):
         await flow_triggers.poll_flow_integration_events(db)
@@ -530,9 +509,7 @@ async def test_worked_on_main_a_graph_notification_is_delivered_whoever_sees_the
     ],
     ids=["hidden", "visible"],
 )
-async def test_a_graph_notification_reads_the_resource_only_with_a_usable_token(
-    monkeypatch, caplog, overrides, seen
-):
+async def test_a_graph_notification_reads_the_resource_only_with_a_usable_token(monkeypatch, caplog, overrides, seen):
     integration = make_integration(provider="microsoft", **overrides)
 
     with caplog.at_level(logging.WARNING, logger=access.__name__):
@@ -548,9 +525,7 @@ async def test_worked_on_main_a_graph_notification_bound_to_nothing_is_delivered
     """A binding that names no integration hides nothing: delivered, unread, unflagged."""
     unrelated = make_integration(provider="microsoft", user_id=COLLEAGUE)
     with caplog.at_level(logging.WARNING, logger=access.__name__):
-        result, trigger, enriched_with = await _graph_delivery(
-            monkeypatch, unrelated, bound_id=uuid.uuid4()
-        )
+        result, trigger, enriched_with = await _graph_delivery(monkeypatch, unrelated, bound_id=uuid.uuid4())
 
     assert result == {"status": "ok", "processed": 1}
     assert enriched_with == []

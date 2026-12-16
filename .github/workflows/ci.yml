@@ -87,7 +87,7 @@ jobs:
       # as in frontend-lint.
       - name: Ruff
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: ruff check .
+        run: ruff check . && ruff format --check
 
       # Scoped to app/services/evaluation/extraction by [tool.mypy].
       - name: Type-check extraction package (mypy)

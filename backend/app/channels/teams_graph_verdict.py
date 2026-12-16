@@ -111,9 +111,7 @@ def _grace_open(entry: dict, now: datetime) -> bool:
         return False
 
 
-def _accepted_subscriptions(
-    record: dict, team_id: str, issued: str | None = _NOT_READ
-) -> list[tuple[str, str]]:
+def _accepted_subscriptions(record: dict, team_id: str, issued: str | None = _NOT_READ) -> list[tuple[str, str]]:
     """The (subscription id, clientState) pairs a notification for the channel may prove.
 
     *issued*: ``_issued_client_state(record, team_id)`` when the caller read it.

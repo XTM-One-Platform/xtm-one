@@ -72,9 +72,7 @@ async def test_adding_an_integration_the_user_cannot_see_is_refused():
     theirs = make_integration(provider="jira", auth_type="api_key")
 
     with pytest.raises(HTTPException) as exc:
-        await settings_api._checked_ga_integration_bindings(
-            _db(theirs), _user(), {"jira": [str(theirs.id)]}
-        )
+        await settings_api._checked_ga_integration_bindings(_db(theirs), _user(), {"jira": [str(theirs.id)]})
 
     assert exc.value.status_code == 403
     assert str(theirs.id) in exc.value.detail
@@ -86,9 +84,7 @@ async def test_an_admin_is_held_to_the_same_rule(role):
     theirs = make_integration(provider="jira", auth_type="api_key")
 
     with pytest.raises(HTTPException):
-        await settings_api._checked_ga_integration_bindings(
-            _db(theirs), _user(role=role), {"jira": [str(theirs.id)]}
-        )
+        await settings_api._checked_ga_integration_bindings(_db(theirs), _user(role=role), {"jira": [str(theirs.id)]})
 
 
 async def test_a_missing_integration_is_refused_like_an_invisible_one():

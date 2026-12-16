@@ -104,9 +104,7 @@ def private_thread_clause():
     return or_(web_listable_clause(), Conversation.channel == _PLATFORM_CHAT_CHANNEL)
 
 
-async def load_conversation_workspace_id(
-    db: AsyncSession, conversation_id: str | None
-) -> uuid.UUID | None:
+async def load_conversation_workspace_id(db: AsyncSession, conversation_id: str | None) -> uuid.UUID | None:
     """The workspace *conversation_id* is filed in, or None.
 
     None too for a group channel thread (:func:`private_thread_clause`): its
@@ -128,9 +126,7 @@ async def load_conversation_workspace_id(
         async with db.begin_nested():
             return (
                 await db.execute(
-                    select(Conversation.workspace_id).where(
-                        Conversation.id == conv_id, private_thread_clause()
-                    )
+                    select(Conversation.workspace_id).where(Conversation.id == conv_id, private_thread_clause())
                 )
             ).scalar_one_or_none()
     except Exception as exc:
@@ -176,12 +172,8 @@ async def resolve_turn_workspace_knowledge(
 
     sources = await workspace_kb(db, workspace.id, WORKSPACE_KB_SOURCES)
     conversations = await workspace_kb(db, workspace.id, WORKSPACE_KB_CONVERSATIONS)
-    bound = await visible_bound_knowledge_bases(
-        db, workspace, user.id, group_ids, is_admin=user.is_admin
-    )
-    skills = await visible_linked_skills(
-        db, workspace, user.id, group_ids, is_admin=user.is_admin
-    )
+    bound = await visible_bound_knowledge_bases(db, workspace, user.id, group_ids, is_admin=user.is_admin)
+    skills = await visible_linked_skills(db, workspace, user.id, group_ids, is_admin=user.is_admin)
     return WorkspaceKnowledge(
         workspace_id=workspace.id,
         workspace_name=workspace.name,
@@ -190,9 +182,7 @@ async def resolve_turn_workspace_knowledge(
         bound_kb_ids=[str(kb.id) for kb in bound if kb.owner_workspace_id is None],
         skill_ids=[str(skill.id) for skill in skills],
         conversations_kb_id=str(conversations.id) if conversations is not None else None,
-        person_access=SkillAccessContext(
-            user_id=user.id, group_ids=tuple(group_ids), is_admin=bool(user.is_admin)
-        ),
+        person_access=SkillAccessContext(user_id=user.id, group_ids=tuple(group_ids), is_admin=bool(user.is_admin)),
     )
 
 
@@ -202,9 +192,7 @@ def sources_budget_tokens(context_window: int, percent: int) -> int:
     return context_window * clamped // 100
 
 
-async def sources_for_turn(
-    db: AsyncSession, kb_id: str | None, *, context_window: int, percent: int
-) -> TurnSources:
+async def sources_for_turn(db: AsyncSession, kb_id: str | None, *, context_window: int, percent: int) -> TurnSources:
     """Every ready source inline when they all fit the budget, else search.
 
     All or nothing: an agent handed a subset in full would answer from it as
@@ -322,16 +310,12 @@ async def turn_workspace_knowledge(
 
     if not user_id or safe_uuid(str(user_id)) is None:
         return None
-    workspace_id = session_workspace_id or await load_conversation_workspace_id(
-        db, conversation_id
-    )
+    workspace_id = session_workspace_id or await load_conversation_workspace_id(db, conversation_id)
     if workspace_id is None:
         return None
     try:
         async with db.begin_nested():
-            return await resolve_turn_workspace_knowledge(
-                db, user_id=user_id, workspace_id=workspace_id
-            )
+            return await resolve_turn_workspace_knowledge(db, user_id=user_id, workspace_id=workspace_id)
     except Exception as exc:
         logger.warning("Workspace %s knowledge not resolved: %r", workspace_id, exc)
         return None
@@ -359,9 +343,7 @@ async def turn_sources(
     percent = (
         await db.execute(select(PlatformSettings.workspace_sources_context_percent).limit(1))
     ).scalar_one_or_none()
-    return await sources_for_turn(
-        db, knowledge.sources_kb_id, context_window=window, percent=percent or 15
-    )
+    return await sources_for_turn(db, knowledge.sources_kb_id, context_window=window, percent=percent or 15)
 
 
 def turn_read_kb_ids(knowledge: WorkspaceKnowledge, sources: TurnSources) -> list[str]:

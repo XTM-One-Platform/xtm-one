@@ -90,9 +90,7 @@ async def reports_being_written(investigation_ids: Iterable[Any]) -> set[str] | 
         return set()
     try:
         client = await _redis()
-        values = await asyncio.wait_for(
-            client.mget([report_writing_key(i) for i in ids]), _REDIS_TIMEOUT_SECONDS
-        )
+        values = await asyncio.wait_for(client.mget([report_writing_key(i) for i in ids]), _REDIS_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("report markers not read: %s", format_exception_message(exc))
         return None

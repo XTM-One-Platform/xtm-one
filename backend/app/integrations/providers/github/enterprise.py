@@ -121,7 +121,10 @@ def register(
         )
         async with egress_client(timeout=30) as client:
             data, err = await _common.gh_graphql(
-                client, headers, query, {"slug": slug, "n": n, "after": after or None},
+                client,
+                headers,
+                query,
+                {"slug": slug, "n": n, "after": after or None},
                 action=f"list organizations of enterprise {slug}",
             )
             if err:
@@ -163,7 +166,9 @@ def register(
         )
         async with egress_client(timeout=30) as client:
             data, err = await _common.gh_graphql(
-                client, headers, gql,
+                client,
+                headers,
+                gql,
                 {"slug": slug, "n": n, "after": after or None, "q": query.strip() or None},
                 action=f"list members of enterprise {slug}",
             )
@@ -204,7 +209,10 @@ def register(
         )
         async with egress_client(timeout=30) as client:
             data, err = await _common.gh_graphql(
-                client, headers, query, {"slug": slug, "n": n, "after": after or None},
+                client,
+                headers,
+                query,
+                {"slug": slug, "n": n, "after": after or None},
                 action=f"list owners of enterprise {slug}",
             )
             if err:
@@ -214,19 +222,24 @@ def register(
                 return _not_found(slug)
             owner_info = ent.get("ownerInfo")
             if not owner_info:
-                return (
-                    f"Enterprise owners are not visible for '{slug}'. To list them you must "
-                    f"{_ENTERPRISE_HINT}"
-                )
+                return f"Enterprise owners are not visible for '{slug}'. To list them you must {_ENTERPRISE_HINT}"
             conn = owner_info.get("admins") or {}
             edges = [e for e in (conn.get("edges") or []) if isinstance(e, dict)]
             if not edges:
                 return f"No administrators found in enterprise '{slug}'."
             total = conn.get("totalCount")
-            lines = [f"Administrators of enterprise '{slug}'" + (f" ({total} total)" if total is not None else "") + ":"]
+            lines = [
+                f"Administrators of enterprise '{slug}'" + (f" ({total} total)" if total is not None else "") + ":"
+            ]
             for edge in edges:
                 role = (edge.get("role") or "").upper()
-                label = "billing manager" if role == "BILLING_MANAGER" else "owner" if role == "OWNER" else (role.lower() or "admin")
+                label = (
+                    "billing manager"
+                    if role == "BILLING_MANAGER"
+                    else "owner"
+                    if role == "OWNER"
+                    else (role.lower() or "admin")
+                )
                 node = edge.get("node") or {}
                 login = node.get("login", "?")
                 name = node.get("name")
@@ -282,7 +295,11 @@ def register(
                 "type": "object",
                 "properties": {
                     **_paged_slug,
-                    "query": {"type": "string", "description": "Filter by login, name, or email (optional)", "default": ""},
+                    "query": {
+                        "type": "string",
+                        "description": "Filter by login, name, or email (optional)",
+                        "default": "",
+                    },
                 },
                 "required": ["slug"],
             },

@@ -45,7 +45,9 @@ def _quad() -> tuple:
 QUAD = _quad()
 
 
-def _room(*, seed: int, shade: tuple = CYANISH, bezel: tuple = BEZEL, hair: int = 0, hair_colour: tuple = (95, 70, 45)) -> np.ndarray:
+def _room(
+    *, seed: int, shade: tuple = CYANISH, bezel: tuple = BEZEL, hair: int = 0, hair_colour: tuple = (95, 70, 45)
+) -> np.ndarray:
     """A noisy wall, the monitor's bezel, its screen keyed in *shade*; *hair* px of a head rising into the screen
     through its bottom edge, strands and all, blended into the screen over a few pixels as a lens and the encoder do."""
     rng = np.random.default_rng(seed)
@@ -63,8 +65,14 @@ def _room(*, seed: int, shade: tuple = CYANISH, bezel: tuple = BEZEL, hair: int 
         strands = np.random.default_rng(99)
         for _ in range(60):
             sx = int(strands.integers(425, 555))
-            mask.line((sx, top + 30, sx + int(strands.integers(-25, 25)), top - int(strands.integers(5, 40))), fill=255, width=2)
-        picture = Image.composite(Image.new("RGB", (W, H), hair_colour), picture, head.filter(ImageFilter.GaussianBlur(4.0)))
+            mask.line(
+                (sx, top + 30, sx + int(strands.integers(-25, 25)), top - int(strands.integers(5, 40))),
+                fill=255,
+                width=2,
+            )
+        picture = Image.composite(
+            Image.new("RGB", (W, H), hair_colour), picture, head.filter(ImageFilter.GaussianBlur(4.0))
+        )
     return np.asarray(picture).copy()
 
 
@@ -112,7 +120,9 @@ def _static(insert: InsertSource, frames: list[np.ndarray], picture: Image.Image
     surface = screen_insert.Surface.of(frames[0], [(x * W, y * H) for x, y in insert.quad])
     state = screen_insert.Matting()
     return [
-        screen_insert.compose(insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n)
+        screen_insert.compose(
+            insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n
+        )
         for n, frame in enumerate(frames)
     ]
 
@@ -121,7 +131,10 @@ def _keyed(insert: InsertSource, frames: list[np.ndarray], picture: Image.Image)
     """Each frame keyed frame by frame (a tracked insert's path)."""
     insert = screen_insert.keyed_on(insert, frames[0])
     state = screen_insert.Matting()
-    return [screen_insert.compose(insert, picture, (W, H), n, footage=frame, state=state, window_frame=n) for n, frame in enumerate(frames)]
+    return [
+        screen_insert.compose(insert, picture, (W, H), n, footage=frame, state=state, window_frame=n)
+        for n, frame in enumerate(frames)
+    ]
 
 
 def _at(layer, x: int, y: int) -> np.ndarray:
@@ -147,11 +160,18 @@ def _audits(layers: list) -> dict:
 def test_the_contain_bands_of_a_keyed_insert_show_the_source_s_edge_never_the_surface():
     frames = [_room(seed=10 + n) for n in range(4)]
     for tolerance in (0.4, 0.88):
-        for layers in (_static(_insert(tolerance), frames, _screenshot()), _keyed(_insert(tolerance), frames, _screenshot())):
+        for layers in (
+            _static(_insert(tolerance), frames, _screenshot()),
+            _keyed(_insert(tolerance), frames, _screenshot()),
+        ):
             audit = layers[-1].audit
             assert audit.residual_key == 0.0 and audit.residual_where is None
             # A 16:9 source in a 4:3 quad: a quarter of it is band, filled with the screenshot's own dark edge.
-            assert abs(audit.band_share - 0.25) < 0.01 and audit.band_fill == "source edge" and audit.band_colour == "#181C24"
+            assert (
+                abs(audit.band_share - 0.25) < 0.01
+                and audit.band_fill == "source edge"
+                and audit.band_colour == "#181C24"
+            )
             top, bottom = (480, SCREEN[1] + 8), (480, SCREEN[3] - 8)
             assert np.abs(_at(layers[-1], *top) - EDGE).max() <= 3, _at(layers[-1], *top)
             assert np.abs(_at(layers[-1], *bottom) - EDGE).max() <= 3, _at(layers[-1], *bottom)
@@ -169,11 +189,18 @@ def test_left_to_the_surface_the_bands_failed_at_one_share_whatever_the_toleranc
         assert screen_insert.worst_side(layer.audit.residual_where) in ("top", "bottom")
         shares.add(layer.audit.residual_key)
     assert len(shares) == 1 and next(iter(shares)) > 0.2, "no key setting reached the bands"
-    found = [finding for finding, _proof in insert_checks.findings(_audits([layer]), _placed(insert), fps=24) if finding.kind == INSERT_RESIDUAL_KEY]
+    found = [
+        finding
+        for finding, _proof in insert_checks.findings(_audits([layer]), _placed(insert), fps=24)
+        if finding.kind == INSERT_RESIDUAL_KEY
+    ]
     [finding] = found
     assert "in the contain bands inside the quad along its" in finding.message
     assert "the surface showing through the contain bands: use a source of the quad's proportions" in finding.message
-    assert "widen the key's tolerance" not in finding.message and finding.data["action"]["kind"] == insert_checks.REPLACE_SOURCE
+    assert (
+        "widen the key's tolerance" not in finding.message
+        and finding.data["action"]["kind"] == insert_checks.REPLACE_SOURCE
+    )
 
 
 def test_a_varied_edge_fills_with_the_bezel_s_dark_colour_a_light_bezel_with_black_and_a_mark_keeps_its_board():
@@ -202,12 +229,19 @@ def test_the_report_and_the_answer_say_the_band_and_what_filled_it():
     [report] = insert_checks.reports(_audits(layers), _placed(insert), fps=24)
     assert report["contain_band"]["filled_with"] == "source edge" and report["contain_band"]["colour"] == "#181C24"
     assert abs(report["contain_band"]["share"] - 0.25) < 0.01
-    assert report["key_settings"] == {"color": "green", "tolerance": 0.4, "feather": 3.0} and report["residual_inside"] == 0.0
+    assert (
+        report["key_settings"] == {"color": "green", "tolerance": 0.4, "feather": 3.0}
+        and report["residual_inside"] == 0.0
+    )
     [line] = render_checks.insert_lines(render_checks.Checks(inserts=[report]).as_dict())
     assert "% of the quad, filled with the source's own edge colour #181C24" in line and "contain bands " in line
     # Unkeyed, the footage shows in the bands, as it always did, and the report says so.
     plain = screen_insert.compose(dataclasses.replace(insert, key=None, box=None), _screenshot(), (W, H))
-    assert plain.audit.band_fill == "footage" and plain.audit.band_colour is None and abs(plain.audit.band_share - 0.25) < 0.01
+    assert (
+        plain.audit.band_fill == "footage"
+        and plain.audit.band_colour is None
+        and abs(plain.audit.band_share - 0.25) < 0.01
+    )
 
 
 # ── 2. The edge of what stands in front ───────────────────────────────────
@@ -225,17 +259,21 @@ def test_hair_crossing_the_screen_keeps_no_halo_whatever_the_feather(monkeypatch
     frames = [_room(seed=60 + n, hair=70 if n else 0) for n in range(6)]
     for feather in (3.0, 10.0):
         layers = _keyed(_insert(0.4, feather, fit="cover"), frames, _ui())
-        assert all(layer.audit.halo is not None and layer.audit.halo <= screen_insert.MAX_HALO_SHARE for layer in layers[1:]), [
-            layer.audit.halo for layer in layers
-        ]
+        assert all(
+            layer.audit.halo is not None and layer.audit.halo <= screen_insert.MAX_HALO_SHARE for layer in layers[1:]
+        ), [layer.audit.halo for layer in layers]
         assert layers[-1].audit.edge_despill > 0 and layers[-1].audit.halo_own == 0.0
         found = insert_checks.findings(_audits(layers), _placed(_insert(0.4, feather, fit="cover")), fps=24)
         assert INSERT_HALO not in {finding.kind for finding, _proof in found}
     # Without the edge pass the clamp leaves the key's hue on the hair's soft edge at every feather: the report.
-    monkeypatch.setattr(screen_insert, "edge_despill", lambda colours, edge, foreground, key, shows=None: (colours, None))
+    monkeypatch.setattr(
+        screen_insert, "edge_despill", lambda colours, edge, foreground, key, shows=None: (colours, None)
+    )
     for feather in (3.0, 10.0):
         layers = _keyed(_insert(0.4, feather, fit="cover"), frames, _ui())
-        assert all(layer.audit.halo > screen_insert.MAX_HALO_SHARE for layer in layers[1:]), [layer.audit.halo for layer in layers]
+        assert all(layer.audit.halo > screen_insert.MAX_HALO_SHARE for layer in layers[1:]), [
+            layer.audit.halo for layer in layers
+        ]
 
 
 def _standing(collar: tuple) -> tuple[np.ndarray, np.ndarray, screens.Key]:
@@ -260,7 +298,9 @@ def test_the_hue_the_footage_itself_has_is_neither_despilled_nor_blamed_on_the_i
     edge = screen_insert.edge_of(raw, foreground, key, 3.0)
     assert edge is not None
     # The collar's green runs on into the person at its saturation; the fringe falls off into the brown hair.
-    assert edge.own_key[61, 60] and not edge.own_key[61, 200], "the collar's edge is the footage's own colour, the fringe on the hair is not"
+    assert edge.own_key[61, 60] and not edge.own_key[61, 200], (
+        "the collar's edge is the footage's own colour, the fringe on the hair is not"
+    )
     drawn = raw.copy()
     drawn[58:64, 100:260] = (30, 130, 130)
     cleaned, share = screen_insert.edge_despill(drawn, edge, foreground, key)
@@ -274,12 +314,16 @@ def test_the_hue_the_footage_itself_has_is_neither_despilled_nor_blamed_on_the_i
     hsv = screen_insert._hsv(seen)
     inside = np.ones(foreground.shape, dtype=bool)
     blamed = screen_insert._halo_share(hsv, foreground, inside, key, 1.0).share
-    read = screen_insert._halo_share(hsv, foreground, inside, key, 1.0, own=screen_insert.edge_of(region, foreground, key, 3.0))
+    read = screen_insert._halo_share(
+        hsv, foreground, inside, key, 1.0, own=screen_insert.edge_of(region, foreground, key, 3.0)
+    )
     assert blamed > screen_insert.MAX_HALO_SHARE
     assert read.share is not None and read.share <= screen_insert.MAX_HALO_SHARE and read.own > 0.1
     audit = {"halo": 0.08, "halo_own": read.own}
     frames = {str(n): audit for n in range(insert_checks.HALO_MIN_FRAMES)}
-    found = insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, 1.0)}, fps=24)
+    found = insert_checks.findings(
+        {KEY: {"frames": frames, "evidence": {}}}, {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, 1.0)}, fps=24
+    )
     [finding] = [f for f, _p in found if f.kind == INSERT_HALO]
     assert "of the edge is the footage's own colour there and is not counted" in finding.message
 
@@ -288,9 +332,15 @@ def test_the_hue_the_footage_itself_has_is_neither_despilled_nor_blamed_on_the_i
 
 
 def _residual(where: dict, settings: dict, earlier: list[dict] | None, fit: str = "cover", light: float = 0.15):
-    placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, 1.0, light=light, keyed=True, fit=fit, key_settings=settings, drawn="rest-a")}
+    placed = {
+        KEY: insert_checks.Placed(
+            KEY, "s1", LABEL, 0.0, 1.0, light=light, keyed=True, fit=fit, key_settings=settings, drawn="rest-a"
+        )
+    }
     audit = {"residual_key": insert_checks.inside_share(where), "residual_where": where}
-    found = insert_checks.findings({KEY: {"frames": {"0": audit}, "evidence": {}}}, placed, fps=24, earlier={KEY: earlier} if earlier else None)
+    found = insert_checks.findings(
+        {KEY: {"frames": {"0": audit}, "evidence": {}}}, placed, fps=24, earlier={KEY: earlier} if earlier else None
+    )
     [finding] = [f for f, _p in found if f.kind == INSERT_RESIDUAL_KEY]
     return finding
 
@@ -301,14 +351,24 @@ BEFORE = {"color": "green", "tolerance": 0.4, "feather": 3.0}
 
 def _drawn(settings: dict, residual: float, *, light: float = 0.15, rest: str = "rest-a") -> dict:
     """An earlier drawing of the insert as a scene's preview keeps it (``render_checks.insert_measures``)."""
-    return {"key_settings": settings, "light": light, "fit": "cover", "rest": rest, "measures": {"residual_key": residual}, "render_id": "r1"}
+    return {
+        "key_settings": settings,
+        "light": light,
+        "fit": "cover",
+        "rest": rest,
+        "measures": {"residual_key": residual},
+        "render_id": "r1",
+    }
 
 
 def test_a_residual_key_no_key_setting_moves_is_said_so_never_as_a_tolerance_to_widen():
     inside = {"inside": {"bottom": 0.012}}
     # The same to 3 decimals at another key: not a setting, and what leaves it where it sits.
     still = _residual(inside, NOW, [_drawn(BEFORE, 0.0121)])
-    assert "not a setting: source content - the surface showing through the source's transparent pixels inside the quad" in still.message
+    assert (
+        "not a setting: source content - the surface showing through the source's transparent pixels inside the quad"
+        in still.message
+    )
     assert (
         "(the same 0.012 at key green, tolerance 0.88, feather 9, light 0.15 as at key green, tolerance 0.4, feather 3, "
         "light 0.15, render `r1`)" in still.message
@@ -319,7 +379,9 @@ def test_a_residual_key_no_key_setting_moves_is_said_so_never_as_a_tolerance_to_
     assert lit.message.count("not a setting:") == 1 and "light 0.08, render `r1`" in lit.message
     # In the contain bands, the bands are named.
     banded = _residual({"contain": {"bottom": 0.012}}, NOW, [_drawn(BEFORE, 0.012)], "contain")
-    assert "not a setting: source content - the surface showing through the contain bands - use a source" in banded.message
+    assert (
+        "not a setting: source content - the surface showing through the contain bands - use a source" in banded.message
+    )
     # A residual the last settings moved, a drawing at the same settings, or one whose other fields differ is no
     # evidence: the plain action stands - never a tolerance to widen, which no fixture shows moving it.
     moved = _residual(inside, NOW, [_drawn(BEFORE, 0.03)])

@@ -524,7 +524,10 @@ async def test_the_continuation_route_hands_the_turn_its_parent_s_type(monkeypat
     monkeypatch.setattr(api, "resolve_selected", _resolve)
     monkeypatch.setattr(api, "run_deep_investigation_turn", _turn)
     response = await api.start_continuation(
-        str(parent.id), ContinuationRequest(step_ids=[str(uuid.uuid4())]), user=SimpleNamespace(id=uuid.uuid4()), db=None
+        str(parent.id),
+        ContinuationRequest(step_ids=[str(uuid.uuid4())]),
+        user=SimpleNamespace(id=uuid.uuid4()),
+        db=None,
     )
     assert len(turns) == 1
     assert (turns[0]["subject"], turns[0]["subject_type"]) == (list_summary(seeds), "domain_list")
@@ -571,9 +574,7 @@ async def test_a_seed_resolving_only_to_a_non_public_address_is_set_aside_and_co
         # Not an address at all: no resolution, not a non-public one.
         assert set(outcome.detail_params) == required
     else:
-        assert outcome.detail_params == {
-            "resolved": 2, "seeds": 4, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2
-        }
+        assert outcome.detail_params == {"resolved": 2, "seeds": 4, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2}
     assert outcome.partial is False
 
 
@@ -672,7 +673,13 @@ async def test_a_step_that_set_seeds_aside_and_hit_the_rate_limit_says_both():
     outcome = await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
     assert outcome.detail_code == "source.passive_dns_seeds"
     assert outcome.detail_params == {
-        "resolved": 2, "seeds": 5, "ips": 1, "shared": 1, "pivoted": 1, "set_aside": 2, "not_read": 1
+        "resolved": 2,
+        "seeds": 5,
+        "ips": 1,
+        "shared": 1,
+        "pivoted": 1,
+        "set_aside": 2,
+        "not_read": 1,
     }
     declared = DETAIL_CODE_PARAMS[outcome.detail_code] | DETAIL_CODE_OPTIONAL_PARAMS[outcome.detail_code]
     assert set(outcome.detail_params) <= declared

@@ -138,9 +138,7 @@ async def test_the_reported_case_opting_out_then_authorizing_again_keeps_the_acc
 def test_only_an_explicit_choice_ends_an_opt_out(choice, implicit, expected):
     integration = _per_user()
 
-    apply_oauth_share_consent(
-        integration, share_credentials=choice, sharing_changed=True, implicit_consent=implicit
-    )
+    apply_oauth_share_consent(integration, share_credentials=choice, sharing_changed=True, implicit_consent=implicit)
 
     assert (integration.credential_mode, integration.oauth_share_acknowledged) == expected
     assert integration.access_token_enc == "enc-access-token"
@@ -232,7 +230,9 @@ def test_a_credential_reads_its_integration_and_holds_its_own_account():
 
 
 def test_what_a_sign_in_learns_is_the_account_s_and_the_configuration_stays_the_integration_s():
-    integration = _per_user(extra_config_enc=encrypt_value(json.dumps({"account_type": "page", "base_url": "https://x"})))
+    integration = _per_user(
+        extra_config_enc=encrypt_value(json.dumps({"account_type": "page", "base_url": "https://x"}))
+    )
     credential = _credential(integration)
 
     extra = user_credentials.account_extra(credential)
@@ -301,7 +301,10 @@ async def test_per_user_mode_resolves_the_acting_person_s_own_account(_visible, 
 
     holder = await user_credentials.resolve_token_holder(db, integration, acting)
 
-    assert holder is {"integration": integration, "credential": credentials[0] if credentials else None, None: None}[expected]
+    assert (
+        holder
+        is {"integration": integration, "credential": credentials[0] if credentials else None, None: None}[expected]
+    )
 
 
 async def test_a_token_transferred_with_its_integration_stays_its_connector_s(_visible):
@@ -421,7 +424,9 @@ async def test_each_person_s_run_acts_with_their_own_account(_visible, _slack_bu
     for acting in (OWNER_ID, COLLEAGUE_ID, THIRD_ID):
         key = "credential_user_id" if source in ("flow", "public_chat") else "user_id"
         await integration_tools.build_integration_tools(
-            db, ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": source, key: str(acting)}
+            db,
+            ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+            context={"source": source, key: str(acting)},
         )
 
     assert _slack_builder == [
@@ -439,7 +444,9 @@ async def test_a_person_without_their_own_account_gets_no_tools_and_is_told(_vis
     context = {"source": "assignment", "user_id": str(acting) if acting else None}
 
     definitions, _ = await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context=context
+        db,
+        ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context=context,
     )
 
     assert definitions == []
@@ -455,7 +462,9 @@ async def test_a_shared_integration_still_resolves_as_bound(_visible, _slack_bui
     db = FakeSession({Integration: [integration]})
 
     await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "assignment", "user_id": str(COLLEAGUE_ID)}
+        db,
+        ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "assignment", "user_id": str(COLLEAGUE_ID)},
     )
 
     assert _slack_builder == ["plain:enc-access-token"]
@@ -534,7 +543,13 @@ async def test_a_person_s_refresh_presents_and_stores_their_own_tokens(monkeypat
     integration, credential = _refreshable_credential()
     owner_access = integration.access_token_enc
     request = httpx.Request("POST", "https://idp.test/token")
-    http = _http(httpx.Response(200, json={"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}, request=request))
+    http = _http(
+        httpx.Response(
+            200,
+            json={"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600},
+            request=request,
+        )
+    )
 
     assert await token_refresh._do_refresh_integration(credential, http) is True
 
@@ -558,7 +573,9 @@ async def test_a_person_s_failed_refresh_backs_off_and_marks_only_their_own(monk
     integration, credential = _refreshable_credential()
     request = httpx.Request("POST", "https://idp.test/token")
 
-    ok = await token_refresh._do_refresh_integration(credential, _http(httpx.Response(503, text="busy", request=request)))
+    ok = await token_refresh._do_refresh_integration(
+        credential, _http(httpx.Response(503, text="busy", request=request))
+    )
     assert ok is False
     assert cooldowns == [token_refresh.refresh_cooldown_key(f"user-credential:{credential.id}")]
     assert (credential.status, integration.status) == ("error", "connected")
@@ -580,7 +597,9 @@ async def test_a_person_s_sign_in_lands_on_their_credential_and_leaves_the_integ
     monkeypatch.setattr(
         oauth_callbacks,
         "exchange_code_for_tokens_with_integration",
-        AsyncMock(return_value={"access_token": "member-access", "refresh_token": "member-refresh", "expires_in": 3600}),
+        AsyncMock(
+            return_value={"access_token": "member-access", "refresh_token": "member-refresh", "expires_in": 3600}
+        ),
     )
     monkeypatch.setattr(oauth_callbacks, "upsert_user_credential", AsyncMock(return_value=credential))
     monkeypatch.setattr(oauth_callbacks, "log_audit", AsyncMock())
@@ -648,12 +667,19 @@ async def test_the_openapi_connectivity_probe_tests_the_tester_s_own_account(mon
     monkeypatch.setattr(openapi_provider, "get_spec", _spec)
     monkeypatch.setattr(openapi_provider, "effective_tools", lambda tools, _option: tools)
     monkeypatch.setattr(
-        openapi_provider, "pick_probe_tool", lambda _tools: {"name": "probe", "execution": {"method": "GET", "path": "/"}}
+        openapi_provider,
+        "pick_probe_tool",
+        lambda _tools: {"name": "probe", "execution": {"method": "GET", "path": "/"}},
     )
     monkeypatch.setattr("app.services.integration_tools.build_integration_tools", _build)
     ctx = ProbeContext(
-        provider="openapi", name="SaaS Manager", token=None, extra={}, db=FakeSession(),
-        integration=integration, acting_user_id=str(COLLEAGUE_ID),
+        provider="openapi",
+        name="SaaS Manager",
+        token=None,
+        extra={},
+        db=FakeSession(),
+        integration=integration,
+        acting_user_id=str(COLLEAGUE_ID),
     )
 
     await openapi_provider.check_connectivity(ctx)
@@ -744,9 +770,7 @@ async def test_an_own_account_sign_in_keeps_its_marker_in_the_oauth_state(monkey
         scopes="read",
     )
 
-    await oauth.build_authorize_url_for_integration(
-        integration, str(COLLEAGUE_ID), implicit=implicit, own_account=True
-    )
+    await oauth.build_authorize_url_for_integration(integration, str(COLLEAGUE_ID), implicit=implicit, own_account=True)
 
     (state,) = (json.loads(v) for v in stored.values())
     assert state["credential"] == user_credentials.USER_CREDENTIAL_STATE
@@ -847,7 +871,9 @@ def test_a_per_user_template_pick_goes_by_the_acting_person_s_status():
             if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef) or func.name == "template_candidate_filter":
                 continue
             calls = [n for n in ast.walk(func) if isinstance(n, ast.Call)]
-            if not any(getattr(c.func, "id", getattr(c.func, "attr", None)) == "template_candidate_filter" for c in calls):
+            if not any(
+                getattr(c.func, "id", getattr(c.func, "attr", None)) == "template_candidate_filter" for c in calls
+            ):
                 continue
             scanned += 1
             for call in calls:
@@ -873,7 +899,10 @@ async def test_an_own_account_callback_rechecks_who_may_connect(_visible, acting
     from app.models.user import User
 
     integration = _per_user(**holder_kwargs)
-    users = [User(id=OWNER_ID, email="o@example.com", role="user"), User(id=COLLEAGUE_ID, email="c@example.com", role="user")]
+    users = [
+        User(id=OWNER_ID, email="o@example.com", role="user"),
+        User(id=COLLEAGUE_ID, email="c@example.com", role="user"),
+    ]
     session = FakeSession({Integration: [integration], User: users})
 
     if expected:
@@ -947,8 +976,12 @@ def test_a_member_sees_their_own_account_never_the_holder_s(own, status, has_tok
 
     now = datetime.now(UTC)
     integration = _per_user(
-        auth_type="oauth", status="connected", access_token_enc="enc-owner", scopes="read write",
-        created_at=now, updated_at=now,
+        auth_type="oauth",
+        status="connected",
+        access_token_enc="enc-owner",
+        scopes="read write",
+        created_at=now,
+        updated_at=now,
     )
     credential = _credential(integration, **own) if own is not None else None
     member = integrations_api._to_response(
@@ -961,5 +994,10 @@ def test_a_member_sees_their_own_account_never_the_holder_s(own, status, has_tok
     )
     holder = integrations_api._to_response(integration, can_manage=True, can_authorize=True)
 
-    assert (member.status, member.has_access_token, member.scopes, member.required_scopes) == (status, has_token, None, None)
+    assert (member.status, member.has_access_token, member.scopes, member.required_scopes) == (
+        status,
+        has_token,
+        None,
+        None,
+    )
     assert (holder.status, holder.has_access_token, holder.scopes) == ("connected", True, "read write")

@@ -1150,7 +1150,14 @@ def _summary(
 
 #: The asset fields the list filters on (``fields.<name>.value``), in the order the facets answer them.
 #: The asset owner and the device user (#5583 UX r2 B3) are facets too, so the list filters on who is accountable.
-FILTER_FIELDS: tuple[str, ...] = ("category", "subcategory", "criticality", "internet_facing", "asset_owner", "device_user")
+FILTER_FIELDS: tuple[str, ...] = (
+    "category",
+    "subcategory",
+    "criticality",
+    "internet_facing",
+    "asset_owner",
+    "device_user",
+)
 #: Fields a list filters on with no facet in the sidebar: the agent read of the inventory (#1774).
 LIST_ONLY_FILTER_FIELDS: tuple[str, ...] = ("os_family", "status")
 #: The fields a free-text search reads besides the name (#2085): an OS family or a build number finds its hosts.

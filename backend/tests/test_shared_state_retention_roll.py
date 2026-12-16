@@ -50,7 +50,13 @@ def _runs(start: int, count: int, width: int = 40) -> list[dict]:
 def test_a_policy_needs_a_bound_and_takes_known_fields_only():
     assert retention_shape({"keep_last": 3, "archive_key": " a "}) == {"keep_last": 3, "archive_key": "a"}
     assert retention_shape({}) == {}
-    for bad in ({"archive_key": "a"}, {"keep_last": 0}, {"max_chars": True}, {"keep": 3}, {"keep_last": 2, "lists": []}):
+    for bad in (
+        {"archive_key": "a"},
+        {"keep_last": 0},
+        {"max_chars": True},
+        {"keep": 3},
+        {"keep_last": 2, "lists": []},
+    ):
         with pytest.raises(ValueError):
             retention_shape(bad)
 

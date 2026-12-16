@@ -266,8 +266,15 @@ def _playbook_backend(
             edges = []
             if playbook_exists:
                 definition = {"nodes": [{"id": f"n{i}"} for i in range(existing_nodes)], "links": []}
-                edges = [{"node": {"id": "pb-1", "name": "Report qualification pipeline",
-                                   "playbook_definition": json.dumps(definition)}}]
+                edges = [
+                    {
+                        "node": {
+                            "id": "pb-1",
+                            "name": "Report qualification pipeline",
+                            "playbook_definition": json.dumps(definition),
+                        }
+                    }
+                ]
             return {"data": {"playbooks": {"edges": edges}}}
         if "playbookDelete" in query:
             return {"data": {"playbookDelete": variables["id"]}}
@@ -289,7 +296,10 @@ def test_a_fresh_lab_builds_the_pipeline_and_logs_its_page_with_the_counts(monke
     monkeypatch.setattr(module, "graphql", fake)
     monkeypatch.setattr(module.lab, "log", logged.append)
     page = module.seed_playbook(module.PLAYBOOK, "http://localhost:3500", {})
-    assert page == ("Playbook Report qualification pipeline", "http://localhost:3500/dashboard/data/processing/automation/pb-1")
+    assert page == (
+        "Playbook Report qualification pipeline",
+        "http://localhost:3500/dashboard/data/processing/automation/pb-1",
+    )
     nodes = [v["input"] for q, v in calls if "playbookAddNode" in q]
     links = [v["input"] for q, v in calls if "playbookAddLink" in q]
     assert len(nodes) == 12 and len(links) == 4
@@ -397,7 +407,10 @@ def test_a_sharing_step_always_carries_organizations():
     # Created without organizations, a Sharing step crashes playbook_definition: the seeded organization is set.
     configuration = module.node_configuration(sharing, {"organization-filled": "org-1"})
     assert configuration == {"organizations": ["org-1"], "applyToElements": "only-main"}
-    explicit = {**sharing, "configuration": {"organizations": ["{seeded:organization-empty}"], "applyToElements": "all-elements"}}
+    explicit = {
+        **sharing,
+        "configuration": {"organizations": ["{seeded:organization-empty}"], "applyToElements": "all-elements"},
+    }
     assert module.node_configuration(explicit, {"organization-empty": "org-2"}) == {
         "organizations": ["org-2"],
         "applyToElements": "all-elements",

@@ -77,9 +77,7 @@ def _writes(api: _Api) -> list[tuple[str, str, Any]]:
 
 async def test_update_with_status_only_is_refused_and_writes_nothing(monkeypatch: Any) -> None:
     api = _Api()
-    content = await _run(
-        monkeypatch, api, {"action": "update", "action_id": "a1", "status": "DEPRECATED"}
-    )
+    content = await _run(monkeypatch, api, {"action": "update", "action_id": "a1", "status": "DEPRECATED"})
     assert "Updated threat arsenal action." not in content
     assert content.startswith("Refused: nothing was written.")
     assert "only at creation" in content
@@ -126,9 +124,7 @@ async def test_update_names_a_field_openaev_did_not_apply(monkeypatch: Any) -> N
 
 
 async def test_an_applied_update_still_answers_updated(monkeypatch: Any) -> None:
-    content = await _run(
-        monkeypatch, _Api(), {"action": "update", "action_id": "a1", "description": "New text"}
-    )
+    content = await _run(monkeypatch, _Api(), {"action": "update", "action_id": "a1", "description": "New text"})
     assert content.startswith("Updated threat arsenal action.\n")
     assert "Not applied" not in content
 

@@ -92,9 +92,7 @@ async def test_another_users_chat_never_reads_a_runs_memory(monkeypatch, redis, 
         assert await _durable_readable_by(world, acting) == [_CONSOLIDATED]
 
         # The next run as the same user reads it; a run as the other does not.
-        monkeypatch.setattr(
-            "app.services.builtin_tools.memory._resolve_provider_model", _no_provider
-        )
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
         async with world.sessions() as session:
             agent = await session.get(Agent, world.agent)
             mine, _ = await _load_memory_context(session, agent, acting)

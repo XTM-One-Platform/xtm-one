@@ -56,14 +56,31 @@ def test_the_layout_probe_tells_a_breakpoint_from_a_page_drawn_narrower():
     narrower = {
         "width": 1200,
         "overflow": False,
-        "boxes": [[0, 0, 200, 900], [220, 80, 300, 330], [540, 80, 300, 330], [860, 80, 300, 330], [220, 430, 940, 280]],
+        "boxes": [
+            [0, 0, 200, 900],
+            [220, 80, 300, 330],
+            [540, 80, 300, 330],
+            [860, 80, 300, 330],
+            [220, 430, 940, 280],
+        ],
     }
     assert capture.layout_change(_DESKTOP, narrower) is None
-    stacked = {**narrower, "boxes": [[0, 0, 200, 900], [220, 80, 940, 300], [220, 400, 940, 300], [220, 720, 940, 300], [220, 1040, 940, 280]]}
+    stacked = {
+        **narrower,
+        "boxes": [
+            [0, 0, 200, 900],
+            [220, 80, 940, 300],
+            [220, 400, 940, 300],
+            [220, 720, 940, 300],
+            [220, 1040, 940, 280],
+        ],
+    }
     # The three cards stack, and the table falls below the sidebar.
     assert capture.layout_change(_DESKTOP, stacked) == "blocks it shows side by side stack (4 pairs)"
     hidden = {**narrower, "boxes": [None, *narrower["boxes"][1:]]}
-    assert capture.layout_change(_DESKTOP, hidden) == "1 of its blocks are no longer shown (a menu or a panel collapsed)"
+    assert (
+        capture.layout_change(_DESKTOP, hidden) == "1 of its blocks are no longer shown (a menu or a panel collapsed)"
+    )
     assert capture.layout_change(_DESKTOP, {**narrower, "overflow": True}) == "the page scrolls sideways"
 
 
@@ -84,7 +101,11 @@ class _Page:
             return {"width": w, "overflow": False, "boxes": [None, *cards, [0, 1040, w, 260]]}
         side, card = 0.15 * w, 0.26 * w
         cards = [[side + 20 + (card + 20) * n, 80, card, 300] for n in range(3)]
-        return {"width": w, "overflow": False, "boxes": [[0, 0, side, 900], *cards, [side + 20, 400, w - side - 40, 260]]}
+        return {
+            "width": w,
+            "overflow": False,
+            "boxes": [[0, 0, side, 900], *cards, [side + 20, 400, w - side - 40, 260]],
+        }
 
 
 def test_the_probe_finds_where_a_responsive_page_changes_and_puts_the_viewport_back(monkeypatch):
@@ -150,7 +171,9 @@ def _insert_spec(**overlay) -> object:
                     "id": "s1",
                     "type": "clip",
                     "clip_id": CLIP,
-                    "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}],
+                    "overlays": [
+                        {"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, **overlay}
+                    ],
                 }
             ],
         }
@@ -218,15 +241,23 @@ def test_a_push_on_a_recording_at_pixel_ratio_1_names_the_ratio_that_keeps_it_sh
     # The whole frame's width is not enough: no larger surface; a push of 1.5x, sharp only at pixel ratio 1.5.
     assert "1080p frame's width" not in words
     assert "push in on it with zoom {start, end, scale: 1.5}" in words
-    assert ", recorded again at pixel ratio 1.5 - the same layout, more pixels - so the push stays sharp at a high render (1080p)" in words
+    assert (
+        ", recorded again at pixel ratio 1.5 - the same layout, more pixels - so the push stays sharp at a high render (1080p)"
+        in words
+    )
     # The call that sizes the recording from its saved quad, never a window and zoom re-derived by hand.
-    assert 'record_browser_demo(target_render: "high", video_id, scene: "' in words and "insert: 0) records it at that size" in words
+    assert (
+        'record_browser_demo(target_render: "high", video_id, scene: "' in words
+        and "insert: 0) records it at that size" in words
+    )
 
 
 def test_a_push_already_on_the_insert_counts_at_its_peak_and_the_advisory_never_blocks():
     small = asyncio.run(_advice((1600, 900), 2.0, 12.0, None))
     assert len(small) == 1
-    pushed = asyncio.run(_advice((1600, 900), 2.0, 12.0, None, zoom={"start": 0.5, "end": 2.5, "scale": 3, "focus": [0.2, 0.3]}))
+    pushed = asyncio.run(
+        _advice((1600, 900), 2.0, 12.0, None, zoom={"start": 0.5, "end": 2.5, "scale": 3, "focus": [0.2, 0.3]})
+    )
     assert pushed == []
 
 
@@ -253,19 +284,38 @@ def test_a_zoom_is_validated_and_kept_to_its_insert():
                             "id": "s1",
                             "type": "clip",
                             "clip_id": CLIP,
-                            "overlays": [{"type": "screen_insert", "source": {"take_id": TAKE}, "quad": QUAD, "duration": 6, "zoom": bad}],
+                            "overlays": [
+                                {
+                                    "type": "screen_insert",
+                                    "source": {"take_id": TAKE},
+                                    "quad": QUAD,
+                                    "duration": 6,
+                                    "zoom": bad,
+                                }
+                            ],
                         }
                     ],
                 }
             )
     # Another overlay type takes none.
-    callout = parse_video_spec(
-        {
-            "title": "C",
-            "freestyle": True,
-            "scenes": [{"id": "s1", "type": "clip", "clip_id": CLIP, "overlays": [{"type": "callout", "text": "Hi", "zoom": {"end": 1, "scale": 2}}]}],
-        }
-    ).scenes[0].overlays[0]
+    callout = (
+        parse_video_spec(
+            {
+                "title": "C",
+                "freestyle": True,
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "type": "clip",
+                        "clip_id": CLIP,
+                        "overlays": [{"type": "callout", "text": "Hi", "zoom": {"end": 1, "scale": 2}}],
+                    }
+                ],
+            }
+        )
+        .scenes[0]
+        .overlays[0]
+    )
     assert callout.zoom is None
 
 
@@ -292,9 +342,19 @@ def test_a_zoom_is_planned_onto_the_page_and_its_peak_counted_by_the_soft_gate()
     assert timeline.insert_zoom(_insert_spec().scenes[0].overlays[0]) is None
     sources = {("take", TAKE): (3200, 1800)}
     # Unpushed, a 3200 px recording on 40% of a 4K frame is sharp; pushed in 3x it is drawn soft at its peak.
-    assert insert_checks.soft_before(_insert_spec(), (3840, 2160), sources=sources, footage={}, pixel_ratios={TAKE: 2.0}, screens_replaced={}) == []
-    [(scene, said)] = insert_checks.soft_before(spec, (3840, 2160), sources=sources, footage={}, pixel_ratios={TAKE: 2.0}, screens_replaced={})
-    assert scene == "s1" and "on a quad 1536x864 px at 3840x2160, pushed in 3x by its zoom: 0.69 source pixels per pixel" in said
+    assert (
+        insert_checks.soft_before(
+            _insert_spec(), (3840, 2160), sources=sources, footage={}, pixel_ratios={TAKE: 2.0}, screens_replaced={}
+        )
+        == []
+    )
+    [(scene, said)] = insert_checks.soft_before(
+        spec, (3840, 2160), sources=sources, footage={}, pixel_ratios={TAKE: 2.0}, screens_replaced={}
+    )
+    assert (
+        scene == "s1"
+        and "on a quad 1536x864 px at 3840x2160, pushed in 3x by its zoom: 0.69 source pixels per pixel" in said
+    )
     # The page names the insert's own second for a pushed one, and its stand-in preview draws the same push.
     html = page_html("")
     assert "&o=${z}" in html and "function zoomTransform(z, s)" in html
@@ -320,7 +380,9 @@ def test_the_advisory_is_said_once_per_insert_not_on_every_save(monkeypatch):
     def finding(kind: str, insert: str | None = None, severity: str = "advisory") -> quality.QualityFinding:
         return quality.QualityFinding(0, "s1", "clip", "Wall", kind, severity, "words", "content", insert=insert)
 
-    report = quality.QualityReport(scene_count=1, findings=(finding("fit"), finding("insert_legibility", "insert/s1.0|take:a")))
+    report = quality.QualityReport(
+        scene_count=1, findings=(finding("fit"), finding("insert_legibility", "insert/s1.0|take:a"))
+    )
     first = asyncio.run(insert_legibility.said_once("video", report, shown=8))
     assert [f.kind for f in first.findings] == ["fit", "insert_legibility"]
     again = asyncio.run(insert_legibility.said_once("video", report, shown=8))
@@ -330,11 +392,15 @@ def test_the_advisory_is_said_once_per_insert_not_on_every_save(monkeypatch):
     assert len(asyncio.run(insert_legibility.said_once("video", other, shown=8)).findings) == 1
     assert len(asyncio.run(insert_legibility.said_once("another", report, shown=8)).findings) == 2
     # One the answer left out of its list is not remembered: a later save says it.
-    late = quality.QualityReport(scene_count=1, findings=(finding("fit"), finding("insert_legibility", "insert/s2.0|take:b")))
+    late = quality.QualityReport(
+        scene_count=1, findings=(finding("fit"), finding("insert_legibility", "insert/s2.0|take:b"))
+    )
     asyncio.run(insert_legibility.said_once("video", late, shown=1))
     assert len(asyncio.run(insert_legibility.said_once("video", late, shown=8)).findings) == 2
     # Text under 6 px is a finding the render waits for: said on every save.
-    dense = quality.QualityReport(scene_count=1, findings=(finding("insert_legibility", "insert/s3.0|take:c", "dense"),))
+    dense = quality.QualityReport(
+        scene_count=1, findings=(finding("insert_legibility", "insert/s3.0|take:c", "dense"),)
+    )
     for _ in range(2):
         assert len(asyncio.run(insert_legibility.said_once("video", dense, shown=8)).findings) == 1
 
@@ -358,7 +424,17 @@ def test_a_wall_s_panes_told_the_same_are_said_together_and_one_with_another_pro
 
     def pane(index: int, advice: str) -> quality.QualityFinding:
         message = f"Scene s1: its screen insert 0 (pane {index}) draws recording `t{index}` at 0.4{index}x: reads about 8 px - {advice}"
-        return quality.QualityFinding(0, "s1", "clip", "Wall", "insert_legibility", "advisory", message, "content", insert=f"insert/s1.0.{index}|take:t{index}")
+        return quality.QualityFinding(
+            0,
+            "s1",
+            "clip",
+            "Wall",
+            "insert_legibility",
+            "advisory",
+            message,
+            "content",
+            insert=f"insert/s1.0.{index}|take:t{index}",
+        )
 
     wall = quality.QualityReport(
         scene_count=1, findings=(pane(0, narrower), pane(1, narrower), pane(2, "give the insert a push (zoom: 1.6)"))

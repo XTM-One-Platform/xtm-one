@@ -57,9 +57,7 @@ class MCPServerUserCredential(Base):
     # ``connected`` / ``error`` / ``disconnected``, as ``MCPServer.oauth_status``.
     oauth_status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

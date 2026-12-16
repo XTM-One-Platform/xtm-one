@@ -86,9 +86,7 @@ def json_parse_error(prediction: str | bytes) -> MetricError | None:
     return None
 
 
-def json_schema_validity(
-    prediction: object, schema: Mapping[str, JSONValue]
-) -> ScoreResult:
+def json_schema_validity(prediction: object, schema: Mapping[str, JSONValue]) -> ScoreResult:
     """Validate a parsed value against a JSON Schema Draft 2020-12 ``schema``.
 
     Args:

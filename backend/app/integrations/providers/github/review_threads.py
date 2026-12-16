@@ -157,7 +157,7 @@ def register(
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
-        state = (_coerce_str(state).strip().lower() or "unresolved")
+        state = _coerce_str(state).strip().lower() or "unresolved"
         if state not in _STATES:
             return f"Error: 'state' must be one of {', '.join(_STATES)}."
         pull: dict[str, Any] | None = None
@@ -206,10 +206,7 @@ def register(
             stopped = "GitHub ended the pages early"
         unresolved = sum(1 for n in nodes if not n.get("isResolved"))
         resolved = len(nodes) - unresolved
-        shown = [
-            n for n in nodes
-            if state == "all" or (state == "resolved") == bool(n.get("isResolved"))
-        ]
+        shown = [n for n in nodes if state == "all" or (state == "resolved") == bool(n.get("isResolved"))]
         head = f"Review threads of {repo}#{number} ({pull.get('state', '')}): "
         if stopped:
             lines = [
@@ -253,7 +250,8 @@ def register(
                 flags.append("outdated")
             count = int(first_conn.get("totalCount") or 0)
             lines.append(
-                f"- {node.get('id')} {where}" + (f" ({', '.join(flags)})" if flags else "")
+                f"- {node.get('id')} {where}"
+                + (f" ({', '.join(flags)})" if flags else "")
                 + f": {_login(first)}: {_preview(first.get('body'))}"
                 + (f" [{count} comments, last by {_login(last)}]" if count > 1 else "")
             )
@@ -280,7 +278,10 @@ def register(
             if action in ("reply", "reply_and_resolve"):
                 async with _one_reply_at_a_time(owner, name, number):
                     data, err = await _common.gh_graphql(
-                        client, headers, _REPLY, {"thread": thread, "body": text},
+                        client,
+                        headers,
+                        _REPLY,
+                        {"thread": thread, "body": text},
                         action=f"reply to review thread {thread}",
                     )
                 if err:
@@ -306,9 +307,16 @@ def register(
                         "the thread again."
                     )
             if action in ("resolve", "unresolve", "reply_and_resolve"):
-                mutation, key = (_UNRESOLVE, "unresolveReviewThread") if action == "unresolve" else (_RESOLVE, "resolveReviewThread")
+                mutation, key = (
+                    (_UNRESOLVE, "unresolveReviewThread")
+                    if action == "unresolve"
+                    else (_RESOLVE, "resolveReviewThread")
+                )
                 data, err = await _common.gh_graphql(
-                    client, headers, mutation, {"thread": thread},
+                    client,
+                    headers,
+                    mutation,
+                    {"thread": thread},
                     action=f"{'unresolve' if action == 'unresolve' else 'resolve'} review thread {thread}",
                 )
                 if err:

@@ -54,9 +54,7 @@ def test_the_gate_answers_in_rest_order_with_rest_status_codes():
     assert _reason(_assignment(enabled=False), None, is_admin=True) == "assignment_disabled"
     assert _reason(_assignment(), None, is_admin=True) == "agent_missing"
     assert _reason(_assignment(), _agent(enabled=False), is_admin=True) == "agent_disabled"
-    refusal = manual_trigger_refusal(
-        _assignment(is_company_managed=True), _agent(), is_admin=False
-    )
+    refusal = manual_trigger_refusal(_assignment(is_company_managed=True), _agent(), is_admin=False)
     assert (refusal.status_code, refusal.detail) == (
         403,
         "Only admins can trigger company-managed assignments",
@@ -79,9 +77,7 @@ def test_the_gate_answers_in_rest_order_with_rest_status_codes():
     ],
     ids=["personal", "company", "hidden-runs", "fan-out", "inherited", "overridden"],
 )
-def test_a_company_managed_assignment_is_admin_only_unless_it_runs_per_user(
-    assignment, agent, allowed
-):
+def test_a_company_managed_assignment_is_admin_only_unless_it_runs_per_user(assignment, agent, allowed):
     assert (_reason(assignment, agent, is_admin=False) is None) is allowed
     assert _reason(assignment, agent, is_admin=True) is None
 
@@ -138,9 +134,7 @@ async def test_the_overlap_refusal_names_the_run_in_flight(monkeypatch):
 
     assert refusal.active_run.id == str(run_id)
     assert refusal.active_run.status == "running"
-    assert refusal.active_run.describe() == (
-        f"Run `{run_id}` is running, started 2026-10-20 19:53:12 UTC."
-    )
+    assert refusal.active_run.describe() == (f"Run `{run_id}` is running, started 2026-10-20 19:53:12 UTC.")
     queued = helpers.ActiveRun(id="r1", status="pending", created_at=active.created_at, started_at=None)
     assert queued.describe() == "Run `r1` is pending, created 2026-10-20 19:50:00 UTC."
 
@@ -216,9 +210,7 @@ async def test_the_engine_s_atomic_guard_can_be_scoped_to_one_user(monkeypatch):
     scoped = await assignment_engine.trigger_assignment(
         assignment, agent, db=_DB(), skip_if_active=True, active_run_user_id=uid
     )
-    whole = await assignment_engine.trigger_assignment(
-        assignment, agent, db=_DB(), skip_if_active=True
-    )
+    whole = await assignment_engine.trigger_assignment(assignment, agent, db=_DB(), skip_if_active=True)
 
     assert scoped is None and whole is None
     assert checks == [uid, None]
@@ -267,9 +259,7 @@ async def test_an_admin_reaches_every_assignment(monkeypatch, is_admin):
 
     await find_user_assignment(db, uid, str(uuid.uuid4()), is_admin=is_admin)
 
-    where = str(
-        db.statements[0].whereclause.compile(dialect=postgresql.dialect())
-    ).lower()
+    where = str(db.statements[0].whereclause.compile(dialect=postgresql.dialect())).lower()
     assert ("from agents" in where) is (not is_admin)
     assert groups == ([] if is_admin else [uid])
 
@@ -605,11 +595,7 @@ def test_the_rest_wrapper_forwards_the_admin_role():
     import inspect
 
     tree = ast.parse((_APP / "api" / "v1" / "helpers.py").read_text(encoding="utf-8"))
-    wrapper = next(
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_user_assignment"
-    )
+    wrapper = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_user_assignment")
     (call,) = _calls(wrapper, "find_user_assignment")
     flag = _keyword(call, "is_admin")
     assert isinstance(flag, ast.Name) and flag.id == "is_admin"
@@ -637,15 +623,12 @@ def test_every_manual_trigger_asks_the_engine_for_the_atomic_guard(relative):
     so the engine's advisory lock makes it atomic."""
     tree = ast.parse((_APP / relative).read_text(encoding="utf-8"))
     function = next(
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == _TRIGGER_CALLERS[relative]
+        n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == _TRIGGER_CALLERS[relative]
     )
     triggers = [
         c
         for c in ast.walk(function)
-        if isinstance(c, ast.Call)
-        and any(kw.arg == "triggered_by_user_id" for kw in c.keywords)
+        if isinstance(c, ast.Call) and any(kw.arg == "triggered_by_user_id" for kw in c.keywords)
     ]
     assert len(triggers) == 1, relative
     skip = _keyword(triggers[0], "skip_if_active")

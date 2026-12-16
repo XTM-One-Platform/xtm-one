@@ -162,7 +162,9 @@ def studio(pipeline, monkeypatch, tmp_path):  # noqa: F811
             if "FROM video_renders" in sql and "ORDER BY video_renders.finished_at DESC" in sql:
                 ready = [row for row in world.rows.values() if row.status == JOB_READY and row.scene_id is None]
                 rows = sorted(ready, key=lambda row: row.finished_at, reverse=True)[:1]
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows), all=lambda: [], first=lambda: None)
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: rows), all=lambda: [], first=lambda: None
+            )
 
         def add(self, row) -> None:
             row.id = row.id or uuid.uuid4()
@@ -302,7 +304,12 @@ def _rendered(world, row: VideoRender, name: str) -> VideoRender:
 
 def _first_render(world, name: str = "first") -> VideoRender:
     row = VideoRender(
-        id=uuid.uuid4(), project_id=world.project.id, user_id=world.user.id, status=JOB_PENDING, quality="high", revision=1
+        id=uuid.uuid4(),
+        project_id=world.project.id,
+        user_id=world.user.id,
+        status=JOB_PENDING,
+        quality="high",
+        revision=1,
     )
     world.rows[row.id] = row
     _rendered(world, row, name)
@@ -339,7 +346,11 @@ def test_a_lexicon_fix_offers_the_recheck_speaks_that_scene_alone_and_splices_it
         "lexicon entry for OpenAEV the voice says right at full speed" in notes
     )
     fallback = ready.drawing["fallbacks"]["s2"]
-    assert (fallback["kind"], fallback["speed"], fallback["pipeline"]) == ("slower", 0.85, voice_check.pipeline_version())
+    assert (fallback["kind"], fallback["speed"], fallback["pipeline"]) == (
+        "slower",
+        0.85,
+        voice_check.pipeline_version(),
+    )
     assert set(ready.drawing["takes"]) == {"s1", "s2", "s3"} and ready.drawing["encoded_as"]
     assert set(ready.drawing["fallbacks"]) == {"s2"}
 
@@ -351,7 +362,10 @@ def test_a_lexicon_fix_offers_the_recheck_speaks_that_scene_alone_and_splices_it
     (recheck,) = offered.recheck
     assert (recheck.scene_id, recheck.why) == ("s2", voice_recheck.LEXICON_MOVED)
     said = voice_recheck.offer_line(str(ready.id), studio.project.revision, offered.recheck)
-    assert f"Render `{ready.id}` covers the picture of revision 2; scene `s2` plays a 0.85 take, its lexicon entry " in said
+    assert (
+        f"Render `{ready.id}` covers the picture of revision 2; scene `s2` plays a 0.85 take, its lexicon entry "
+        in said
+    )
     assert "re-check it?" in said and "Nothing was queued" in said
 
     # Accepted: scene s2 alone is spoken again and heard back - it now passes at 1.0.
@@ -395,7 +409,9 @@ def test_a_lexicon_fix_offers_the_recheck_speaks_that_scene_alone_and_splices_it
 def test_a_new_take_that_changes_what_is_drawn_is_drawn_again_and_said_so(studio):
     ready = _first_render(studio)
     _edit(studio, _film(FIXED))
-    asyncio.run(voice_recheck.recheck(voice_recheck.Hearing(_speaker(studio, studio.effective), studio.effective), ["s2"]))
+    asyncio.run(
+        voice_recheck.recheck(voice_recheck.Hearing(_speaker(studio, studio.effective), studio.effective), ["s2"])
+    )
     row = _start(studio, splice=voice_recheck.Splice(str(ready.id), ("s2",))).render
     # The ready render's frames were drawn from something else (another release's page, say): drawn again.
     ready.drawing = {**ready.drawing, "encoded_as": "another drawing"}
@@ -429,7 +445,9 @@ def test_a_pipeline_change_offers_the_recheck_and_the_voice_check_hears_the_take
     assert [a.kind for a in spoken.attempts][:2] == ["same", "again"] and len(studio.model.requests) > asked
     # Still only right slower with this model: its record says the pipeline it was placed under now.
     assert spoken.placed.speed == 0.85
-    record = asyncio.run(voice_check.load_record(voice.digest_of(studio.target, line, spec.voiceover, _lexicon(spec.voiceover))))
+    record = asyncio.run(
+        voice_check.load_record(voice.digest_of(studio.target, line, spec.voiceover, _lexicon(spec.voiceover)))
+    )
     assert record["pipeline"] == voice_check.pipeline_version() and not voice_check.stale_fallback(record)
 
 
@@ -683,7 +701,9 @@ def _tool(monkeypatch, starts: list, *, automation: bool = False, rechecked: lis
 def _offer(render_id: uuid.UUID) -> projects.StartedRender:
     take = voice_check.FallbackTake("s2", voice_check.SLOWER_TAKE, 1.0, 0.85, terms=(("OpenAEV", "OpenA"),))
     row = SimpleNamespace(id=render_id, revision=1)
-    return projects.StartedRender(row, [], covered_from=1, recheck=[voice_recheck.Recheck("s2", take, voice_recheck.PIPELINE_MOVED, "d2")])
+    return projects.StartedRender(
+        row, [], covered_from=1, recheck=[voice_recheck.Recheck("s2", take, voice_recheck.PIPELINE_MOVED, "d2")]
+    )
 
 
 def _call(world, **arguments) -> str:
@@ -708,7 +728,10 @@ def test_render_video_offers_the_recheck_and_queues_nothing(monkeypatch):
     ready = uuid.uuid4()
     world = _tool(monkeypatch, [_offer(ready)])
     said = _call(world)
-    assert f"Render `{ready}` covers the picture of revision 2; scene `s2` plays a 0.85 take, the voice check changed since: re-check it?" in said
+    assert (
+        f"Render `{ready}` covers the picture of revision 2; scene `s2` plays a 0.85 take, the voice check changed since: re-check it?"
+        in said
+    )
     assert "render_video(recheck: true)" in said and "already covers" not in said
     assert len(world.asked) == 1 and world.settled == []
     definition = next(d for d in world.tool.build_video_studio_tools(user_id="")[0] if d.name == "render_video")
@@ -736,7 +759,9 @@ def test_render_video_rechecks_when_asked_and_splices_what_now_passes(monkeypatc
 def test_render_video_in_an_automation_rechecks_at_once_and_settles_what_it_could_not_clear(monkeypatch):
     ready = uuid.uuid4()
     still = voice_check.FallbackTake("s2", voice_check.SLOWER_TAKE, 1.0, 0.85, terms=(("OpenAEV", "OpenA"),))
-    world = _tool(monkeypatch, [_offer(ready)], automation=True, rechecked=[voice_recheck.Rechecked("s2", False, 1.0, still)])
+    world = _tool(
+        monkeypatch, [_offer(ready)], automation=True, rechecked=[voice_recheck.Rechecked("s2", False, 1.0, still)]
+    )
     said = _call(world)
     assert "Re-checked (each spoken again past the voice cache" in said
     assert "scene `s2` spoken again at 1: it fails at that speed - the fallback take is kept (a 0.85 take: " in said

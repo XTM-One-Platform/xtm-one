@@ -202,9 +202,7 @@ async def flow_burst_session(db: AsyncSession, run: Any, user: Any) -> SandboxSe
     recordings = await _entry_recordings(db, run) if sandbox_flow_id == run.flow_id else None
     if recordings is None:
         copy = await sandbox_copy_of(db, flow_id=run.flow_id) if sandbox_flow_id == run.flow_id else None
-        recordings = (
-            await load_recorded_steps(db, copy.source_run_ids or [], flow_id=copy.source_id) if copy else []
-        )
+        recordings = await load_recorded_steps(db, copy.source_run_ids or [], flow_id=copy.source_id) if copy else []
     state = run.state if isinstance(run.state, dict) else {}
     previous = state.get(STATE_KEY) if isinstance(state.get(STATE_KEY), dict) else {}
     session = build_sandbox_session(

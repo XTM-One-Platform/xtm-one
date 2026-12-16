@@ -55,8 +55,7 @@ _PATHS = (
 )
 _UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _REFS = " UNION ALL ".join(
-    f"SELECT '{kind}:' || lower(jsonb_path_query(p.spec::jsonb, '{path}') #>> '{{}}') AS ref"
-    for kind, path in _PATHS
+    f"SELECT '{kind}:' || lower(jsonb_path_query(p.spec::jsonb, '{path}') #>> '{{}}') AS ref" for kind, path in _PATHS
 )
 _BACKFILL = (
     f"UPDATE {_TABLE} p SET asset_refs = COALESCE("  # noqa: S608 - constants only

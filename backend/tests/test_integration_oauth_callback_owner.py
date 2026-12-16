@@ -62,9 +62,7 @@ def _authorize(monkeypatch):
     monkeypatch.setattr(integrations_api, "get_user_group_ids", AsyncMock(return_value=[]))
 
     async def _start(integration, user):
-        monkeypatch.setattr(
-            integrations_api, "get_user_integration", AsyncMock(return_value=integration)
-        )
+        monkeypatch.setattr(integrations_api, "get_user_integration", AsyncMock(return_value=integration))
         return await integrations_api.start_oauth(
             integration_id=str(integration.id), user=user, db=SimpleNamespace(flush=AsyncMock())
         )
@@ -197,9 +195,7 @@ def _no_refresh_token(monkeypatch):
     )
 
 
-async def test_a_reauthorization_that_moves_the_credential_drops_the_old_refresh_token(
-    _callback, monkeypatch
-):
+async def test_a_reauthorization_that_moves_the_credential_drops_the_old_refresh_token(_callback, monkeypatch):
     """A provider that omits the refresh token must not leave the previous
     owner's one behind: refreshing it would restore their access."""
     _no_refresh_token(monkeypatch)
@@ -213,13 +209,9 @@ async def test_a_reauthorization_that_moves_the_credential_drops_the_old_refresh
     assert integration.refresh_token_enc is None
 
 
-async def test_the_owner_replacing_a_transferred_token_drops_the_old_refresh_token(
-    _callback, monkeypatch
-):
+async def test_the_owner_replacing_a_transferred_token_drops_the_old_refresh_token(_callback, monkeypatch):
     _no_refresh_token(monkeypatch)
-    integration = make_integration(
-        refresh_token_enc="enc:old-refresh", oauth_token_owner_id=COLLEAGUE_ID
-    )
+    integration = make_integration(refresh_token_enc="enc:old-refresh", oauth_token_owner_id=COLLEAGUE_ID)
 
     await _callback(integration, _user(OWNER_ID, is_admin=False))
 
@@ -228,15 +220,11 @@ async def test_the_owner_replacing_a_transferred_token_drops_the_old_refresh_tok
 
 
 @pytest.mark.parametrize("company_managed", [False, True], ids=["personal", "company"])
-async def test_worked_on_main_the_owner_reauthorizing_keeps_the_refresh_token(
-    _callback, monkeypatch, company_managed
-):
+async def test_worked_on_main_the_owner_reauthorizing_keeps_the_refresh_token(_callback, monkeypatch, company_managed):
     """Providers such as Google return a refresh token on the first consent
     only: the owner re-authorizing keeps the one already stored."""
     _no_refresh_token(monkeypatch)
-    integration = make_integration(
-        is_company_managed=company_managed, refresh_token_enc="enc:old-refresh"
-    )
+    integration = make_integration(is_company_managed=company_managed, refresh_token_enc="enc:old-refresh")
 
     await _callback(integration, _user(OWNER_ID, is_admin=True))
 
@@ -248,9 +236,7 @@ async def test_worked_on_main_an_ownerless_row_keeps_its_refresh_token(_callback
     """Nothing says whose refresh token an owner-less company-managed row
     holds, so a reconnect that sends none keeps it, as on main."""
     _no_refresh_token(monkeypatch)
-    integration = make_integration(
-        user_id=None, is_company_managed=True, refresh_token_enc="enc:old-refresh"
-    )
+    integration = make_integration(user_id=None, is_company_managed=True, refresh_token_enc="enc:old-refresh")
 
     await _callback(integration, _user(COLLEAGUE_ID, is_admin=True))
 
@@ -258,9 +244,7 @@ async def test_worked_on_main_an_ownerless_row_keeps_its_refresh_token(_callback
     assert integration.refresh_token_enc == "enc:old-refresh"
 
 
-async def test_the_token_s_own_connector_re_authorizing_keeps_their_refresh_token(
-    _callback, monkeypatch
-):
+async def test_the_token_s_own_connector_re_authorizing_keeps_their_refresh_token(_callback, monkeypatch):
     """An admin reconnecting the company-managed token they connected
     themselves (recorded as its connector) keeps their own refresh token."""
     _no_refresh_token(monkeypatch)

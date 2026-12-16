@@ -526,7 +526,9 @@ async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, c
     [
         pytest.param(json.dumps({"assignment_id": str(uuid.uuid4())}), id="no-client-state"),
         pytest.param("not-a-uuid", id="not-an-assignment-id"),
-        pytest.param(json.dumps({"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}), id="undecryptable"),
+        pytest.param(
+            json.dumps({"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}), id="undecryptable"
+        ),
     ],
 )
 async def test_by_default_only_the_legacy_shape_is_accepted_without_a_client_state(compat, raw):
@@ -576,9 +578,7 @@ class _AuditDb:
     async def execute(self, statement, *_args, **_kwargs):
         self.statements.append(statement)
         # The rows holding a surrogate escape SQL cannot parse: none here.
-        return SimpleNamespace(
-            scalar=lambda: self.slack_assignments, scalar_one_or_none=lambda: None, all=lambda: []
-        )
+        return SimpleNamespace(scalar=lambda: self.slack_assignments, scalar_one_or_none=lambda: None, all=lambda: [])
 
 
 def _audit_state(monkeypatch, state: SlackSigningSecrets) -> None:

@@ -187,9 +187,7 @@ async def test_liveness_head_short_circuits():
     sent = await _call(mw, path="/api/health", method="HEAD")
     assert _status(sent) == 200
     assert inner_called["n"] == 0, "inner app must not be reached for HEAD /api/health"
-    body = b"".join(
-        m.get("body", b"") for m in sent if m.get("type") == "http.response.body"
-    )
+    body = b"".join(m.get("body", b"") for m in sent if m.get("type") == "http.response.body")
     assert body == b"", "HEAD response must not include a body"
 
 
@@ -206,9 +204,7 @@ async def test_liveness_non_get_passes_through(method):
         inner_called["n"] += 1
         # Mirror the router's 405 for a non-GET method on @application.get(...).
         await send({"type": "http.response.start", "status": 405, "headers": []})
-        await send(
-            {"type": "http.response.body", "body": b'{"detail":"Method Not Allowed"}'}
-        )
+        await send({"type": "http.response.body", "body": b'{"detail":"Method Not Allowed"}'})
 
     mw = ConcurrencyLimitMiddleware(router_app, limit=5)
     sent = await _call(mw, path="/api/health", method=method)
@@ -261,7 +257,6 @@ async def test_active_count_released_after_exception():
     # If the permit leaked, _active would be >= limit and the next request
     # would be shed. It isn't, because the finally always decrements.
     assert mw._active == 0
-
 
 
 # ---------------------------------------------------------------------------
@@ -379,9 +374,7 @@ def test_middleware_is_registered_outermost():
 async def test_shed_response_has_wildcard_cors_for_public_paths():
     mw = ConcurrencyLimitMiddleware(_ok_app, limit=1)
     mw._active = 1  # saturate so the next request is shed
-    sent = await _call(
-        mw, path="/api/v1/public/chat", origin="https://anything.example.com"
-    )
+    sent = await _call(mw, path="/api/v1/public/chat", origin="https://anything.example.com")
     assert _status(sent) == 429
     h = _headers(sent)
     # Mirrors PublicCORSMiddleware (wide-open widget): * and no credentials.
@@ -410,9 +403,7 @@ async def test_shed_response_echoes_allowed_origin_with_credentials():
 async def test_shed_response_omits_cors_for_disallowed_origin():
     mw = ConcurrencyLimitMiddleware(_ok_app, limit=1)
     mw._active = 1
-    sent = await _call(
-        mw, path="/api/v1/agents", origin="https://evil.example.com"
-    )
+    sent = await _call(mw, path="/api/v1/agents", origin="https://evil.example.com")
     assert _status(sent) == 429
     # A disallowed origin gets no ACAO — same as the inner CORSMiddleware.
     assert "access-control-allow-origin" not in _headers(sent)

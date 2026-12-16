@@ -21,7 +21,7 @@ router = APIRouter(tags=["Metrics"])
 QUOTA_GAUGE = Gauge(
     "xtmone_quota_usage",
     "Total quota usage for a user/model/period",
-    ["user_id", "usage_type", "model", "period", "platform_id"]
+    ["user_id", "usage_type", "model", "period", "platform_id"],
 )
 
 # No assignment name: it is free text a private assignment's owner chose.
@@ -102,6 +102,7 @@ _PER_ASSIGNMENT_GAUGES = (
 
 security = HTTPBearer(auto_error=False)
 
+
 def verify_prometheus_access(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
@@ -136,11 +137,7 @@ def verify_prometheus_access(
 def get_current_periods() -> dict[str, str]:
     """Return a mapping of current period keys to their semantic names."""
     now = datetime.now(UTC)
-    return {
-        now.strftime("%Y-%m-%d"): "daily",
-        now.strftime("%Y-%m"): "monthly",
-        now.strftime("%Y"): "yearly"
-    }
+    return {now.strftime("%Y-%m-%d"): "daily", now.strftime("%Y-%m"): "monthly", now.strftime("%Y"): "yearly"}
 
 
 async def _read_quota_total(
@@ -156,19 +153,21 @@ async def _read_quota_total(
     from sqlalchemy import func, select
 
     from app.models.quota import QuotaUsage
+
     logger = logging.getLogger(__name__)
 
     try:
         # A) DB sum per user for the prefix
-        query = select(
-            QuotaUsage.user_id,
-            func.sum(QuotaUsage.count)
-        ).where(
-            QuotaUsage.usage_type == qt,
-            QuotaUsage.model.is_(None),
-            QuotaUsage.agent_id.is_(None),
-            QuotaUsage.period.like(f"{period_key}%")
-        ).group_by(QuotaUsage.user_id)
+        query = (
+            select(QuotaUsage.user_id, func.sum(QuotaUsage.count))
+            .where(
+                QuotaUsage.usage_type == qt,
+                QuotaUsage.model.is_(None),
+                QuotaUsage.agent_id.is_(None),
+                QuotaUsage.period.like(f"{period_key}%"),
+            )
+            .group_by(QuotaUsage.user_id)
+        )
 
         db_res = await db.execute(query)
         user_totals = {str(row.user_id): row[1] or 0 for row in db_res.all()}
@@ -204,23 +203,16 @@ async def _read_quota_total(
             merged_total += user_val
 
             QUOTA_GAUGE.labels(
-                user_id=uid,
-                usage_type=qt,
-                model="_total",
-                period=semantic,
-                platform_id=platform_id
+                user_id=uid, usage_type=qt, model="_total", period=semantic, platform_id=platform_id
             ).set(user_val)
 
         QUOTA_GAUGE.labels(
-            user_id="_global",
-            usage_type=qt,
-            model="_total",
-            period=semantic,
-            platform_id=platform_id
+            user_id="_global", usage_type=qt, model="_total", period=semantic, platform_id=platform_id
         ).set(merged_total)
     except Exception as exc:
         logger.error("Failed to read quota totals for %s %s: %s", qt, semantic, format_exception_message(exc))
         import contextlib
+
         with contextlib.suppress(Exception):
             await db.rollback()
 
@@ -363,6 +355,7 @@ async def refresh_render_relaunches(db: AsyncSession) -> None:
 async def metrics(db: AsyncSession = Depends(get_db)) -> Response:
     """Expose Prometheus metrics, fetching the latest quota usage from Redis and Postgres."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
+
     ps = await get_platform_settings(db)
     platform_id = str(ps.id) if ps else "unknown"
 

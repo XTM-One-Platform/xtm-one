@@ -56,7 +56,9 @@ def _rows(hidden: set) -> dict:
         "hidden": make_integration(provider="jira", name="Owner's private Jira"),
         "token": make_integration(provider="slack", name="Team Slack", shared_group_ids=["g"]),
         "consented": make_integration(
-            provider="hubspot", name="Team HubSpot", is_company_managed=True,
+            provider="hubspot",
+            name="Team HubSpot",
+            is_company_managed=True,
             oauth_share_acknowledged=True,
         ),
     }
@@ -83,17 +85,16 @@ async def test_what_the_session_resolver_drops_is_all_said(hidden):
     rows = _rows(hidden)
     db = FakeSession({Integration: list(rows.values())})
     requested = [
-        str(rows["own"].id), [str(rows["hidden"].id)], str(rows["token"].id),
-        str(rows["consented"].id), str(uuid.uuid4()),
+        str(rows["own"].id),
+        [str(rows["hidden"].id)],
+        str(rows["token"].id),
+        str(rows["consented"].id),
+        str(uuid.uuid4()),
     ]
     refused: list[dict] = []
 
-    resolved = await resolve_session_integration_bindings(
-        db, str(COLLEAGUE_ID), requested, refused=refused
-    )
-    withheld = await session_integrations_withheld(
-        db, str(COLLEAGUE_ID), requested, resolved, refused=refused
-    )
+    resolved = await resolve_session_integration_bindings(db, str(COLLEAGUE_ID), requested, refused=refused)
+    withheld = await session_integrations_withheld(db, str(COLLEAGUE_ID), requested, resolved, refused=refused)
 
     assert sorted(i for ids in resolved.values() for i in ids) == sorted(
         [str(rows["own"].id), str(rows["consented"].id)]
@@ -133,12 +134,16 @@ def test_the_reply_notice_names_only_what_its_user_can_see():
     notice = unavailable_integrations_notice(
         [
             {
-                "provider": "slack", "integration_id": str(token_id),
-                "reason": OAUTH_NOT_SHARED_REASON, "integration_name": "Team Slack",
+                "provider": "slack",
+                "integration_id": str(token_id),
+                "reason": OAUTH_NOT_SHARED_REASON,
+                "integration_name": "Team Slack",
             },
             {
-                "provider": "slack", "integration_id": str(token_id),
-                "reason": OAUTH_NOT_SHARED_REASON, "integration_name": "Team Slack",
+                "provider": "slack",
+                "integration_id": str(token_id),
+                "reason": OAUTH_NOT_SHARED_REASON,
+                "integration_name": "Team Slack",
             },
             # A name on a hidden row is never passed on.
             {**invisible_binding("jira", uuid.uuid4()), "integration_name": "Owner's Jira"},

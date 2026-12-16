@@ -176,7 +176,10 @@ def test_a_tool_name_cannot_break_out_of_its_code_span():
 
 
 def test_a_turn_without_an_event_stream_claims_nothing_about_its_tools():
-    assert interrupted_memory_note(None) == "Interrupted before the agent replied: the server process running the turn shut down."
+    assert (
+        interrupted_memory_note(None)
+        == "Interrupted before the agent replied: the server process running the turn shut down."
+    )
 
 
 def test_the_note_of_a_turn_cut_before_any_tool():
@@ -239,6 +242,4 @@ def test_the_memory_note_names_the_cause_with_the_turn_as_its_subject():
 
 
 def test_an_unrecorded_cause_says_only_that_the_process_shut_down():
-    assert cut_cause_text(None) == cut_cause_text("anything else") == (
-        "the server process running it shut down"
-    )
+    assert cut_cause_text(None) == cut_cause_text("anything else") == ("the server process running it shut down")

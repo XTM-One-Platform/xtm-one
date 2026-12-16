@@ -71,9 +71,7 @@ _BOMS: tuple[tuple[bytes, str], ...] = (
 )
 
 _HTML_START_RE = re.compile(r"^\s*(<!doctype\s+html|<html[\s>])", re.IGNORECASE)
-_OPENAPI_VERSION_RE = re.compile(
-    r"^3\.(\d{1,4})(?:\.\d{1,4})?(?:-[0-9A-Za-z.-]{1,64})?$", re.ASCII
-)
+_OPENAPI_VERSION_RE = re.compile(r"^3\.(\d{1,4})(?:\.\d{1,4})?(?:-[0-9A-Za-z.-]{1,64})?$", re.ASCII)
 #: What a URL fetch that reached nothing says, whatever stopped it (refused,
 #: reset, filtered, a name that does not resolve): the reason would map the
 #: hosts and ports of the networks the platform can reach.
@@ -153,9 +151,7 @@ def _construct_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[
     return mapping
 
 
-_SpecLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
-)
+_SpecLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
 # ---------------------------------------------------------------------------
@@ -170,9 +166,7 @@ def decode_spec_bytes(raw: bytes) -> str:
             try:
                 return raw[len(bom) :].decode(codec)
             except UnicodeDecodeError as exc:
-                raise OpenAPIImportError(
-                    f"The document is not valid {codec.upper()} text."
-                ) from exc
+                raise OpenAPIImportError(f"The document is not valid {codec.upper()} text.") from exc
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -219,9 +213,7 @@ def _check_tree(root: Any) -> None:
             for child in children:
                 total += sizes.get(id(child), 1) if isinstance(child, dict | list) else 1
             if total > _MAX_EXPANDED_NODES:
-                raise OpenAPIImportError(
-                    "The document expands to too many nodes (YAML aliases?) to be imported."
-                )
+                raise OpenAPIImportError("The document expands to too many nodes (YAML aliases?) to be imported.")
             sizes[node_id] = total
             on_path.discard(node_id)
             continue
@@ -246,9 +238,7 @@ def _check_scalar(value: Any) -> None:
         if not math.isfinite(value):
             raise OpenAPIImportError("The document contains a non-finite number (NaN or Infinity).")
         return
-    raise OpenAPIImportError(
-        f"The document contains a value of an unsupported YAML type ({type(value).__name__})."
-    )
+    raise OpenAPIImportError(f"The document contains a value of an unsupported YAML type ({type(value).__name__}).")
 
 
 def parse_spec_text(text: str) -> tuple[dict[str, Any], str]:
@@ -295,9 +285,7 @@ def parse_spec_text(text: str) -> tuple[dict[str, Any], str]:
             raise OpenAPIImportError("The document holds a value that cannot be read (a number too large?).") from None
 
     if not isinstance(data, dict):
-        raise OpenAPIImportError(
-            "The document must be a JSON or YAML object with 'openapi' or 'swagger' at its root."
-        )
+        raise OpenAPIImportError("The document must be a JSON or YAML object with 'openapi' or 'swagger' at its root.")
     _check_tree(data)
     return data, fmt
 
@@ -308,9 +296,7 @@ def detect_spec_version(data: dict[str, Any]) -> SpecVersion:
         raw = str(data.get("swagger")).strip()
         if raw in ("2.0", "2"):
             return SpecVersion(family="2.0", raw="2.0")
-        raise OpenAPIImportError(
-            f"Swagger {raw} is not supported. Supported versions: Swagger 2.0 and OpenAPI 3.x."
-        )
+        raise OpenAPIImportError(f"Swagger {raw} is not supported. Supported versions: Swagger 2.0 and OpenAPI 3.x.")
     if "openapi" in data:
         raw = str(data.get("openapi")).strip()
         match = _OPENAPI_VERSION_RE.match(raw)
@@ -322,12 +308,10 @@ def detect_spec_version(data: dict[str, Any]) -> SpecVersion:
         return SpecVersion(family="3.0" if minor == 0 else "3.1", raw=raw)
     if "swaggerVersion" in data:
         raise OpenAPIImportError(
-            "Swagger 1.x documents are not supported. Convert the API description "
-            "to Swagger 2.0 or OpenAPI 3.x first."
+            "Swagger 1.x documents are not supported. Convert the API description to Swagger 2.0 or OpenAPI 3.x first."
         )
     raise OpenAPIImportError(
-        "This is not an OpenAPI or Swagger document: the root has no 'openapi' "
-        "or 'swagger' field."
+        "This is not an OpenAPI or Swagger document: the root has no 'openapi' or 'swagger' field."
     )
 
 
@@ -378,8 +362,7 @@ def normalize_spec_url(url: str) -> str:
         raise OpenAPIImportError("The URL must be an absolute http:// or https:// URL.")
     if parsed.username or parsed.password:
         raise OpenAPIImportError(
-            "Credentials inside the URL are not supported. Download the document "
-            "and upload the file instead."
+            "Credentials inside the URL are not supported. Download the document and upload the file instead."
         )
     return url
 
@@ -407,9 +390,7 @@ async def fetch_spec_document(url: str) -> SpecDocument:
     except ValueError as exc:
         raise OpenAPIImportError(f"The URL cannot be fetched: {exc}") from None
     except httpx.HTTPStatusError as exc:
-        raise OpenAPIImportError(
-            f"The server answered HTTP {exc.response.status_code} for this URL."
-        ) from None
+        raise OpenAPIImportError(f"The server answered HTTP {exc.response.status_code} for this URL.") from None
     except httpx.HTTPError:
         raise OpenAPIImportError(UNREACHABLE_MESSAGE) from None
     return await run_parse(functools.partial(parse_spec_document, fetched.content, fetched.url))

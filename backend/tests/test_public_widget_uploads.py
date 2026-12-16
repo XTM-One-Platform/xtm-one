@@ -169,7 +169,9 @@ def test_the_widget_is_told_what_it_may_offer():
     assert accepted == sorted(accepted)
 
 
-@pytest.mark.parametrize(("value", "allowed"), [(True, True), (False, False), ("true", False), (1, False), (None, False)])
+@pytest.mark.parametrize(
+    ("value", "allowed"), [(True, True), (False, False), ("true", False), (1, False), (None, False)]
+)
 def test_only_a_widget_switched_on_takes_uploads(value, allowed):
     assert widget_uploads.uploads_allowed(SimpleNamespace(web_uploads_enabled=value)) is allowed
     assert widget_uploads.uploads_allowed(SimpleNamespace()) is False
@@ -747,9 +749,7 @@ class _AuditSession:
 
 @pytest.fixture
 def guard(monkeypatch):
-    state = SimpleNamespace(
-        calls=[], log=[], refusal=None, connected=True, blocking=True, extracted=[], file_ids=[]
-    )
+    state = SimpleNamespace(calls=[], log=[], refusal=None, connected=True, blocking=True, extracted=[], file_ids=[])
 
     async def _guard(db, text, **kwargs):
         state.calls.append((text, kwargs))
@@ -959,8 +959,13 @@ async def _null_conv_session(state):
 
 def _row(filename: str, content_type: str, size: int) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), filename=filename, content_type=content_type, size=size,
-        s3_object_name=f"widget/c/{filename}", source="widget_upload", description=None,
+        id=uuid.uuid4(),
+        filename=filename,
+        content_type=content_type,
+        size=size,
+        s3_object_name=f"widget/c/{filename}",
+        source="widget_upload",
+        description=None,
     )
 
 
@@ -1075,7 +1080,9 @@ async def test_the_agent_receives_the_visitor_file_and_the_message_shows_it(send
         )
         done = (await _stream_events(response))[-1]
     else:
-        response = await public_chat.send_public_message("tok", str(send.conv.id), _body(send), request=SimpleNamespace())
+        response = await public_chat.send_public_message(
+            "tok", str(send.conv.id), _body(send), request=SimpleNamespace()
+        )
         done = json.loads(response.body)
 
     ((turn_files, turn_texts),) = send.runs
@@ -1096,7 +1103,9 @@ async def test_the_agent_receives_the_visitor_file_and_the_message_shows_it(send
     ]
     # The visitor's transcript shows what they typed and the chips.
     assert public_chat._public_message(user) == {
-        "role": "user", "content": "What does it say?", "files": meta[WIDGET_FILES_KEY]
+        "role": "user",
+        "content": "What does it say?",
+        "files": meta[WIDGET_FILES_KEY],
     }
     # The visitor's own files are not files the answer produced.
     assert "files" not in done and assistant.metadata_json is None
@@ -1112,7 +1121,9 @@ async def test_the_stream_says_the_message_was_taken_once_it_is_committed(send):
     assert json.loads(first.removeprefix("data: ")) == {"type": "accepted"}
     # The widget clears its tray on this event: the message and its files are durable by then.
     assert send.db_log == ["commit"]
-    rest = [json.loads(line.removeprefix("data: ")) for line in "".join([c async for c in stream]).split("\n\n") if line]
+    rest = [
+        json.loads(line.removeprefix("data: ")) for line in "".join([c async for c in stream]).split("\n\n") if line
+    ]
     assert rest[-1]["type"] == "done"
     # The history is read off the conversation lock the commit released.
     assert send.db_log[:2] == ["commit", "history"]
@@ -1189,7 +1200,9 @@ async def test_a_file_that_is_gone_is_answered_before_anything_is_stored(send, s
 
 def test_a_message_attaches_at_most_the_files_a_session_holds():
     with pytest.raises(ValueError):
-        PublicMessageRequest(content="x", file_ids=[str(uuid.uuid4()) for _ in range(widget_uploads.SESSION_MAX_FILES + 1)])
+        PublicMessageRequest(
+            content="x", file_ids=[str(uuid.uuid4()) for _ in range(widget_uploads.SESSION_MAX_FILES + 1)]
+        )
 
 
 async def test_the_turn_reads_the_history_stored_before_its_message(monkeypatch):
@@ -1221,9 +1234,12 @@ async def test_a_history_that_cannot_be_read_costs_the_turn_its_context_not_its_
 
 def test_only_a_visitor_message_shows_the_typed_text_instead_of_the_stored_one():
     meta = json.dumps({"widget_text": "Typed", WIDGET_FILES_KEY: []})
-    assert public_chat._public_message(SimpleNamespace(role="user", content="Typed\n\n[File: a]", metadata_json=meta))[
-        "content"
-    ] == "Typed"
+    assert (
+        public_chat._public_message(SimpleNamespace(role="user", content="Typed\n\n[File: a]", metadata_json=meta))[
+            "content"
+        ]
+        == "Typed"
+    )
     answer = SimpleNamespace(role="assistant", content="Answer", metadata_json=meta)
     assert public_chat._public_message(answer)["content"] == "Answer"
 
@@ -1244,18 +1260,32 @@ async def test_the_turn_hands_the_file_to_the_model_and_to_the_tools(monkeypatch
 
     monkeypatch.setattr("app.tools.agent_loop.run_agent_loop", _loop)
     report = FileRef(
-        file_id=str(uuid.uuid4()), filename="report.pdf", content_type="application/pdf", size=9,
-        s3_object_name="k1", source="widget_upload",
+        file_id=str(uuid.uuid4()),
+        filename="report.pdf",
+        content_type="application/pdf",
+        size=9,
+        s3_object_name="k1",
+        source="widget_upload",
     )
     picture = FileRef(
-        file_id=str(uuid.uuid4()), filename="chart.png", content_type="image/png", size=7,
-        s3_object_name="k2", source="widget_upload",
+        file_id=str(uuid.uuid4()),
+        filename="chart.png",
+        content_type="image/png",
+        size=7,
+        s3_object_name="k2",
+        source="widget_upload",
     )
     ctx = FileContext()
 
     await public_chat._run_public_agent_chat(
-        _FakeDB({}), _make_public_agent(), [], "What does it say?", session_id=str(uuid.uuid4()),
-        file_context=ctx, turn_files=[report, picture], turn_texts=[_REPORT_TEXT],
+        _FakeDB({}),
+        _make_public_agent(),
+        [],
+        "What does it say?",
+        session_id=str(uuid.uuid4()),
+        file_context=ctx,
+        turn_files=[report, picture],
+        turn_texts=[_REPORT_TEXT],
     )
 
     system, user = seen["messages"][0], seen["messages"][-1]
@@ -1381,7 +1411,9 @@ def _widget_source() -> str:
 
 def test_the_widget_offers_files_only_when_the_server_says_the_widget_takes_them():
     source = _widget_source()
-    route = next(r.path for r in public_chat.router.routes if getattr(r, "endpoint", None) is public_chat.upload_session_file)
+    route = next(
+        r.path for r in public_chat.router.routes if getattr(r, "endpoint", None) is public_chat.upload_session_file
+    )
     assert route == "/chat/{web_token}/sessions/{session_id}/files"
     # The attach control, paste and drop all hang on the config's ``uploads``.
     assert "UPLOADS = agentConfig.uploads" in source

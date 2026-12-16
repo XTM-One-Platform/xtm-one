@@ -60,9 +60,7 @@ def _fmt_event(e: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     def _guard() -> str | None:
         return DELEGATED_ONLY_HINT if client.app_only else None
 
@@ -75,9 +73,7 @@ def register(
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
-        items, err, next_tok = await client.graph_paged(
-            _LABELS, "list retention labels", top=None, params=params
-        )
+        items, err, next_tok = await client.graph_paged(_LABELS, "list retention labels", top=None, params=params)
         if err:
             return err
         return fmt_list(
@@ -126,16 +122,11 @@ def register(
             body["descriptionForAdmins"] = description_for_admins
         if description_for_users:
             body["descriptionForUsers"] = description_for_users
-        resp, err = await client.graph_request(
-            "post", _LABELS, "create retention label", json=body
-        )
+        resp, err = await client.graph_request("post", _LABELS, "create retention label", json=body)
         if err:
             return err
         label = safe_json(resp)
-        return (
-            f"Created retention label '{label.get('displayName', display_name)}' "
-            f"(id: {label.get('id', '?')})."
-        )
+        return f"Created retention label '{label.get('displayName', display_name)}' (id: {label.get('id', '?')})."
 
     async def manage_purview_retention_label(
         action: str,
@@ -157,23 +148,17 @@ def register(
                 patch["descriptionForUsers"] = description_for_users
             if not patch:
                 return "Error: provide display_name or a description to update."
-            _, err = await client.graph_request(
-                "patch", f"{_LABELS}/{lid}", "update retention label", json=patch
-            )
+            _, err = await client.graph_request("patch", f"{_LABELS}/{lid}", "update retention label", json=patch)
             return err or f"Updated retention label {label_id}."
         if action == "delete":
-            _, err = await client.graph_request(
-                "delete", f"{_LABELS}/{lid}", "delete retention label"
-            )
+            _, err = await client.graph_request("delete", f"{_LABELS}/{lid}", "delete retention label")
             return err or (
                 f"Deleted retention label {label_id}. This is permanent; labels "
                 f"currently applied to content cannot be deleted."
             )
         return "Error: unknown action. Valid actions: update, delete."
 
-    async def list_purview_retention_event_types(
-        top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_purview_retention_event_types(top: int = 50, skiptoken: str = "") -> str:
         if guard := _guard():
             return guard
         params: dict[str, Any] = {}
@@ -242,9 +227,7 @@ def register(
                 body["description"] = description
             if event_trigger_date:
                 body["eventTriggerDateTime"] = event_trigger_date.strip()
-            resp, err = await client.graph_request(
-                "post", _EVENTS, "create retention event", json=body
-            )
+            resp, err = await client.graph_request("post", _EVENTS, "create retention event", json=body)
             if err:
                 return err
             evt = safe_json(resp)
@@ -295,9 +278,7 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "label_id": {"type": "string", "description": "The retention label id."}
-                },
+                "properties": {"label_id": {"type": "string", "description": "The retention label id."}},
                 "required": ["label_id"],
             },
             source=SRC,

@@ -371,7 +371,10 @@ def _stopped_by(raw: object) -> dict[str, Any] | None:
     if not isinstance(value, dict) or not isinstance(value.get("user_id"), str) or not value["user_id"]:
         return None
     name = value.get("name")
-    return {"user_id": value["user_id"], "name": _clip(name, _STOPPED_BY_NAME_CHARS) if isinstance(name, str) and name else None}
+    return {
+        "user_id": value["user_id"],
+        "name": _clip(name, _STOPPED_BY_NAME_CHARS) if isinstance(name, str) and name else None,
+    }
 
 
 class RunnerActivity:
@@ -392,9 +395,7 @@ class RunnerActivity:
         # the key two cards of one batch are upserted by.
         self.command_id = command_id or f"local-{uuid.uuid4().hex}"
         self._content_bytes = (
-            len(str(self.payload.get("content") or "").encode("utf-8", errors="replace"))
-            if kind == "write_file"
-            else 0
+            len(str(self.payload.get("content") or "").encode("utf-8", errors="replace")) if kind == "write_file" else 0
         )
         self._listing: list[dict[str, Any]] | None = None
         self.started_at = _iso_now()

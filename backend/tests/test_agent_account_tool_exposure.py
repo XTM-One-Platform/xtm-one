@@ -169,17 +169,26 @@ async def test_someone_else_or_an_unauthenticated_sender_is_never_the_owner(dire
     directory["alice@example.com"] = str(uuid.uuid4())
     account = SimpleNamespace(user_id=owner)
     assert not await sender_is_owner(
-        None, account, _event(sender_addresses=("alice@example.com",)), verified_sender=True  # type: ignore[arg-type]
+        None,
+        account,
+        _event(sender_addresses=("alice@example.com",)),
+        verified_sender=True,  # type: ignore[arg-type]
     )
     assert not await sender_is_owner(
-        None, account, _event(sender_addresses=("nobody@example.com",)), verified_sender=True  # type: ignore[arg-type]
+        None,
+        account,
+        _event(sender_addresses=("nobody@example.com",)),
+        verified_sender=True,  # type: ignore[arg-type]
     )
     # An email's From is written by whoever sends it: a mailbox never vouches.
     assert not await sender_is_owner(None, account, _event(), verified_sender=False)  # type: ignore[arg-type]
     # The account itself or an application writing is never the owner.
     for flag in ("from_account", "from_application", "from_agent_account"):
         assert not await sender_is_owner(
-            None, account, _event(**{flag: True}), verified_sender=True  # type: ignore[arg-type]
+            None,
+            account,
+            _event(**{flag: True}),
+            verified_sender=True,  # type: ignore[arg-type]
         )
 
 

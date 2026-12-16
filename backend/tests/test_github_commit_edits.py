@@ -23,7 +23,7 @@ from tests.test_github_commit import (
 )
 
 #: The text every edited file has on the branch unless a test says otherwise.
-_README = "# App\n\nversion: \"0.4.3\"\nmore: text\n"
+_README = '# App\n\nversion: "0.4.3"\nmore: text\n'
 
 
 class EditingGitHub(FakeGitHub):

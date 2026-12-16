@@ -125,8 +125,12 @@ def register(
         if action == "list_simulations":
             params = {"scenarioId": scenario_id} if scenario_id else None
             resp, err = await _api(
-                base_url, headers, "get", f"{_ATTACK_PATH}/simulations",
-                "list attack-path simulations", params=params,
+                base_url,
+                headers,
+                "get",
+                f"{_ATTACK_PATH}/simulations",
+                "list attack-path simulations",
+                params=params,
             )
             if err:
                 return err
@@ -145,9 +149,12 @@ def register(
         if action == "graph":
             params = {"mode": mode} if mode else None
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"{_ATTACK_PATH}/simulations/{simulation_id}/graph",
-                "get attack path graph", params=params,
+                "get attack path graph",
+                params=params,
             )
             if err:
                 return err
@@ -171,22 +178,21 @@ def register(
                     f"ref is required for '{action}': the endpoint key (asset id, "
                     "or the raw value of a discovered endpoint)."
                 )
-            suffix = (
-                "endpoint/findings" if action == "endpoint_findings" else "endpoint/relations"
-            )
+            suffix = "endpoint/findings" if action == "endpoint_findings" else "endpoint/relations"
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"{_ATTACK_PATH}/simulations/{simulation_id}/{suffix}",
-                f"attack path {action}", params={"ref": ref},
+                f"attack path {action}",
+                params={"ref": ref},
             )
             if err:
                 return err
             return json_answer(resp.json(), 4000)
 
         if action == "findings":
-            resolved = next(
-                (c for c in _FINDING_CATEGORIES if c == category.strip().lower()), None
-            )
+            resolved = next((c for c in _FINDING_CATEGORIES if c == category.strip().lower()), None)
             if resolved is None:
                 return (
                     f"category must be one of: {', '.join(_FINDING_CATEGORIES)} "
@@ -194,7 +200,9 @@ def register(
                     "page rather than an error, so it is validated here."
                 )
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"{_ATTACK_PATH}/simulations/{simulation_id}/findings",
                 "attack path findings",
                 params={
@@ -215,9 +223,12 @@ def register(
                     "marker character that a path segment cannot carry."
                 )
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"{_ATTACK_PATH}/simulations/{simulation_id}/execution",
-                "attack path execution detail", params={"ref": ref},
+                "attack path execution detail",
+                params={"ref": ref},
             )
             if err:
                 return err
@@ -235,9 +246,7 @@ def register(
         condition_id: str = "",
     ) -> str:
         action = (action or "").strip().lower()
-        gate = await capabilities.require_feature(
-            "INJECT_CHAINING", "The inject chaining / workflow engine"
-        )
+        gate = await capabilities.require_feature("INJECT_CHAINING", "The inject chaining / workflow engine")
         if gate:
             return gate
         tenant_id = await capabilities.tenant_id()
@@ -267,12 +276,14 @@ def register(
             id_err = _placeholder_id_error("workflow_id", workflow_id, workflow_hint)
             if id_err:
                 return id_err
-            suffix = (
-                "configuration" if action == "workflow_config" else "valid-assets"
-            )
+            suffix = "configuration" if action == "workflow_config" else "valid-assets"
             resp, err = await _api(
-                base_url, headers, "get", f"{_WORKFLOWS}/{workflow_id}/{suffix}",
-                f"get workflow {suffix}", tenant_id=tenant_id,
+                base_url,
+                headers,
+                "get",
+                f"{_WORKFLOWS}/{workflow_id}/{suffix}",
+                f"get workflow {suffix}",
+                tenant_id=tenant_id,
             )
             if err:
                 return err
@@ -283,8 +294,12 @@ def register(
             if id_err:
                 return id_err
             resp, err = await _api(
-                base_url, headers, "get", _STEPS,
-                "list workflow steps", params={"workflow_id": workflow_id},
+                base_url,
+                headers,
+                "get",
+                _STEPS,
+                "list workflow steps",
+                params={"workflow_id": workflow_id},
                 tenant_id=tenant_id,
             )
             if err:
@@ -296,8 +311,12 @@ def register(
             if id_err:
                 return id_err
             resp, err = await _api(
-                base_url, headers, "get", f"{_STEPS}/{step_id}",
-                "get workflow step", tenant_id=tenant_id,
+                base_url,
+                headers,
+                "get",
+                f"{_STEPS}/{step_id}",
+                "get workflow step",
+                tenant_id=tenant_id,
             )
             if err:
                 return err
@@ -308,8 +327,12 @@ def register(
             if id_err:
                 return id_err
             resp, err = await _api(
-                base_url, headers, "get", _CONDITIONS,
-                "list workflow conditions", params={"workflow_id": workflow_id},
+                base_url,
+                headers,
+                "get",
+                _CONDITIONS,
+                "list workflow conditions",
+                params={"workflow_id": workflow_id},
                 tenant_id=tenant_id,
             )
             if err:
@@ -321,8 +344,12 @@ def register(
             if id_err:
                 return id_err
             resp, err = await _api(
-                base_url, headers, "get", f"{_CONDITIONS}/{condition_id}",
-                "get workflow condition", tenant_id=tenant_id,
+                base_url,
+                headers,
+                "get",
+                f"{_CONDITIONS}/{condition_id}",
+                "get workflow condition",
+                tenant_id=tenant_id,
             )
             if err:
                 return err
@@ -359,13 +386,20 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list_simulations", "graph", "endpoint_findings",
-                            "endpoint_relations", "findings", "execution",
+                            "list_simulations",
+                            "graph",
+                            "endpoint_findings",
+                            "endpoint_relations",
+                            "findings",
+                            "execution",
                         ],
                     },
                     "simulation_id": {"type": "string"},
                     "scenario_id": {"type": "string", "description": "Restrict list_simulations to one scenario."},
-                    "ref": {"type": "string", "description": "Endpoint key (endpoint_* actions) or execution id ('execution')."},
+                    "ref": {
+                        "type": "string",
+                        "description": "Endpoint key (endpoint_* actions) or execution id ('execution').",
+                    },
                     "category": {"type": "string", "enum": _FINDING_CATEGORIES},
                     "mode": {"type": "string", "description": "Optional graph mode."},
                     "page": {"type": "integer", "default": 0},
@@ -395,8 +429,12 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "workflow_config", "workflow_assets", "steps", "step",
-                            "conditions", "condition",
+                            "workflow_config",
+                            "workflow_assets",
+                            "steps",
+                            "step",
+                            "conditions",
+                            "condition",
                         ],
                     },
                     "workflow_id": {"type": "string"},

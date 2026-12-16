@@ -32,9 +32,7 @@ class AuditLog(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -50,9 +48,7 @@ class AuditLog(Base):
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
 
     # ID + name of the affected entity (nullable for global actions like login)
-    entity_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     entity_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # Human-readable summary of what happened
@@ -64,6 +60,4 @@ class AuditLog(Base):
     # Request metadata
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)

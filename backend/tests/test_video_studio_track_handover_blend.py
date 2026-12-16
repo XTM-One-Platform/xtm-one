@@ -79,7 +79,9 @@ def test_a_switch_is_blended_under_the_jitter_gate_and_within_the_alignment_gate
 
 def test_a_track_placed_by_one_source_is_unchanged():
     quads = _two_sources([False] * COUNT)
-    assert all(np.array_equal(a, b) for a, b in zip(insert_tracking.blended(quads, [False] * COUNT), quads, strict=True))
+    assert all(
+        np.array_equal(a, b) for a, b in zip(insert_tracking.blended(quads, [False] * COUNT), quads, strict=True)
+    )
     bezel = _two_sources([True] * COUNT)
     assert all(np.array_equal(a, b) for a, b in zip(insert_tracking.blended(bezel, [True] * COUNT), bezel, strict=True))
 
@@ -87,7 +89,13 @@ def test_a_track_placed_by_one_source_is_unchanged():
 def test_the_spans_each_source_placed_are_said():
     quads = tuple(tuple((0.3, 0.3) for _ in range(4)) for _ in range(12))
     track = insert_tracking.InsertTrack(10, quads, (0.3, 0.3, 0.3, 0.3), (14, 15, 16, 21), held_before=2)
-    assert track.spans() == [("held", 10, 11), ("tracker", 12, 13), ("bezel read", 14, 16), ("tracker", 17, 20), ("bezel read", 21, 21)]
+    assert track.spans() == [
+        ("held", 10, 11),
+        ("tracker", 12, 13),
+        ("bezel read", 14, 16),
+        ("tracker", 17, 20),
+        ("bezel read", 21, 21),
+    ]
     assert track.said_spans() == (
         "frames 10-11 held, 12-13 by the tracker, 14-16 by the bezel read, 17-20 by the tracker, 21 by the bezel read; "
         f"3 source switches blended over {insert_tracking.BLEND_FRAMES} frames"

@@ -58,9 +58,7 @@ async def test_retry_fails_the_runs_its_own_crashed_attempt_abandoned(monkeypatc
         run.completed_at = datetime.now(UTC)
         await db.commit()
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     started = datetime.now(UTC) - timedelta(seconds=42)
     # Full metadata: completing a run triggers the headline recompute, which
@@ -78,9 +76,7 @@ async def test_retry_fails_the_runs_its_own_crashed_attempt_abandoned(monkeypatc
         )
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         assert dispatched == [str(p1)], "only the still-pending run is dispatched"
 
@@ -105,13 +101,17 @@ async def test_retry_fails_the_runs_its_own_crashed_attempt_abandoned(monkeypatc
             assert (await s.get(EvaluationRun, p1)).status == "completed"
 
             stranded = (
-                await s.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == eval_id,
-                        EvaluationRun.status.in_(["pending", "running"]),
+                (
+                    await s.execute(
+                        select(EvaluationRun).where(
+                            EvaluationRun.evaluation_id == eval_id,
+                            EvaluationRun.status.in_(["pending", "running"]),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert stranded == [], "no run may outlive the attempt that abandoned it"
     finally:
         await cleanup()
@@ -136,9 +136,7 @@ async def test_reclaim_fails_its_own_and_unowned_running_runs_never_anothers(
     async def _fake_execute_run(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     sm, cleanup = await _make_db()
     try:
@@ -148,7 +146,10 @@ async def test_reclaim_fails_its_own_and_unowned_running_runs_never_anothers(
 
         async with sm() as s:
             await execute_evaluation(
-                s, str(eval_id), "manual", mine,
+                s,
+                str(eval_id),
+                "manual",
+                mine,
                 worker_id=NO_LEASE,
             )
 
@@ -169,9 +170,7 @@ async def test_reclaim_fails_its_own_and_unowned_running_runs_never_anothers(
         pytest.param("itself", "failed", id="named_only_by_the_reclaiming_execution"),
     ],
 )
-async def test_reclaim_leaves_an_unowned_run_another_live_execution_may_hold(
-    monkeypatch, holder, expected
-):
+async def test_reclaim_leaves_an_unowned_run_another_live_execution_may_hold(monkeypatch, holder, expected):
     """An unowned run is the reclaim's only while no OTHER live execution names its evaluation.
 
     During a rolling deploy a replica on the previous release may still be
@@ -185,9 +184,7 @@ async def test_reclaim_leaves_an_unowned_run_another_live_execution_may_hold(
     async def _fake_execute_run(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     sm, cleanup = await _make_db()
     try:
@@ -205,15 +202,12 @@ async def test_reclaim_leaves_an_unowned_run_another_live_execution_may_hold(
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", mine, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", mine, worker_id=NO_LEASE)
 
         async with sm() as s:
             status = (await s.get(EvaluationRun, legacy)).status
         assert status == expected, (
-            f"an unowned run named by {holder!r} reads {status!r} after the "
-            f"reclaim, not {expected!r}"
+            f"an unowned run named by {holder!r} reads {status!r} after the reclaim, not {expected!r}"
         )
     finally:
         await cleanup()
@@ -277,9 +271,7 @@ async def test_reclaim_leaves_terminal_and_cancelled_runs_alone(monkeypatch):
     async def _fake_execute_run(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     sm, cleanup = await _make_db()
     try:
@@ -292,9 +284,7 @@ async def test_reclaim_leaves_terminal_and_cancelled_runs_alone(monkeypatch):
         )
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             assert (await s.get(EvaluationRun, done)).status == "completed"
@@ -319,9 +309,7 @@ async def test_reclaim_leaves_callback_parked_runs_alone(monkeypatch, parked_sta
     async def _fake_execute_run(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -358,15 +346,11 @@ async def test_reclaim_leaves_callback_parked_runs_alone(monkeypatch, parked_sta
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             still_parked = await s.get(EvaluationRun, parked)
-            assert still_parked.status == "running", (
-                f"a run with a {parked_status} episode is waiting, not abandoned"
-            )
+            assert still_parked.status == "running", f"a run with a {parked_status} episode is waiting, not abandoned"
             assert still_parked.error is None
             # A "running" episode marks a run that died mid-entry: it does not
             # protect the run the way a parked one does.
@@ -395,9 +379,7 @@ async def test_reclaim_repairs_the_orphaned_episode_of_a_parked_run(monkeypatch,
     async def _noop(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _noop
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _noop)
 
     sm, cleanup = await _make_db()
     try:
@@ -433,32 +415,22 @@ async def test_reclaim_repairs_the_orphaned_episode_of_a_parked_run(monkeypatch,
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             assert (await s.get(EvaluationRun, mixed)).status == "running", (
-                "the run still has outstanding callback work — only its "
-                "orphaned episode is repaired"
+                "the run still has outstanding callback work — only its orphaned episode is repaired"
             )
             episodes = {
                 e.entry_id: e
-                for e in (
-                    await s.execute(
-                        select(EvaluationEpisode).where(
-                            EvaluationEpisode.run_id == mixed
-                        )
-                    )
-                ).scalars().all()
+                for e in (await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == mixed)))
+                .scalars()
+                .all()
             }
-            assert episodes[e1.id].status == "waiting_callback", (
-                "the parked episode belongs to the callback machinery"
-            )
+            assert episodes[e1.id].status == "waiting_callback", "the parked episode belongs to the callback machinery"
             orphan = episodes[e2.id]
             assert orphan.status == "failed", (
-                "the entry the worker died on must go terminal, or the run can "
-                "never reconcile"
+                "the entry the worker died on must go terminal, or the run can never reconcile"
             )
             assert "did not survive its attempt" in orphan.error
             assert orphan.completed_at is not None
@@ -478,9 +450,7 @@ async def test_dead_lettered_resume_terminalises_its_episode(monkeypatch):
 
     sm, cleanup = await _make_db()
     try:
-        _eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", uuid.uuid4(), {"total_entries": 1})]
-        )
+        _eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", uuid.uuid4(), {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-resume", family="STIX_BUNDLE")
             s.add(ds)
@@ -515,9 +485,7 @@ async def test_dead_lettered_resume_terminalises_its_episode(monkeypatch):
 
         async with sm() as s:
             after = await s.get(EvaluationEpisode, episode_id)
-            assert after.status == "failed", (
-                "an abandoned resume leaves the episode terminal, not 'resumed'"
-            )
+            assert after.status == "failed", "an abandoned resume leaves the episode terminal, not 'resumed'"
             assert "deadline exceeded" in after.error
             # Its only entry is terminal, so the run reconciles too.
             assert (await s.get(EvaluationRun, run_id)).status != "running"
@@ -536,9 +504,7 @@ async def test_dead_lettered_resume_leaves_an_already_finished_episode_alone(
 
     sm, cleanup = await _make_db()
     try:
-        _eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", uuid.uuid4(), {"total_entries": 1})]
-        )
+        _eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", uuid.uuid4(), {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-resume-done", family="STIX_BUNDLE")
             s.add(ds)
@@ -590,9 +556,7 @@ async def test_dead_lettered_resume_leaves_a_newer_callback_generation_alone(
 
     sm, cleanup = await _make_db()
     try:
-        _eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", uuid.uuid4(), {"total_entries": 1})]
-        )
+        _eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", uuid.uuid4(), {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-gen", family="STIX_BUNDLE")
             s.add(ds)
@@ -682,15 +646,11 @@ async def test_reclaim_repairs_episodes_of_the_runs_it_just_failed(monkeypatch):
     async def _noop(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _noop
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _noop)
 
     sm, cleanup = await _make_db()
     try:
-        eval_id, (crashed,) = await _active_runs_fixture(
-            sm, [("running", execution, {"total_entries": 2})]
-        )
+        eval_id, (crashed,) = await _active_runs_fixture(sm, [("running", execution, {"total_entries": 2})])
         async with sm() as s:
             ds = Dataset(name="ds-crashed", family="STIX_BUNDLE")
             s.add(ds)
@@ -710,22 +670,14 @@ async def test_reclaim_repairs_episodes_of_the_runs_it_just_failed(monkeypatch):
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             assert (await s.get(EvaluationRun, crashed)).status == "failed"
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.run_id == crashed
-                    )
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == crashed))
             ).scalar_one()
-            assert episode.status == "failed", (
-                "an episode on a failed run is still an episode nobody will move"
-            )
+            assert episode.status == "failed", "an episode on a failed run is still an episode nobody will move"
     finally:
         await cleanup()
 
@@ -790,12 +742,7 @@ async def test_orphan_repair_revalidates_run_ownership_under_the_lock(monkeypatc
             await s.commit()
 
         async with sm() as s:
-            episodes = {
-                e.run_id: e
-                for e in (
-                    await s.execute(select(EvaluationEpisode))
-                ).scalars().all()
-            }
+            episodes = {e.run_id: e for e in (await s.execute(select(EvaluationEpisode))).scalars().all()}
             assert episodes[my_run].status == "failed"
             assert episodes[their_run].status == "running", (
                 "another execution's live episode must survive a stale run list"
@@ -812,9 +759,7 @@ async def test_orphan_repair_revalidates_run_ownership_under_the_lock(monkeypatc
         pytest.param("nobody", "failed", id="no_live_execution"),
     ],
 )
-async def test_orphan_repair_leaves_an_unowned_run_another_live_execution_may_hold(
-    holder, expected
-):
+async def test_orphan_repair_leaves_an_unowned_run_another_live_execution_may_hold(holder, expected):
     """An unowned run's episode is repaired only while no OTHER live execution names its evaluation.
 
     A replica on the previous release may still be running the episode during a
@@ -871,11 +816,7 @@ async def test_orphan_repair_leaves_an_unowned_run_another_live_execution_may_ho
 
         async with sm() as s:
             status = (
-                await s.execute(
-                    select(EvaluationEpisode.status).where(
-                        EvaluationEpisode.run_id == legacy
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.status).where(EvaluationEpisode.run_id == legacy))
             ).scalar_one()
         assert status == expected, (
             f"the episode of an unowned run named by {holder!r} reads {status!r} "
@@ -890,9 +831,7 @@ async def test_orphan_repair_leaves_an_unowned_run_another_live_execution_may_ho
     [("callback-1", None), ("", "")],
     ids=["no_token", "blank_token"],
 )
-async def test_dead_lettered_resume_without_a_usable_token_refuses_to_repair(
-    monkeypatch, stored_key, payload_key
-):
+async def test_dead_lettered_resume_without_a_usable_token_refuses_to_repair(monkeypatch, stored_key, payload_key):
     """A dead-lettered resume with no or a blank ``idempotency_key`` repairs nothing.
 
     It cannot be told apart from a newer generation, so it fails closed: leaving
@@ -905,9 +844,7 @@ async def test_dead_lettered_resume_without_a_usable_token_refuses_to_repair(
 
     sm, cleanup = await _make_db()
     try:
-        _eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", uuid.uuid4(), {"total_entries": 1})]
-        )
+        _eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", uuid.uuid4(), {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-token", family="STIX_BUNDLE")
             s.add(ds)
@@ -932,9 +869,7 @@ async def test_dead_lettered_resume_without_a_usable_token_refuses_to_repair(
             payload["idempotency_key"] = payload_key
         await EvaluationAdapter().on_dead_letter(
             AdapterContext(db=None, worker_id="w1"),
-            SimpleNamespace(
-                id=uuid.uuid4(), payload=payload, last_error="deadline exceeded"
-            ),
+            SimpleNamespace(id=uuid.uuid4(), payload=payload, last_error="deadline exceeded"),
         )
 
         async with sm() as s:
@@ -960,19 +895,12 @@ async def test_blank_idempotency_key_is_rejected_at_the_callback_schema():
         ResumeEvaluationEpisodeRequest(correlation_id="c", idempotency_key="")
     with pytest.raises(pydantic.ValidationError):
         ResumeEvaluationEpisodeRequest(correlation_id="", idempotency_key="k")
-    assert (
-        ResumeEvaluationEpisodeRequest(
-            correlation_id="c", idempotency_key="k"
-        ).idempotency_key
-        == "k"
-    )
+    assert ResumeEvaluationEpisodeRequest(correlation_id="c", idempotency_key="k").idempotency_key == "k"
 
 
 @pytest.mark.parametrize("fault", ["episode_repair", "run_reclaim"])
 @pytest.mark.usefixtures("evaluation_enabled")
-async def test_a_failed_pre_dispatch_repair_is_retryable_and_applies_nothing(
-    monkeypatch, fault
-):
+async def test_a_failed_pre_dispatch_repair_is_retryable_and_applies_nothing(monkeypatch, fault):
     """A fault in the episode repair or in the run reclaim ``UPDATE`` is retryable and
     leaves nothing applied.
 
@@ -997,15 +925,11 @@ async def test_a_failed_pre_dispatch_repair_is_retryable_and_applies_nothing(
         raise RuntimeError("the database went away")
 
     if fault == "episode_repair":
-        monkeypatch.setattr(
-            "app.services.evaluation_engine.fail_orphaned_episodes", _boom
-        )
+        monkeypatch.setattr("app.services.evaluation_engine.fail_orphaned_episodes", _boom)
 
     sm, cleanup = await _make_db()
     try:
-        eval_id, (crashed,) = await _active_runs_fixture(
-            sm, [("running", execution_id, {"total_entries": 2})]
-        )
+        eval_id, (crashed,) = await _active_runs_fixture(sm, [("running", execution_id, {"total_entries": 2})])
         # The pre-dispatch reclaim is fenced on the lease: the execution
         # row has to exist and be ours, or the test stops at the fence.
         async with sm() as s:
@@ -1051,9 +975,7 @@ async def test_a_failed_pre_dispatch_repair_is_retryable_and_applies_nothing(
 
         assert fired == [fault.split("_")[-1]], "the injected fault never ran"
         assert result.kind == "failed"
-        assert result.retryable is True, (
-            "a repair failure must be retried, not dead-ended non-retryably"
-        )
+        assert result.retryable is True, "a repair failure must be retried, not dead-ended non-retryably"
 
         async with sm() as s:
             assert (await s.get(EvaluationRun, crashed)).status == "running", (
@@ -1079,9 +1001,7 @@ async def test_repair_leaves_a_run_that_is_only_running_for_a_rescore(monkeypatc
     async def _noop(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _noop
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _noop)
 
     sm, cleanup = await _make_db()
     try:
@@ -1118,9 +1038,7 @@ async def test_repair_leaves_a_run_that_is_only_running_for_a_rescore(monkeypatc
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             after = await s.get(EvaluationRun, rescoring)
@@ -1128,11 +1046,7 @@ async def test_repair_leaves_a_run_that_is_only_running_for_a_rescore(monkeypatc
             assert after.duration_seconds == 30.0
             assert after.completed_at == started + timedelta(seconds=30)
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.run_id == rescoring
-                    )
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == rescoring))
             ).scalar_one()
             assert episode.status == "running"
     finally:
@@ -1191,12 +1105,7 @@ async def test_dead_letter_repairs_episodes_not_just_runs(monkeypatch):
         )
 
         async with sm() as s:
-            episodes = {
-                e.run_id: e
-                for e in (
-                    await s.execute(select(EvaluationEpisode))
-                ).scalars().all()
-            }
+            episodes = {e.run_id: e for e in (await s.execute(select(EvaluationEpisode))).scalars().all()}
             for rid, label in ((owned, "owned"), (legacy, "legacy unowned")):
                 assert (await s.get(EvaluationRun, rid)).status == "failed"
                 assert episodes[rid].status == "failed", (
@@ -1220,15 +1129,11 @@ async def test_repair_reconciles_when_the_callback_resolved_first(monkeypatch):
     async def _noop(_db, _run_id, **_kw):
         return None
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _noop
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _noop)
 
     sm, cleanup = await _make_db()
     try:
-        eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", execution, {"total_entries": 2})]
-        )
+        eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", execution, {"total_entries": 2})])
         async with sm() as s:
             ds = Dataset(name="ds-cb-first", family="STIX_BUNDLE")
             s.add(ds)
@@ -1259,14 +1164,11 @@ async def test_repair_reconciles_when_the_callback_resolved_first(monkeypatch):
             await s.commit()
 
         async with sm() as s:
-            await execute_evaluation(
-                s, str(eval_id), "manual", execution, worker_id=NO_LEASE
-            )
+            await execute_evaluation(s, str(eval_id), "manual", execution, worker_id=NO_LEASE)
 
         async with sm() as s:
             assert (await s.get(EvaluationRun, run_id)).status != "running", (
-                "every episode is terminal — nothing else will ever reconcile "
-                "this run, so the repair has to"
+                "every episode is terminal — nothing else will ever reconcile this run, so the repair has to"
             )
     finally:
         await cleanup()
@@ -1286,9 +1188,7 @@ async def test_dead_letter_runs_and_episodes_land_in_one_transaction(monkeypatch
     execution_id = uuid.uuid4()
     sm, cleanup = await _make_db()
     try:
-        eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", execution_id, {"total_entries": 1})]
-        )
+        eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", execution_id, {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-atomic", family="STIX_BUNDLE")
             s.add(ds)
@@ -1311,9 +1211,7 @@ async def test_dead_letter_runs_and_episodes_land_in_one_transaction(monkeypatch
             raise RuntimeError("the database went away")
 
         monkeypatch.setattr(adapter_mod, "_recover_stranded_headlines", _boom)
-        monkeypatch.setattr(
-            "app.services.evaluation_continuation.fail_orphaned_episodes", _boom
-        )
+        monkeypatch.setattr("app.services.evaluation_continuation.fail_orphaned_episodes", _boom)
 
         with contextlib.suppress(Exception):
             await adapter_mod.EvaluationAdapter().on_dead_letter(
@@ -1331,11 +1229,7 @@ async def test_dead_letter_runs_and_episodes_land_in_one_transaction(monkeypatch
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
             assert (run.status, episode.status) in {
                 ("failed", "failed"),
@@ -1411,8 +1305,7 @@ async def test_dead_letter_leaves_a_rescoring_run_and_its_timings_alone(monkeypa
         async with sm() as s:
             after = await s.get(EvaluationRun, rescoring)
             assert after.completed_at == finished, (
-                "completed_at describes the ORIGINAL agent execution, which a "
-                "rescore never re-runs"
+                "completed_at describes the ORIGINAL agent execution, which a rescore never re-runs"
             )
             assert after.duration_seconds == 30.0
             assert after.score == 88.0
@@ -1433,9 +1326,7 @@ async def test_run_and_episode_locks_are_taken_in_one_direction(monkeypatch):
     order: list[str] = []
     sm, cleanup = await _make_db()
     try:
-        _eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("running", uuid.uuid4(), {"total_entries": 1})]
-        )
+        _eval_id, (run_id,) = await _active_runs_fixture(sm, [("running", uuid.uuid4(), {"total_entries": 1})])
         async with sm() as s:
             ds = Dataset(name="ds-lockorder", family="STIX_BUNDLE")
             s.add(ds)
@@ -1472,8 +1363,7 @@ async def test_run_and_episode_locks_are_taken_in_one_direction(monkeypatch):
 
         assert order, "expected the resume path to take row locks"
         assert order[0] == "run", (
-            f"the run lock must come first, got {order} — an episode-first "
-            "resume deadlocks against a run-first repair"
+            f"the run lock must come first, got {order} — an episode-first resume deadlocks against a run-first repair"
         )
     finally:
         await cleanup()
@@ -1512,11 +1402,7 @@ async def test_the_episode_repair_skips_rows_a_live_worker_holds():
         error="worker lost",
     )
 
-    episode_locks = [
-        sql
-        for sql in captured
-        if "FOR UPDATE" in sql and "evaluation_episodes" in sql.split("FROM")[-1]
-    ]
+    episode_locks = [sql for sql in captured if "FOR UPDATE" in sql and "evaluation_episodes" in sql.split("FROM")[-1]]
     assert episode_locks, f"expected an episode lock, got {captured}"
     for sql in episode_locks:
         assert "SKIP LOCKED" in sql, (

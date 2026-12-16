@@ -661,7 +661,13 @@ async def test_build_posture_tailors_the_funnel_to_the_stack(monkeypatch):
 
 async def test_without_a_tailored_count_the_exploitable_link_is_the_generic_filter(monkeypatch):
     """#11954: a not configured ``relevant`` never lends its tailored filter to a generic count."""
-    tailored = {"funnel_tailored": {"relevant": None, "exploitable": None, "filters": {"relevant": {"x": 1}, "exploitable": {"x": 2}}}}
+    tailored = {
+        "funnel_tailored": {
+            "relevant": None,
+            "exploitable": None,
+            "filters": {"relevant": {"x": 1}, "exploitable": {"x": 2}},
+        }
+    }
     _wire(monkeypatch, stack=[{"label": "Fortinet FortiOS"}], tailored=tailored, openaev=False)
     facts, _ = await collector.build_posture_for_user(None, "u1", "cyber")
     funnel = facts["prioritization"]["funnel"]
@@ -675,7 +681,9 @@ async def test_without_a_tailored_count_the_exploitable_link_is_the_generic_filt
 
 async def test_a_tailored_count_never_links_with_the_generic_filter(monkeypatch):
     """#11954: a stack too wide for a link leaves the tailored layers without a link, never the generic list."""
-    tailored = {"funnel_tailored": {"relevant": 512, "exploitable": 21, "filters": {"relevant": None, "exploitable": None}}}
+    tailored = {
+        "funnel_tailored": {"relevant": 512, "exploitable": 21, "filters": {"relevant": None, "exploitable": None}}
+    }
     _wire(monkeypatch, stack=[{"label": "Fortinet FortiOS"}], tailored=tailored, openaev=False)
     facts, _ = await collector.build_posture_for_user(None, "u1", "cyber")
     funnel = facts["prioritization"]["funnel"]

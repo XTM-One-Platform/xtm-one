@@ -1042,7 +1042,9 @@ def test_a_heartbeat_costs_no_query_while_registered_platforms_cannot_frame(monk
     calls = _counting_refresh(monkeypatch, platform_origins_state)
     asyncio.run(platform_origins_state.refresh_for_registration("https://new.example.com"))
     asyncio.run(
-        platform_origins_state.refresh_for_registration("https://new.example.com", previous_url="https://left.example.com")
+        platform_origins_state.refresh_for_registration(
+            "https://new.example.com", previous_url="https://left.example.com"
+        )
     )
     assert calls == []
 

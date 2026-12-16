@@ -2098,7 +2098,9 @@ class JiraAdapter:
             sent[field_id] = _field_value(by_id.get(field_id), value)
         return sent
 
-    async def _write(self, action: str, send: Any, fields: dict[str, Any], optional: set[str]) -> tuple[Any, tuple[str, ...]]:
+    async def _write(
+        self, action: str, send: Any, fields: dict[str, Any], optional: set[str]
+    ) -> tuple[Any, tuple[str, ...]]:
         """Send *fields*; a refusal naming only *optional* fields is retried once without them (#4483)."""
         try:
             return await send(fields), ()
@@ -2106,7 +2108,9 @@ class JiraAdapter:
             refused = set(exc.fields) & optional
             if exc.fix_code != "fix_ticketing_field" or not refused or set(exc.fields) - optional:
                 raise
-            logger.warning("CTEM ticket in %s: Jira refused %s on %s, written without", self.project, sorted(refused), action)
+            logger.warning(
+                "CTEM ticket in %s: Jira refused %s on %s, written without", self.project, sorted(refused), action
+            )
             kept = {name: value for name, value in fields.items() if name not in refused}
             return await send(kept), tuple(sorted(refused))
 

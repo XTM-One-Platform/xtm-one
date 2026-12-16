@@ -446,7 +446,9 @@ async def test_a_task_that_ended_meanwhile_keeps_its_ending(monkeypatch):
 
 
 async def test_the_adapter_requeues_a_handed_back_task_at_once(monkeypatch):
-    body = AsyncMock(return_value=sub_agent.SubAgentTaskOutcome(status="handed_back", error=sub_agent.HANDED_BACK_ERROR))
+    body = AsyncMock(
+        return_value=sub_agent.SubAgentTaskOutcome(status="handed_back", error=sub_agent.HANDED_BACK_ERROR)
+    )
     monkeypatch.setattr("app.services.sub_agent._execute_sub_agent_task", body)
     session = SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
@@ -518,7 +520,9 @@ async def test_a_task_dead_lettered_at_its_cap_fails_with_the_cap_not_the_hand_b
     monkeypatch.setattr(sub_agent, "_update_task_delegation", AsyncMock())
     metadata: dict = {"assignment_run_id": "run-4"}
     for attempt in (2, 3, 4):
-        metadata = record_resume(metadata, attempt=attempt, cause="lost", replayed_calls=1, resumed_from=f"attempt-{attempt - 1}")
+        metadata = record_resume(
+            metadata, attempt=attempt, cause="lost", replayed_calls=1, resumed_from=f"attempt-{attempt - 1}"
+        )
     metadata = background_checkpoint.handed_back(metadata, attempt=4, signal="SIGTERM")
     task, session, execution = _dead_lettered_task(metadata)
 
@@ -546,8 +550,11 @@ async def test_a_task_never_resumed_keeps_its_own_dead_letter_reason(monkeypatch
 def test_a_resumed_attempt_names_its_first_trace():
     assert background_checkpoint.resumed_trace_meta(TASK, {}) is None
     metadata = record_resume(
-        {"assignment_run_id": "run-2"}, attempt=2, cause="its worker was asked to stop (SIGTERM) and handed it back",
-        replayed_calls=4, resumed_from="attempt-1",
+        {"assignment_run_id": "run-2"},
+        attempt=2,
+        cause="its worker was asked to stop (SIGTERM) and handed it back",
+        replayed_calls=4,
+        resumed_from="attempt-1",
     )
     link = background_checkpoint.resumed_trace_meta(TASK, metadata)["resumed_from"]
     assert link["entry"] == "background_task" and link["task_id"] == TASK and link["run_id"] == "run-2"
@@ -608,7 +615,10 @@ def test_three_losses_without_a_word_are_still_refused_with_the_cap_text():
     reason = resume_refused(metadata)
     assert reason is not None and reason.startswith(background_checkpoint.RESUME_CAP_REACHED)
     assert "after 3 resume(s)" in reason
-    assert "3 resume(s) in a row after a loss without a word with no progress between them (the most a task makes is 3)" in reason
+    assert (
+        "3 resume(s) in a row after a loss without a word with no progress between them (the most a task makes is 3)"
+        in reason
+    )
     assert "3 after a loss without a word in all (the most a task makes is 20)" in reason
     assert "1 in a row after a graceful stop with no progress between them (the most a task makes is 3)" in reason
     assert "1 after a graceful stop in all (the most a task makes is 200)" in reason
@@ -654,7 +664,9 @@ def test_three_graceful_stops_with_flat_progress_end_the_task_at_the_fourth():
     handed = background_checkpoint.handed_back(metadata, attempt=4, signal="SIGTERM")
     reason = resume_refused(handed, attempt=4, completed_calls=7)
     assert reason is not None and reason.startswith(background_checkpoint.RESUME_CAP_REACHED)
-    assert "stopped gracefully again after 3 graceful resume(s), at the bound of 3 graceful resume(s) in a row" in reason
+    assert (
+        "stopped gracefully again after 3 graceful resume(s), at the bound of 3 graceful resume(s) in a row" in reason
+    )
     assert "3 in a row after a graceful stop with no progress between them (the most a task makes is 3)" in reason
     # One call more since the last resume is progress: the streak starts again.
     assert resume_refused(handed, attempt=4, completed_calls=8) is None
@@ -732,7 +744,9 @@ def test_a_claim_lost_without_a_word_after_a_hand_back_is_counted():
     assert resume_refused(handed, attempt=5) is None, "the claim that resumes the hand-back is graceful"
     reason = resume_refused(handed, attempt=6)
     assert reason is not None and "was lost without a word before it resumed" in reason
-    task = SimpleNamespace(id=uuid.UUID(TASK), metadata_json=background_checkpoint.handed_back({}, attempt=1, signal="SIGTERM"))
+    task = SimpleNamespace(
+        id=uuid.UUID(TASK), metadata_json=background_checkpoint.handed_back({}, attempt=1, signal="SIGTERM")
+    )
     replay = TaskReplay(resumed=ResumedWork(), history=[], turn_id="attempt-1")
     (resume,) = resumes_of(note_resume(task, replay=replay, attempt=2))
     assert resume["graceful"] is False and "lost without a word" in resume["cause"]
@@ -889,7 +903,14 @@ def test_the_engine_reason_names_the_cause_of_a_wordless_take_back():
     gone = "Its worker on pod-a (version 1.2) went without a word, last heard 25 s ago"
     execution = SimpleNamespace(
         attempt_count=3,
-        payload={LEASE_EXPIRY_PAYLOAD_KEY: {"attempt": 2, "silent_seconds": 25, "why": gone, "owner_record": {"state": "running"}}},
+        payload={
+            LEASE_EXPIRY_PAYLOAD_KEY: {
+                "attempt": 2,
+                "silent_seconds": 25,
+                "why": gone,
+                "owner_record": {"state": "running"},
+            }
+        },
     )
     reason = _taken_back_reason(execution)
     assert reason is not None and reason.startswith(gone) and "25 s" in reason

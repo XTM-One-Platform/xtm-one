@@ -104,7 +104,9 @@ def build_timer_tools(
             return f"Error: {exc}"
         if timer is None:
             named = timer_id or correlation_key
-            return f"No armed timer `{named}` of this agent for this person: nothing to cancel (list_timers lists them)."
+            return (
+                f"No armed timer `{named}` of this agent for this person: nothing to cancel (list_timers lists them)."
+            )
         return f"Cancelled timer `{timer['correlation_key']}` (was due {timer['due_at']}): it will not fire."
 
     async def _list(state: str = "armed", key_prefix: str = "", limit: int = 50) -> str | ToolResult:

@@ -72,9 +72,13 @@ async def test_a_provider_serves_every_model_by_default():
 
 
 def _listing(models: list[str]) -> httpx.Response:
-    return httpx.Response(200, json={"object": "list", "data": [
-        {"id": m, "object": "model", "created": 1, "owned_by": "anthropic"} for m in models
-    ]})
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [{"id": m, "object": "model", "created": 1, "owned_by": "anthropic"} for m in models],
+        },
+    )
 
 
 def _provider(handler, catalog: tuple[str, ...] = ()) -> FiligranGatewayProvider:

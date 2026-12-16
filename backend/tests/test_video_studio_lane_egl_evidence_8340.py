@@ -31,7 +31,11 @@ def lane(monkeypatch):
 
 
 def test_a_queued_take_carries_the_refusal_whole(monkeypatch):
-    why = "VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on (" + "x" * 600 + "). In the container: /dev: nvidia-modeset, nvidia1, nvidiactl"
+    why = (
+        "VIDEO_STUDIO_RECORDING_GL=gpu and Chromium found no GPU to draw WebGL on ("
+        + "x" * 600
+        + "). In the container: /dev: nvidia-modeset, nvidia1, nvidiactl"
+    )
     record = {
         "worker_id": "w-rec",
         "host": "copilot-worker-recording-7f9c",
@@ -57,7 +61,13 @@ def test_chromiums_gpu_devices_are_read_from_its_system_info():
                 "gpu": {
                     "featureStatus": {"webgl": "unavailable_software", "2d_canvas": "unavailable_software"},
                     "devices": [
-                        {"vendorId": 0x10DE, "deviceId": 0x1DF6, "deviceString": "Tesla V100S", "driverVendor": "NVIDIA", "driverVersion": "550.163.01"},
+                        {
+                            "vendorId": 0x10DE,
+                            "deviceId": 0x1DF6,
+                            "deviceString": "Tesla V100S",
+                            "driverVendor": "NVIDIA",
+                            "driverVersion": "550.163.01",
+                        },
                         {"vendorId": 0, "deviceId": 0},
                     ],
                 }
@@ -77,7 +87,11 @@ def test_chromiums_gpu_devices_are_read_from_its_system_info():
 
 def test_each_probe_of_a_refusal_says_the_gpus_chromium_saw(monkeypatch, lane):
     statuses = {
-        capture_rate.GPU_GL_ARGS: {"webgl": "unavailable_software", "renderer": SWIFTSHADER, "devices": "0x0000:0x0000"},
+        capture_rate.GPU_GL_ARGS: {
+            "webgl": "unavailable_software",
+            "renderer": SWIFTSHADER,
+            "devices": "0x0000:0x0000",
+        },
         capture_rate.GPU_EGL_ARGS: {"webgl": "unavailable_software", "renderer": SWIFTSHADER},
     }
 
@@ -91,8 +105,13 @@ def test_each_probe_of_a_refusal_says_the_gpus_chromium_saw(monkeypatch, lane):
     monkeypatch.setattr(capture_rate, "container_gl_evidence", evidence)
     backend = asyncio.run(capture_rate.gl_backend())
     assert backend.refused
-    assert f"ANGLE on Vulkan: webgl unavailable_software, renderer {SWIFTSHADER}, GPU seen by Chromium: 0x0000:0x0000" in backend.why
-    assert f"ANGLE on EGL: webgl unavailable_software, renderer {SWIFTSHADER}, GPU seen by Chromium: none" in backend.why
+    assert (
+        f"ANGLE on Vulkan: webgl unavailable_software, renderer {SWIFTSHADER}, GPU seen by Chromium: 0x0000:0x0000"
+        in backend.why
+    )
+    assert (
+        f"ANGLE on EGL: webgl unavailable_software, renderer {SWIFTSHADER}, GPU seen by Chromium: none" in backend.why
+    )
 
 
 def test_the_egl_check_runs_in_a_child_under_the_lanes_egl_environment(monkeypatch):
@@ -129,4 +148,6 @@ def test_the_container_evidence_ends_with_the_egl_check(monkeypatch):
 
     monkeypatch.setattr(capture_rate, "_load_library", load)
     monkeypatch.setattr(capture_rate, "_egl_check", egl)
-    assert asyncio.run(capture_rate.container_gl_evidence()).endswith("EGL under the lane's environment: not checked (boom)")
+    assert asyncio.run(capture_rate.container_gl_evidence()).endswith(
+        "EGL under the lane's environment: not checked (boom)"
+    )

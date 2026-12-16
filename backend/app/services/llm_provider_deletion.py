@@ -209,9 +209,7 @@ async def provider_reference_problem(
     try:
         exists = (
             await db.execute(
-                select(LLMProviderConfig.id)
-                .where(LLMProviderConfig.id == provider_id)
-                .with_for_update(read=True)
+                select(LLMProviderConfig.id).where(LLMProviderConfig.id == provider_id).with_for_update(read=True)
             )
         ).scalar_one_or_none()
     except DBAPIError as exc:
@@ -266,9 +264,7 @@ def reference_pins_elsewhere(
     model clause keeps its pre-reference behaviour.
     """
     return (
-        stored_provider_id is not None
-        and changed_provider_id is not None
-        and stored_provider_id != changed_provider_id
+        stored_provider_id is not None and changed_provider_id is not None and stored_provider_id != changed_provider_id
     )
 
 
@@ -287,15 +283,9 @@ def pair_is_orphaned(
     True when the deleted config is the one the choice names, or when its model
     left the changed config's catalog and no reference pins it elsewhere.
     """
-    if provider_deleted and reference_points_at_deleted(
-        provider, provider_id, provider_name, changed_provider_id
-    ):
+    if provider_deleted and reference_points_at_deleted(provider, provider_id, provider_name, changed_provider_id):
         return True
-    return bool(
-        model
-        and model in removed_models
-        and not reference_pins_elsewhere(provider_id, changed_provider_id)
-    )
+    return bool(model and model in removed_models and not reference_pins_elsewhere(provider_id, changed_provider_id))
 
 
 def model_reference_is_orphaned(
@@ -311,17 +301,9 @@ def model_reference_is_orphaned(
     The routing and fallback models carry no provider name: a deletion orphans
     them through the reference alone.
     """
-    if (
-        model
-        and model in removed_models
-        and not reference_pins_elsewhere(reference_id, changed_provider_id)
-    ):
+    if model and model in removed_models and not reference_pins_elsewhere(reference_id, changed_provider_id):
         return True
-    return (
-        provider_deleted
-        and changed_provider_id is not None
-        and reference_id == changed_provider_id
-    )
+    return provider_deleted and changed_provider_id is not None and reference_id == changed_provider_id
 
 
 def orphaned_reference_clause(
@@ -377,9 +359,7 @@ AGENT_MODEL_FIELDS: tuple[str, str, str] = ("llm_provider", "llm_provider_id", "
 
 def orphaned_agent_clause(**kwargs: Any) -> Any | None:
     """Agents whose own model choice the deletion / shrink orphans."""
-    return orphaned_reference_clause(
-        *(getattr(Agent, field) for field in AGENT_MODEL_FIELDS), **kwargs
-    )
+    return orphaned_reference_clause(*(getattr(Agent, field) for field in AGENT_MODEL_FIELDS), **kwargs)
 
 
 def orphaned_user_clause(**kwargs: Any) -> Any | None:
@@ -398,8 +378,7 @@ def orphaned_user_clause(**kwargs: Any) -> Any | None:
 
 
 UNLISTED_REPLACEMENT_REASON = (
-    "The replacement provider lists no model, so it cannot take over a default "
-    "that runs on a model."
+    "The replacement provider lists no model, so it cannot take over a default that runs on a model."
 )
 
 
@@ -481,9 +460,7 @@ def pick_replacement(
     if replacement_id is None:
         return candidates[0] if candidates else None
     if deleted_id is not None and replacement_id == deleted_id:
-        raise ReplacementError(
-            "The replacement provider cannot be the provider being deleted."
-        )
+        raise ReplacementError("The replacement provider cannot be the provider being deleted.")
     chosen = next((cfg for cfg in survivors if cfg.id == replacement_id), None)
     if chosen is None:
         raise ReplacementError("The replacement provider does not exist.")
@@ -491,15 +468,12 @@ def pick_replacement(
         if chosen.id in {cfg.id for cfg in replacement_candidates(survivors)}:
             raise ReplacementError(UNLISTED_REPLACEMENT_REASON)
         raise ReplacementError(
-            "The replacement provider offers no chat model, so it cannot take "
-            "over the chat defaults."
+            "The replacement provider offers no chat model, so it cannot take over the chat defaults."
         )
     return chosen
 
 
-def replacement_model_for(
-    replacement: LLMProviderConfig, previous_model: str | None
-) -> tuple[str | None, bool]:
+def replacement_model_for(replacement: LLMProviderConfig, previous_model: str | None) -> tuple[str | None, bool]:
     """The model a chat route runs on once it moves to *replacement*.
 
     ``(model, kept)``: the model the route used before when the replacement
@@ -701,12 +675,7 @@ class EmbeddingImpact(RouteImpact):
     def fallback_same_model(self) -> bool:
         """Whether the fallback embeds with the model the stored vectors were built with."""
         previous = self.previous_fallback if self.fallback_moves else self.before
-        return bool(
-            self.fallback
-            and previous
-            and previous.model
-            and self.fallback.model == previous.model
-        )
+        return bool(self.fallback and previous and previous.model and self.fallback.model == previous.model)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -789,9 +758,7 @@ class DeletionImpact:
             ),
             "embedding_fallback_moves": self.embedding_default.fallback_moves,
             "chat_available": self.chat_available,
-            "implicit_chat_fallback": (
-                self.implicit_chat_fallback.as_dict() if self.implicit_chat_fallback else None
-            ),
+            "implicit_chat_fallback": (self.implicit_chat_fallback.as_dict() if self.implicit_chat_fallback else None),
             "implicit_chat_moves": self.implicit_chat_moves,
             "agents_reset": self.agents.count,
             "users_reset": self.users.count,
@@ -851,42 +818,32 @@ def _chat_route(
     """
     if not orphaned:
         return RouteImpact("unchanged", before, before, env_managed)
-    routed = before is not None and (
-        bool(before.model) or (reference_routes and before.provider_id is not None)
-    )
+    routed = before is not None and (bool(before.model) or (reference_routes and before.provider_id is not None))
     if not routed or replacement is None:
         return RouteImpact("cleared", before, None, env_managed)
     if not before.model:
         return RouteImpact("reseeded", before, RouteTarget.of(replacement, None), env_managed)
     model, kept = replacement_model_for(replacement, before.model)
-    return RouteImpact(
-        "reseeded", before, RouteTarget.of(replacement, model), env_managed, model_kept=kept
-    )
+    return RouteImpact("reseeded", before, RouteTarget.of(replacement, model), env_managed, model_kept=kept)
 
 
-def _cleared_or_unchanged(
-    orphaned: bool, before: RouteTarget | None, env_managed: bool
-) -> RouteImpact:
+def _cleared_or_unchanged(orphaned: bool, before: RouteTarget | None, env_managed: bool) -> RouteImpact:
     if orphaned:
         return RouteImpact("cleared", before, None, env_managed)
     return RouteImpact("unchanged", before, before, env_managed)
 
 
-async def _reference_group(
-    db: AsyncSession, model: Any, name_column: Any, clause: Any
-) -> ReferenceGroup:
+async def _reference_group(db: AsyncSession, model: Any, name_column: Any, clause: Any) -> ReferenceGroup:
     if clause is None:
         return ReferenceGroup(0, [])
-    count = (
-        await db.execute(select(func.count()).select_from(model).where(clause))
-    ).scalar_one()
+    count = (await db.execute(select(func.count()).select_from(model).where(clause))).scalar_one()
     if not count:
         return ReferenceGroup(0, [])
     names = (
-        await db.execute(
-            select(name_column).where(clause).order_by(name_column).limit(MAX_LISTED_NAMES)
-        )
-    ).scalars().all()
+        (await db.execute(select(name_column).where(clause).order_by(name_column).limit(MAX_LISTED_NAMES)))
+        .scalars()
+        .all()
+    )
     return ReferenceGroup(int(count), [name for name in names if name])
 
 
@@ -910,9 +867,7 @@ async def compute_deletion_impact(
     by_id = {cfg.id: cfg for cfg in configs}
     by_id.setdefault(config.id, config)
 
-    def target(
-        provider: str | None, provider_id: uuid.UUID | None, model: str | None
-    ) -> RouteTarget | None:
+    def target(provider: str | None, provider_id: uuid.UUID | None, model: str | None) -> RouteTarget | None:
         if not (provider or provider_id or model):
             return None
         known = by_id.get(provider_id) if provider_id is not None else None
@@ -933,9 +888,7 @@ async def compute_deletion_impact(
     ps = platform_settings
     ga = general_assistant
 
-    def pair_route(
-        provider_attr: str, provider_id_attr: str, model_attr: str
-    ) -> tuple[bool, RouteTarget | None]:
+    def pair_route(provider_attr: str, provider_id_attr: str, model_attr: str) -> tuple[bool, RouteTarget | None]:
         if ps is None:
             return False, None
         stored = (
@@ -949,9 +902,7 @@ async def compute_deletion_impact(
         "agent_default_provider", "agent_default_provider_id", "agent_default_model"
     )
     ga_stored = (
-        (ga.llm_provider, getattr(ga, "llm_provider_id", None), ga.llm_model)
-        if ga is not None
-        else (None, None, None)
+        (ga.llm_provider, getattr(ga, "llm_provider_id", None), ga.llm_model) if ga is not None else (None, None, None)
     )
     ga_orphaned = ga is not None and pair_orphaned(*ga_stored)
     ga_before = target(*ga_stored)
@@ -971,9 +922,7 @@ async def compute_deletion_impact(
     chat_capable = replacement_candidates(survivors)
     candidates = replacement_candidates(survivors, needs_model=needs_model)
     candidate_ids = {cfg.id for cfg in candidates}
-    unlisted = tuple(
-        RouteTarget.of(cfg, None) for cfg in chat_capable if cfg.id not in candidate_ids
-    )
+    unlisted = tuple(RouteTarget.of(cfg, None) for cfg in chat_capable if cfg.id not in candidate_ids)
 
     agent_default = _chat_route(
         orphaned=agent_orphaned,
@@ -1021,16 +970,12 @@ async def compute_deletion_impact(
     else:
         image_default = _cleared_or_unchanged(image_orphaned, image_before, image_env)
 
-    embedding_orphaned, embedding_before = pair_route(
-        "embedding_provider", "embedding_provider_id", "embedding_model"
-    )
+    embedding_orphaned, embedding_before = pair_route("embedding_provider", "embedding_provider_id", "embedding_model")
     embedding_env = "embedding_model" in env_managed_fields
 
     async def indexed_knowledge_bases() -> int:
         indexed = (
-            await db.execute(
-                select(func.count()).select_from(KnowledgeBase).where(KnowledgeBase.chunk_count > 0)
-            )
+            await db.execute(select(func.count()).select_from(KnowledgeBase).where(KnowledgeBase.chunk_count > 0))
         ).scalar_one()
         return int(indexed or 0)
 
@@ -1041,9 +986,7 @@ async def compute_deletion_impact(
         getattr(ps, "embedding_provider", None) if ps is not None else None,
         getattr(ps, "embedding_model", None) if ps is not None else None,
     )
-    no_embedding_default = ps is None or not (
-        getattr(ps, "embedding_provider_id", None) or stored_embedding[0]
-    )
+    no_embedding_default = ps is None or not (getattr(ps, "embedding_provider_id", None) or stored_embedding[0])
     current_fallback = (
         implicit_embedding_fallback(
             configs, embedding_provider=stored_embedding[0], embedding_model=stored_embedding[1]
@@ -1051,6 +994,7 @@ async def compute_deletion_impact(
         if no_embedding_default and not embedding_orphaned
         else None
     )
+
     async def survivors_embedding_fallback(fallback):
         if fallback is not None or await byollm_keeps_it_empty(db):
             return fallback
@@ -1109,9 +1053,7 @@ async def compute_deletion_impact(
         orphaned = ps is not None and reference_orphaned(model, reference)
         before = target(None, reference, model)
         env_managed = model_attr in env_managed_fields
-        moved_to = (
-            pick_same_model_target(survivors, model, inferred=inferred) if orphaned else None
-        )
+        moved_to = pick_same_model_target(survivors, model, inferred=inferred) if orphaned else None
         if moved_to is not None:
             # Another config offers the same model: the default keeps it there.
             return RouteImpact("reseeded", before, RouteTarget.of(moved_to, model), env_managed, model_kept=True)
@@ -1120,12 +1062,8 @@ async def compute_deletion_impact(
     # With no chat default stored, a call no agent or user choice decides goes
     # to ``router.implicit_chat_config``: deleting that config moves the
     # traffic with nothing stored changing, so the move is read off the same rule.
-    previous_implicit_chat = (
-        _implicit_chat_landing(configs) if agent_before is None and ga_before is None else None
-    )
-    implicit_chat_moves = (
-        previous_implicit_chat is not None and previous_implicit_chat.provider_id == config.id
-    )
+    previous_implicit_chat = _implicit_chat_landing(configs) if agent_before is None and ga_before is None else None
+    implicit_chat_moves = previous_implicit_chat is not None and previous_implicit_chat.provider_id == config.id
 
     clause_args = {"provider_name": config.provider, **change}
     return DeletionImpact(
@@ -1146,9 +1084,7 @@ async def compute_deletion_impact(
         users=await _reference_group(db, User, User.full_name, orphaned_user_clause(**clause_args)),
         chat_available=bool(chat_capable),
         unlisted=unlisted,
-        implicit_chat_fallback=(
-            _implicit_chat_landing(survivors) if implicit_chat_moves or not chat_capable else None
-        ),
+        implicit_chat_fallback=(_implicit_chat_landing(survivors) if implicit_chat_moves or not chat_capable else None),
         implicit_chat_moves=implicit_chat_moves,
         previous_implicit_chat=previous_implicit_chat if implicit_chat_moves else None,
     )
@@ -1386,8 +1322,7 @@ async def clear_deleted_embedding_provider_references(
         )
     if cleared:
         logger.info(
-            "Cleared the provider reference of %d chunk(s) embedded by %d deleted "
-            "provider config(s)",
+            "Cleared the provider reference of %d chunk(s) embedded by %d deleted provider config(s)",
             cleared,
             len(provider_ids),
         )

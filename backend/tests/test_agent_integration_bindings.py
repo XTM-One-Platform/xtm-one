@@ -438,8 +438,6 @@ def test_a_run_resolves_its_integrations_in_a_savepoint_and_builds_them_outside_
             isinstance(item.context_expr, ast.Call) and _call_name(item.context_expr) == "begin_nested"
             for item in node.items
         ):
-            in_savepoint.update(
-                _call_name(inner) for inner in ast.walk(node) if isinstance(inner, ast.Call)
-            )
+            in_savepoint.update(_call_name(inner) for inner in ast.walk(node) if isinstance(inner, ast.Call))
     assert "resolve_run_integration_bindings" in in_savepoint
     assert "build_integration_tools" not in in_savepoint

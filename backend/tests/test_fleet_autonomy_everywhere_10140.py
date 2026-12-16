@@ -127,4 +127,4 @@ def test_every_chat_turn_installs_the_fleet_gate_after_the_agents_own():
     fleet_gate = source.index("await install_fleet_autonomy_gate(")
     assert own < fleet_gate
     assert source.count("await install_fleet_autonomy_gate(") == 1
-    assert "if not _skips_tool_approval and getattr(_run_fleet, \"fleet_id\", None) is not None:" in source
+    assert 'if not _skips_tool_approval and getattr(_run_fleet, "fleet_id", None) is not None:' in source

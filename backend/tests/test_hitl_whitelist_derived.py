@@ -44,9 +44,7 @@ def _fresh_cache():
 # --- the classifier ---------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "name", ["get_or_create_entity", "search_and_delete", "list_or_archive_items"]
-)
+@pytest.mark.parametrize("name", ["get_or_create_entity", "search_and_delete", "list_or_archive_items"])
 def test_a_conjunction_naming_a_write_beats_the_leading_read_verb(name):
     """The rule that made auto-exemption unsafe: these open with a read verb.
 
@@ -240,12 +238,8 @@ def test_a_failed_builder_is_not_memoised_as_a_provider_with_no_tools():
     it.PROVIDER_TOOLS["notion"] = _boom
     try:
         derived.provider_read_tools()
-        assert "notion" not in derived._PROVIDER_READS_CACHE, (
-            "a failed provider must not be cached as having no tools"
-        )
-        assert "notion" in derived._PROVIDER_RETRY_AFTER, (
-            "it must be scheduled for retry instead"
-        )
+        assert "notion" not in derived._PROVIDER_READS_CACHE, "a failed provider must not be cached as having no tools"
+        assert "notion" in derived._PROVIDER_RETRY_AFTER, "it must be scheduled for retry instead"
     finally:
         it.PROVIDER_TOOLS.clear()
         it.PROVIDER_TOOLS.update(original)

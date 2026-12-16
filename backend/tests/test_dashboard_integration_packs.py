@@ -49,7 +49,9 @@ def test_binding_names_the_integration_in_every_integration_source():
     sources = [s for s in bound["dataSources"].values() if s["type"] == "integration"]
     assert sources and {s["options"]["integration_id"] for s in sources} == {str(integration_id)}
     # The shipped template itself stays unbound.
-    assert all("integration_id" not in s["options"] for s in packs.shipped_dashboard("abliteration")["dataSources"].values())
+    assert all(
+        "integration_id" not in s["options"] for s in packs.shipped_dashboard("abliteration")["dataSources"].values()
+    )
 
 
 def test_a_source_of_one_installation_is_refused():

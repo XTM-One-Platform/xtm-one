@@ -1070,7 +1070,9 @@ _PROXY_SHAPES = [
 _SHAPE_FIELDS = ("peer", "trusted", "headers", "answers", "finding", "finding_on_main")
 
 
-async def _serve(peer: str, trusted: str | None, headers: tuple[tuple[str, str], ...]) -> tuple[httpx.Response, Request]:
+async def _serve(
+    peer: str, trusted: str | None, headers: tuple[tuple[str, str], ...]
+) -> tuple[httpx.Response, Request]:
     """One audited request through the installed uvicorn's proxy middleware, answered with what it decides."""
     seen: dict[str, Request] = {}
     app = FastAPI()

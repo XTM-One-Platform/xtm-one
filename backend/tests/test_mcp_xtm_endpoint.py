@@ -475,45 +475,43 @@ async def test_tools_call_happy_path_unknown_tool_and_failure():
     definitions, scoped = _stub_tools()
 
     result = await _handle_tools_call(
-        7, {"name": "inspect_agent_traces", "arguments": {"message": "hi"}},
-        definitions, scoped,
+        7,
+        {"name": "inspect_agent_traces", "arguments": {"message": "hi"}},
+        definitions,
+        scoped,
     )
     assert result["result"]["isError"] is False
     assert result["result"]["content"][0]["text"] == "echo: hi"
 
     # Registered but never offered — refused without executing (fail closed).
-    result = await _handle_tools_call(
-        8, {"name": "delete_agent", "arguments": {}}, definitions, scoped
-    )
+    result = await _handle_tools_call(8, {"name": "delete_agent", "arguments": {}}, definitions, scoped)
     assert result["error"]["code"] == -32602
 
     # Missing params / name: protocol errors.
-    assert (await _handle_tools_call(9, None, definitions, scoped))["error"][
-        "code"
-    ] == -32602
-    assert (
-        await _handle_tools_call(10, {"arguments": {}}, definitions, scoped)
-    )["error"]["code"] == -32602
+    assert (await _handle_tools_call(9, None, definitions, scoped))["error"]["code"] == -32602
+    assert (await _handle_tools_call(10, {"arguments": {}}, definitions, scoped))["error"]["code"] == -32602
     # Non-object arguments: a tool execution error the model can correct
     # (SEP-1303).
     result = await _handle_tools_call(
-        11, {"name": "inspect_agent_traces", "arguments": "nope"},
-        definitions, scoped,
+        11,
+        {"name": "inspect_agent_traces", "arguments": "nope"},
+        definitions,
+        scoped,
     )
     assert result["result"]["isError"] is True
     assert "must be an object" in result["result"]["content"][0]["text"]
     # ``"arguments": null`` is how some clients send an absent optional field.
     result = await _handle_tools_call(
-        11, {"name": "inspect_agent_traces", "arguments": None},
-        definitions, scoped,
+        11,
+        {"name": "inspect_agent_traces", "arguments": None},
+        definitions,
+        scoped,
     )
     assert result["result"]["isError"] is False
     assert result["result"]["content"][0]["text"] == "echo: "
 
     # A failing tool is surfaced in-band so the client sees the message.
-    result = await _handle_tools_call(
-        12, {"name": "broken_tool", "arguments": {}}, definitions, scoped
-    )
+    result = await _handle_tools_call(12, {"name": "broken_tool", "arguments": {}}, definitions, scoped)
     assert result["result"]["isError"] is True
 
 
@@ -544,9 +542,7 @@ async def test_descriptor_reports_the_xtm_server_with_its_own_toggle(monkeypatch
 
     monkeypatch.setattr(platform_settings_helpers, "get_platform_settings", _fake_ps)
 
-    out = await platform_api.list_platform_mcp_servers(
-        db=_RegsSession(), user=_fake_user()
-    )
+    out = await platform_api.list_platform_mcp_servers(db=_RegsSession(), user=_fake_user())
 
     assert out.enabled is True
     assert out.xtm_server.enabled is False

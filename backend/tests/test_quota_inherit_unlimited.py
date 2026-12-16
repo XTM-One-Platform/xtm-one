@@ -186,9 +186,9 @@ def test_read_semantics_type_by_type():
 
 def test_read_override_config_drops_what_inherits():
     assert read_override_config({"agentic": _saved({"period": "daily"})}) is None
-    assert read_override_config(
-        {"agentic": _saved(_UNLIMITED), "llm_proxy": _saved({"period": "daily"})}
-    ) == {"agentic": _saved(_UNLIMITED)}
+    assert read_override_config({"agentic": _saved(_UNLIMITED), "llm_proxy": _saved({"period": "daily"})}) == {
+        "agentic": _saved(_UNLIMITED)
+    }
 
 
 @pytest.mark.asyncio
@@ -426,7 +426,6 @@ async def test_put_user_quotas_stores_unlimited_explicitly(monkeypatch, api_stub
         "agentic": _saved({"unlimited": True, "default": None, "period": "daily"}),
         "llm_proxy": _saved(_UNLIMITED),
     }
-
 
 
 def _group(quota_config):

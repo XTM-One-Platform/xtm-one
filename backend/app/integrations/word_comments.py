@@ -243,8 +243,7 @@ def add_word_comments(
     if after != texts:
         logger.error("Word comments would have changed the document text; nothing is written")
         raise WordDocumentError(
-            "the comments could not be placed without changing the document's text, "
-            "so nothing was written."
+            "the comments could not be placed without changing the document's text, so nothing was written."
         )
     buffer = io.BytesIO()
     doc.save(buffer)
@@ -313,9 +312,7 @@ def remove_word_comments(data: bytes, comment_ids: Iterable[int]) -> RemovedComm
     for comment_id in dict.fromkeys(comment_ids):
         comment = index.comments.get(comment_id)
         if comment is None:
-            outcomes.append(
-                RemovalOutcome(comment_id, False, f"no comment with id {comment_id} in the document")
-            )
+            outcomes.append(RemovalOutcome(comment_id, False, f"no comment with id {comment_id} in the document"))
             continue
         replies = _descendants(comment_id, children)
         blocked = _unedited_marker_refusal(comment_id, replies, elsewhere)
@@ -349,8 +346,7 @@ def remove_word_comments(data: bytes, comment_ids: Iterable[int]) -> RemovedComm
     if after != texts:
         logger.error("Removing Word comments would have changed the document text; nothing is written")
         raise WordDocumentError(
-            "the comments could not be removed without changing the document's text, "
-            "so nothing was written."
+            "the comments could not be removed without changing the document's text, so nothing was written."
         )
     buffer = io.BytesIO()
     doc.save(buffer)
@@ -376,9 +372,7 @@ def _open(data: bytes) -> Any:
     try:
         return Document(io.BytesIO(data))
     except Exception as exc:  # python-docx raises several unrelated types on a bad package
-        raise WordDocumentError(
-            "the file is not a Word document (.docx) that can be commented."
-        ) from exc
+        raise WordDocumentError("the file is not a Word document (.docx) that can be commented.") from exc
 
 
 def _refusal(request: CommentRequest, texts: list[str], hits: list[tuple[int, int, int]]) -> str:
@@ -768,8 +762,7 @@ class _ExtensionPart:
             if self.part.blob != data:
                 logger.error("python-docx no longer serves an opaque part's _blob; Word comments are not removed")
                 raise WordDocumentError(
-                    "the comments could not be removed from Word's comment extension parts, "
-                    "so nothing was written."
+                    "the comments could not be removed from Word's comment extension parts, so nothing was written."
                 )
         self.dirty = False
 
@@ -852,9 +845,7 @@ class _CommentParts:
             if self.ids is not None:
                 self.ids.remove_where(f"{{{_W16CID}}}commentId", f"{{{_W16CID}}}paraId", para_id)
         if durable_id is not None and self.extensible is not None:
-            self.extensible.remove_where(
-                f"{{{_W16CEX}}}commentExtensible", f"{{{_W16CEX}}}durableId", durable_id
-            )
+            self.extensible.remove_where(f"{{{_W16CEX}}}commentExtensible", f"{{{_W16CEX}}}durableId", durable_id)
 
     def save(self) -> None:
         for part in (self.extended, self.ids, self.extensible):
@@ -880,11 +871,7 @@ def _remove_markers(root: Any, comment_id: int) -> None:
         if (
             run is not None
             and run.tag == tags["run"]
-            and all(
-                child is reference or child.tag == tags["rpr"]
-                for child in run
-                if isinstance(child.tag, str)
-            )
+            and all(child is reference or child.tag == tags["rpr"] for child in run if isinstance(child.tag, str))
         ):
             _detach(run)
         else:

@@ -9,9 +9,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import _SOURCE, api3, jira_request, text_to_adf
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def link_jira_issues(
@@ -72,8 +70,7 @@ def register(
             target_status = (tfields.get("status") or {}).get("name", "?")
             target_summary = tfields.get("summary", "?")
             lines.append(
-                f"  [link id {link.get('id', '?')}] {direction} {target_key} "
-                f"[{target_status}] - {target_summary}"
+                f"  [link id {link.get('id', '?')}] {direction} {target_key} [{target_status}] - {target_summary}"
             )
         return "\n".join(lines)
 
@@ -119,9 +116,7 @@ def register(
             lines = [f"Remote links on {issue_key} ({len(links)}):"]
             for link in links:
                 obj = link.get("object") or {}
-                lines.append(
-                    f"  [id {link.get('id', '?')}] {obj.get('title', '?')} - {obj.get('url', '?')}"
-                )
+                lines.append(f"  [id {link.get('id', '?')}] {obj.get('title', '?')} - {obj.get('url', '?')}")
             return "\n".join(lines)
         if action == "create":
             if not (url and title):

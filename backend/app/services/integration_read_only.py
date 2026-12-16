@@ -71,9 +71,7 @@ def template_read_only_providers(agent: Any) -> frozenset[str]:
     return frozenset(str(p) for p in raw if str(p) in templated)
 
 
-def read_only_integration_ids(
-    agent: Any, resolved_bindings: Mapping[str, Any] | None = None
-) -> frozenset[str]:
+def read_only_integration_ids(agent: Any, resolved_bindings: Mapping[str, Any] | None = None) -> frozenset[str]:
     """The canonical ids of the bindings of *agent* that are read-only.
 
     Only ids that are also bound (``integration_bindings``) count, so a stale
@@ -210,10 +208,14 @@ def parse_integration_read_only(
         if str(parsed) not in ids:
             ids.append(str(parsed))
     if malformed:
-        return None, (
-            f"Invalid integration_read_only entry(ies): {', '.join(malformed)}. "
-            "Use 'provider:integration_id' pairs (the id must be a valid UUID)."
-        ), True
+        return (
+            None,
+            (
+                f"Invalid integration_read_only entry(ies): {', '.join(malformed)}. "
+                "Use 'provider:integration_id' pairs (the id must be a valid UUID)."
+            ),
+            True,
+        )
     return value or None, None, True
 
 

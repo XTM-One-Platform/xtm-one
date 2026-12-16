@@ -89,6 +89,7 @@ def _clamp(value: str | None, limit: int) -> str | None:
     """
     return value if value is None else value[:limit]
 
+
 logger = logging.getLogger(__name__)
 
 #: Statuses that may legally follow ``active``.  Used only for the guard's
@@ -420,7 +421,7 @@ async def record_step_result(
     # Kept on every status, `error` included: a search that was rate-limited
     # halfway still wrote something worth reading, and dropping it would make
     # a degraded step indistinguishable from one that produced nothing.
-    step.answer = (answer or None)
+    step.answer = answer or None
     step.error_type = error_type
     step.status_detail = _clamp(detail, MAX_STATUS_DETAIL_LENGTH)
     step.detail_code = detail_code

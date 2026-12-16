@@ -41,7 +41,9 @@ from app.services.dashboard_platform import NativeError, check_native, resolve_v
 from app.services.dashboard_platform.opencrq import METRICS, procedure_input
 
 BACKEND = Path(__file__).resolve().parents[1]
-OPENCTI_DASHBOARDS = sorted((BACKEND / "app/agents/seed_data/knowledge_base/opencti-dashboards").glob("dashboard-*.json"))
+OPENCTI_DASHBOARDS = sorted(
+    (BACKEND / "app/agents/seed_data/knowledge_base/opencti-dashboards").glob("dashboard-*.json")
+)
 OPENAEV_EXPORT = BACKEND / "tests/fixtures/dashboards/openaev_technical_simulation.json"
 INTEGRATION = "11111111-1111-4111-8111-111111111111"
 
@@ -73,7 +75,13 @@ def _openaev_widget(**config) -> dict:
         "widget_configuration_type": "flat",
         "title": "Vulnerable endpoints",
         "series": [
-            {"name": "", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": ["vulnerable-endpoint"]}]}}
+            {
+                "name": "",
+                "filter": {
+                    "mode": "and",
+                    "filters": [{"key": "base_entity", "operator": "eq", "values": ["vulnerable-endpoint"]}],
+                },
+            }
         ],
     }
     widget_config.update(config)
@@ -85,7 +93,11 @@ def _opencti_export(path: Path, *, urlsafe: bool = False) -> dict:
     seeded = json.loads(path.read_text())
     raw = json.dumps(seeded["manifest"]).encode()
     manifest = (base64.urlsafe_b64encode(raw).rstrip(b"=") if urlsafe else base64.b64encode(raw)).decode()
-    return {"openCTI_version": seeded["openCTI_version"], "type": "dashboard", "configuration": {"name": seeded["name"], "manifest": manifest}}
+    return {
+        "openCTI_version": seeded["openCTI_version"],
+        "type": "dashboard",
+        "configuration": {"name": seeded["name"], "manifest": manifest},
+    }
 
 
 def _openaev_zip(document: dict) -> bytes:
@@ -173,10 +185,17 @@ def _deep_group(depth: int) -> dict:
         (_opencti_widget(dataSelection=[_selection(dynamicTo_id=["x"])]), "id of an OpenCTI saved filter"),
         (_opencti_widget(dataSelection=[_selection(script="x")]), "unknown keys: script"),
         (
-            _opencti_widget(dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "x", "operator": "script", "values": []}]})]),
+            _opencti_widget(
+                dataSelection=[
+                    _selection(filters={"mode": "and", "filters": [{"key": "x", "operator": "script", "values": []}]})
+                ]
+            ),
             "operator 'script' is not allowed",
         ),
-        (_opencti_widget(dataSelection=[_selection(filters={"mode": "xor", "filters": []})]), "mode must be 'and' or 'or'"),
+        (
+            _opencti_widget(dataSelection=[_selection(filters={"mode": "xor", "filters": []})]),
+            "mode must be 'and' or 'or'",
+        ),
         (_opencti_widget(dataSelection=[_selection(filters=_deep_group(5))]), "more than 4 levels"),
         (
             _opencti_widget(
@@ -185,15 +204,21 @@ def _deep_group(depth: int) -> dict:
             "at most 30 filters",
         ),
         (
-            _opencti_widget(dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "a b", "values": []}]})]),
+            _opencti_widget(
+                dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "a b", "values": []}]})]
+            ),
             "must be an attribute name",
         ),
         (
-            _opencti_widget(dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "x", "values": ["a\x00"]}]})]),
+            _opencti_widget(
+                dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "x", "values": ["a\x00"]}]})]
+            ),
             "NUL character",
         ),
         (
-            _opencti_widget(dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "x", "values": ["a" * 501]}]})]),
+            _opencti_widget(
+                dataSelection=[_selection(filters={"mode": "and", "filters": [{"key": "x", "values": ["a" * 501]}]})]
+            ),
             "longer than 500",
         ),
         (_opencti_widget(dataSelection=[_selection(number=0)]), "between 1 and 1000"),
@@ -213,15 +238,24 @@ def test_an_opencti_widget_that_cannot_be_kept_says_why(widget, fragment):
 
 def test_an_opencti_widget_keeps_what_the_opencti_editor_writes():
     # Audits' "Distinct", a custom field's column and a top N left empty (saved as null).
-    audits = _opencti_widget(type="number", perspective="audits", dataSelection=[_selection(perspective="audits", unique=True)])
+    audits = _opencti_widget(
+        type="number", perspective="audits", dataSelection=[_selection(perspective="audits", unique=True)]
+    )
     assert check_native("opencti", audits).native["dataSelection"][0]["unique"] is True
     column = {"attribute": "my_field", "label": "My field", "attributeType": "string"}
-    listed = check_native("opencti", _opencti_widget(type="list", dataSelection=[_selection(columns=[column], number=None)]))
-    assert (listed.native["dataSelection"][0]["columns"], listed.native["dataSelection"][0]["number"]) == ([column], None)
+    listed = check_native(
+        "opencti", _opencti_widget(type="list", dataSelection=[_selection(columns=[column], number=None)])
+    )
+    assert (listed.native["dataSelection"][0]["columns"], listed.native["dataSelection"][0]["number"]) == (
+        [column],
+        None,
+    )
 
 
 def test_an_opencti_map_keeps_its_zoom_written_as_text():
-    check = check_native("opencti", _opencti_widget(type="map", perspective="relationships", dataSelection=[_selection(zoom="2")]))
+    check = check_native(
+        "opencti", _opencti_widget(type="map", perspective="relationships", dataSelection=[_selection(zoom="2")])
+    )
     assert check.native["dataSelection"][0]["zoom"] == 2
 
 
@@ -248,7 +282,9 @@ def test_an_openaev_widget_is_kept_in_canonical_form():
                     "name": "",
                     "filter": {
                         "mode": "and",
-                        "filters": [{"key": "base_entity", "values": ["vulnerable-endpoint"], "operator": "eq", "mode": "or"}],
+                        "filters": [
+                            {"key": "base_entity", "values": ["vulnerable-endpoint"], "operator": "eq", "mode": "or"}
+                        ],
                     },
                 }
             ],
@@ -262,17 +298,34 @@ def test_an_openaev_widget_is_kept_in_canonical_form():
         ({"widget_type": "gauge", "widget_config": {}}, "widget_type must be one of"),
         (_openaev_widget(widget_configuration_type="list"), "needs widget_config.widget_configuration_type 'flat'"),
         (
-            _openaev_widget(series=[{"name": "", "filter": {"mode": "and", "filters": [{"key": "a", "operator": "equals", "values": []}]}}]),
+            _openaev_widget(
+                series=[
+                    {
+                        "name": "",
+                        "filter": {"mode": "and", "filters": [{"key": "a", "operator": "equals", "values": []}]},
+                    }
+                ]
+            ),
             "operator 'equals' is not allowed",
         ),
         (_openaev_widget(time_range="LAST_CENTURY"), "time_range must be one of"),
         (_openaev_widget(columns=["a"]), "unknown keys for flat: columns"),
         (
-            {"widget_type": "list", "widget_config": {"widget_configuration_type": "list", "series": [{"name": "", "filter": {}}]}},
+            {
+                "widget_type": "list",
+                "widget_config": {"widget_configuration_type": "list", "series": [{"name": "", "filter": {}}]},
+            },
             "reads its rows from widget_config.perspective",
         ),
         (
-            {"widget_type": "line", "widget_config": {"widget_configuration_type": "temporal-histogram", "interval": "decade", "series": [{"name": "", "filter": {}}]}},
+            {
+                "widget_type": "line",
+                "widget_config": {
+                    "widget_configuration_type": "temporal-histogram",
+                    "interval": "decade",
+                    "series": [{"name": "", "filter": {}}],
+                },
+            },
             "interval must be one of",
         ),
     ],
@@ -321,7 +374,10 @@ def test_an_opencrq_widget_names_a_metric_never_a_procedure():
 def test_every_opencrq_metric_calls_a_dashboard_query_with_only_its_declared_input():
     org = "22222222-2222-4222-8222-222222222222"
     assert all(m.procedure.startswith("dashboard.get") for m in METRICS.values())
-    assert procedure_input({"metric": "exposure_trend_ale", "organization_id": org}) == {"organizationId": org, "windowDays": 90}
+    assert procedure_input({"metric": "exposure_trend_ale", "organization_id": org}) == {
+        "organizationId": org,
+        "windowDays": 90,
+    }
     assert procedure_input({"metric": "risk_by_scope", "organization_id": org, "window_days": 30}) == {"windowDays": 30}
     assert procedure_input({"metric": "top_controls"}) == {}
 
@@ -347,13 +403,29 @@ def test_a_view_that_cannot_draw_the_data_is_refused():
 
 
 def test_a_platform_widget_is_validated_through_its_source():
-    widget = validate_widget({"kind": "platform", "source": "opencti", "integration_id": INTEGRATION, "native": _opencti_widget()})
-    assert (widget["view"], widget["size"], widget["title"], widget["integration_id"]) == ("donut", "m", "Reports by type", INTEGRATION)
+    widget = validate_widget(
+        {"kind": "platform", "source": "opencti", "integration_id": INTEGRATION, "native": _opencti_widget()}
+    )
+    assert (widget["view"], widget["size"], widget["title"], widget["integration_id"]) == (
+        "donut",
+        "m",
+        "Reports by type",
+        INTEGRATION,
+    )
     with pytest.raises(DashboardSpecError) as refused:
-        validate_widget({"kind": "platform", "source": "opencti", "integration_id": INTEGRATION, "native": _opencti_widget(type="text")})
+        validate_widget(
+            {
+                "kind": "platform",
+                "source": "opencti",
+                "integration_id": INTEGRATION,
+                "native": _opencti_widget(type="text"),
+            }
+        )
     assert "becomes a 'text' widget" in str(refused.value)
     with pytest.raises(DashboardSpecError):
-        validate_widget({"kind": "platform", "source": "opencti", "integration_id": "not-a-uuid", "native": _opencti_widget()})
+        validate_widget(
+            {"kind": "platform", "source": "opencti", "integration_id": "not-a-uuid", "native": _opencti_widget()}
+        )
     with pytest.raises(DashboardSpecError):
         validate_widget({"kind": "platform", "source": "splunk", "integration_id": INTEGRATION, "native": {}})
 
@@ -366,7 +438,13 @@ def test_without_the_studio_no_platform_widget_is_added_or_changed(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "enabled_features", "")
-    live = {"kind": "platform", "id": "live", "source": "opencrq", "integration_id": INTEGRATION, "native": {"metric": "kev_findings"}}
+    live = {
+        "kind": "platform",
+        "id": "live",
+        "source": "opencrq",
+        "integration_id": INTEGRATION,
+        "native": {"metric": "kev_findings"},
+    }
     before = _dashboard({"kind": "text", "id": "t", "body": "x"}, live)
     with pytest.raises(DashboardSpecError) as refused:
         check_platform_widgets_allowed(None, before)
@@ -380,7 +458,12 @@ def test_without_the_studio_no_platform_widget_is_added_or_changed(monkeypatch):
 
 
 def test_with_the_studio_platform_widgets_are_written(dashboard_studio_enabled):
-    live = {"kind": "platform", "source": "opencrq", "integration_id": INTEGRATION, "native": {"metric": "kev_findings"}}
+    live = {
+        "kind": "platform",
+        "source": "opencrq",
+        "integration_id": INTEGRATION,
+        "native": {"metric": "kev_findings"},
+    }
     changed = check_platform_widgets_allowed(None, _dashboard(live))
     assert [(w["source"], w["integration_id"], w["native"]) for w in changed] == [
         ("opencrq", INTEGRATION, {"metric": "kev_findings"})
@@ -409,20 +492,28 @@ def test_every_seeded_opencti_dashboard_is_read_whole_and_written_back_unchanged
     seeded_cells = [{k: w["layout"][k] for k in "xywh"} for w in seeded["manifest"]["widgets"].values()]
     assert cells == sorted(seeded_cells, key=lambda c: (c["y"], c["x"]))
     again = parse_any(json.dumps(export).encode())
-    assert [w.get("native", w.get("body")) for w in again.widgets] == [w.get("native", w.get("body")) for w in parsed.widgets]
+    assert [w.get("native", w.get("body")) for w in again.widgets] == [
+        w.get("native", w.get("body")) for w in parsed.widgets
+    ]
     assert [w["layout"] for w in again.widgets] == [w["layout"] for w in parsed.widgets]
 
 
 def test_an_opencti_manifest_in_url_safe_base64_is_read():
     path = OPENCTI_DASHBOARDS[0]
-    assert parse_any(json.dumps(_opencti_export(path, urlsafe=True)).encode()).widgets == parse_any(
-        json.dumps(_opencti_export(path)).encode()
-    ).widgets
+    assert (
+        parse_any(json.dumps(_opencti_export(path, urlsafe=True)).encode()).widgets
+        == parse_any(json.dumps(_opencti_export(path)).encode()).widgets
+    )
 
 
 def _custom_view(target: object = "Country") -> dict:
     """An OpenCTI custom view: a list of what targets the page's entity, a number of reports about it, a text."""
-    regarding = {"key": ["regardingOf"], "values": [{"key": "id", "values": ["SELF_ID"]}, {"key": "relationship_type", "values": ["targets"]}], "operator": "eq", "mode": "or"}
+    regarding = {
+        "key": ["regardingOf"],
+        "values": [{"key": "id", "values": ["SELF_ID"]}, {"key": "relationship_type", "values": ["targets"]}],
+        "operator": "eq",
+        "mode": "or",
+    }
     widgets = {
         "w1": {
             "type": "list", "perspective": "entities", "layout": {"x": 0, "y": 0, "w": 6, "h": 4},
@@ -447,14 +538,24 @@ def _custom_view(target: object = "Country") -> dict:
 
 def test_an_opencti_custom_view_reads_its_entity_from_an_entity_input_of_its_type():
     parsed = parse_any(json.dumps(_custom_view()).encode())
-    assert (parsed.origin, parsed.name, [w["kind"] for w in parsed.widgets]) == ("opencti-custom-view", "Country overview", ["platform", "platform", "text"])
+    assert (parsed.origin, parsed.name, [w["kind"] for w in parsed.widgets]) == (
+        "opencti-custom-view",
+        "Country overview",
+        ["platform", "platform", "text"],
+    )
     listed, counted = parsed.widgets[0]["native"], parsed.widgets[1]["native"]
     # Where OpenCTI puts the page's entity, the widgets read the $entity$ token.
     assert listed["dataSelection"][0]["filters"]["filters"][0]["values"][0] == {"key": "id", "values": ["$entity$"]}
     assert counted["dataSelection"][0]["filters"]["filters"][1]["values"] == ["$entity$"]
     assert "SELF_ID" not in json.dumps(parsed.widgets)
     assert parsed.inputs == [
-        {"type": "input.entity", "title": "Country", "token": "entity", "options": {"source": "opencti", "entityTypes": ["Country"]}, "dataSources": {}}
+        {
+            "type": "input.entity",
+            "title": "Country",
+            "token": "entity",
+            "options": {"source": "opencti", "entityTypes": ["Country"]},
+            "dataSources": {},
+        }
     ]
     assert any("custom view of Country" in note for note in parsed.report.notes)
 
@@ -471,7 +572,10 @@ def _with_config(document: dict, config: dict) -> dict:
         ({"relativeDate": "months-3", "startDate": None, "endDate": None}, "3m"),
         ({"relativeDate": "days-1"}, "1d"),
         ({"relativeDate": "years-1"}, "1y"),
-        ({"relativeDate": None, "startDate": "2026-01-01T00:00:00.000Z", "endDate": "2026-03-31T00:00:00.000Z"}, "2026-01-01/2026-03-31"),
+        (
+            {"relativeDate": None, "startDate": "2026-01-01T00:00:00.000Z", "endDate": "2026-03-31T00:00:00.000Z"},
+            "2026-01-01/2026-03-31",
+        ),
         ({"startDate": "2026-01-01T00:00:00+02:00"}, "2026-01-01/"),
     ],
 )
@@ -484,7 +588,11 @@ def test_an_opencti_dashboard_s_period_is_read_by_its_widgets_and_written_back(c
     written = decode_base64_json(export["configuration"]["manifest"], what="manifest")["config"]
     assert written == config_from_period(period)
     assert config_from_period("3m") == {"relativeDate": "months-3", "startDate": None, "endDate": None}
-    assert config_from_period("2026-01-01/") == {"relativeDate": None, "startDate": "2026-01-01T00:00:00.000Z", "endDate": None}
+    assert config_from_period("2026-01-01/") == {
+        "relativeDate": None,
+        "startDate": "2026-01-01T00:00:00.000Z",
+        "endDate": None,
+    }
     assert [w.get("range") for w in parse_any(json.dumps(export).encode()).widgets] == [period, period, None]
 
 
@@ -518,7 +626,9 @@ def test_an_opencti_export_says_a_widget_on_the_page_s_period_reads_the_dashboar
         {"kind": "platform", "id": "b", "title": "B", "source": "opencti", "native": native},
     ]
     export, report = build_dashboard_export("Board", widgets)
-    assert decode_base64_json(export["configuration"]["manifest"], what="manifest")["config"]["relativeDate"] == "months-3"
+    assert (
+        decode_base64_json(export["configuration"]["manifest"], what="manifest")["config"]["relativeDate"] == "months-3"
+    )
     assert report.notes == ["The widgets that read the page's period read the OpenCTI dashboard's, 3m."]
 
 
@@ -543,11 +653,17 @@ def test_a_custom_view_goes_back_to_opencti_reading_its_page_s_entity():
     parsed = parse_any(json.dumps(_custom_view()).encode())
     bound = [bind_widget(w, INTEGRATION) for w in parsed.widgets]
     export, report = build_custom_view_export(parsed.name, bound, target_type="Country", token="entity")
-    assert (export["type"], export["configuration"]["target_entity_type"], report.notes) == ("custom-view", "Country", [])
+    assert (export["type"], export["configuration"]["target_entity_type"], report.notes) == (
+        "custom-view",
+        "Country",
+        [],
+    )
     manifest = decode_base64_json(export["configuration"]["manifest"], what="manifest")
     assert "$entity$" not in json.dumps(manifest) and json.dumps(manifest).count("SELF_ID") == 2
     again = parse_any(json.dumps(export).encode())
-    assert [w.get("native", w.get("body")) for w in again.widgets] == [w.get("native", w.get("body")) for w in parsed.widgets]
+    assert [w.get("native", w.get("body")) for w in again.widgets] == [
+        w.get("native", w.get("body")) for w in parsed.widgets
+    ]
     with pytest.raises(InteropError):
         build_custom_view_export(parsed.name, bound, target_type="Stix-Core-Object", token="entity")
 
@@ -566,7 +682,14 @@ def test_an_opencti_dashboard_export_leaves_out_the_widgets_reading_an_input():
     ]
 
 
-@pytest.mark.parametrize(("target", "types", "title"), [(None, ["Stix-Core-Object"], "Entity"), ("Intrusion-Set", ["Intrusion-Set"], "Intrusion Set"), ("<b>", ["Stix-Core-Object"], "Entity")])
+@pytest.mark.parametrize(
+    ("target", "types", "title"),
+    [
+        (None, ["Stix-Core-Object"], "Entity"),
+        ("Intrusion-Set", ["Intrusion-Set"], "Intrusion Set"),
+        ("<b>", ["Stix-Core-Object"], "Entity"),
+    ],
+)
 def test_a_custom_view_s_input_is_of_its_target_type_or_of_any_entity(target, types, title):
     parsed = parse_any(json.dumps(_custom_view(target)).encode())
     assert (parsed.inputs[0]["options"]["entityTypes"], parsed.inputs[0]["title"]) == (types, title)
@@ -591,7 +714,9 @@ def test_a_pack_keeps_its_entity_inputs_unbound_and_entity_inputs_only():
 
 def test_a_single_opencti_widget_export_is_read_and_written():
     widget = {**_opencti_widget(), "layout": {"x": 0, "y": 0, "w": 6, "h": 4}}
-    parsed = parse_any(json.dumps({"openCTI_version": "6.4.0", "type": "widget", "configuration": encode_base64_json(widget)}).encode())
+    parsed = parse_any(
+        json.dumps({"openCTI_version": "6.4.0", "type": "widget", "configuration": encode_base64_json(widget)}).encode()
+    )
     assert (parsed.origin, parsed.name, len(parsed.widgets)) == ("opencti-widget", "Reports by type", 1)
     assert parsed.widgets[0]["width"] == "half"
     # The dashboard's grid is OpenCTI's: the place is kept as it is.
@@ -604,16 +729,33 @@ def test_a_single_opencti_widget_export_is_read_and_written():
 @pytest.mark.parametrize(
     ("document", "message"),
     [
-        ({"openCTI_version": "5.12.15", "type": "dashboard", "configuration": {}}, "dashboards are read from version 5.12.16 on"),
-        ({"openCTI_version": "six", "type": "dashboard"}, "does not name a valid openCTI_version"),
-        ({"openCTI_version": "6.0.0", "type": "investigation", "configuration": {}}, "are not dashboards, custom views or widgets"),
-        ({"openCTI_version": "6.0.0", "type": "dashboard", "configuration": {"manifest": "%%%"}}, "is not valid base64"),
         (
-            {"openCTI_version": "6.0.0", "type": "dashboard", "configuration": {"manifest": base64.b64encode(b"[1, 2").decode()}},
+            {"openCTI_version": "5.12.15", "type": "dashboard", "configuration": {}},
+            "dashboards are read from version 5.12.16 on",
+        ),
+        ({"openCTI_version": "six", "type": "dashboard"}, "does not name a valid openCTI_version"),
+        (
+            {"openCTI_version": "6.0.0", "type": "investigation", "configuration": {}},
+            "are not dashboards, custom views or widgets",
+        ),
+        (
+            {"openCTI_version": "6.0.0", "type": "dashboard", "configuration": {"manifest": "%%%"}},
+            "is not valid base64",
+        ),
+        (
+            {
+                "openCTI_version": "6.0.0",
+                "type": "dashboard",
+                "configuration": {"manifest": base64.b64encode(b"[1, 2").decode()},
+            },
             "is not valid JSON",
         ),
         (
-            {"openCTI_version": "6.0.0", "type": "dashboard", "configuration": {"manifest": encode_base64_json({"widgets": []})}},
+            {
+                "openCTI_version": "6.0.0",
+                "type": "dashboard",
+                "configuration": {"manifest": encode_base64_json({"widgets": []})},
+            },
             "has no widgets",
         ),
     ],
@@ -628,7 +770,14 @@ def test_what_opencti_cannot_draw_is_left_out_of_its_export_and_said():
     widgets = [
         {"kind": "text", "id": "intro", "body": "Hello"},
         {"kind": "score", "id": "score", "label": "Score", "value": 1},
-        validate_widget({"kind": "platform", "source": "opencrq", "integration_id": INTEGRATION, "native": {"metric": "kev_findings"}}),
+        validate_widget(
+            {
+                "kind": "platform",
+                "source": "opencrq",
+                "integration_id": INTEGRATION,
+                "native": {"metric": "kev_findings"},
+            }
+        ),
     ]
     export, report = build_dashboard_export("D", widgets)
     assert report.notes == [
@@ -647,20 +796,40 @@ def test_the_openaev_starter_dashboard_is_read_whole_and_written_back_unchanged(
     document = json.loads(OPENAEV_EXPORT.read_text())
     parsed = parse_any(_openaev_zip(document))
     widget_count = len(document["data"]["relationships"]["custom_dashboard_widgets"]["data"])
-    assert (parsed.origin, parsed.name, len(parsed.widgets)) == ("openaev-dashboard", "Technical simulation", widget_count)
+    assert (parsed.origin, parsed.name, len(parsed.widgets)) == (
+        "openaev-dashboard",
+        "Technical simulation",
+        widget_count,
+    )
     # Its widgets follow the simulation the dashboard is opened on: they read it from a simulation input, not
     # required (as OpenAEV, every simulation while none is picked), and nothing is dropped.
-    simulation = next(r["id"] for r in document["included"] if r["type"] == "custom_dashboards_parameters" and r["attributes"]["custom_dashboards_parameter_type"] == "simulation")
+    simulation = next(
+        r["id"]
+        for r in document["included"]
+        if r["type"] == "custom_dashboards_parameters"
+        and r["attributes"]["custom_dashboards_parameter_type"] == "simulation"
+    )
     assert parsed.inputs == [
-        {"type": "input.entity", "title": "Simulation", "token": "simulation", "options": {"source": "openaev", "entityTypes": ["simulation"], "required": False}, "dataSources": {}}
+        {
+            "type": "input.entity",
+            "title": "Simulation",
+            "token": "simulation",
+            "options": {"source": "openaev", "entityTypes": ["simulation"], "required": False},
+            "dataSources": {},
+        }
     ]
     assert parsed.report.notes[0] == (
         "The dashboard's simulation parameter 'simulation' is its 'Simulation' input: the widgets read $simulation$, every simulation while none is picked."
     )
     read = json.dumps([w["native"] for w in parsed.widgets])
-    assert (read.count("$simulation$"), simulation in read) == (json.dumps(document["included"]).count(simulation) - 2, False)
+    assert (read.count("$simulation$"), simulation in read) == (
+        json.dumps(document["included"]).count(simulation) - 2,
+        False,
+    )
     assert not any("left out" in note or "was removed" in note for note in parsed.report.notes)
-    archive, report = build_export_zip(parsed.name, [bind_widget(w, INTEGRATION) for w in parsed.widgets], inputs=parsed.inputs)
+    archive, report = build_export_zip(
+        parsed.name, [bind_widget(w, INTEGRATION) for w in parsed.widgets], inputs=parsed.inputs
+    )
     assert report.notes == []
     again = parse_any(archive)
     assert again.inputs == parsed.inputs
@@ -680,7 +849,10 @@ def test_the_openaev_starter_dashboard_is_read_whole_and_written_back_unchanged(
     # within a row of where it was, the columns exactly.
     assert len(cells) == len(seeded_cells)
     for cell, seeded in zip(cells, seeded_cells, strict=True):
-        assert (cell["widget_layout_x"], cell["widget_layout_w"]) == (seeded["widget_layout_x"], seeded["widget_layout_w"])
+        assert (cell["widget_layout_x"], cell["widget_layout_w"]) == (
+            seeded["widget_layout_x"],
+            seeded["widget_layout_w"],
+        )
         assert abs(cell["widget_layout_y"] - seeded["widget_layout_y"]) <= 1
         assert abs(cell["widget_layout_h"] - seeded["widget_layout_h"]) <= 1
     assert sorted(entries) == ["custom_dashboards.json", "meta.json"]
@@ -688,25 +860,51 @@ def test_the_openaev_starter_dashboard_is_read_whole_and_written_back_unchanged(
 
 
 def test_an_openaev_export_writes_its_entity_inputs_as_parameters_and_leaves_out_what_reads_another():
-    series = lambda token: [{"name": "x", "filter": {"mode": "and", "filters": [{"key": "base_scenario_side", "values": [token], "operator": "eq", "mode": "or"}]}}]  # noqa: E731
+    series = lambda token: [
+        {
+            "name": "x",
+            "filter": {
+                "mode": "and",
+                "filters": [{"key": "base_scenario_side", "values": [token], "operator": "eq", "mode": "or"}],
+            },
+        }
+    ]  # noqa: E731
     widget = lambda wid, token: {  # noqa: E731
         "kind": "platform", "id": wid, "source": "openaev", "integration_id": INTEGRATION,
         "native": {"widget_type": "number", "widget_config": {"widget_configuration_type": "flat", "series": series(token)}},
     }  # fmt: skip
     inputs = [
-        {"type": "input.entity", "title": "Scenario", "token": "scenario", "options": {"source": "openaev", "entityTypes": ["scenario"], "required": False}},
-        {"type": "input.entity", "title": "Country", "token": "country", "options": {"source": "opencti", "entityTypes": ["Country"]}},
+        {
+            "type": "input.entity",
+            "title": "Scenario",
+            "token": "scenario",
+            "options": {"source": "openaev", "entityTypes": ["scenario"], "required": False},
+        },
+        {
+            "type": "input.entity",
+            "title": "Country",
+            "token": "country",
+            "options": {"source": "opencti", "entityTypes": ["Country"]},
+        },
     ]
     document, report = build_export_zip("Board", [widget("a", "$scenario$"), widget("b", "$country$")], inputs=inputs)
     written = json.loads(read_zip_entries(document)["custom_dashboards.json"])
     parameters = [r for r in written["included"] if r["type"] == "custom_dashboards_parameters"]
     assert [p["attributes"] for p in parameters] == [
-        {"custom_dashboards_parameter_id": "p1", "custom_dashboards_parameter_name": "Scenario", "custom_dashboards_parameter_type": "scenario"}
+        {
+            "custom_dashboards_parameter_id": "p1",
+            "custom_dashboards_parameter_name": "Scenario",
+            "custom_dashboards_parameter_type": "scenario",
+        }
     ]
-    assert written["data"]["relationships"]["custom_dashboard_parameters"]["data"] == [{"id": "p1", "type": "custom_dashboards_parameters"}]
+    assert written["data"]["relationships"]["custom_dashboard_parameters"]["data"] == [
+        {"id": "p1", "type": "custom_dashboards_parameters"}
+    ]
     [kept] = [r for r in written["included"] if r["type"] == "widgets"]
     assert kept["attributes"]["widget_config"]["series"][0]["filter"]["filters"][0]["values"] == ["p1"]
-    assert report.notes == ["Widget 'b' reads the dashboard's input $country$, which OpenAEV cannot set, so it was left out."]
+    assert report.notes == [
+        "Widget 'b' reads the dashboard's input $country$, which OpenAEV cannot set, so it was left out."
+    ]
 
 
 def test_two_openaev_parameters_of_one_type_are_two_inputs():
@@ -731,14 +929,28 @@ def test_an_openaev_range_bound_to_the_dashboard_dates_uses_its_own_range():
             },
         },
         "included": [
-            {"id": "p-start", "type": "custom_dashboards_parameters", "attributes": {"custom_dashboards_parameter_type": "startDate"}},
-            {"id": "w", "type": "widgets", "attributes": {"widget_type": "number", "widget_config": _openaev_widget(time_range="CUSTOM", start="p-start")["widget_config"], "widget_layout": {}}},
+            {
+                "id": "p-start",
+                "type": "custom_dashboards_parameters",
+                "attributes": {"custom_dashboards_parameter_type": "startDate"},
+            },
+            {
+                "id": "w",
+                "type": "widgets",
+                "attributes": {
+                    "widget_type": "number",
+                    "widget_config": _openaev_widget(time_range="CUSTOM", start="p-start")["widget_config"],
+                    "widget_layout": {},
+                },
+            },
         ],
     }
     parsed = parse_any(_openaev_zip(document))
     assert parsed.widgets[0]["native"]["widget_config"]["time_range"] == "DEFAULT"
     assert "start" not in parsed.widgets[0]["native"]["widget_config"]
-    assert parsed.report.notes == ["Widget 1 (Vulnerable endpoints): its range followed the dashboard's dates; it now uses its own time range."]
+    assert parsed.report.notes == [
+        "Widget 1 (Vulnerable endpoints): its range followed the dashboard's dates; it now uses its own time range."
+    ]
 
 
 def test_what_openaev_cannot_draw_is_left_out_of_its_export_and_said():
@@ -753,7 +965,9 @@ def test_what_openaev_cannot_draw_is_left_out_of_its_export_and_said():
 def test_a_pack_keeps_platform_widgets_unbound_and_binds_them_on_insert():
     live = validate_pack_widget({"kind": "platform", "source": "opencti", "native": _opencti_widget()})
     assert "integration_id" not in live
-    document = build_pack("SOC pack", "Ready-made", [{"kind": "text", "id": "t", "body": "x"}, {**live, "integration_id": INTEGRATION}])
+    document = build_pack(
+        "SOC pack", "Ready-made", [{"kind": "text", "id": "t", "body": "x"}, {**live, "integration_id": INTEGRATION}]
+    )
     assert document["format"] == PACK_FORMAT and "integration_id" not in document["widgets"][1]
     parsed = parse_any(json.dumps(document).encode())
     assert (parsed.origin, parsed.name, parsed.description) == ("xtm-one-pack", "SOC pack", "Ready-made")
@@ -767,7 +981,11 @@ def test_a_pack_leaves_out_what_it_cannot_read_and_says_so():
         "format": PACK_FORMAT,
         "version": 1,
         "name": "P",
-        "widgets": [{"kind": "text", "id": "a", "body": "x"}, {"kind": "text", "id": "a", "body": "y"}, {"kind": "html", "body": "<b>"}],
+        "widgets": [
+            {"kind": "text", "id": "a", "body": "x"},
+            {"kind": "text", "id": "a", "body": "y"},
+            {"kind": "html", "body": "<b>"},
+        ],
     }
     parsed = parse_any(json.dumps(document).encode())
     assert [w["id"] for w in parsed.widgets] == ["a", "text"]
@@ -776,10 +994,18 @@ def test_a_pack_leaves_out_what_it_cannot_read_and_says_so():
 
 
 def test_a_pack_keeps_its_first_widgets_only():
-    document = {"format": PACK_FORMAT, "version": 1, "name": "P", "widgets": [{"kind": "text", "body": "x"}] * (MAX_PACK_WIDGETS + 5)}
+    document = {
+        "format": PACK_FORMAT,
+        "version": 1,
+        "name": "P",
+        "widgets": [{"kind": "text", "body": "x"}] * (MAX_PACK_WIDGETS + 5),
+    }
     parsed = parse_any(json.dumps(document).encode())
     assert len(parsed.widgets) == MAX_PACK_WIDGETS
-    assert parsed.report.notes[0] == f"The pack holds {MAX_PACK_WIDGETS + 5} widgets; the first {MAX_PACK_WIDGETS} were kept."
+    assert (
+        parsed.report.notes[0]
+        == f"The pack holds {MAX_PACK_WIDGETS + 5} widgets; the first {MAX_PACK_WIDGETS} were kept."
+    )
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -795,7 +1021,10 @@ def _zip(entries: dict[str, bytes]) -> bytes:
     [
         (b"not json", "is not valid JSON"),
         (json.dumps({"hello": 1}).encode(), "is not a widget pack, an OpenCTI"),
-        (json.dumps({"format": PACK_FORMAT, "version": 3, "name": "P", "widgets": []}).encode(), "this platform reads versions 1 and 2"),
+        (
+            json.dumps({"format": PACK_FORMAT, "version": 3, "name": "P", "widgets": []}).encode(),
+            "this platform reads versions 1 and 2",
+        ),
         (b"PK\x03\x04garbage", "not a readable ZIP"),
         (_zip({"bomb.json": b"0" * (4 * 1024 * 1024 + 1)}), "expands beyond 4 MB"),
         (_zip({f"{i}.json": b"{}" for i in range(17)}), "more than 16 entries"),
@@ -804,7 +1033,17 @@ def _zip(entries: dict[str, bytes]) -> bytes:
         # Deep nesting parses, and is not a format this reads.
         (b"[" * 100000 + b"]" * 100000, "is not a widget pack"),
     ],
-    ids=["text", "unknown-json", "pack-version", "bad-zip", "zip-bomb", "zip-entries", "zip-no-json", "too-large", "deep-json"],
+    ids=[
+        "text",
+        "unknown-json",
+        "pack-version",
+        "bad-zip",
+        "zip-bomb",
+        "zip-entries",
+        "zip-no-json",
+        "too-large",
+        "deep-json",
+    ],
 )
 def test_a_hostile_file_is_refused_with_a_reason(data, message):
     with pytest.raises(InteropError) as refused:
@@ -815,7 +1054,9 @@ def test_a_hostile_file_is_refused_with_a_reason(data, message):
 # ── Layout ───────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("columns", "width"), [(2, "third"), (4, "third"), (5, "half"), (6, "half"), (8, "full"), (12, "full")])
+@pytest.mark.parametrize(
+    ("columns", "width"), [(2, "third"), (4, "third"), (5, "half"), (6, "half"), (8, "full"), (12, "full")]
+)
 def test_a_reader_without_the_grid_gets_the_closest_width(columns, width):
     assert width_of(columns) == width
 
@@ -823,9 +1064,13 @@ def test_a_reader_without_the_grid_gets_the_closest_width(columns, width):
 def test_opencti_rows_are_the_dashboard_s_and_openaev_rows_come_back_within_one():
     # The dashboard's grid is OpenCTI's (D8): its rows are kept as they are.
     assert ROW_PITCH["opencti"] == ROW_PITCH["xtm"]
-    assert [rows_to_platform(rows_from_platform(rows, "opencti"), "opencti") for rows in range(1, 60)] == list(range(1, 60))
+    assert [rows_to_platform(rows_from_platform(rows, "opencti"), "opencti") for rows in range(1, 60)] == list(
+        range(1, 60)
+    )
     # OpenAEV's rows are shorter: a row count comes back within one.
-    assert all(abs(rows_to_platform(rows_from_platform(rows, "openaev"), "openaev") - rows) <= 1 for rows in range(1, 60))
+    assert all(
+        abs(rows_to_platform(rows_from_platform(rows, "openaev"), "openaev") - rows) <= 1 for rows in range(1, 60)
+    )
 
 
 def test_widgets_are_read_top_to_bottom_left_to_right():

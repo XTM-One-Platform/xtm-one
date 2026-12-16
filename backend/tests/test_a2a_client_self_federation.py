@@ -123,10 +123,7 @@ class TestTheQuickstartOwnsTheLiveLoop:
         # not both assume the other covers it.
         import pathlib
 
-        quickstart = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "specs/009-a2a-client-outbound/quickstart.md"
-        )
+        quickstart = pathlib.Path(__file__).resolve().parents[2] / "specs/009-a2a-client-outbound/quickstart.md"
         text = quickstart.read_text(encoding="utf-8")
         assert "own inbound surface" in text
         assert "vendor account" in text
@@ -147,14 +144,11 @@ class TestTheDirectionReachesTheUi:
 
         fields = set(ProviderCatalogItem.model_fields)
         assert "a2a_directions" in fields, (
-            "without this the catalog endpoint drops it and the creation form "
-            "cannot offer a direction"
+            "without this the catalog endpoint drops it and the creation form cannot offer a direction"
         )
         assert "variant_selector" in fields and "variants" in fields
 
-    @pytest.mark.parametrize(
-        "provider", [OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER]
-    )
+    @pytest.mark.parametrize("provider", [OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER])
     def test_the_endpoint_actually_passes_the_direction_through(self, provider):
         """Read the ENDPOINT's constructor, not a hand-built model.
 
@@ -168,15 +162,12 @@ class TestTheDirectionReachesTheUi:
 
         constructor = inspect.getsource(list_provider_catalog)
         assert "a2a_directions=val.get(" in constructor, (
-            "the catalog endpoint lists its fields explicitly — a field "
-            "missing from that list never reaches the UI"
+            "the catalog endpoint lists its fields explicitly — a field missing from that list never reaches the UI"
         )
         assert "variant_selector=val.get(" in constructor
         assert "variants=variants" in constructor
 
-    @pytest.mark.parametrize(
-        "provider", [OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER]
-    )
+    @pytest.mark.parametrize("provider", [OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER])
     def test_each_mechanism_declares_an_outbound_direction(self, provider):
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
@@ -206,9 +197,9 @@ class TestTheDirectionReachesTheUi:
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
         for provider in ALL_A2A_PROVIDERS:
-            outbound = (
-                (PROVIDER_CATALOG[provider].get("variants") or {}).get("outbound") or {}
-            ).get("extra_fields") or {}
+            outbound = ((PROVIDER_CATALOG[provider].get("variants") or {}).get("outbound") or {}).get(
+                "extra_fields"
+            ) or {}
             assert "card_urls" in outbound, provider
 
 
@@ -236,9 +227,7 @@ class TestCatalogVisibilityFollowsChat:
         nothing else — otherwise a tile asks the wrong gate."""
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        carrying = {
-            key for key, val in PROVIDER_CATALOG.items() if val.get("a2a_directions")
-        }
+        carrying = {key for key, val in PROVIDER_CATALOG.items() if val.get("a2a_directions")}
         assert carrying == {
             OAUTH_A2A_PROVIDER,
             ENTRA_A2A_PROVIDER,

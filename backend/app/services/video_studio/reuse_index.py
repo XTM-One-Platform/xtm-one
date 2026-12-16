@@ -206,7 +206,11 @@ async def served(
     digests = await render_checks.scene_digests(db, effective, lexicon)
     voices = voice_digests(await voice_target(db, user, spec), spec, lexicon)
     inputs = figure_inputs(spec, digests, voices)
-    wanted = {scene_id: indexed[drawn_from] for scene_id, drawn_from in inputs.items() if scene_id in lengths and drawn_from in indexed}
+    wanted = {
+        scene_id: indexed[drawn_from]
+        for scene_id, drawn_from in inputs.items()
+        if scene_id in lengths and drawn_from in indexed
+    }
     if not wanted:
         return counted
     try:

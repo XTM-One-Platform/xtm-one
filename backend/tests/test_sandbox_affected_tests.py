@@ -142,14 +142,16 @@ def test_a_name_a_changed_module_defines_selects_only_the_tests_importing_it():
 
 async def test_a_changed_module_selects_its_importers_not_every_file_naming_its_constants():
     workspace = _workspace()
-    before = b'MAX_RESULT_CHARS = 60_000\n\n\ndef window_lines(rows):\n    return rows\n'
-    after = b'MAX_RESULT_CHARS = 50_000\n\n\ndef window_lines(rows):\n    return rows[:1]\n'
+    before = b"MAX_RESULT_CHARS = 60_000\n\n\ndef window_lines(rows):\n    return rows\n"
+    after = b"MAX_RESULT_CHARS = 50_000\n\n\ndef window_lines(rows):\n    return rows[:1]\n"
     tree = [
         ("backend/app/box/reading.py", before),
         ("backend/tests/test_reading.py", b"from app.box.reading import window_lines\n"),
         ("backend/tests/test_chat.py", b"from app.chat import MAX_RESULT_CHARS, window_lines\n"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=["backend"], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=["backend"], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
     await workspace.put_tree([("co/backend/app/box/reading.py", after)])
     changes = changes_since(record, await workspace.entries(refresh=True))
@@ -205,7 +207,10 @@ def test_a_path_literal_needs_a_separator_and_a_distinctive_length() -> None:
 
 
 def test_quotes_reads_whole_quoted_names_only():
-    assert affected.quotes("x = d['start_frame'] + o.end_frame + `stop_at` + f\"{a}\" + 'two words'") == {"start_frame", "stop_at"}
+    assert affected.quotes("x = d['start_frame'] + o.end_frame + `stop_at` + f\"{a}\" + 'two words'") == {
+        "start_frame",
+        "stop_at",
+    }
 
 
 def test_a_name_most_test_files_carry_is_set_aside_but_rare_names_and_modules_select():
@@ -239,7 +244,9 @@ async def test_a_schema_key_selects_the_test_quoting_it_not_the_one_naming_a_var
         ("backend/tests/test_schema.py", b"def test_it():\n    assert 'start_frame' in build()\n"),
         ("backend/tests/test_var.py", b"def test_it(start_frame=0):\n    assert start_frame == 0\n"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
     await workspace.put_tree([("co/backend/app/tool.py", AFTER)])
     changes = changes_since(record, await workspace.entries(refresh=True))
@@ -444,7 +451,9 @@ async def test_a_new_test_file_runs_alone_its_literals_and_names_select_no_other
         ("backend/tests/test_header.py", b"def test_it():\n    assert 'Authorization' in headers('default')\n"),
         ("backend/tests/test_other.py", b"def test_other():\n    assert 'Authorization' in h and replace_default()\n"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
     new = b"def test_header_replace():\n    assert {'Authorization': 'x'}.get('Authorization') == replace_default('default')\n"
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
     await workspace.put_tree([("co/backend/tests/test_new_header.py", new)])
@@ -484,7 +493,10 @@ def test_a_missing_file_line_names_the_workspace_path_it_looked_for():
         "Error: ENOENT: no such file or directory, open '/srv/ws/main/frontend/b.ts'\n"
         "read /srv/ws/main/backend/app/ok.py\n"
     )
-    assert commands.missing_paths(output, "/srv/ws") == ["main/frontend/b.ts", "main/frontend/tests_e2e/fixtures/a.json"]
+    assert commands.missing_paths(output, "/srv/ws") == [
+        "main/frontend/b.ts",
+        "main/frontend/tests_e2e/fixtures/a.json",
+    ]
     assert commands.missing_paths("all good", "/srv/ws") == []
 
 
@@ -506,7 +518,13 @@ def test_tsc_missing_files_of_a_narrow_checkout_are_resolved_from_the_check_dire
 
 def test_a_narrow_checkout_names_the_paths_outside_its_sub_paths():
     record = build_record(
-        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=["backend"], files=[("backend/a.py", b"")]
+        provider="github",
+        repository="o/r",
+        ref="main",
+        commit="c" * 40,
+        path="co",
+        sub_paths=["backend"],
+        files=[("backend/a.py", b"")],
     )
     paths = ["co/frontend/x.json", "co/backend/b.py", "elsewhere/y.txt", "co/.xtm-checkout", "co/frontend/x.json"]
     assert record.outside(paths) == ["frontend/x.json"]
@@ -539,7 +557,9 @@ def test_a_collection_error_names_the_test_file_not_a_failing_test():
     assert commands.uncollected_files(COLLECTION_ERROR) == ["tests/test_agent_generated_files.py"]
     assert commands.uncollected_files("ERROR tests/test_a.py\n") == ["tests/test_a.py"]
     assert commands.uncollected_files("4 passed in 1.2s") == []
-    assert commands.missing_paths(COLLECTION_ERROR, "/srv/ws") == ["co/frontend/tests_e2e/fixtures/attachment-type-cases.json"]
+    assert commands.missing_paths(COLLECTION_ERROR, "/srv/ws") == [
+        "co/frontend/tests_e2e/fixtures/attachment-type-cases.json"
+    ]
 
 
 def test_the_note_gives_the_verdict_of_the_files_that_ran_without_the_uncollected_one():
@@ -550,7 +570,10 @@ def test_the_note_gives_the_verdict_of_the_files_that_ran_without_the_uncollecte
         report=ReportSummary(kind="junit", tests=41, passed=40, errors=1),
     )
     note = commands.uncollected_note(outcome)
-    assert "Not runnable in this checkout: 1 test file(s) not collected, the rest ran: tests/test_agent_generated_files.py." in note
+    assert (
+        "Not runnable in this checkout: 1 test file(s) not collected, the rest ran: tests/test_agent_generated_files.py."
+        in note
+    )
     assert "40 passed, 0 failed, 0 error(s): the collected tests pass" in note
     outcome.report = ReportSummary(kind="junit", tests=41, passed=39, failed=1, errors=1)
     assert "the collected tests do not pass" in commands.uncollected_note(outcome)
@@ -589,7 +612,9 @@ def test_a_session_pytest_stopped_at_collection_says_nothing_ran():
 
 def _workspace() -> WorkspaceSession:
     scope = WorkspaceScope(user_id=uuid.UUID(int=7), conversation_id=uuid.uuid4())
-    return WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200))
+    return WorkspaceSession(
+        scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200)
+    )
 
 
 async def test_affected_tests_reads_the_base_and_selects_the_tests_naming_the_change():
@@ -600,9 +625,13 @@ async def test_affected_tests_reads_the_base_and_selects_the_tests_naming_the_ch
         ("backend/tests/test_helper.py", b"def test_it():\n    assert helper(1) == 2\n"),
         ("frontend/src/a.test.ts", b"start_frame"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
-    await workspace.put_tree([("co/backend/app/tool.py", AFTER), ("co/backend/tests/test_new.py", b"def test_new():\n    pass\n")])
+    await workspace.put_tree(
+        [("co/backend/app/tool.py", AFTER), ("co/backend/tests/test_new.py", b"def test_new():\n    pass\n")]
+    )
     changes = changes_since(record, await workspace.entries(refresh=True))
     asked: list[str] = []
 
@@ -630,9 +659,13 @@ async def test_a_changed_doc_selects_no_test_by_its_headings_only_the_code_does(
         ("backend/tests/test_schema.py", b"def test_it():\n    assert 'start_frame' in build()\n"),
         ("backend/tests/test_api.py", b"def test_api():\n    API = 1\n    ROI = 2\n"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
-    await workspace.put_tree([("co/backend/app/tool.py", AFTER), ("co/dev-docs/roi.md", doc + b"\n## Decisions\n\nMore.\n")])
+    await workspace.put_tree(
+        [("co/backend/app/tool.py", AFTER), ("co/dev-docs/roi.md", doc + b"\n## Decisions\n\nMore.\n")]
+    )
     changes = changes_since(record, await workspace.entries(refresh=True))
     asked: list[str] = []
 
@@ -643,13 +676,20 @@ async def test_a_changed_doc_selects_no_test_by_its_headings_only_the_code_does(
     selection = await affected.affected_tests(workspace, record, changes, cwd="co/backend", read_base=read_base)
     assert asked == ["backend/app/tool.py"]
     assert selection.tests == {"tests/test_schema.py": ["start_frame"]}
-    assert any("1 changed prose file(s) not read for identifiers" in n and "dev-docs/roi.md" in n for n in selection.notes)
+    assert any(
+        "1 changed prose file(s) not read for identifiers" in n and "dev-docs/roi.md" in n for n in selection.notes
+    )
 
 
 async def test_an_unreadable_base_is_said_and_every_definition_counts():
     workspace = _workspace()
-    tree = [("backend/app/tool.py", BEFORE), ("backend/tests/test_helper.py", b"from app.tool import build_schema\nhelper(build_schema())\n")]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="", path="co", sub_paths=[], files=tree)
+    tree = [
+        ("backend/app/tool.py", BEFORE),
+        ("backend/tests/test_helper.py", b"from app.tool import build_schema\nhelper(build_schema())\n"),
+    ]
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="", path="co", sub_paths=[], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
     await workspace.put_tree([("co/backend/app/tool.py", AFTER)])
     changes = changes_since(record, await workspace.entries(refresh=True))
@@ -671,7 +711,9 @@ async def test_the_selection_stops_reading_test_files_at_its_deadline_and_says_s
         ("backend/tests/test_schema.py", b"def test_it():\n    assert 'start_frame' in build()\n"),
         ("backend/tests/test_helper.py", b"def test_it():\n    assert helper(1) == 2\n"),
     ]
-    record = build_record(provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree)
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
     await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
     await workspace.put_tree([("co/backend/app/tool.py", AFTER)])
     changes = changes_since(record, await workspace.entries(refresh=True))

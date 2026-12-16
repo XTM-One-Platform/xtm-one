@@ -102,9 +102,7 @@ async def _temp_database(prefix: str) -> AsyncIterator[async_sessionmaker]:
 
 def _user(email: str = "analyst@soc.test") -> User:
     # `role`, not `is_admin`: the latter is a read-only property over it.
-    return User(
-        id=uuid.uuid4(), email=email, hashed_password="x", full_name=email, role="user"
-    )
+    return User(id=uuid.uuid4(), email=email, hashed_password="x", full_name=email, role="user")
 
 
 def _http(name: str) -> SourceDefinition:
@@ -232,9 +230,7 @@ async def test_every_planned_step_stores_how_to_reach_its_source() -> None:
         assert len(result.steps) == 8
         for step in result.steps:
             assert step.source_ref, step.source_name
-            rebuilt = SourceDefinition.from_ref(
-                step.source_ref, subject_types=("ip",)
-            )
+            rebuilt = SourceDefinition.from_ref(step.source_ref, subject_types=("ip",))
             assert rebuilt.name == step.source_name
         # And the unreached ones are terminal-skipped, not left pending —
         # which is why a continuation has to be a new run.
@@ -271,9 +267,7 @@ async def test_the_offer_names_the_half_of_the_plan_nobody_reached() -> None:
         assert offer.coverage.packs_reached == ("reputation",)
         assert offer.coverage.packs_untouched == ("telemetry",)
         # Offered in the order the analyst already saw them.
-        assert [s.position for s in offer.steps] == sorted(
-            s.position for s in offer.steps
-        )
+        assert [s.position for s in offer.steps] == sorted(s.position for s in offer.steps)
         assert offer.withheld == ()
 
 
@@ -370,9 +364,7 @@ async def test_a_corpus_the_caller_lost_access_to_is_withheld_and_named() -> Non
         )
         # `register=False`: this is the one test that must hit the REAL
         # resolver, because what it asserts IS the resolver's answer changing.
-        result = await _run(
-            db, packs=[corpus_pack], budget=1, user=user, register=False
-        )
+        result = await _run(db, packs=[corpus_pack], budget=1, user=user, register=False)
 
         # Visible when planned: it is offered.
         offer = await build_offer(db, result.investigation, user)
@@ -645,7 +637,7 @@ async def test_a_lead_the_budget_never_reached_can_be_continued() -> None:
             subject_value=SUBJECT,
             subject_type="ip",
             packs=[pack],
-            max_iterations=1,          # the seed runs; the lead never does
+            max_iterations=1,  # the seed runs; the lead never does
             user_id=user.id,
         )
 
@@ -655,9 +647,7 @@ async def test_a_lead_the_budget_never_reached_can_be_continued() -> None:
 
         offer = await build_offer(db, result.investigation, user)
         offered = [s.source_name for s in offer.steps]
-        assert lead.name in offered, (
-            f"the lead was not offered; withheld={offer.withheld}"
-        )
+        assert lead.name in offered, f"the lead was not offered; withheld={offer.withheld}"
 
 
 # ── Continuing, and the cap that binds it ───────────────────────────────────
@@ -681,15 +671,11 @@ async def test_the_selection_becomes_a_linked_child_run() -> None:
         telemetry = [s for s in offer.steps if s.source_pack_slug == "telemetry"]
         assert len(telemetry) == 4
 
-        pack, _offer, rejected = await resolve_selected(
-            db, parent, user, [s.step_id for s in telemetry]
-        )
+        pack, _offer, rejected = await resolve_selected(db, parent, user, [s.step_id for s in telemetry])
         assert rejected == []
         assert [s.name for s in pack.sources] == list(TELEMETRY)
 
-        child = (
-            await _run(db, packs=[pack], budget=None, user=user, parent=parent)
-        ).investigation
+        child = (await _run(db, packs=[pack], budget=None, user=user, parent=parent)).investigation
 
         assert child.id != parent.id
         assert child.continues_investigation_id == parent.id
@@ -698,13 +684,7 @@ async def test_the_selection_becomes_a_linked_child_run() -> None:
         # The parent is untouched: its steps, and therefore its report's source
         # numbering, are exactly what the analyst already read.
         refreshed = list(
-            (
-                await db.execute(
-                    select(InvestigationStep).where(
-                        InvestigationStep.investigation_id == parent.id
-                    )
-                )
-            )
+            (await db.execute(select(InvestigationStep).where(InvestigationStep.investigation_id == parent.id)))
             .scalars()
             .all()
         )
@@ -731,9 +711,7 @@ async def test_a_chain_with_a_run_in_flight_offers_nothing() -> None:
         offer = await build_offer(db, parent, user)
         telemetry = [s.step_id for s in offer.steps if s.source_pack_slug == "telemetry"]
         pack, _offer, _rejected = await resolve_selected(db, parent, user, telemetry)
-        child = (
-            await _run(db, packs=[pack], budget=None, user=user, parent=parent)
-        ).investigation
+        child = (await _run(db, packs=[pack], budget=None, user=user, parent=parent)).investigation
         child.status = "running"
         await db.flush()
 
@@ -773,9 +751,7 @@ async def test_continuing_with_some_does_not_retire_the_rest() -> None:
         # Spend on two of the five.
         picked = [s.step_id for s in offer.steps[:2]]
         pack, _o, _r = await resolve_selected(db, parent, user, picked)
-        child = (
-            await _run(db, packs=[pack], budget=None, user=user, parent=parent)
-        ).investigation
+        child = (await _run(db, packs=[pack], budget=None, user=user, parent=parent)).investigation
 
         after = await build_offer(db, child, user)
 
@@ -834,7 +810,7 @@ async def test_a_parents_offer_accounts_for_what_its_children_spent() -> None:
 
 @pytest.mark.asyncio
 async def test_a_stale_selection_is_reported_not_raised() -> None:
-    """"These four ran, that one did not, here is why" beats running nothing.
+    """ "These four ran, that one did not, here is why" beats running nothing.
 
     A step can stop being offerable between rendering the block and clicking
     it. Refusing the whole request would make the analyst re-pick a selection
@@ -848,9 +824,7 @@ async def test_a_stale_selection_is_reported_not_raised() -> None:
 
         offer = await build_offer(db, parent, user)
         ghost = uuid.uuid4()
-        pack, _o, rejected = await resolve_selected(
-            db, parent, user, [offer.steps[0].step_id, ghost]
-        )
+        pack, _o, rejected = await resolve_selected(db, parent, user, [offer.steps[0].step_id, ghost])
 
         assert len(pack.sources) == 1
         assert rejected == [ghost]
@@ -889,9 +863,7 @@ async def test_the_cumulative_cap_closes_the_offer_however_it_was_reached() -> N
         assert offer.blocked_reason == "chain_budget"
 
         with pytest.raises(ValueError, match="chain_budget"):
-            await resolve_selected(
-                db, result.investigation, user, [offer.steps[0].step_id]
-            )
+            await resolve_selected(db, result.investigation, user, [offer.steps[0].step_id])
 
 
 @pytest.mark.asyncio
@@ -930,14 +902,8 @@ async def test_the_depth_cap_stops_a_chain_of_cheap_continuations() -> None:
             offer = await build_offer(db, current, user)
             if offer.blocked_reason is not None:
                 break
-            selected, _o, _r = await resolve_selected(
-                db, current, user, [s.step_id for s in offer.steps[:2]]
-            )
-            current = (
-                await _run(
-                    db, packs=[selected], budget=1, user=user, parent=current
-                )
-            ).investigation
+            selected, _o, _r = await resolve_selected(db, current, user, [s.step_id for s in offer.steps[:2]])
+            current = (await _run(db, packs=[selected], budget=1, user=user, parent=current)).investigation
 
         final = await build_offer(db, current, user)
         assert final.chain_depth == MAX_CHAIN_DEPTH + 1
@@ -965,12 +931,8 @@ async def test_losing_the_parent_costs_the_child_only_the_link() -> None:
         parent = (await _run(db, packs=_packs(), budget=3, user=user)).investigation
 
         offer = await build_offer(db, parent, user)
-        pack, _o, _r = await resolve_selected(
-            db, parent, user, [offer.steps[0].step_id]
-        )
-        child = (
-            await _run(db, packs=[pack], budget=None, user=user, parent=parent)
-        ).investigation
+        pack, _o, _r = await resolve_selected(db, parent, user, [offer.steps[0].step_id])
+        child = (await _run(db, packs=[pack], budget=None, user=user, parent=parent)).investigation
         assert child.continues_investigation_id == parent.id
 
         # Ids captured as plain values BEFORE the expiry: reading them off an
@@ -978,24 +940,14 @@ async def test_losing_the_parent_costs_the_child_only_the_link() -> None:
         # refresh outside the greenlet context is a MissingGreenlet rather than
         # the assertion this test is making.
         child_id, parent_id = child.id, parent.id
-        await db.execute(
-            text("DELETE FROM investigations WHERE id = :i"), {"i": parent_id}
-        )
+        await db.execute(text("DELETE FROM investigations WHERE id = :i"), {"i": parent_id})
         await db.flush()
         db.expire_all()
 
-        surviving = (
-            await db.execute(select(Investigation).where(Investigation.id == child_id))
-        ).scalar_one()
+        surviving = (await db.execute(select(Investigation).where(Investigation.id == child_id))).scalar_one()
         assert surviving.continues_investigation_id is None
         steps = list(
-            (
-                await db.execute(
-                    select(InvestigationStep).where(
-                        InvestigationStep.investigation_id == child_id
-                    )
-                )
-            )
+            (await db.execute(select(InvestigationStep).where(InvestigationStep.investigation_id == child_id)))
             .scalars()
             .all()
         )

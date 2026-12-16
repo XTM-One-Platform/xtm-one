@@ -165,9 +165,7 @@ async def test_worked_on_main_the_stored_integration_is_never_re_judged():
     db = _LookupDB()
 
     for value in (_trigger(stored), _trigger(stored.upper()), _trigger(stored, filter={"x": 1})):
-        assert not await rule.trigger_integration_refused(
-            db, user=_USER, value=value, baseline=_trigger(stored)
-        )
+        assert not await rule.trigger_integration_refused(db, user=_USER, value=value, baseline=_trigger(stored))
     assert db.lookups == 0
 
 
@@ -184,12 +182,8 @@ async def test_worked_on_main_a_trigger_naming_no_integration_is_never_refused()
 async def test_a_new_or_changed_integration_must_be_one_the_writer_sees():
     visible, hidden = str(uuid.uuid4()), str(uuid.uuid4())
 
-    assert not await rule.trigger_integration_refused(
-        _LookupDB(allowed=[visible]), user=_USER, value=_trigger(visible)
-    )
-    assert await rule.trigger_integration_refused(
-        _LookupDB(allowed=[visible]), user=_USER, value=_trigger(hidden)
-    )
+    assert not await rule.trigger_integration_refused(_LookupDB(allowed=[visible]), user=_USER, value=_trigger(visible))
+    assert await rule.trigger_integration_refused(_LookupDB(allowed=[visible]), user=_USER, value=_trigger(hidden))
     changed = _LookupDB(allowed=[visible])
     assert await rule.trigger_integration_refused(
         changed, user=_USER, value=_trigger(hidden), baseline=_trigger(visible)
@@ -277,17 +271,19 @@ async def test_a_copied_trigger_keeps_only_an_integration_its_writer_sees():
     copy = rule.trigger_config_for_copy
     unpinned = {"provider": "microsoft", "event": "new_email", "filter": {"x": 1}}
 
-    assert await copy(
-        _BypassAwareDB(allowed=[visible]), user=_USER, trigger_config=_trigger(visible)
-    ) == (_trigger(visible), False)
+    assert await copy(_BypassAwareDB(allowed=[visible]), user=_USER, trigger_config=_trigger(visible)) == (
+        _trigger(visible),
+        False,
+    )
     assert await copy(
         _BypassAwareDB(allowed=[visible]),
         user=_USER,
         trigger_config=_trigger(hidden, filter={"x": 1}),
     ) == (unpinned, True)
-    assert await copy(
-        _BypassAwareDB(admin_only=[hidden]), user=_ADMIN, trigger_config=_trigger(hidden)
-    ) == (_trigger(hidden), False)
+    assert await copy(_BypassAwareDB(admin_only=[hidden]), user=_ADMIN, trigger_config=_trigger(hidden)) == (
+        _trigger(hidden),
+        False,
+    )
     assert await copy(
         _BypassAwareDB(admin_only=[hidden]),
         user=_ADMIN,
@@ -311,9 +307,7 @@ async def test_an_added_work_item_owner_must_be_an_agent_the_writer_sees():
     stored, visible, hidden = (str(uuid.uuid4()) for _ in range(3))
 
     kept = _LookupDB()
-    await rule.assert_work_item_owner_additions_allowed(
-        kept, user=_USER, value=[stored.upper()], baseline=[stored]
-    )
+    await rule.assert_work_item_owner_additions_allowed(kept, user=_USER, value=[stored.upper()], baseline=[stored])
     await rule.assert_work_item_owner_additions_allowed(kept, user=_USER, value=None)
     await rule.assert_work_item_owner_additions_allowed(kept, user=_USER, value=[])
     assert kept.lookups == 0, "a stored roster entry is never re-judged"
@@ -377,9 +371,7 @@ def test_the_import_warning_names_the_assignment_and_what_to_do():
 
 
 def test_the_duplicate_counts_what_it_leaves_out_of_triggers_and_rosters():
-    assert agents_api._copy_warnings(
-        {"work_item_owner_agent_ids": 2, "assignment_trigger_integration": 1}
-    ) == [
+    assert agents_api._copy_warnings({"work_item_owner_agent_ids": 2, "assignment_trigger_integration": 1}) == [
         "2 work-item owner agents of the original agent were not copied: you cannot use them.",
         "1 assignment trigger integration of the original agent was not copied: you cannot use it.",
     ]
@@ -417,18 +409,14 @@ def _builder(monkeypatch, db, *, assignment=None, caller=_USER):
 
     monkeypatch.setattr(database, "async_session", lambda: db)
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _writable_agent)
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment)
     monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
     _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(caller.id))
     return executor, agent
 
 
 async def _call(executor, tool, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
 
 
 async def test_the_builder_create_tool_refuses_a_hidden_trigger_integration(monkeypatch):
@@ -574,9 +562,7 @@ async def test_worked_on_main_an_admins_builder_names_any_integration_by_default
         trigger_config=json.dumps(_trigger(hidden)),
     )
     assignment = _stored_assignment(str(uuid.uuid4()))
-    executor, _agent = _builder(
-        monkeypatch, _BypassAwareDB(admin_only=[hidden]), assignment=assignment, caller=_ADMIN
-    )
+    executor, _agent = _builder(monkeypatch, _BypassAwareDB(admin_only=[hidden]), assignment=assignment, caller=_ADMIN)
     updated = await _call(
         executor,
         "update_assignment",
@@ -631,10 +617,7 @@ async def test_the_builder_template_leaves_out_an_integration_its_user_cannot_se
         _created_trigger(),
         _created_trigger(),
     ]
-    assert (
-        "1 assignment trigger integration of the template was not copied: you cannot use it."
-        in str(result.content)
-    )
+    assert "1 assignment trigger integration of the template was not copied: you cannot use it." in str(result.content)
     assert hidden not in str(result.content)
 
 

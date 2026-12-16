@@ -129,7 +129,11 @@ async def test_an_answer_describes_its_artifacts_in_marker_order_within_its_scop
             "Report": [SimpleNamespace(id=REPORT, title="Q3 readout", block_count=9)],
             "VideoProject": [
                 SimpleNamespace(
-                    id=VIDEO, title="Explainer", scene_count=6, estimated_duration_ms=50000, latest_render_id=uuid.uuid4()
+                    id=VIDEO,
+                    title="Explainer",
+                    scene_count=6,
+                    estimated_duration_ms=50000,
+                    latest_render_id=uuid.uuid4(),
                 )
             ],
         }
@@ -139,7 +143,9 @@ async def test_an_answer_describes_its_artifacts_in_marker_order_within_its_scop
     first = f"[[REPORT:{REPORT}]] and [[PRESENTATION:{DECK}#/s-3]] and one elsewhere [[PRESENTATION:{OTHER}]]"
     second = f"the film [[VIDEO:{VIDEO}]]"
 
-    described = await artifacts.describe_answers(db, [first, second, "nothing"], conversation_id=conversation, user_id=user_id)
+    described = await artifacts.describe_answers(
+        db, [first, second, "nothing"], conversation_id=conversation, user_id=user_id
+    )
 
     assert described[0] == [
         {

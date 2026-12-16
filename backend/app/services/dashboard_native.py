@@ -101,7 +101,10 @@ def rewrite_filter_values(node: Any, mapping: dict[str, str]) -> Any:
     out: dict = {}
     for key, value in node.items():
         if key == "values" and isinstance(value, list):
-            out[key] = [mapping.get(item, item) if isinstance(item, str) else rewrite_filter_values(item, mapping) for item in value]
+            out[key] = [
+                mapping.get(item, item) if isinstance(item, str) else rewrite_filter_values(item, mapping)
+                for item in value
+            ]
         else:
             out[key] = rewrite_filter_values(value, mapping)
     return out
@@ -259,7 +262,11 @@ def to_native(definition: dict) -> dict:
 
 def _body(widget: dict, platform: str) -> dict:
     """A platform widget of the manifest as its configuration (no id, no layout)."""
-    keys = ("type", "perspective", "dataSelection", "parameters") if platform == "opencti" else ("widget_type", "widget_config")
+    keys = (
+        ("type", "perspective", "dataSelection", "parameters")
+        if platform == "opencti"
+        else ("widget_type", "widget_config")
+    )
     return {key: copy.deepcopy(widget[key]) for key in keys if key in widget}
 
 
@@ -272,7 +279,9 @@ def from_native(manifest: dict) -> dict:
     """
     extension = manifest.get(EXTENSION)
     if not isinstance(extension, dict):
-        raise NativeFormatError(f"The manifest has no '{EXTENSION}' entry: import it to choose the integrations it reads.")
+        raise NativeFormatError(
+            f"The manifest has no '{EXTENSION}' entry: import it to choose the integrations it reads."
+        )
     widgets = manifest.get("widgets") if isinstance(manifest.get("widgets"), dict) else {}
     ext_widgets = extension.get("widgets") if isinstance(extension.get("widgets"), dict) else {}
     ext_sources = extension.get("sources") if isinstance(extension.get("sources"), dict) else {}
@@ -291,7 +300,9 @@ def from_native(manifest: dict) -> dict:
         visualizations[vid] = viz
     for vid in widgets:
         if vid not in ext_widgets:
-            raise NativeFormatError(f"widgets.{vid}: no '{EXTENSION}.widgets.{vid}' entry says which integration it reads.")
+            raise NativeFormatError(
+                f"widgets.{vid}: no '{EXTENSION}.widgets.{vid}' entry says which integration it reads."
+            )
 
     sources: dict[str, dict] = {}
     for sid, entry in ext_sources.items():
@@ -313,7 +324,9 @@ def from_native(manifest: dict) -> dict:
         "title": extension.get("title") or "Dashboard",
         "dataSources": sources,
         "visualizations": visualizations,
-        "inputs": {iid: copy.deepcopy(entry.get("input")) for iid, entry in ext_inputs.items() if isinstance(entry, dict)},
+        "inputs": {
+            iid: copy.deepcopy(entry.get("input")) for iid, entry in ext_inputs.items() if isinstance(entry, dict)
+        },
         "layout": copy.deepcopy(extension.get("layout") or {}),
     }
     for key in ("description", "theme", "defaults", "expressions", "applicationProperties"):
@@ -335,7 +348,10 @@ def current_form(spec: object) -> object:
         return spec
     if isinstance(spec.get("widgets"), list):
         # Version 1: its places before the widgets are read, so a widget it never placed is placed in today's rows.
-        widgets = [{**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in spec["widgets"]]
+        widgets = [
+            {**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w
+            for w in spec["widgets"]
+        ]
         return to_native(upgrade({**spec, "widgets": widgets}))
     working = upgrade(spec)
     for definition in ((working.get("layout") or {}).get("layoutDefinitions") or {}).values():

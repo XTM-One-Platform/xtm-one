@@ -73,7 +73,20 @@ MAX_INFRA = 40
 MAX_RUN_LINES = 600
 #: Directories never looked into: what a build or an install writes.
 SKIP_DIRS = frozenset(
-    {"node_modules", ".venv", "venv", ".tox", "target", "dist", "build", ".git", ".xtm", "__pycache__", "vendor", ".yarn"}
+    {
+        "node_modules",
+        ".venv",
+        "venv",
+        ".tox",
+        "target",
+        "dist",
+        "build",
+        ".git",
+        ".xtm",
+        "__pycache__",
+        "vendor",
+        ".yarn",
+    }
 )
 WORKFLOWS_DIR = ".github/workflows"
 #: A CircleCI configuration: its jobs' ``run`` steps are read like a workflow's (a repository CI'd on CircleCI).
@@ -219,7 +232,7 @@ exit $status
 #: pins what the branch may have moved, and resolution fails. The requirements files of the project
 #: (the directory above its test requirements) are rewritten in place for the run and restored from
 #: the throwaway repository after it; a directory the checkout does not hold is left as written.
-LOCAL_REQUIREMENTS_SCRIPT = r'''import pathlib, re, sys
+LOCAL_REQUIREMENTS_SCRIPT = r"""import pathlib, re, sys
 root = pathlib.Path(sys.argv[1]).parent
 line = re.compile(r"^(\s*[A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?)\s*@\s*git\+\S*#subdirectory=([\w][\w./-]*)\S*", re.M)
 def local(m):
@@ -233,7 +246,7 @@ for path in sorted(root.rglob("*requirements*.txt")):
     if new != text:
         path.write_text(new, encoding="utf-8")
         print(f"xtm-one: {path} installs the checkout's own packages")
-'''
+"""
 #: The Python interpreters (``major.minor``) an image key carries, the default first: a check of a
 #: project that declares another one (:func:`_python_version`) runs on it when the image has it.
 IMAGE_PYTHONS: dict[str, tuple[str, ...]] = {"toolchain-python": ("3.14", "3.12"), "toolchain-dbt": ("3.14", "3.12")}
@@ -336,7 +349,9 @@ def candidates(paths: Iterable[str]) -> list[str]:
     picked = []
     for path in paths:
         name = posixpath.basename(path)
-        manifest = (name in CONTENT_FILES or _COMPOSE.match(name)) and path.count("/") <= MAX_DEPTH and not _skipped(path)
+        manifest = (
+            (name in CONTENT_FILES or _COMPOSE.match(name)) and path.count("/") <= MAX_DEPTH and not _skipped(path)
+        )
         if _is_ci_config(path) or manifest:
             picked.append(path)
     picked.sort(key=lambda p: (not _is_ci_config(p), p.count("/"), p))
@@ -1425,7 +1440,11 @@ class _Collector:
         if key in self.found or len(self.found) >= MAX_CHECKS or not argv:
             return False
         name = f"{stack}-{kind}" if not directory else f"{directory}:{stack}-{kind}"
-        if kind == "install" and posixpath.basename(argv[0]) == "pnpm" and not any("strict-dep-builds" in a for a in argv):
+        if (
+            kind == "install"
+            and posixpath.basename(argv[0]) == "pnpm"
+            and not any("strict-dep-builds" in a for a in argv)
+        ):
             # A workflow's own `pnpm install` too: the CI runner it was written for does not fail on it.
             argv = [*argv, _PNPM_LENIENT_BUILDS]
         argv, defaults = _split_tree_target(kind, argv)
@@ -1577,7 +1596,6 @@ def classify(tokens: list[str]) -> tuple[str, str] | None:
     if tool == "make" and words and words[0] in _MAKE_KINDS:
         return ("make", _MAKE_KINDS[words[0]])
     return None
-
 
 
 def _run_lines(script: str) -> list[str]:
@@ -1982,7 +2000,19 @@ _SETUP_PYTHON = re.compile(r"(^|/)(setup-python|setup-uv)@")
 _TOOL_KINDS = ("lint", "format", "types")
 #: ``pip install`` options that take a value: the value is not a package.
 _PIP_VALUE_OPTIONS = frozenset(
-    {"-c", "--constraint", "-i", "--index-url", "--extra-index-url", "-p", "--python", "--target", "--prefix", "-f", "--find-links"}
+    {
+        "-c",
+        "--constraint",
+        "-i",
+        "--index-url",
+        "--extra-index-url",
+        "-p",
+        "--python",
+        "--target",
+        "--prefix",
+        "-f",
+        "--find-links",
+    }
 )
 
 
@@ -2123,7 +2153,9 @@ def _pick_python(available: tuple[str, ...], exact: str, specifier: str) -> str:
         return exact if exact in available[1:] else ""
     if not specifier or _satisfies(available[0], specifier):
         return ""
-    fitting = sorted((v for v in available[1:] if _satisfies(v, specifier)), key=lambda v: tuple(int(p) for p in v.split(".")))
+    fitting = sorted(
+        (v for v in available[1:] if _satisfies(v, specifier)), key=lambda v: tuple(int(p) for p in v.split("."))
+    )
     return fitting[-1] if fitting else ""
 
 
@@ -2144,7 +2176,10 @@ def _apply_pythons(collector: _Collector) -> None:
             continue
         exact, specifier = collector.pythons.get(key, ""), ""
         if not exact:
-            declared = next((collector.project_pythons[a] for a in _ancestors(directory) if a in collector.project_pythons), ("", ""))
+            declared = next(
+                (collector.project_pythons[a] for a in _ancestors(directory) if a in collector.project_pythons),
+                ("", ""),
+            )
             exact, specifier = declared
         if not exact and not specifier and collector.workflow_pythons:
             exact = collector.workflow_pythons[0]
@@ -2158,7 +2193,9 @@ def _apply_pythons(collector: _Collector) -> None:
 # -- manifests -----------------------------------------------------------------
 
 
-def _node_manager(directory: str, manifest: dict, paths: frozenset[str], files: Mapping[str, bytes]) -> tuple[str, bool, str | None]:
+def _node_manager(
+    directory: str, manifest: dict, paths: frozenset[str], files: Mapping[str, bytes]
+) -> tuple[str, bool, str | None]:
     """(manager, whether yarn is Berry, the directory holding the lock file or ``None``)."""
     declared = ""
     lock_dir: str | None = None
@@ -2176,7 +2213,8 @@ def _node_manager(directory: str, manifest: dict, paths: frozenset[str], files: 
     manager = manager if manager in ("yarn", "pnpm", "npm") else "npm"
     major = re.match(r"^yarn@(\d+)", declared)
     berry = manager == "yarn" and (
-        (major is not None and int(major.group(1)) >= 2) or (lock_dir is not None and _join(lock_dir, ".yarnrc.yml") in paths)
+        (major is not None and int(major.group(1)) >= 2)
+        or (lock_dir is not None and _join(lock_dir, ".yarnrc.yml") in paths)
     )
     return manager, berry, lock_dir
 
@@ -2266,18 +2304,24 @@ def _node(collector: _Collector, paths: frozenset[str], files: Mapping[str, byte
         manifest = _json(files[path])
         directory = posixpath.dirname(path)
         manager, berry, lock_dir = _node_manager(directory, manifest, paths, files)
-        if lock_dir == directory or (lock_dir is None and not any(_join(a, "package.json") in paths for a in _ancestors(directory)[1:])):
+        if lock_dir == directory or (
+            lock_dir is None and not any(_join(a, "package.json") in paths for a in _ancestors(directory)[1:])
+        ):
             if manager == "yarn":
                 install = ["yarn", "install", "--immutable"] if berry else ["yarn", "install", "--frozen-lockfile"]
             elif manager == "pnpm":
                 install = ["pnpm", "install", "--frozen-lockfile"]
             else:
                 install = ["npm", "ci"] if lock_dir is not None else ["npm", "install"]
-            collector.add(directory, "node", "install", install, f"{path} ({manager}{' lock' if lock_dir is not None else ''})")
+            collector.add(
+                directory, "node", "install", install, f"{path} ({manager}{' lock' if lock_dir is not None else ''})"
+            )
         scripts = manifest.get("scripts") if isinstance(manifest.get("scripts"), dict) else {}
         used: set[str] = set()
         for kind, names in _NODE_SCRIPTS:
-            script = next((n for n in names if isinstance(scripts.get(n), str) and "no test specified" not in scripts[n]), "")
+            script = next(
+                (n for n in names if isinstance(scripts.get(n), str) and "no test specified" not in scripts[n]), ""
+            )
             if kind == "unit" and script == "test":
                 script = _unit_script(_mapping(scripts)) or script
             if script:
@@ -2637,7 +2681,9 @@ def _mapping(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _node_named_scripts(collector: _Collector, directory: str, path: str, manager: str, scripts: dict, used: set[str]) -> None:
+def _node_named_scripts(
+    collector: _Collector, directory: str, path: str, manager: str, scripts: dict, used: set[str]
+) -> None:
     """The namespaced or hyphenated generator and gate scripts of a manifest (:data:`_NODE_SCRIPT_VERBS`), one check each.
 
     A script that runs a code generator (:data:`_NODE_CODEGEN`) is one too, namespaced or not.
@@ -2647,7 +2693,9 @@ def _node_named_scripts(collector: _Collector, directory: str, path: str, manage
     of their directory like any other node check.
     """
     # A script a workflow line or a kind already runs from this directory is not offered twice.
-    used = used | {w for (d, s, _k), spec in collector.found.items() if d == directory and s == "node" for w in spec.argv}
+    used = used | {
+        w for (d, s, _k), spec in collector.found.items() if d == directory and s == "node" for w in spec.argv
+    }
     for script in sorted(scripts):
         body = scripts[script]
         lowered = script.lower()
@@ -2678,7 +2726,11 @@ def _python(collector: _Collector, paths: frozenset[str], files: Mapping[str, by
     dirs = set()
     for path in paths:
         name = posixpath.basename(path)
-        if (name in ("pyproject.toml", "setup.py", "setup.cfg") or _REQUIREMENTS.match(name)) and path.count("/") <= MAX_DEPTH and not _skipped(path):
+        if (
+            (name in ("pyproject.toml", "setup.py", "setup.cfg") or _REQUIREMENTS.match(name))
+            and path.count("/") <= MAX_DEPTH
+            and not _skipped(path)
+        ):
             dirs.add(posixpath.dirname(path))
     for directory in sorted(dirs):
         project = _toml(files.get(_join(directory, "pyproject.toml")))
@@ -2689,7 +2741,10 @@ def _python(collector: _Collector, paths: frozenset[str], files: Mapping[str, by
         pinned = _minor(next(iter(_text(files.get(_join(directory, ".python-version"))).split()), ""))
         requires = _dig(project, "project", "requires-python")
         if pinned or isinstance(requires, str):
-            collector.project_pythons[directory] = (pinned, requires if isinstance(requires, str) and not pinned else "")
+            collector.project_pythons[directory] = (
+                pinned,
+                requires if isinstance(requires, str) and not pinned else "",
+            )
         if any(_has(paths, a, "uv.lock") for a in above):
             prefix, install = ["uv", "run"], ["uv", "sync", "--locked"]
         elif _has(paths, directory, "poetry.lock") or "poetry" in tool:
@@ -2700,7 +2755,9 @@ def _python(collector: _Collector, paths: frozenset[str], files: Mapping[str, by
         else:
             prefix = []
             requirements = sorted(
-                posixpath.basename(p) for p in paths if posixpath.dirname(p) == directory and _REQUIREMENTS.match(posixpath.basename(p))
+                posixpath.basename(p)
+                for p in paths
+                if posixpath.dirname(p) == directory and _REQUIREMENTS.match(posixpath.basename(p))
             )
             if requirements:
                 install = ["python", "-m", "pip", "install"] + [arg for r in requirements for arg in ("-r", r)]
@@ -2720,7 +2777,11 @@ def _python(collector: _Collector, paths: frozenset[str], files: Mapping[str, by
         elif _has(paths, directory, ".flake8", "tox.ini") or "[flake8]" in setup_cfg:
             collector.add(directory, "python", "lint", [*prefix, "flake8", "."], f"{source} (flake8)")
         if "mypy" in tool or _has(paths, directory, "mypy.ini", ".mypy.ini") or "[mypy" in setup_cfg:
-            argv = [*prefix, "mypy"] if isinstance(tool.get("mypy"), dict) and tool["mypy"].get("files") else [*prefix, "mypy", "."]
+            argv = (
+                [*prefix, "mypy"]
+                if isinstance(tool.get("mypy"), dict) and tool["mypy"].get("files")
+                else [*prefix, "mypy", "."]
+            )
             collector.add(directory, "python", "types", argv, f"{source} (mypy)")
         tests = any(p.startswith((_join(directory, "tests/"), _join(directory, "test/"))) for p in paths)
         if tests or "pytest" in tool or _has(paths, directory, "pytest.ini", "conftest.py"):
@@ -2753,7 +2814,11 @@ def _poetry_extras(project: dict[str, Any]) -> bool:
 
 def _roots(paths: Iterable[str], names: tuple[str, ...]) -> list[str]:
     """Directories holding one of *names* with no such file above them (a multi-module build's root)."""
-    dirs = {posixpath.dirname(p) for p in paths if posixpath.basename(p) in names and p.count("/") <= MAX_DEPTH and not _skipped(p)}
+    dirs = {
+        posixpath.dirname(p)
+        for p in paths
+        if posixpath.basename(p) in names and p.count("/") <= MAX_DEPTH and not _skipped(p)
+    }
     return sorted(d for d in dirs if not any(a in dirs for a in _ancestors(d)[1:]))
 
 
@@ -2853,7 +2918,9 @@ def _dbt(collector: _Collector, paths: frozenset[str]) -> None:
         source = _join(directory, "dbt_project.yml")
         if _has(paths, directory, "packages.yml", "dependencies.yml"):
             collector.add(directory, "dbt", "install", ["dbt", "deps"], source)
-        collector.add(directory, "dbt", "parse", ["dbt", "parse"], f"{source} (needs a profile: profiles.yml or DBT_PROFILES_DIR)")
+        collector.add(
+            directory, "dbt", "parse", ["dbt", "parse"], f"{source} (needs a profile: profiles.yml or DBT_PROFILES_DIR)"
+        )
         if any(_has(paths, a, ".sqlfluff") for a in _ancestors(directory)):
             collector.add(directory, "dbt", "lint", ["sqlfluff", "lint", "."], f"{source} (sqlfluff)")
 
@@ -2880,7 +2947,9 @@ def _make(collector: _Collector, files: Mapping[str, bytes]) -> None:
             if match and match.group(1) in _MAKE_KINDS and match.group(1) not in targets:
                 targets.append(match.group(1))
         for target in targets:
-            collector.add(directory, "make", _MAKE_KINDS[target], ["make", target], f"{path} target {target}", runs_on=stack)
+            collector.add(
+                directory, "make", _MAKE_KINDS[target], ["make", target], f"{path} target {target}", runs_on=stack
+            )
 
 
 def _script_tests(collector: _Collector, paths: frozenset[str]) -> None:
@@ -2892,7 +2961,9 @@ def _script_tests(collector: _Collector, paths: frozenset[str]) -> None:
     for script, source in sorted(collector.scripts.items()):
         if script not in paths:
             continue
-        for requirements in sorted(p for p in paths if _TEST_REQUIREMENTS.match(posixpath.basename(p)) and not _skipped(p)):
+        for requirements in sorted(
+            p for p in paths if _TEST_REQUIREMENTS.match(posixpath.basename(p)) and not _skipped(p)
+        ):
             directory = posixpath.dirname(requirements)
             key = (directory, "python", "test")
             if not directory or key in collector.found or len(collector.found) >= MAX_CHECKS:

@@ -37,7 +37,9 @@ BAR_ROWS = 30
 CROSSFADE = 0.5
 
 
-def _take(*, fps: int = 60, sparse: list | None = None, seconds: float = 8.0, click_at: float = 5.5) -> timeline.TakeMedia:
+def _take(
+    *, fps: int = 60, sparse: list | None = None, seconds: float = 8.0, click_at: float = 5.5
+) -> timeline.TakeMedia:
     """A recording of one page: a click on a small element near its middle *click_at* seconds in, which the automatic
     camera moves in on; *sparse* the stretches it painted under its rate (``capture_rate.sparse_spans``)."""
     box = {"x": 700, "y": 400, "w": 200, "h": 100}
@@ -71,7 +73,14 @@ def _planned(take: timeline.TakeMedia, *, speed: float = 1.0) -> tuple[object, o
         "title": "Zoom out",
         "freestyle": True,
         "scenes": [
-            {"id": "a", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}, "speed": speed, "camera": camera},
+            {
+                "id": "a",
+                "type": "recording",
+                "take_id": TAKE,
+                "idle": {"mode": "off"},
+                "speed": speed,
+                "camera": camera,
+            },
             {
                 "id": "b",
                 "type": "recording",
@@ -277,7 +286,9 @@ def test_a_plan_whose_camera_moves_under_the_crossfade_is_a_doubled_ui():
 
     doubled = doubled_ui.doubled_under_transition(first, second)
     fade_from = float(second["start"]) - float(first["start"])
-    assert doubled and all(fade_from - 1e-3 <= at <= float(first["end"]) - float(first["start"]) + 1e-3 for at in doubled)
+    assert doubled and all(
+        fade_from - 1e-3 <= at <= float(first["end"]) - float(first["start"]) + 1e-3 for at in doubled
+    )
     # A cut blends nothing.
     assert doubled_ui.doubled_under_transition(first, {**second, "transition_in": {"type": "cut", "duration": 0}}) == []
 

@@ -80,7 +80,17 @@ def _events(**click) -> list[dict]:
     canvases = [["canvas#graph", list(CANVAS)]]
     return [
         {"step": 0, "action": "wait", "t0": 0.0, "ta": 0.0, "t1": 1.0, "ok": True, "canvases": canvases},
-        {"step": 1, "action": "click", "label": "Layered layout", "t0": 1.0, "ta": 1.0, "t1": 2.7, "ok": True, "canvases": canvases, **click},
+        {
+            "step": 1,
+            "action": "click",
+            "label": "Layered layout",
+            "t0": 1.0,
+            "ta": 1.0,
+            "t1": 2.7,
+            "ok": True,
+            "canvases": canvases,
+            **click,
+        },
         {"step": 2, "action": "wait", "t0": 2.7, "ta": 2.7, "t1": 3.2, "ok": True, "canvases": canvases},
     ]
 
@@ -99,14 +109,24 @@ def test_a_transition_painted_at_8_fps_is_composited_from_its_copies_at_30(tmp_p
     frames = _frames(tmp_path, PAINTED)
     events = _events()
     done = canvas_alone.composite(
-        frames, _copies(tmp_path, COPIED), events, fps=30, pixel_ratio=RATIO, workdir=str(tmp_path), offsets={n: 0.0 for _t, n in frames}
+        frames,
+        _copies(tmp_path, COPIED),
+        events,
+        fps=30,
+        pixel_ratio=RATIO,
+        workdir=str(tmp_path),
+        offsets={n: 0.0 for _t, n in frames},
     )
 
     [run] = done.runs
     assert run["composited"] is True and run["step"] == 1 and run["canvas"] == "canvas#graph"
     # No copy skipped: said as 0 and [] all the same, the record keeps one shape (#10970, retest c3a8b4a6).
     assert (run["skipped"], run["skipped_windows"]) == (0, [])
-    assert run["copies"] == 46 and run["fps"] == pytest.approx(30.0, abs=0.5) and run["painted"] == pytest.approx(8.0, abs=0.1)
+    assert (
+        run["copies"] == 46
+        and run["fps"] == pytest.approx(30.0, abs=0.5)
+        and run["painted"] == pytest.approx(8.0, abs=0.1)
+    )
     composited = [(t, name) for t, name in done.frames if name.startswith(capture_rate.COMPOSITED_PREFIX)]
     assert len(composited) == 46
     # The frames painted over the run's span stand behind its copies; those at rest about it are kept.
@@ -127,7 +147,13 @@ def test_a_transition_painted_at_8_fps_is_composited_from_its_copies_at_30(tmp_p
 
     # Measured on the frames composited: the transition moved at the copies' rate, captured alone, and nothing steps.
     captured = capture_rate.measure(
-        done.frames, events, duration=3.2, fps=30, workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH, painted=done.frames
+        done.frames,
+        events,
+        duration=3.2,
+        fps=30,
+        workdir=str(tmp_path),
+        viewport_width=VIEWPORT_WIDTH,
+        painted=done.frames,
     )
     [moved] = events[1]["canvas_motion"]
     assert moved["alone"] is True and moved["fps"] >= 25, moved
@@ -136,7 +162,9 @@ def test_a_transition_painted_at_8_fps_is_composited_from_its_copies_at_30(tmp_p
     # The second wholly inside the move kept a frame of the take's rate each instant.
     assert captured["rates"][1] >= 25, captured["rates"]
     [note] = canvas_alone.notes(done.runs)
-    assert note.startswith("Captured alone where the screencast fell short (software GL): canvas#graph at step 1 (1.5 s")
+    assert note.startswith(
+        "Captured alone where the screencast fell short (software GL): canvas#graph at step 1 (1.5 s"
+    )
 
 
 def test_the_same_transition_left_at_8_fps_is_stepping_motion_at_its_step(tmp_path):
@@ -167,7 +195,9 @@ def test_the_same_transition_left_at_8_fps_is_stepping_motion_at_its_step(tmp_pa
 
 def test_a_transition_the_screencast_painted_at_its_rate_keeps_its_frames(tmp_path):
     frames = _frames(tmp_path, [0.3, *(1.0 + k / 30 for k in range(46)), 2.6])
-    done = canvas_alone.composite(frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
+    done = canvas_alone.composite(
+        frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)
+    )
     [run] = done.runs
     assert (run["composited"], run["why"]) == (False, canvas_alone.PAINTED_AT_RATE)
     # A run kept as painted, with its why, says its zero skips too (#10970, retest c3a8b4a6).
@@ -185,7 +215,9 @@ def test_frames_handed_over_at_the_take_rate_that_moved_the_canvas_on_one_of_two
         shown = t if t < 1.0 or t > 2.5 else 1.0 + (int((t - 1.0) * 15 + 1e-6)) / 15
         Image.fromarray(_painted(shown)).save(tmp_path / name, quality=92)
         frames.append((round(t, 4), name))
-    done = canvas_alone.composite(frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
+    done = canvas_alone.composite(
+        frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)
+    )
     [run] = done.runs
     assert run["painted"] == pytest.approx(30.0, abs=1.0) and run["moved"] < 20, run
     assert run["composited"] is True, run
@@ -197,7 +229,9 @@ def test_copies_unlike_what_the_browser_painted_are_never_composited(tmp_path):
     copies = _copies(tmp_path, COPIED, blank=True)
     done = canvas_alone.composite(frames, copies, _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
     [run] = done.runs
-    assert run["composited"] is False and run["why"].startswith("its copies differ from what the browser painted ("), run
+    assert run["composited"] is False and run["why"].startswith("its copies differ from what the browser painted ("), (
+        run
+    )
     assert done.frames == frames
     words = canvas_alone.capture_words({"alone": {"runs": done.runs}})
     assert words.startswith("canvas transitions captured alone: 0 composited, 1 kept as painted (its copies differ")
@@ -214,7 +248,9 @@ def test_a_first_frame_at_rest_not_yet_presented_does_not_refuse_the_run(tmp_pat
         shown = 1.9 if abs(t - 2.6) < 1e-6 else t
         Image.fromarray(_painted(shown)).save(tmp_path / name, quality=92)
         frames.append((round(t, 4), name))
-    done = canvas_alone.composite(frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
+    done = canvas_alone.composite(
+        frames, _copies(tmp_path, COPIED), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)
+    )
     [run] = done.runs
     assert run["composited"] is True, run
     after = [entry for entry in run["checked"] if entry["side"] == "after"]
@@ -223,7 +259,9 @@ def test_a_first_frame_at_rest_not_yet_presented_does_not_refuse_the_run(tmp_pat
 
 def test_a_refused_run_says_which_side_and_how_far_apart(tmp_path):
     frames = _frames(tmp_path, PAINTED)
-    done = canvas_alone.composite(frames, _copies(tmp_path, COPIED, blank=True), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
+    done = canvas_alone.composite(
+        frames, _copies(tmp_path, COPIED, blank=True), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)
+    )
     [run] = done.runs
     assert "its last copy against the frame painted" in run["why"] and " s after it)" in run["why"], run
     assert {entry["side"] for entry in run["checked"]} >= {"after"}
@@ -232,7 +270,9 @@ def test_a_refused_run_says_which_side_and_how_far_apart(tmp_path):
 
 def test_a_run_with_nothing_painted_at_rest_about_it_is_never_composited(tmp_path):
     frames = _frames(tmp_path, [1.0 + k / 8 for k in range(12)])
-    done = canvas_alone.composite(frames, _copies(tmp_path, COPIED[1:]), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path))
+    done = canvas_alone.composite(
+        frames, _copies(tmp_path, COPIED[1:]), _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)
+    )
     assert [(run["composited"], run["why"]) for run in done.runs] == [(False, canvas_alone.UNCHECKED)]
     assert done.frames == frames
 
@@ -244,13 +284,21 @@ def test_copies_made_while_a_step_scrolled_belong_to_no_run(tmp_path):
     [run] = canvas_alone.alone_runs(copies, _events())
     assert (run.start, len(run.copies)) == (1.0, 46)
     # A canvas moved or resized starts another run; a single copy at rest is none.
-    moved = [*copies[:20], *(canvas_alone.AloneFrame(c.t, c.surface, c.canvas, (101.5, 50.0, 500.0, 300.0), c.over, c.file) for c in copies[20:])]
+    moved = [
+        *copies[:20],
+        *(
+            canvas_alone.AloneFrame(c.t, c.surface, c.canvas, (101.5, 50.0, 500.0, 300.0), c.over, c.file)
+            for c in copies[20:]
+        ),
+    ]
     assert [len(r.copies) for r in canvas_alone.alone_runs(moved, _events())] == [19, 27]
 
 
 def test_a_canvas_copied_at_rest_composites_nothing_and_both_backends_copy(tmp_path):
     frames = _frames(tmp_path, PAINTED)
-    assert canvas_alone.composite(frames, [], _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)).frames == frames
+    assert (
+        canvas_alone.composite(frames, [], _events(), fps=30, pixel_ratio=RATIO, workdir=str(tmp_path)).frames == frames
+    )
     # Software GL and GPU GL both copy their canvases alone; a take recorded before says nothing.
     assert capture_rate.GlBackend(capture_rate.SOFTWARE_GL_ARGS, gpu=False).alone is True
     assert capture_rate.GlBackend(capture_rate.GPU_GL_ARGS, gpu=True).alone is True
@@ -304,7 +352,10 @@ async def test_the_recorder_drains_the_page_s_copies_on_the_screencast_s_clock(t
         "copies": 2,
         "off": "the page refused its encoder: blocked by worker-src",
     }
-    assert canvas_alone.capture_words({"alone": kept}) == "canvases not captured alone (the page refused its encoder: blocked by worker-src)"
+    assert (
+        canvas_alone.capture_words({"alone": kept})
+        == "canvases not captured alone (the page refused its encoder: blocked by worker-src)"
+    )
     assert "its canvases not captured alone" in capture_rate.software_words({"gl": {"gpu": False}, "alone": kept})
 
 
@@ -316,12 +367,28 @@ def test_the_page_script_copies_at_the_take_s_rate_and_encodes_off_its_thread():
 
 
 TAKE = "00000000-0000-0000-0000-000000006761"
-STEPPING = {"t": [1.0, 2.5], "frames": 46, "synthesised": 34, "share": 0.739, "fps": 30, "step": 1, "canvas": "canvas#graph"}
+STEPPING = {
+    "t": [1.0, 2.5],
+    "frames": 46,
+    "synthesised": 34,
+    "share": 0.739,
+    "fps": 30,
+    "step": 1,
+    "canvas": "canvas#graph",
+}
 
 
 def _take(*, software: bool) -> timeline.TakeMedia:
     events = [
-        {"step": 0, "action": "click", "t0": 0.5, "ta": 1.0, "t1": 1.1, "ok": True, "box": {"x": 100, "y": 100, "w": 80, "h": 30}},
+        {
+            "step": 0,
+            "action": "click",
+            "t0": 0.5,
+            "ta": 1.0,
+            "t1": 1.1,
+            "ok": True,
+            "box": {"x": 100, "y": 100, "w": 80, "h": 30},
+        },
         {"step": 1, "action": "wait", "t0": 1.2, "ta": 1.2, "t1": 3.6, "ok": True},
         {"step": 2, "action": "wait", "t0": 3.6, "ta": 3.6, "t1": 7.2, "ok": True},
     ]
@@ -362,7 +429,10 @@ def test_a_scene_playing_stepping_motion_has_the_finding_naming_its_step(softwar
     assert ("or record it at fps 30 (fps_fallback: fps)" in stepping.message) is software
     # The stretch said stepping is never said low as well; the other low stretch still is.
     [low] = [f for f in found if f.kind == "take_capture_rate"]
-    assert "low capture rate at step 2 (12 fps for 1.2 s" in low.message and "low capture rate at step 1" not in low.message
+    assert (
+        "low capture rate at step 2 (12 fps for 1.2 s" in low.message
+        and "low capture rate at step 1" not in low.message
+    )
 
 
 def test_a_scene_trimmed_past_the_stretch_has_no_stepping_finding():
@@ -384,5 +454,7 @@ def test_a_stretch_whose_canvas_was_not_composited_says_why():
 def test_record_browser_demo_says_which_gl_each_worker_shape_draws_with():
     description = {d.name: d for d in tool._definitions(["high"])}["record_browser_demo"].description
     assert "a GPU worker (its Chromium finds a GPU) draws them on it" in description
-    assert "a CPU worker draws them on SwiftShader and also captures each canvas alone at reduced quality" in description
+    assert (
+        "a CPU worker draws them on SwiftShader and also captures each canvas alone at reduced quality" in description
+    )
     assert "'stepping motion'" in description

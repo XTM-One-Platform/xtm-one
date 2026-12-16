@@ -158,8 +158,6 @@ def test_response_reports_such_a_skill_as_exportable():
 
 
 def test_response_keeps_the_warning_when_the_properties_cannot_fill_the_gap():
-    response = agent_skills_mod._to_response(
-        _skill(name="日本語", description=None), can_manage=False
-    )
+    response = agent_skills_mod._to_response(_skill(name="日本語", description=None), can_manage=False)
     assert response.package_exportable is False
     assert len(response.frontmatter_warnings) == 2

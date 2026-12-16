@@ -97,11 +97,8 @@ def general_assistant_turn_tools(
     if is_admin:
         return list(builtin_tool_ids)
     kept = GROUP_MANAGER_GA_BUILTIN_TOOL_IDS if is_group_manager else frozenset()
-    return [
-        tool_id
-        for tool_id in builtin_tool_ids
-        if tool_id not in ADMIN_ONLY_GA_BUILTIN_TOOL_IDS or tool_id in kept
-    ]
+    return [tool_id for tool_id in builtin_tool_ids if tool_id not in ADMIN_ONLY_GA_BUILTIN_TOOL_IDS or tool_id in kept]
+
 
 # Every built-in group ``services/general_chat.py`` wires for the General
 # Assistant. The agent-scoped groups (coordination, observability) are absent
@@ -144,6 +141,7 @@ def general_assistant_handover_type(value: object) -> str:
     if isinstance(value, str) and value in GENERAL_ASSISTANT_HANDOVER_TYPES:
         return value
     return "delegate"
+
 
 # Platform-wide default for max agentic loop iterations — used by chat (the
 # General Assistant and the per-agent fallback for agents without their own
@@ -278,9 +276,7 @@ DEFAULT_HANDOVER_PROMPT = (
 class GeneralAssistantConfig(Base):
     __tablename__ = "general_assistant_config"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # LLM model for the general assistant's own chat (admin-configured)
     llm_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -289,17 +285,13 @@ class GeneralAssistantConfig(Base):
     # configs, so without this the owner is guessed newest-row-first. No
     # FK: a dangling id is logged and falls back to ``llm_provider``, and
     # ON DELETE SET NULL would erase that evidence.
-    llm_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    llm_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Optional link to a specific Agent that acts as the General Assistant.
     # When set, the GA chat routes to this agent — model, persona, tools, and
     # all bindings are inherited from the linked agent.  The rest of the GA
     # config fields are ignored (but preserved for fallback if the link is removed).
-    linked_agent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True, default=None
-    )
+    linked_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, default=None)
 
     # Whether an administrator chose ``linked_agent_id``. NULL means
     # both "never configured" and "an admin chose no agent"; this tells them
@@ -347,27 +339,19 @@ class GeneralAssistantConfig(Base):
     )
 
     # System prompt (admin-editable; users cannot override)
-    system_prompt: Mapped[str] = mapped_column(
-        Text, nullable=False, default=default_system_prompt
-    )
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default=default_system_prompt)
 
     # --- Resource bindings (explicit, admin-managed) ---
     # Only company-managed resources should be bound here.
 
     # Knowledge base bindings: list of KnowledgeBase UUIDs for RAG
-    knowledge_base_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    knowledge_base_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # MCP server bindings: list of MCP server UUIDs
-    mcp_server_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    mcp_server_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Custom tool bindings: list of CustomTool UUIDs
-    custom_tool_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    custom_tool_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Built-in group ids enabled for the General Assistant, among
     # ``GENERAL_ASSISTANT_BUILTIN_GROUP_IDS``.
@@ -377,24 +361,18 @@ class GeneralAssistantConfig(Base):
     # ON for fresh Copilot installs; admins can edit the list at any time via
     # Settings → AI and models → General Assistant. The column-level default stays ``[]`` so
     # explicitly-cleared lists are honoured.
-    builtin_tool_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    builtin_tool_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Skill bindings: company-managed AgentSkill UUIDs, served as a
     # catalog with ``load_skill`` like an agent's. NULL = the built-in General
     # Assistant skills (``services/general_assistant_skills``), so a release's
     # new one reaches every assistant whose admin never chose; a list (even
     # empty) is the admin's choice.
-    skill_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    skill_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Integration bindings: maps provider keys → lists of Integration UUIDs
     # e.g. {"microsoft": ["550e8400-..."], "linkedin": ["660e8400-...", "770e8400-..."]}
-    integration_bindings: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    integration_bindings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # --- Channel availability ---
     # Which messaging channels can route conversations to the General Assistant.
@@ -405,9 +383,7 @@ class GeneralAssistantConfig(Base):
     # (settings.py) when the config row is first created, not here, so that
     # existing NULL rows keep their "all channels" semantics.
     # Valid values: "web", "slack", "teams", "whatsapp", "telegram".
-    available_channel_types: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    available_channel_types: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Unified channel/bot configuration — same structure as Agent.channel_config.
     # Maps channel type → config entry:
@@ -416,39 +392,29 @@ class GeneralAssistantConfig(Base):
     #               "publish_channels": [...], "allowed_tools": [...] | null }
     # When set, this supersedes available_channel_types for non-web channels.
     # NULL = no channel/bot configuration (legacy, uses available_channel_types).
-    channel_config: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    channel_config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # NOTE: disabled_integration_providers moved to PlatformSettings.
 
     # --- Handover configuration ---
     # List of company-managed Agent UUIDs the GA can hand over to (empty = no
     # handover). The settings API refuses to add any other agent.
-    handover_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    handover_agent_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Per-target handover type — maps agent UUID string → type, among
     # ``GENERAL_ASSISTANT_HANDOVER_TYPES``.
     # When a target agent has no entry, it defaults to "delegate".
-    handover_types: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    handover_types: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # Legacy: admin-editable prompt (no longer used — prompt is auto-generated
     # from handover_types).  Kept for backward compatibility.
-    handover_prompt: Mapped[str] = mapped_column(
-        Text, nullable=False, default=DEFAULT_HANDOVER_PROMPT
-    )
+    handover_prompt: Mapped[str] = mapped_column(Text, nullable=False, default=DEFAULT_HANDOVER_PROMPT)
 
     # NOTE: mcp_exposed_agent_ids, mcp_global_api_key_*, platform_name,
     # the platform logo, all AI adoption fields, enterprise_license, and
     # quota_config have moved to PlatformSettings.
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
