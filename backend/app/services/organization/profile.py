@@ -1421,10 +1421,25 @@ def contract_fields() -> tuple[tuple[str, str], ...]:
     return CONTRACT_FIELDS
 
 
+def reported_fields() -> tuple[tuple[str, str], ...]:
+    """The contract fields a missing value is reported for: :func:`contract_fields` without the domain categories.
+
+    The one registry of what "not filled" means (#5929): the inventory and CTEM
+    categories (``categories.DOMAIN_CATEGORIES``: ``software`` among them) live in
+    their own stores and tools since #5251 / #5331, so the profile JSON never holds
+    them and they are never the organization's missing context. Read by
+    :func:`missing_fields`, hence by the summary tail, the brief notice, the agent
+    reading, the profile API and the Settings box alike.
+    """
+    from app.services.organization.categories import DOMAIN_CATEGORIES
+
+    return tuple(field for field in contract_fields() if field[0] not in DOMAIN_CATEGORIES)
+
+
 def missing_fields(profile: OrganizationProfile) -> list[str]:
-    """The contract fields *profile* leaves empty, by path, in contract order (the identity alone in Copilot mode)."""
+    """The reported fields *profile* leaves empty, by path, in contract order (:func:`reported_fields`)."""
     missing: list[str] = []
-    for path, _label in contract_fields():
+    for path, _label in reported_fields():
         value = _value(profile, path)
         if value is None or value == "" or value == []:
             missing.append(path)
@@ -1912,14 +1927,14 @@ async def software_count(db: AsyncSession, row: OrganizationProfileRecord | None
 async def context_missing_fields(
     db: AsyncSession, organization_id: uuid.UUID | None = None
 ) -> tuple[OrganizationProfileRecord | None, list[str]]:
-    """``(latest version, missing_fields(software_profile(...)))`` without building the profile (#3164).
+    """``(latest version, the context fields the CTEM posture reads that are empty)`` (#3164).
 
-    The contract fields read neither the asset records nor the software rows
-    beyond whether one exists, so the posture's context state skips
-    :func:`hydrated_profile` (up to 5,000 records validated) and the software
-    matcher entries it rebuilt on every page load. Same answer: the PIR fields
-    are overlaid as :func:`hydrated_profile` does, and ``software`` is filled
-    when a Software entity with a product exists (what
+    :func:`missing_fields` plus ``software`` when the organization has none: the
+    posture's stages read the software inventory (``ctem_context_scoring``), which
+    is not an organization field any more (#5929), so only this read names it.
+    Read without building the profile: the PIR fields are overlaid as
+    :func:`hydrated_profile` does, and the software is held when the profile
+    carries a row or a Software entity with a product exists (what
     ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
     when no version is saved.
     """
@@ -1931,7 +1946,10 @@ async def context_missing_fields(
         return None, []
     profile = await overlay_profile(db, parse_profile(profile_json(row)))
     missing = missing_fields(profile)
-    if "software" in missing and row.organization_id is not None:
+    if profile.software:
+        return row, missing
+    held = None
+    if row.organization_id is not None:
         soft = OrganizationSoftware
         held = (
             await db.execute(
@@ -1943,8 +1961,8 @@ async def context_missing_fields(
                 .limit(1)
             )
         ).first()
-        if held is not None:
-            missing.remove("software")
+    if held is None:
+        missing = [path for path, _label in CONTRACT_FIELDS if path in {*missing, "software"}]
     return row, missing
 
 
@@ -2398,19 +2416,43 @@ def exposure_counts(profile: OrganizationProfile, asset_counts: dict[str, int] |
     }
 
 
+#: The filled parts :func:`exposure_line` announces that ``get_organization`` refuses (#5331, #5929): each in
+#: words with the domain tool that reads it, never a category name the tool would refuse.
+_DOMAIN_PART_READS: dict[str, tuple[str, str]] = {
+    "assets_exposure": ("assets", "search_assets"),
+    "asset_groups": ("asset groups", "list_asset_groups"),
+    "prioritization_policy": ("prioritization policy rules", "get_ctem_cases_settings"),
+}
+
+
 def exposure_line(profile: OrganizationProfile, asset_counts: dict[str, int] | None = None) -> str:
-    """One announcement line for the filled parts of #11543 (``""`` when none is): never their content."""
+    """One announcement line for the filled parts of #11543 (``""`` when none is): never their content.
+
+    A part ``get_organization`` lists is named with its category; an inventory or CTEM part
+    (``categories.DOMAIN_CATEGORIES``) in words with its domain tool (#5929), so the line never
+    sends an agent to a category the tool refuses.
+    """
     counts = {name: count for name, count in exposure_counts(profile, asset_counts).items() if count}
     if not counts:
         return ""
-    parts = ", ".join(f"{name} ({count})" for name, count in counts.items())
-    return f"Also filled, read by tool: {parts}; read one with get_organization(category=NAME)."
+    listed = [f"{name} ({count})" for name, count in counts.items() if name not in _DOMAIN_PART_READS]
+    domain = [
+        f"{_DOMAIN_PART_READS[name][0]} ({count}): {_DOMAIN_PART_READS[name][1]}"
+        for name, count in counts.items()
+        if name in _DOMAIN_PART_READS
+    ]
+    lines = []
+    if domain:
+        lines.append(f"Also filled, read with their own tools: {'; '.join(domain)}.")
+    if listed:
+        lines.append(f"Also filled: {', '.join(listed)}; read one with get_organization(category=NAME).")
+    return " ".join(lines)
 
 
 #: The scope of the "Fields not filled" line of :func:`render_for_agent` (#2968): it names the contract
 #: fields, so an empty category (address ranges, enterprise knowledge) is never read as filled.
 CATEGORY_SCOPE_NOTE = (
-    "This line covers the profile fields only, not the categories (assets, address ranges, enterprise "
+    "This line covers the profile fields only, not the categories (primary assets, PIRs, enterprise "
     'knowledge...): get_organization(category="*") lists their sizes, an empty one is not filled.'
 )
 
@@ -2436,7 +2478,7 @@ def render_for_agent(
 
     identity = identity_only()
     if row is None:
-        every = missing_for_run([path for path, _label in contract_fields()], ctem_work=ctem_work)
+        every = missing_for_run([path for path, _label in reported_fields()], ctem_work=ctem_work)
         labels = dict(CONTRACT_FIELDS)
         return (
             "No organization profile is saved yet. Every field is missing: "

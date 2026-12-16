@@ -269,6 +269,9 @@ def render_summary(
     index = "Categories:\n" + "\n".join(cats.index_line(category, count) for category, count in status)
     category_fields = {category.field for category in cats.CATEGORIES}
     labels = dict(CONTRACT_FIELDS)
+    # #5929: one list feeds the tail and the brief notice; ``missing_fields`` never names an inventory or
+    # CTEM category (``categories.DOMAIN_CATEGORIES``), so neither can. A category field it names is
+    # covered in the tail by the index's "not filled" line and the phrase below.
     run_missing = missing_for_run(missing_fields(profile), ctem_work=ctem_work)
     missing = [labels[path] for path in run_missing if path not in category_fields]
     # #2968: the categories the index marks not filled are covered by the tail too, in one fixed phrase

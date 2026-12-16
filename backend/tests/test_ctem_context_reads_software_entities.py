@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any, cast
 
 from app.api.v1 import ctem_metrics
 from app.services.organization import pirs as organization_pirs
@@ -80,9 +81,13 @@ async def test_no_saved_profile_reads_missing(monkeypatch):
     assert out["context"]["state"] == "missing"
 
 
-async def test_same_missing_fields_as_the_built_profile(monkeypatch):
-    """The read answers what missing_fields of the built profile answers (#3164)."""
+async def test_same_missing_fields_as_the_built_profile_plus_the_software(monkeypatch: Any) -> None:
+    """The read answers missing_fields of the built profile (#3164), plus the software the posture reads (#5929)."""
     raw = {"name": "Acme", "sector": "Finance", "regions": ["FR"], "software": []}
     _patch_profile(monkeypatch, raw)
     _row, missing = await oc.context_missing_fields(_FakeDb(has_software=False))
-    assert missing == oc.missing_fields(oc.parse_profile(raw))
+    assert "software" not in oc.missing_fields(oc.parse_profile(raw))
+    assert [path for path in missing if path != "software"] == oc.missing_fields(oc.parse_profile(raw))
+    assert "software" in missing
+    _row, held = await oc.context_missing_fields(cast(Any, _FakeDb(has_software=True)))
+    assert held == oc.missing_fields(oc.parse_profile(raw))
