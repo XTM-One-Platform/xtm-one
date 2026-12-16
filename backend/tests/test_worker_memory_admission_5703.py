@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#5703: the worker stops taking work above its memory soft limit and resumes below it, ramps its
-claims after a start, records its restarts, and the upgrade repair runs once per window off the pool.
+"""#5703: the worker reads its working set, ramps its claims after a start, records its restarts, and the
+upgrade repair runs once per window off the pool. The memory pause #5703 added is gone (#5738): the
+worker never stops claiming, see test_worker_never_pauses_5738.py.
 """
 
 from __future__ import annotations
@@ -23,35 +24,11 @@ def _cgroup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, limit: str | Non
     (tmp_path / "memory.current").write_text(str(current), encoding="utf-8")
     monkeypatch.setattr(worker_memory, "CGROUP_ROOT", tmp_path)
     monkeypatch.setattr(worker_memory, "_last_sample", (0.0, None))
-    monkeypatch.setattr(worker_memory, "_paused", False)
     monkeypatch.setattr(worker_memory, "SAMPLE_SECONDS", 0.0)
     return tmp_path
 
 
-def _use(root: Path, current: int) -> None:
-    (root / "memory.current").write_text(str(current), encoding="utf-8")
-
-
-def test_admission_stops_above_the_soft_limit_and_resumes_below_the_resume_threshold(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = _cgroup(tmp_path, monkeypatch, limit=str(2048 * MIB), current=1000 * MIB)
-    assert worker_memory.thresholds() == (2048 * MIB * 70 // 100, 2048 * MIB * 60 // 100)
-    assert worker_memory.admits() is True
-
-    _use(root, 1500 * MIB)  # 73 %: above 70 %
-    assert worker_memory.admits() is False
-    assert worker_memory.paused() is True
-
-    _use(root, 1300 * MIB)  # 63 %: below 70 % but above 60 %, still paused (no flapping)
-    assert worker_memory.admits() is False
-
-    _use(root, 1100 * MIB)  # 54 %: below 60 %, claims resume
-    assert worker_memory.admits() is True
-    assert worker_memory.paused() is False
-
-
-def test_reclaimable_page_cache_is_not_counted_against_the_thresholds(
+def test_reclaimable_page_cache_is_not_counted_in_the_working_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _cgroup(tmp_path, monkeypatch, limit=str(2048 * MIB), current=1800 * MIB)
@@ -60,10 +37,10 @@ def test_reclaimable_page_cache_is_not_counted_against_the_thresholds(
         encoding="utf-8",
     )
     assert worker_memory.used_bytes() == 1000 * MIB  # 88 % charged, 49 % working set
-    assert worker_memory.admits() is True
+    assert worker_memory.used_share() == pytest.approx(1000 / 2048)
 
     (root / "memory.stat").write_text(f"inactive_file {100 * MIB}\n", encoding="utf-8")
-    assert worker_memory.admits() is False  # 83 % working set: paused
+    assert worker_memory.used_bytes() == 1700 * MIB
 
 
 def test_cgroup_v1_working_set_subtracts_total_inactive_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -76,18 +53,10 @@ def test_cgroup_v1_working_set_subtracts_total_inactive_file(tmp_path: Path, mon
     assert worker_memory.used_bytes() == 900 * MIB
 
 
-def test_without_a_memory_limit_admission_never_pauses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_memory_limit_no_share_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _cgroup(tmp_path, monkeypatch, limit="max", current=50_000 * MIB)
     assert worker_memory.limit_bytes() is None
-    assert worker_memory.admits() is True
-
-
-def test_zero_disables_admission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.config import settings
-
-    _cgroup(tmp_path, monkeypatch, limit=str(2048 * MIB), current=2000 * MIB)
-    monkeypatch.setattr(settings, "worker_memory_soft_limit_percent", 0)
-    assert worker_memory.admits() is True
+    assert worker_memory.used_share() is None
 
 
 def test_claims_ramp_after_a_start(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,35 +81,11 @@ def test_claims_ramp_after_a_start(monkeypatch: pytest.MonkeyPatch) -> None:
     assert worker_memory.ramp_limit(20) == 20
 
 
-def test_the_reconciler_claims_through_admission_and_the_ramp() -> None:
+def test_the_reconciler_claims_through_the_ramp() -> None:
     from app.services import orchestration_reconciler
 
     source = inspect.getsource(orchestration_reconciler._run_cycle)
-    assert "worker_memory.ramp_limit(available) if worker_memory.admits() else 0" in source
-
-
-async def test_the_queue_takes_no_job_while_admission_is_paused(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core import queue as queue_mod
-
-    cls: Any = queue_mod._teardown_safe_queue_cls()
-    called: list[Any] = []
-
-    async def _super_dequeue(self: Any, *args: Any, **kwargs: Any) -> str:
-        called.append(args)
-        return "job"
-
-    base = cls.__mro__[1]
-    monkeypatch.setattr(base, "dequeue", _super_dequeue)
-    monkeypatch.setattr(queue_mod, "ADMISSION_PAUSE_SECONDS", 0.0)
-    instance: Any = object.__new__(cls)
-
-    monkeypatch.setattr(worker_memory, "admits", lambda: False)
-    assert await cls.dequeue(instance, 0) is None
-    assert called == []
-
-    monkeypatch.setattr(worker_memory, "admits", lambda: True)
-    assert await cls.dequeue(instance, 0) == "job"
-    assert called == [(0,)]
+    assert "available = worker_memory.ramp_limit(available)" in source
 
 
 class _Redis:

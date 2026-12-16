@@ -846,11 +846,6 @@ class Settings(BaseSettings):
     # --- Worker (SAQ) ---
     worker_concurrency: int = 20  # Max concurrent background jobs
     worker_job_timeout: int = 600  # Max seconds per job (10 min default)
-    # Memory admission (#5703): above this share (%) of the container's memory limit (read from the
-    # cgroup) the worker claims no new job or run, and resumes below WORKER_MEMORY_RESUME_PERCENT.
-    # Queued work waits, nothing is dropped. No limit readable (no cgroup limit): never pauses. 0 disables.
-    worker_memory_soft_limit_percent: int = 70
-    worker_memory_resume_percent: int = 60
     # Seconds after a worker start during which its claims ramp up from one slot to all (#5703),
     # so the runs a killed worker left are not resumed all at once. 0 disables the ramp.
     worker_claim_ramp_seconds: int = 120
