@@ -143,7 +143,7 @@ dependencies = [
   "scalar-fastapi==1.8.2",
 
   # Utilities
-  "pydantic[email]==2.13.4",
+  "pydantic[email]==2.14.4",
   "pydantic-settings==2.14.2",
   "python-dotenv==1.2.2",
   "json-repair==0.60.1",
