@@ -21194,6 +21194,7 @@
   "Not in the inventory": "No está en el inventario",
   "Several matches": "Varias coincidencias",
   "Other name": "Otro nombre",
+  "{previous}, {next}": "{previous}, {next}",
   "Product not seen on this asset": "Producto no visto en este activo",
   "Running version": "Versión en uso",
   "Search asset": "Buscar activo",
