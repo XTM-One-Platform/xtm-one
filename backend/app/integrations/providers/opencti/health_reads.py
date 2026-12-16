@@ -9,7 +9,9 @@ mutation, no action switch exists.
 * ``list_opencti_connector_states``: every connector with its active flag, type,
   last update and the messages waiting in its queue (root ``connectors``, MODULES).
 * ``list_opencti_feed_states``: RSS, CSV, JSON and TAXII feeds with their running
-  flag and last execution (roots ``ingestion*``, INGESTION).
+  flag, ingestion health (status, since when, failing checks) and last execution
+  with its status (roots ``ingestion*``, INGESTION), headed by the count of feeds
+  critical and degraded (xtm-one #5920, ``feed_health``).
 * ``list_opencti_playbook_states``: playbooks with their running flag and queued
   messages (root ``playbooks``, AUTOMATION).
 
@@ -67,6 +69,7 @@ from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
 
 from ._common import _client, _edges, _graphql
+from .feed_health import HEALTH_FIELDS, alert_header, health_text, is_health_field_error
 
 logger = logging.getLogger(__name__)
 
@@ -224,11 +227,10 @@ _TASK_LIMIT: Final = 50
 _TASK_ERRORS: Final = 3
 
 
-def _feed_query(root: str) -> str:
-    return (
-        f"query HealthFeeds($first: Int) {{ {root}(first: $first) {{ edges {{ node {{"
-        " id name uri ingestion_running last_execution_date } } } }"
-    )
+def _feed_query(root: str, *, health: bool = True) -> str:
+    """The feed listing of *root*; without *health*, the field set of an OpenCTI older than #5920's fields."""
+    fields = " id name uri ingestion_running last_execution_date" + (HEALTH_FIELDS if health else "")
+    return f"query HealthFeeds($first: Int) {{ {root}(first: $first) {{ edges {{ node {{{fields} }} }} }} }}"
 
 
 def _connector_line(node: dict) -> str:
@@ -243,12 +245,13 @@ def _connector_line(node: dict) -> str:
     return ", ".join(parts) + f" (id: {node.get('id') or '?'})"
 
 
-def _feed_line(kind: str, node: dict) -> str:
+def _feed_line(kind: str, node: dict[str, Any], *, reported: bool = True) -> str:
     state = "running" if node.get("ingestion_running") else "stopped"
+    status = node.get("last_execution_status")
+    last = f"last run {node.get('last_execution_date') or 'never'}" + (f" ({status})" if status else "")
     return (
-        f"- {kind} {node.get('name') or '?'} [{state}], last run "
-        f"{node.get('last_execution_date') or 'never'}, uri {node.get('uri') or 'none'}"
-        f" (id: {node.get('id') or '?'})"
+        f"- {kind} {node.get('name') or '?'} [{state}], {health_text(node, reported=reported)}, {last},"
+        f" uri {node.get('uri') or 'none'} (id: {node.get('id') or '?'})"
     )
 
 
@@ -363,8 +366,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
 
     async def list_opencti_feed_states() -> str:
         sections: list[str] = []
+        rated: list[dict[str, Any]] = []
         for kind, root in _FEED_ROOTS.items():
+            reported = True
             data, err = await _gql(_feed_query(root), {"first": _LIMIT})
+            if is_health_field_error(err):
+                # An OpenCTI without the ingestion health fields: the states still answer.
+                reported = False
+                data, err = await _gql(_feed_query(root, health=False), {"first": _LIMIT})
             if err:
                 if is_auth_failure_result(err):
                     # The credential is refused: no feed is readable (#4134).
@@ -375,8 +384,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             if not nodes:
                 sections.append(f"{kind} feeds: none")
                 continue
-            sections.append(f"{kind} feeds ({len(nodes)}):\n" + "\n".join(_feed_line(kind, n) for n in nodes))
-        return wrap_untrusted("\n".join(sections), "OpenCTI feeds")
+            rated.extend(nodes)
+            sections.append(
+                f"{kind} feeds ({len(nodes)}):\n" + "\n".join(_feed_line(kind, n, reported=reported) for n in nodes)
+            )
+        return wrap_untrusted("\n".join([alert_header(rated), *sections]), "OpenCTI feeds")
 
     async def list_opencti_playbook_states() -> str:
         data, err = await _gql(_PLAYBOOKS_QUERY, {"first": _LIMIT})
