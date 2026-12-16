@@ -72,22 +72,23 @@ function setApart(asset: CtemCaseAffectedAsset): boolean {
 const SECONDARY_HIDE_BELOW = "4xl" as const;
 
 /**
- * Asset and Running version from the same 4xl (896 px) table width: drawn whole on one line from
- * it (the paired half and the stacked card at 1728 and wider, UX r1 B2 on #2758), cut on one line
- * with the design-system tooltip below it (the stacked card at 1080), so a long FQDN or version
- * never scrolls the table sideways (UX r2 B4 on #2758). The DataTable box is the container.
- * A case paired with Running versions is never capped: pairVersionsAndAssets already bounds its
- * names and versions to what a 708 px half draws whole, so they also fit the stacked card.
- * The Asset cap is 11rem: at 14rem the fr and es headers (Open issues, Running version) pushed the
- * stacked table to 822 and 829 px in its 796 px box at 1080, cutting Sources (UX r1 B1 on #4344).
- * From 4xl the Asset cap is 26rem, not none: with Status and Version synced shown at 1728, an
- * 85-character host name drew Asset 504 px and pushed the es table to 1476 px in its 1444 px box
- * (fr 1446, ja 1460); at 28rem a member sighted by three sources still left es at 1447. 416 px
- * draws a 50-character FQDN whole (self-check on #4344, r2).
- * Whole class names, so Tailwind sees them.
+ * Running version from a 4xl (896 px) table width: drawn whole on one line from it (the paired half and the stacked
+ * card at 1728 and wider, UX r1 B2 on #2758), cut on one line with the design-system tooltip below it (the stacked card
+ * at 1080), so a long version never scrolls the table sideways (UX r2 B4 on #2758). The DataTable box is the container.
+ * A case paired with Running versions is never capped: pairVersionsAndAssets already bounds its versions to what a
+ * 708 px half draws whole. Whole class names, so Tailwind sees them.
  */
-const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-[26rem]";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
+/**
+ * Asset is the primary name column, so it takes the free width of the table (design standards s.3, #5911): the stacked
+ * card at 1728 gave about 500 px to the icon-only Sources column while Asset stayed at 88 px. Its cell is a block cut
+ * with its tooltip at the width the other columns leave, above a 9.5rem floor (a 20-character host name, as the case
+ * Findings table) from a 4xl card up; a 50-character FQDN draws whole at 1728. Below 4xl (the stacked card at 1080)
+ * the floor is off: held at 152 px it pushed the table past its 796 px box in es and fr with Other name (UX r1 B1 on
+ * #5916), so the name cuts with its tooltip instead and 1080 never scrolls sideways.
+ */
+const ASSET_NAME_CELL = "block";
+const ASSET_NAME_FLOOR = "@4xl:min-w-[9.5rem]";
 /**
  * The Other name cap (#5869): a short hostname fits, a longer list cuts with its tooltip so the table never scrolls
  * sideways. 10rem below 4xl left fr at 817 px and es at 830 px in a 796 px box at 1080 (UX r1 B1 on #5874); 7.5rem
@@ -95,11 +96,11 @@ const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
  */
 const ALIAS_CAP = "max-w-[7rem] @4xl:max-w-[18rem]";
 
-/** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
+/** The width rule of the Asset and Running version cells: Asset always fills, Running version uncapped when paired. */
 export function affectedAssetCaps(paired: boolean): { asset: string; version: string } {
   return paired
-    ? { asset: "whitespace-nowrap", version: "whitespace-nowrap" }
-    : { asset: ASSET_NAME_CAP, version: RUNNING_VERSION_CAP };
+    ? { asset: ASSET_NAME_CELL, version: "whitespace-nowrap" }
+    : { asset: ASSET_NAME_CELL, version: RUNNING_VERSION_CAP };
 }
 
 const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> = VERSION_STATUS_RANK;
@@ -240,7 +241,10 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
     {
       key: "name",
       header: "Asset",
-      // Whole from a 4xl table, cut with a tooltip below it: the trailing Sources column takes only the width left over.
+      // The primary name column takes the free width (design standards s.3, #5911); cut with its tooltip above its floor.
+      fill: true,
+      className: ASSET_NAME_FLOOR,
+      headerClassName: ASSET_NAME_FLOOR,
       cell: (a) => <TruncatedText text={a.name} className={assetCap} />,
       sortValue: (a) => a.name.toLowerCase(),
       csv: (a) => a.name,
@@ -344,7 +348,8 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             header: "Sources",
             // The same marks as the Running versions card next to it: one implementation per pattern (UX r2 B1 on #1324).
             cell: (a: CtemCaseAffectedAsset) => (
-              <span className="flex items-center gap-1.5">
+              // w-max: the column sizes to every mark, so three sources never draw past the card (UX r1 B2 on #5916).
+              <span className="flex w-max items-center gap-1.5">
                 {(a.sources ?? []).map((s) => (
                   <SourceMark key={s} source={s} />
                 ))}
@@ -352,8 +357,7 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             ),
             csv: (a: CtemCaseAffectedAsset) => (a.sources ?? []).map(versionSourceName).join("; "),
             hideable: true,
-            // The last column takes the free width; the others stay on one line beside it (#2750, #4188).
-            fill: true,
+            // Icons only: the column hugs its marks and the free width goes to Asset (#5911).
           } satisfies DataTableColumn<CtemCaseAffectedAsset>,
         ]
       : []),
