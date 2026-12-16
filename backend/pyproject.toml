@@ -195,7 +195,7 @@ dev = [
 # native): `uv sync --group opensandbox-server`. Never in the images. A plain
 # `uv sync` removes it again (`uv run` and the dev scripts leave it).
 opensandbox-server = [
-  "opensandbox-server==0.2.0",
+  "opensandbox-server==0.2.3",
 ]
 
 [tool.uv]
