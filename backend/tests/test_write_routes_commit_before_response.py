@@ -158,10 +158,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
         "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
-    r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
-        "version reads only; reached past the depth since a case close records its side findings first "
-        "(#4994); the PATCH and bulk case routes commit after update_case before answering"
-    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"

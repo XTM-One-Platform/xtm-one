@@ -2056,9 +2056,11 @@ async def save_version(
             # A list read from records past the model's cap is a page: what it lacks is not deleted.
             remove_missing=not held or held["assets_exposure"] <= PROFILE_ASSET_CAP,
         )
-    elif await records.is_imported(db, organization_id):
-        if await records.imported_version(db, organization_id) >= next_revision - 1:
-            await records.mark_version(db, organization_id, next_revision)
+    elif (
+        await records.is_imported(db, organization_id)
+        and await records.imported_version(db, organization_id) >= next_revision - 1
+    ):
+        await records.mark_version(db, organization_id, next_revision)
     # #5251 S4a: once the records hold the asset and group rows, the profile JSON no longer stores a copy.
     rows_in_records = getattr(profile, "assets_exposure", None) is not None and await records.is_imported(
         db, organization_id

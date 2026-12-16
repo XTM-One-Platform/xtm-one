@@ -3699,8 +3699,8 @@ async def _kb_to_response(
     owner_name: str | None = None,
     stale_info: dict[str, int] | None = None,
     status_counts: dict[str, int] | None = None,
-    latest_error: str | None | object = _UNSET,
-    next_retry: str | None | object = _UNSET,
+    latest_error: str | object | None = _UNSET,
+    next_retry: str | object | None = _UNSET,
     retryable_error_count: int | object = _UNSET,
     workspace_names: dict[str, str] | None = None,
 ) -> KnowledgeBaseResponse:

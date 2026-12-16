@@ -5891,7 +5891,7 @@ async def update_assignment_run(
     error: str | None = None,
     messages: list | None = None,
     failure_cause: FailureCause | None = None,
-    stop_reason: str | None | object = _UNSET_STOP_REASON,
+    stop_reason: str | object | None = _UNSET_STOP_REASON,
 ) -> None:
     """Update a linked AssignmentRun's status, result/error, and messages.
 

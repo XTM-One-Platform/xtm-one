@@ -72,7 +72,8 @@ async def test_defense_evasion_accepts_stealth_defense_impairment_and_legacy_tec
     answer = await _validate_create(executor, "DefenseEvasion", [technique])
 
     assert answer.startswith("Applicable"), answer
-    assert graph.calls == []
+    # The check reads the existing rules (#5915), it never writes.
+    assert all(c["method"] == "get" for c in graph.calls)
 
 
 @pytest.mark.asyncio

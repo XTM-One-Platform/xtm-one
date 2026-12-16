@@ -603,9 +603,8 @@ def _coerce_value(value: Any, prop_schema: dict) -> Any:
         if isinstance(value, list) and items_schema:
             return [_coerce_value(item, items_schema) for item in value]
 
-    elif target == "object":
-        if isinstance(value, dict):
-            return coerce_types(value, prop_schema)
+    elif target == "object" and isinstance(value, dict):
+        return coerce_types(value, prop_schema)
 
     return value
 

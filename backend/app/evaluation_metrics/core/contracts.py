@@ -31,7 +31,7 @@ from app.evaluation_metrics.core.serialization import (
 )
 
 # A JSON-compatible value. Canonical serialization rejects NaN/Infinity at the boundary.
-type JSONValue = None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
+type JSONValue = bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
 
 
 class MetricStatus(StrEnum):

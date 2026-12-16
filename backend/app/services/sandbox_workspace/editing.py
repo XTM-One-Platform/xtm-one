@@ -71,7 +71,6 @@ back with CRLF (:func:`apply_edits`): a ``find`` copied from
 from __future__ import annotations
 
 import difflib
-import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -533,14 +532,19 @@ def _around(text: str, prefix: int, suffix: int) -> str:
     return head + shown + tail
 
 
+def _shared_prefix(a: str, b: str) -> int:
+    """How many leading characters *a* and *b* share (a character comparison, not a path one)."""
+    return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
+
+
 def _pair(old: str, new: str) -> tuple[str, str]:
     """A removed line and the added line that replaces it, each shortened to what changed when one is long."""
     old_sign, a, old_end = _split(old)
     new_sign, b, new_end = _split(new)
     if max(len(a), len(b)) <= LONG_LINE_CHARS:
         return old, new
-    prefix = len(os.path.commonprefix([a, b]))
-    suffix = min(len(os.path.commonprefix([a[::-1], b[::-1]])), min(len(a), len(b)) - prefix)
+    prefix = _shared_prefix(a, b)
+    suffix = min(_shared_prefix(a[::-1], b[::-1]), min(len(a), len(b)) - prefix)
     return old_sign + _around(a, prefix, suffix) + old_end, new_sign + _around(b, prefix, suffix) + new_end
 
 

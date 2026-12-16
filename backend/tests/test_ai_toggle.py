@@ -282,11 +282,10 @@ def test_the_ai_gate_is_read_at_entry_only_never_mid_execution():
                     continue
                 if any(a.name in resolvers for a in node.names):
                     callers.add(path.relative_to(root).as_posix())
-            elif isinstance(node, ast.Import):
+            elif isinstance(node, ast.Import) and any("ai_state" in a.name for a in node.names):
                 # ``import app.services.ai_state`` — the symbol used is not
                 # visible here, so count it and let the allowlist decide.
-                if any("ai_state" in a.name for a in node.names):
-                    callers.add(path.relative_to(root).as_posix())
+                callers.add(path.relative_to(root).as_posix())
 
     assert callers <= entry_points, f"the AI gate reached beyond the entry points: {sorted(callers - entry_points)}"
     assert combined_callers <= combined_gate_entry_points, (
