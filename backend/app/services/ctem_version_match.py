@@ -414,6 +414,49 @@ def reconcile_unverified(case_row: dict[str, Any], running: Mapping[str, Any] | 
         case_row["version_unverified_reason"] = None
 
 
+#: The remediation kinds whose running versions the inventory reads (``ctem_case_versions.for_case``).
+_INVENTORY_KINDS = ("upgrade", "patch")
+
+
+async def reconcile_rows_unverified(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Clear "no running version reported" on the list rows the inventory answers (in place, #5903).
+
+    The list row computes ``version_unverified`` from its members and validations alone
+    (``ctem_cases_view.summary``); the case read reconciles it with the inventory's running
+    versions (#4827). Both list reads (``list_ctem_cases`` and the REST list) call this on the
+    rows of the page they return, so a case reads the same in the list and in the case read.
+    Only the rows whose reason is :data:`UNVERIFIED_NOT_REPORTED` are read: their cases in one
+    query, then the inventory once per such case, the page being bounded. An inventory that
+    cannot be read leaves the row as it was (unverified), never a cleared marker.
+    """
+    wanted = [
+        row
+        for row in rows
+        if row.get("version_unverified_reason") == UNVERIFIED_NOT_REPORTED
+        and row.get("remediation_kind") in _INVENTORY_KINDS
+        and row.get("id")
+    ]
+    if not wanted:
+        return
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_case_versions as case_versions
+
+    ids = [uuid.UUID(str(row["id"])) for row in wanted]
+    cases = {str(c.id): c for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(ids)))).scalars()}
+    for row in wanted:
+        case = cases.get(str(row["id"]))
+        if case is None:
+            continue
+        try:
+            running = await case_versions.for_case(db, case)
+        except Exception:
+            logger.warning("CTEM cases: inventory read of case %s failed on a list read", row["id"], exc_info=True)
+            continue
+        reconcile_unverified(row, running)
+
+
 def blind_reasons(match: Mapping[str, Any]) -> list[str]:
     """What is unknown, in words: ``running version unknown``, ``affected range unknown``."""
     reasons: list[str] = []
