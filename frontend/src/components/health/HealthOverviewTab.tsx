@@ -174,6 +174,7 @@ export function LostRunsList({ runs }: { runs: LostRun[] }) {
   const { t_i18n, intl } = useFormatter();
   const rerun = useRerunLostRun();
   const aiLock = useAiLockReason();
+  const aiOff = Boolean(aiLock);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<Record<string, LostRunOutcome>>({});
   const otherTrigger = t_i18n("Other trigger");
@@ -217,7 +218,7 @@ export function LostRunsList({ runs }: { runs: LostRun[] }) {
                   </>
                 ) : null}
               </span>
-              {aiLock ? null : outcome?.kind === "rerun" ? (
+              {aiOff ? null : outcome?.kind === "rerun" ? (
                 <span className="text-default-secondary">{t_i18n("Re-run queued")}</span>
               ) : outcome?.kind === "refused" ? (
                 <span className="text-default-secondary">{t_i18n("Not lost any more, or its assignment no longer runs")}</span>
@@ -231,7 +232,7 @@ export function LostRunsList({ runs }: { runs: LostRun[] }) {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={pendingId !== null}
+                    disabled={aiOff || pendingId !== null}
                     aria-busy={inFlight || undefined}
                     onClick={() => {
                       setPendingId(run.run_id);
