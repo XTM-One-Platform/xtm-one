@@ -54,7 +54,7 @@ dependencies = [
   "python3-saml==1.16.0",
   # TOTP two-factor authentication (RFC 6238) — authenticator apps such as
   # Google Authenticator, Microsoft Authenticator, KeePassXC (see services/mfa.py).
-  "pyotp==2.9.0",
+  "pyotp==2.12.5",
   # QR rendering for TOTP enrollment. Used with `qrcode.image.svg.SvgPathImage`,
   # which is pure Python and needs NO Pillow/system libraries — the QR is built
   # server-side so the frontend gains no new dependency and enrollment works on
