@@ -1799,6 +1799,12 @@ async def open_from_signal(
         keys = (fix.key, canonical_key(fix.key), *fix.aliases)
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
+        # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        from app.services.ctem_settled_relevance import hold_on_settled
+
+        if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+            return None
     if case is None and not await case_opening.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
@@ -1970,6 +1976,8 @@ ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_
 JOINED_OPEN_CASE_CODE = "joined_open_case"
 #: #5618: the ``reason_code`` of a passive sighting with no new fact on the key of a resolved case.
 RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
+#: #5902: the ``reason_code`` of a signal with no new fact on a key settled below the relevance bar.
+SETTLED_NOT_RELEVANT_CODE = "settled_not_relevant"
 
 
 def cve_case_keys(signal: Any) -> set[str]:
