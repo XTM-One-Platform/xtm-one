@@ -333,11 +333,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const countryName = (code: string) => regionNames?.of(code) ?? code;
   // The OpenCTI PIR names, saved with pir_ids on a whole-form Save so the profile names them when OpenCTI cannot (#9615).
   const pirs = useOrganizationPirs(!reader);
-  const currencyOptions = useMemo(
-    () => (current?.currency && !(CURRENCIES as readonly string[]).includes(current.currency) ? [current.currency, ...CURRENCIES] : [...CURRENCIES]),
-    [current?.currency],
-  );
-  const currencySuffix = current?.currency || t_i18n("currency");
+  const currency = current?.currency;
+  const currencyOptions = currency && !(CURRENCIES as readonly string[]).includes(currency) ? [currency, ...CURRENCIES] : [...CURRENCIES];
+  const currencySuffix = currency || t_i18n("currency");
   const dirty = editing && JSON.stringify(withLists(form)) !== JSON.stringify(saved);
   useEffect(() => {
     if (!focusTarget) return undefined;
