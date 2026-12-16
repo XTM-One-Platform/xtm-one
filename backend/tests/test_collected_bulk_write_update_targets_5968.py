@@ -268,6 +268,11 @@ def test_stix_pattern_problem() -> None:
     stix_rule = [{"id": "R", "name": "r", "pattern_type": "stix"}]
     assert looks_like_stix_pattern("[file:hashes.MD5 = 'x']")
     assert not looks_like_stix_pattern(KQL)
+    grouped = "([a:b = 'c'] OR [d:e = 'f']) WITHIN 5 SECONDS"
+    assert looks_like_stix_pattern(grouped)
+    assert looks_like_stix_pattern("( ([file:name = 'a']) )")
+    assert not looks_like_stix_pattern("(DeviceProcessEvents | take 1)")
+    assert stix_pattern_problem(stix_rule, grouped, "") == ""
     assert stix_pattern_problem(stix_rule, "[file:name = 'a']", "") == ""
     assert stix_pattern_problem(stix_rule, "", "") == ""
     assert "a kql pattern" in stix_pattern_problem(stix_rule, "[file:name = 'a']", "kql")

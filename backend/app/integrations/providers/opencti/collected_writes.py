@@ -111,8 +111,12 @@ def rule_label(rule: dict[str, Any]) -> str:
 
 
 def looks_like_stix_pattern(pattern: str) -> bool:
-    """Whether *pattern* reads as a STIX pattern: one or more ``[...]`` comparison expressions."""
-    text = (pattern or "").strip()
+    """Whether *pattern* reads as a STIX pattern: one or more ``[...]`` observation expressions.
+
+    A grouped pattern opens with parentheses, e.g.
+    ``([a:b = 'c'] OR [d:e = 'f']) WITHIN 5 SECONDS``: the leading ``(`` are skipped.
+    """
+    text = (pattern or "").lstrip("( \t\r\n")
     return text.startswith("[") and "]" in text
 
 
