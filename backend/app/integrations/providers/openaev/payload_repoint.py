@@ -50,6 +50,27 @@ def _label(usage: dict[str, Any]) -> str:
     return f"{kind} {usage['usage_id']} '{title}'{where}"
 
 
+def usages_answer(action_id: str, data: Any) -> str:
+    """The ``usages`` read of the threat arsenal tool (xtm-one #5728): one line per usage.
+
+    A simulation is never listed: it keeps its own inject copies made at launch,
+    so the answer names the follow-up read.
+    """
+    rows, hidden = _usages(data)
+    if not rows and not hidden:
+        return f"No scenario inject, atomic testing or scenario step uses the action {action_id}."
+    lines = [f"{len(rows) + hidden} usage(s) of the action {action_id}:"]
+    lines += [f"- {_label(usage)}" for usage in rows]
+    if hidden:
+        lines.append(f"- payload_usages_hidden_count={hidden}: usages the credential cannot read")
+    lines.append(
+        "Simulations are not listed (each keeps its own inject copies made at launch): "
+        "run manage_openaev_inject list with scope=simulation and injector_contract_id on each "
+        "running simulation of these scenarios."
+    )
+    return "\n".join(lines)
+
+
 async def _repoint(api: Api, base_url: str, headers: Any, usage: dict[str, Any], new_action: str) -> str:
     """Move one scenario inject to *new_action* and read it back; the outcome line."""
     # Imported here: injects -> testing -> threat_arsenal -> this module.
