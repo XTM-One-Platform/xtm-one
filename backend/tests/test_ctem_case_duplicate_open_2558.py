@@ -270,6 +270,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
         ctem_case_drift_declared,
         ctem_case_owner,
         ctem_case_stall,
+        ctem_case_unaffected_close,
     )
     from app.services import ctem_case_opening as case_opening
 
@@ -309,6 +310,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
     monkeypatch.setattr(loop, "sweep_evidence_waits", zero)
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", zero)
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", zero)
+    monkeypatch.setattr(ctem_case_unaffected_close, "close_unaffected_patch_cases", zero)
     monkeypatch.setattr(ctem_case_drift_declared, "close_declared_drift_cases", zero)
     monkeypatch.setattr(ctem_case_stall, "sweep_stalled", zero)
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", zero)
