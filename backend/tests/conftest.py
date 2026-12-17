@@ -395,6 +395,16 @@ def _ctem_exclusions_read_fresh() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _ctem_lookup_retry_estimates_fresh() -> None:
+    """The lookup retry's process-wide estimates (#5988, #6010) start empty in every test."""
+    from app.services import ctem_scope_gate_store as store
+
+    store._prefetch_row_cost[0] = None
+    store._lookup_retry_reached[0] = None
+    store._bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
+
+
+@pytest.fixture(autouse=True)
 def _gateway_rejections_forgotten() -> None:
     """A gateway 401 in one test never holds off another test's listing (#3555)."""
     from app.llm.gateway_provider import forget_listing_rejections
