@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -115,8 +116,89 @@ async def launching_cases(scenario_id: str) -> list[str]:
     return [str(case_id) for case_id, state in owners if state in LAUNCH_STATES]
 
 
-async def _newest_gate_payload(case_id: str, why: str) -> Any:
-    """The payload of the newest validation gate item of *case_id*, else ``None``. Never raises."""
+#: #6044: the validation gate items of a case one launch read inspects, newest first.
+GATE_READ_LIMIT = 50
+#: #6044: the statuses of a gate item that still waits for its answer (``cancelled`` and ``done`` never wait).
+_WAITING_STATUSES = frozenset({"open", "claimed", "in_progress", "blocked"})
+
+
+@dataclass(frozen=True)
+class GateItem:
+    """#6044: one validation gate work item of a case, as a launch reads it."""
+
+    id: str
+    status: str
+    payload: Any
+    owner_agent_id: str | None
+
+
+@dataclass(frozen=True)
+class CaseGate:
+    """#6044: the validation gate a case launch is bound to.
+
+    *answered* is the newest gate item a person answered (its answer stored, not cancelled, no longer
+    waiting); *waiting* the newest gate item filed AFTER it that still waits for its answer, if any.
+    A cancelled item, or one closed without an answer, binds nothing.
+    """
+
+    answered: GateItem | None
+    waiting: GateItem | None
+
+
+def _answer_of(payload: Any) -> Mapping[str, Any] | None:
+    """The answer a person gave on a gate item's *payload*, else ``None`` (pure).
+
+    An answer recorded but never applied (``not_applied``: the case moved on, #3496 and #5169) is no answer.
+    """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
+    answer = payload.get("answer") if isinstance(payload, Mapping) else None
+    if not isinstance(answer, Mapping) or not answer or answer.get(NOT_APPLIED_KEY):
+        return None
+    return answer
+
+
+def is_answered(status: str, needs_human: bool | None, payload: Any) -> bool:
+    """#6044: whether a gate item was answered by a person and binds a launch (pure)."""
+    return status != "cancelled" and not needs_human and _answer_of(payload) is not None
+
+
+def is_waiting(status: str, needs_human: bool | None, payload: Any) -> bool:
+    """#6044: whether a gate item still waits for its answer (pure): open for a person, or not answered yet."""
+    if status not in _WAITING_STATUSES:
+        return False
+    return bool(needs_human) or _answer_of(payload) is None
+
+
+def select_gate(rows: Iterable[Any]) -> CaseGate:
+    """#6044: the answered gate and the newer waiting one among *rows*, newest first (pure).
+
+    Each row carries ``id, status, needs_human, payload, owner_agent_id``. The newest answered item
+    binds the launch; a cancelled item, an item closed without an answer and an item still waiting
+    never do. The newest waiting item filed after the answered one is named so the launch waits for it.
+    """
+    waiting: GateItem | None = None
+    for row in rows:
+        status = str(row.status or "")
+        item = GateItem(
+            id=str(row.id),
+            status=status,
+            payload=row.payload,
+            owner_agent_id=str(row.owner_agent_id) if row.owner_agent_id else None,
+        )
+        if is_answered(status, row.needs_human, row.payload):
+            return CaseGate(answered=item, waiting=waiting)
+        if waiting is None and is_waiting(status, row.needs_human, row.payload):
+            waiting = item
+    return CaseGate(answered=None, waiting=waiting)
+
+
+async def case_gate(case_id: str, why: str = "Validation gate") -> CaseGate | None:
+    """#6044: the validation gate of *case_id* a launch is bound to, else ``None``. Never raises.
+
+    Reads the case's gate items (``ctem:validation:`` and ``ctem:f2:validate:`` and the case id), newest
+    first, and selects with :func:`select_gate`. ``None`` when the guard is off or the database cannot be read.
+    """
     wanted = str(case_id or "").strip()
     if not CASE_GUARD_ACTIVE or not wanted:
         return None
@@ -128,28 +210,41 @@ async def _newest_gate_payload(case_id: str, why: str) -> Any:
         from app.core.database import async_session
 
         async with async_session() as db:
-            return (
+            rows = (
                 await db.execute(
-                    select(WorkItem.payload)
+                    select(
+                        WorkItem.id,
+                        WorkItem.status,
+                        WorkItem.needs_human,
+                        WorkItem.payload,
+                        WorkItem.owner_agent_id,
+                    )
                     .where(WorkItem.correlation_key.in_(keys))
                     .order_by(WorkItem.created_at.desc())
-                    .limit(1)
+                    .limit(GATE_READ_LIMIT)
                 )
-            ).scalar_one_or_none()
+            ).all()
     except Exception:
         logger.warning("%s of CTEM case %s not read for the launch", why, wanted, exc_info=True)
         return None
+    return select_gate(rows)
+
+
+async def _newest_gate_payload(case_id: str, why: str) -> Any:
+    """The payload of the newest ANSWERED validation gate item of *case_id* (#6044), else ``None``. Never raises."""
+    gate = await case_gate(case_id, why)
+    return gate.answered.payload if gate is not None and gate.answered is not None else None
 
 
 async def filed_activations(case_id: str) -> dict[str, bool] | None:
-    """#5482: the inject activations the newest validation gate of *case_id* recorded at its filing. Never raises."""
+    """#5482: the inject activations the answered validation gate of *case_id* recorded at its filing. Never raises."""
     from app.services.ctem_validation_scenario import filed_activations_of
 
     return filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
 
 
 async def safety_fingerprints(case_id: str) -> dict[str, dict[str, Any]] | None:
-    """#6026: the payload each inject disabled for safety carried when the newest validation gate of *case_id*
+    """#6026: the payload each inject disabled for safety carried when the answered validation gate of *case_id*
     was filed, ``{inject id: {contract, content, reason}}``. Never raises."""
     from app.services.ctem_validation_scenario import safety_fingerprints_of
 
@@ -157,66 +252,49 @@ async def safety_fingerprints(case_id: str) -> dict[str, dict[str, Any]] | None:
 
 
 async def approved_injects(case_id: str) -> list[str] | None:
-    """#5431: the inject ids the newest validation gate of *case_id* approved, else ``None``. Never raises.
+    """#5431: the inject ids the answered validation gate of *case_id* approved, else ``None``. Never raises.
 
     The gate's work item (``ctem:validation:`` or ``ctem:f2:validate:`` and the case id) carries them as
-    ``approved_inject_ids`` on its payload (:func:`ctem_validation_scenario.approved_inject_ids`). ``None``
-    when no gate item names a set or the database cannot be read: the launch keeps its own path.
+    ``approved_inject_ids`` on its payload (:func:`ctem_validation_scenario.approved_inject_ids`). #6044: the
+    newest item a person ANSWERED is read, never a newer cancelled or still waiting one, whose filed set
+    nobody approved. ``None`` when no answered gate item names a set or the database cannot be read: the
+    launch keeps its own path.
     """
-    wanted = str(case_id or "").strip()
-    if not CASE_GUARD_ACTIVE or not wanted:
-        return None
-    from app.models.work_item import WorkItem
-    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
     from app.services.ctem_validation_scenario import approved_inject_ids
 
-    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
-    try:
-        from app.core.database import async_session
-
-        async with async_session() as db:
-            payload = (
-                await db.execute(
-                    select(WorkItem.payload)
-                    .where(WorkItem.correlation_key.in_(keys))
-                    .order_by(WorkItem.created_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-    except Exception:
-        logger.warning("Approved injects of CTEM case %s not read for the launch (#5431)", wanted, exc_info=True)
-        return None
-    return approved_inject_ids(payload)
+    return approved_inject_ids(await _newest_gate_payload(case_id, "Approved injects (#5431)"))
 
 
 async def case_gate_owner(case_id: str) -> str | None:
-    """#5684: the agent owning the newest validation gate of *case_id*, else ``None``. Never raises.
+    """#5684: the agent owning the answered validation gate of *case_id* (#6044), else ``None``. Never raises.
 
     That agent runs the case's re-run: a re-test whose step the gate left out asks it for a new gate.
     """
-    wanted = str(case_id or "").strip()
-    if not CASE_GUARD_ACTIVE or not wanted:
-        return None
-    from app.models.work_item import WorkItem
-    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+    gate = await case_gate(case_id, "Gate owner (#5684)")
+    return gate.answered.owner_agent_id if gate is not None and gate.answered is not None else None
 
-    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
-    try:
-        from app.core.database import async_session
 
-        async with async_session() as db:
-            owner = (
-                await db.execute(
-                    select(WorkItem.owner_agent_id)
-                    .where(WorkItem.correlation_key.in_(keys))
-                    .order_by(WorkItem.created_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-    except Exception:
-        logger.warning("Gate owner of CTEM case %s not read (#5684)", wanted, exc_info=True)
+def waiting_gate_refusal(case_id: str, gate: CaseGate | None) -> str | None:
+    """#6044: why a case launch waits, when a gate item newer than the answered one still waits (pure)."""
+    if gate is None or gate.waiting is None:
         return None
-    return str(owner) if owner else None
+    after = (
+        f" (filed after the answered gate item {gate.answered.id})"
+        if gate.answered is not None
+        else " (no gate item of the case is answered yet)"
+    )
+    return (
+        f"Refused: validation gate item {gate.waiting.id} of CTEM case {case_id} still waits for its answer "
+        f"({gate.waiting.status}){after}; a case launch runs only the injects an answered gate approved. "
+        "Launch once that item is answered, or cancel it if it is superseded. Nothing was launched."
+    )
+
+
+def gate_reference(gate: CaseGate | None) -> str:
+    """#6044: the gate item a case launch compared against, for its refusal text (pure)."""
+    if gate is None or gate.answered is None:
+        return ""
+    return f" Compared against validation gate item {gate.answered.id} ({gate.answered.status}, answered)."
 
 
 def case_gate_request(case_id: str, scenario_id: str, inject_ids: Iterable[str], owner: str | None) -> str:

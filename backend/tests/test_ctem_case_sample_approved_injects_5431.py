@@ -193,11 +193,22 @@ def test_approved_inject_ids_reads_the_gate_payload() -> None:
 
 
 async def test_approved_injects_reads_the_newest_validation_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
     seen: list[str] = []
 
     class _Result:
-        def scalar_one_or_none(self) -> Any:
-            return {"approved_inject_ids": ["e01"]}
+        def all(self) -> list[Any]:
+            # #6044: the answered gate item binds the launch.
+            return [
+                SimpleNamespace(
+                    id="g1",
+                    status="done",
+                    needs_human=False,
+                    payload={"approved_inject_ids": ["e01"], "answer": {"option": "A"}},
+                    owner_agent_id=None,
+                )
+            ]
 
     class _Session:
         async def __aenter__(self) -> _Session:
