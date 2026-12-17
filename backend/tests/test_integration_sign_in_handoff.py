@@ -236,6 +236,17 @@ async def test_describe_many_carries_the_pending_handoff_for_the_list(sent):
     assert await handoff.describe_many(db, [], owner.id) == {}
 
 
+def test_a_signer_who_already_sees_the_row_is_shown_the_request() -> None:
+    # A company-managed integration or a read-only share: the designated signer
+    # reads the row normally, so the row must carry the request and Connect.
+    as_signer: dict[str, object] = {"signer_user_id": "u-2", "is_viewer_signer": True}
+    as_other: dict[str, object] = {"signer_user_id": "u-2", "is_viewer_signer": False}
+    assert handoff.shown_to_viewer(as_signer, manages=False) is as_signer
+    assert handoff.shown_to_viewer(as_other, manages=False) is None
+    assert handoff.shown_to_viewer(as_other, manages=True) is as_other
+    assert handoff.shown_to_viewer(None, manages=True) is None
+
+
 async def test_describe_many_skips_an_expired_handoff(sent):
     owner, signer = _user("owner"), _user("signer")
     integration = _integration(owner)

@@ -1218,15 +1218,19 @@ async def list_integrations(
         )
         for r in integrations
     ]
-    # The pending sign-in handoff of each row its reader manages (#6106): the
-    # integration page reads its row from this list.
+    # The pending sign-in handoff of each row its reader manages, or whose
+    # designated signer the reader is (#6106): the integration page reads its
+    # row from this list, so a signer who already sees the row (a
+    # company-managed integration, a read-only share) gets the request and
+    # Connect there.
     from app.services.integration_sign_in_handoff import describe_many as describe_handoffs
+    from app.services.integration_sign_in_handoff import shown_to_viewer
 
-    managed = [resp.id for resp in responses if resp.can_manage or user.is_admin]
-    handoffs = await describe_handoffs(db, managed, user.id)
+    handoffs = await describe_handoffs(db, [resp.id for resp in responses], user.id)
     for resp in responses:
-        if str(resp.id) in handoffs:
-            resp.sign_in_handoff = handoffs[str(resp.id)]
+        resp.sign_in_handoff = shown_to_viewer(
+            handoffs.get(str(resp.id)), manages=bool(resp.can_manage or user.is_admin)
+        )
     await attach_vault_failures(responses, Integration.__tablename__)
     return responses
 
@@ -2369,7 +2373,7 @@ async def get_integration(
     handoff, ``can_authorize`` true and nothing else.
     """
     from app.services.integration_sign_in_handoff import describe as describe_handoff
-    from app.services.integration_sign_in_handoff import signer_handoff
+    from app.services.integration_sign_in_handoff import shown_to_viewer, signer_handoff
 
     user_group_ids = await get_user_group_ids(db, user.id)
     try:
@@ -2418,8 +2422,12 @@ async def get_integration(
         refusal = describe_refusal(await get_settings(db, integration.id))
         if refusal is not None:
             response.a2a_credential = {"last_refused_token_request": refusal}
-    if response.can_manage or user.is_admin:
-        response.sign_in_handoff = await describe_handoff(db, integration.id, user.id)
+    # Its managers see the pending handoff, and so does its designated signer
+    # when they can already read the row (#6106).
+    response.sign_in_handoff = shown_to_viewer(
+        await describe_handoff(db, integration.id, user.id),
+        manages=bool(response.can_manage or user.is_admin),
+    )
     await attach_vault_failures([response], Integration.__tablename__)
     return response
 

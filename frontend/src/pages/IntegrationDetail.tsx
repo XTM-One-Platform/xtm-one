@@ -377,6 +377,9 @@ export default function IntegrationDetail() {
           integration={integration}
           catalogEntry={catalogEntry}
           onAuthorize={canAuthorize ? handleOAuth : undefined}
+          // The designated signer of a pending sign-in handoff who already
+          // sees this integration signs it in from the request card (#6106).
+          onSignIn={integration.sign_in_handoff?.is_viewer_signer ? handleOAuth : undefined}
           // Each person connects their own account to a per_user integration:
           // its Authorize signs them in for themselves.
           onConnectOwnAccount={integration.uses_own_credential ? handleOAuth : undefined}

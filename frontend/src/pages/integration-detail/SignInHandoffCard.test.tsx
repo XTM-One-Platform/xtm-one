@@ -2,7 +2,7 @@
 // integration row the page loads, and the person picked from the directory.
 
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { Integration } from "@/types";
@@ -61,6 +61,21 @@ describe("SignInHandoffCard", () => {
     expect(screen.queryByRole("textbox", { name: /email/i })).toBeNull();
     expect(screen.getByText("Shown to them in their notification.")).toBeTruthy();
     expect((screen.getByRole("button", { name: /Ask to sign in/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("gives the designated signer who already sees the row the request and Connect", () => {
+    const onAuthorize = vi.fn();
+    renderWithProviders(
+      <SignInHandoffCard
+        integration={integration({ can_manage: false, is_company_managed: true, sign_in_handoff: { ...pending, is_viewer_signer: true } })}
+        canManage={false}
+        onAuthorize={onAuthorize}
+      />,
+    );
+
+    expect(screen.getByText("Sign-in requested")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Connect/ }));
+    expect(onAuthorize).toHaveBeenCalledTimes(1);
   });
 
   it("shows nothing to a reader who cannot manage the row", () => {

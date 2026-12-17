@@ -164,6 +164,18 @@ async def describe_many(db: AsyncSession, integration_ids: Any, viewer_id: Any) 
     return {str(row.integration_id): _described(row, names, viewer_id) for row in rows}
 
 
+def shown_to_viewer(entry: dict[str, Any] | None, *, manages: bool) -> dict[str, Any] | None:
+    """The described handoff a reader of the integration row is shown, or ``None``.
+
+    Its managers (owner, manage share, administrator) see it, and so does its
+    designated signer when they can already read the row (a company-managed
+    integration, a read-only share): the request card and Connect sit there.
+    """
+    if entry is None or not (manages or entry.get("is_viewer_signer")):
+        return None
+    return entry
+
+
 def _described(row: Any, names: dict[uuid.UUID, str], viewer_id: Any) -> dict[str, Any]:
     return {
         "signer_user_id": str(row.signer_user_id),
