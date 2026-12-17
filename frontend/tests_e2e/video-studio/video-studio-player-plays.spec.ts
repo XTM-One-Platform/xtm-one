@@ -52,6 +52,12 @@ const SCENE_START_PAUSE_MS = 400;
 
 let projectId = '';
 
+// Quarantined from the merge queue again (#6040, after #3988 / #5901): the one scene-start pause of the separate
+// narration and bed compositor lasted 494, 511 and 814 ms against SCENE_START_PAUSE_MS on a loaded runner and ejected a
+// backend-only entry (merge_group run 50047774556, #6038). The nightly and main runs keep measuring it with the same
+// PLAYER-METRICS; the quarantine is lifted once the player-side start fix of #3507 keeps the pause under the tolerance.
+test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #6040');
+
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
     const upload = await ok(
