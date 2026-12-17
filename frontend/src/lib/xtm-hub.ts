@@ -492,8 +492,8 @@ interface XtmHubHandshakeOptions {
  * `outcome` settles ONCE: the first of the Hub's `register` / `unregister` /
  * `cancel` message, the user closing the tab, the timeout, `abort()` and a
  * blocked open. Whichever comes first closes the tab (unless already closed,
- * or `aborted`, which leaves it for the restart) and removes the listener and
- * the timers, so a later message or tick does nothing. A tab seen closed settles on the next poll, not at once, so an
+ * or `aborted` without `closeTab`, which leaves it for the restart) and removes
+ * the listener and the timers, so a later message or tick does nothing. A tab seen closed settles on the next poll, not at once, so an
  * answer the Hub posted just before closing itself still wins. The message
  * is not matched to `action`: a `register` answer to an unregister is the
  * caller's to refuse.
@@ -502,14 +502,17 @@ interface XtmHubHandshakeOptions {
  * older one's timeout would close a newer one's tab. The caller `abort()`s a
  * running handshake before it starts another: `abort()` leaves the tab open,
  * so the next open finds it by name and navigates it, rather than racing a
- * window that is closing. It throws,
+ * window that is closing. A caller that gives up for good (the user cancels,
+ * the page is left) passes `abort({ closeTab: true })`: with its listener gone,
+ * a confirmation left open on the Hub page would register a platform that
+ * never gets its token. It throws,
  * synchronously and before opening anything, on a Hub URL that
  * `xtmHubRegistrationUrl` refuses (https, or http on this machine only): the
  * caller catches it in the click handler.
  */
 export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   outcome: Promise<XtmHubHandshakeOutcome>;
-  abort: () => void;
+  abort: (options?: { closeTab?: boolean }) => void;
 } {
   const { action, window: win, timers = GLOBAL_TIMERS } = options;
   // The registration rule, stricter than the `registrationHub` guard that
@@ -535,14 +538,17 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   // `poll`, `timeout` (declared below) and `onMessage` (hoisted) are safe to use
   // here: nothing can call `settle` before all three exist (the listener is the
   // last thing added, and `abort` is only returned after).
-  const settle = (result: XtmHubHandshakeOutcome) => {
+  const settle = (
+    result: XtmHubHandshakeOutcome,
+    // Not closed on `closed` (already) nor, by default, on `aborted`: a restart reuses the named tab.
+    closeTab = result.outcome !== "closed" && result.outcome !== "aborted",
+  ) => {
     if (settled) return;
     settled = true;
     win.removeEventListener("message", onMessage);
     timers.clearInterval(poll);
     timers.clearTimeout(timeout);
-    // Not closed on `closed` (already) nor on `aborted`: a restart reuses the named tab.
-    if (result.outcome !== "closed" && result.outcome !== "aborted") tab.close();
+    if (closeTab) tab.close();
     resolveOutcome(result);
   };
 
@@ -560,5 +566,5 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   const timeout = timers.setTimeout(() => settle({ outcome: "timeout" }), options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS);
   win.addEventListener("message", onMessage);
 
-  return { outcome, abort: () => settle({ outcome: "aborted" }) };
+  return { outcome, abort: (abortOptions) => settle({ outcome: "aborted" }, abortOptions?.closeTab === true) };
 }

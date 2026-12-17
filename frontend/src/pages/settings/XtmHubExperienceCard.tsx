@@ -12,12 +12,15 @@
  *   known data stays when the check fails (a toast says so). The check runs
  *   even for an unregistered platform: the backend forgets its cached
  *   reachability with it, so the Connect action never reads a stale answer.
- * - Connect and Disconnect still run the legacy popup flow
- *   (`useXtmHubLegacyFlow`) until the handshake of #3600. They are visible but
- *   locked, with the reason shown, while the backend (`hub_reachable`) or the
- *   browser (`useXtmHubBrowserReachable`) cannot reach the Hub, and absent on a
- *   trial platform, which is the XTM Hub trial's own. The platform-token paste
- *   fallback is on Settings > Platform only.
+ * - Connect (Not connected, Connectivity lost) runs the Hub tab handshake
+ *   (`useXtmHubConnect`, #3601); Disconnect still runs the legacy popup
+ *   (`useXtmHubLegacyFlow`) until it goes through the Hub too (#4431). Both are
+ *   visible but locked, with the reason shown, while the backend
+ *   (`hub_reachable`) or the browser (`useXtmHubBrowserReachable`) cannot reach
+ *   the Hub, or while no valid Hub address is known, and absent on a trial
+ *   platform, which is the XTM Hub trial's own. Only one of the two flows runs
+ *   at a time (the buttons are locked while either waits). The platform-token
+ *   paste fallback is on Settings > Platform only.
  * - Rows: the workspace row keeps its place with an empty value until the Hub
  *   has named it (never a placeholder), and is not drawn when Not connected.
  */
@@ -53,6 +56,7 @@ import {
   ExperienceFeatureTile,
   ExperienceHeadline,
 } from "./experience-card";
+import { useXtmHubConnect } from "./useXtmHubConnect";
 import { useXtmHubLegacyFlow } from "./useXtmHubLegacyFlow";
 
 const REASONS_ID = "xtm-hub-unreachable";
@@ -74,14 +78,18 @@ export function XtmHubExperienceCard() {
   const check = useXtmHubCheckOnLoad();
   const { refetch: refetchStatus } = hubStatus;
 
-  // The Hub the Connect action targets: the stored one, else the default one.
+  // The Hub the actions target: the stored one, else the default one, through the registration rule (https, or
+  // http on this machine only). An address it refuses is `null`, which locks both actions.
   const targetHubUrl = registration
-    ? (registration.hub_url ?? xtmHubRegistrationUrl(registration.default_hub_url))
+    ? xtmHubRegistrationUrl(registration.hub_url ?? registration.default_hub_url)
     : null;
-  const { waiting, openHubPage, cancel, fail, register, forget } = useXtmHubLegacyFlow({
+  // Connect runs the handshake; Disconnect keeps the legacy popup (#4431).
+  const connectFlow = useXtmHubConnect({ registration, hubUrl: targetHubUrl });
+  const { waiting: legacyWaiting, openHubPage, cancel: cancelLegacy, fail, forget } = useXtmHubLegacyFlow({
     registration,
     hubUrl: targetHubUrl,
   });
+  const waiting = connectFlow.waiting || !!legacyWaiting;
 
   // The check is a query shared by key, so StrictMode's remount joins it instead of losing its answer or asking twice.
   const checkError = check.error;
@@ -114,7 +122,7 @@ export function XtmHubExperienceCard() {
   const hubLink = registration
     ? safeExternalUrl(xtmHubUrl({ base_url: registration.hub_url }, registration.default_hub_url))
     : undefined;
-  const busy = register.isPending || forget.isPending || !!waiting;
+  const busy = connectFlow.register.isPending || forget.isPending || waiting;
   const describedBy = reasons.length > 0 ? REASONS_ID : undefined;
 
   const connectHint = hubOrigin ? t_i18n("Connects this platform to {hub}.", { hub: hubOrigin }) : undefined;
@@ -125,7 +133,7 @@ export function XtmHubExperienceCard() {
         priority="secondary"
         disabled={actions.connect.disabled || busy || hubOrigin === null}
         aria-describedby={describedBy}
-        onClick={() => openHubPage("register")}
+        onClick={connectFlow.connect}
       >
         {t_i18n("Connect to XTM Hub")}
       </FdsButton>
@@ -153,15 +161,15 @@ export function XtmHubExperienceCard() {
       </a>
     </FdsButton>
   );
-  const waitingNotice = waiting && (
+  const waitingNotice = waiting ? (
     <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
       <Spinner size="sm" tone="inherit" />
       {t_i18n("Waiting for the XTM Hub window...")}
-      <FdsButton priority="tertiary" onClick={cancel}>
+      <FdsButton priority="tertiary" onClick={connectFlow.waiting ? connectFlow.cancel : cancelLegacy}>
         {t_i18n("Cancel")}
       </FdsButton>
     </div>
-  );
+  ) : null;
   // The order OpenCTI draws: the Hub link last once connected or lost, first when not connected.
   const footer = !registration ? undefined : (
     <>

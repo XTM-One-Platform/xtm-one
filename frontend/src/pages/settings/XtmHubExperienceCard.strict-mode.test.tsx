@@ -1,13 +1,15 @@
-// The on-load check of the XTM Hub card under React.StrictMode, with the real
-// TanStack Query client (only the network layer is mocked): the development
-// build mounts, unmounts and remounts every component, and the check must
-// neither hang the card on "Checking..." nor be sent twice.
+// The on-load check and Connect of the XTM Hub card under React.StrictMode,
+// with the real TanStack Query client (only the network layer is mocked): the
+// development build mounts, unmounts and remounts every component, and the
+// check must neither hang the card on "Checking..." nor be sent twice, and the
+// Hub tab handshake Connect starts must survive the remount and turn the card
+// Connected with no reload.
 
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { IntlProvider } from "react-intl";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { ToastProvider } from "@/components/ui/toast";
 import { testQueryClient } from "@/testing/providers";
@@ -144,5 +146,41 @@ describe("XtmHubExperienceCard on-load check under StrictMode", () => {
     mount(client);
     await leavesChecking();
     expect(checks()).toHaveLength(2);
+  });
+});
+
+describe("XtmHubExperienceCard Connect under StrictMode", () => {
+  it("turns Connected, with no reload, on the Hub's answer, and registers once", async () => {
+    answer(registration, registration);
+    net.post.mockImplementation(async (path: string) =>
+      path === "/xtm-hub/registration" ? connected : registration,
+    );
+    const tab = { closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    mount();
+    await leavesChecking();
+
+    fireEvent.click(screen.getByText("Connect to XTM Hub"));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Waiting for the XTM Hub window...")).toBeTruthy();
+    const state = new URL(String(open.mock.calls[0][0])).searchParams.get("state");
+    const token = "11111111-1111-4111-8111-111111111111";
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { action: "register", token, state },
+          origin: HUB,
+          source: tab as unknown as MessageEventSource,
+        }),
+      );
+    });
+
+    expect(await screen.findByText("Disconnect from XTM Hub")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
+    const registrations = net.post.mock.calls.filter(([path]) => path === "/xtm-hub/registration");
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0][1]).toEqual({ hub_url: HUB, token });
+    open.mockRestore();
   });
 });
