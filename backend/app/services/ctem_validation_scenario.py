@@ -2177,6 +2177,46 @@ def safety_disabled_fingerprints(rows: object, found: Mapping[str, Any] | None) 
     return out
 
 
+def carried_safety_fingerprints(
+    earlier: Mapping[str, Any] | None, fresh: Mapping[str, Any] | None
+) -> dict[str, dict[str, Any]]:
+    """The :data:`SAFETY_FINGERPRINTS_KEY` entries a gate filed again records (pure, #6026).
+
+    An inject an earlier gate of the case fingerprinted keeps that entry: the payload judged unsafe is the
+    one a launch compares with, so a rebuilt payload (new contract) runs. Only an inject no earlier gate
+    recorded takes its *fresh* entry.
+    """
+    out = {str(k): dict(v) for k, v in (fresh or {}).items() if isinstance(v, Mapping)}
+    out.update({str(k): dict(v) for k, v in (earlier or {}).items() if isinstance(v, Mapping)})
+    return out
+
+
+async def _earlier_safety_fingerprints(db: AsyncSession, case_id: object) -> dict[str, dict[str, Any]] | None:
+    """The :data:`SAFETY_FINGERPRINTS_KEY` entries of the newest validation gate filed for *case_id* (#6026).
+
+    ``None`` when no gate recorded any or the database cannot be read; never raises.
+    """
+    from sqlalchemy import select
+
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+
+    keys = [prefix + str(case_id) for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        found = (
+            await db.execute(
+                select(WorkItem.payload)
+                .where(WorkItem.correlation_key.in_(keys))
+                .order_by(WorkItem.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    except Exception:
+        logger.info("CTEM validation: earlier safety fingerprints of case %s not read", case_id, exc_info=True)
+        return None
+    return safety_fingerprints_of(found)
+
+
 def activations_of(rows: object) -> dict[str, bool]:
     """``{inject id: enabled}`` of a GET /api/scenarios/{id}/injects answer, list or page (pure, #5482)."""
     items = rows.get("content") if isinstance(rows, Mapping) else rows
@@ -2239,6 +2279,8 @@ async def with_filed_activations(
     except Exception:  # the gate is filed whatever OpenAEV answers
         logger.info("CTEM validation: activations of case %s not recorded at filing", case_id, exc_info=True)
         return payload
+    # A gate filed again after a rebuild keeps the payload judged unsafe, never the rebuilt one (#6026).
+    safety = carried_safety_fingerprints(await _earlier_safety_fingerprints(db, case_id), safety)
     if not activations:
         return payload
     return {**given, FILED_ACTIVATIONS_KEY: activations, **({SAFETY_FINGERPRINTS_KEY: safety} if safety else {})}

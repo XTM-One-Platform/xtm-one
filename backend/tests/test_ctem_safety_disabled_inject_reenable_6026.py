@@ -161,6 +161,40 @@ def test_same_payload_reads_the_contract_and_the_content() -> None:
     assert not scenario_mod.same_payload({"contract": None}, _row("d1", "T1003.001", enabled=False, contract="c1"))
 
 
+def test_a_gate_filed_again_after_a_rebuild_keeps_the_payload_judged_unsafe() -> None:
+    # The first gate recorded the unsafe payload; the operator rebuilt it (new contract) and filed again.
+    found = _found(_DISABLED)
+    first = scenario_mod.safety_disabled_fingerprints(
+        [_row("d1", "T1003.001", enabled=False, contract="mimikatz")], found
+    )
+    rebuilt = _row("d1", "T1003.001", enabled=False, contract="safe-rebuild")
+    fresh = scenario_mod.safety_disabled_fingerprints(
+        [rebuilt, _row("d2", "T1562.001", enabled=False, contract="amsi-key")], found
+    )
+    carried = scenario_mod.carried_safety_fingerprints(first, fresh)
+    assert carried["d1"]["contract"] == "mimikatz"
+    assert carried["d2"]["contract"] == "amsi-key"
+    # The launch compares the rebuilt inject with the unsafe payload: it runs.
+    assert not scenario_mod.same_payload(carried["d1"], rebuilt)
+    assert scenario_mod.carried_safety_fingerprints(None, fresh) == fresh
+
+
+class _GateDb:
+    def __init__(self, payload: Any) -> None:
+        self.payload = payload
+
+    async def execute(self, _stmt: Any) -> Any:
+        return SimpleNamespace(scalar_one_or_none=lambda: self.payload)
+
+
+async def test_the_earlier_gate_entries_are_read_from_the_newest_gate() -> None:
+    entries = {"d1": {"contract": "mimikatz", "content": None}}
+    db = cast(Any, _GateDb({scenario_mod.SAFETY_FINGERPRINTS_KEY: entries}))
+    assert await scenario_mod._earlier_safety_fingerprints(db, "case-1") == entries
+    assert await scenario_mod._earlier_safety_fingerprints(cast(Any, _GateDb(None)), "case-1") is None
+    assert await scenario_mod._earlier_safety_fingerprints(cast(Any, None), "case-1") is None
+
+
 class _Resp:
     def __init__(self, data: Any) -> None:
         self._data = data
