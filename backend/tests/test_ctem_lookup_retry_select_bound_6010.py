@@ -239,12 +239,17 @@ def test_the_selection_follows_what_the_last_run_reached() -> None:
 
 
 def test_a_timing_out_bulk_read_is_skipped_on_the_next_runs_then_tried_again() -> None:
+    assert not store._bulk_read_run()
     store._note_bulk_read(timed_out=True)
-    assert store._bulk_read_skipped() and not store._bulk_read_skipped()
-    store._note_bulk_read(timed_out=True)
-    assert [store._bulk_read_skipped() for _ in range(3)] == [True, True, False]
+    # The later chunks of the run that timed out skip it too.
+    assert store._bulk_read_skipped()
+    # The next run skips it on every chunk, and only one run is counted off (davidloiret, PR review).
+    assert store._bulk_read_run() and all(store._bulk_read_skipped() for _ in range(5))
+    assert not store._bulk_read_run() and not store._bulk_read_skipped()
+    store._note_bulk_read(timed_out=True)  # the second timeout in a row: two runs skipped
+    assert [store._bulk_read_run() for _ in range(3)] == [True, True, False]
     for _ in range(10):
         store._note_bulk_read(timed_out=True)
-    assert sum(store._bulk_read_skipped() for _ in range(10)) == store.BULK_SKIP_RUNS_MAX
+    assert sum(store._bulk_read_run() for _ in range(10)) == store.BULK_SKIP_RUNS_MAX
     store._note_bulk_read(timed_out=False)
-    assert not store._bulk_read_skipped()
+    assert not store._bulk_read_skipped() and not store._bulk_read_run()

@@ -1779,7 +1779,8 @@ async def _prefetch_cves_bulk(
     phases say whether the bulk read was reached, answered or cut by its window.
 
     #6010: *backoff* (the lookup retry): a bulk read that timed out with nothing answered is skipped on the
-    next runs of this process (:func:`_bulk_read_skipped`, counted ``bulk_skipped``), so a read that keeps
+    rest of its run and on the next runs of this process (:func:`_bulk_read_skipped`; the runs are counted
+    by :func:`_bulk_read_run`, once per run whatever its chunks, phase ``bulk_skipped``), so a read that keeps
     timing out no longer takes :data:`BULK_READ_SHARE` of every short window; the rows read their CVEs
     themselves, as when the bulk read answers nothing.
     """
@@ -1820,7 +1821,6 @@ async def _prefetch_cves_bulk(
         if not wanted:
             return 0
         if backoff and _bulk_read_skipped():
-            _add("bulk_skipped", 1)
             return 0
         read = True
         bound = deadline
@@ -1873,16 +1873,26 @@ async def _prefetch_cves_bulk(
 BULK_READ_SECONDS_MAX = 3.0
 #: #6010: the most lookup retry runs in a row a timing-out bulk CVE read is skipped for before it is tried again.
 BULK_SKIP_RUNS_MAX = 4
-#: #6010: the bulk CVE read's timeouts in a row in this process, and the runs still to skip before the next try.
-_bulk_read_backoff: dict[str, int] = {"timeouts": 0, "skip": 0}
+#: #6010: the bulk CVE read's timeouts in a row in this process, the runs still to skip before the next try,
+#: and whether the current lookup retry run skips it (1) or not (0).
+_bulk_read_backoff: dict[str, int] = {"timeouts": 0, "skip": 0, "skipping": 0}
+
+
+def _bulk_read_run() -> bool:
+    """#6010: one lookup retry run starts: whether it skips the bulk CVE read (one skipped run counted off).
+
+    Called once per run (:func:`recheck_lookup_failed`), never per chunk, so the back-off counts runs.
+    """
+    skipping = _bulk_read_backoff["skip"] > 0
+    if skipping:
+        _bulk_read_backoff["skip"] -= 1
+    _bulk_read_backoff["skipping"] = int(skipping)
+    return skipping
 
 
 def _bulk_read_skipped() -> bool:
-    """#6010: whether this lookup retry run skips the bulk CVE read (one skipped run counted off)."""
-    if _bulk_read_backoff["skip"] <= 0:
-        return False
-    _bulk_read_backoff["skip"] -= 1
-    return True
+    """#6010: whether the current lookup retry run skips the bulk CVE read (asked per chunk, counts nothing)."""
+    return bool(_bulk_read_backoff["skipping"])
 
 
 def _note_bulk_read(*, timed_out: bool) -> None:
@@ -1890,6 +1900,8 @@ def _note_bulk_read(*, timed_out: bool) -> None:
     if timed_out:
         _bulk_read_backoff["timeouts"] += 1
         _bulk_read_backoff["skip"] = min(_bulk_read_backoff["timeouts"], BULK_SKIP_RUNS_MAX)
+        # The later chunks of this run skip it too: a retry in the same run would spend the window again.
+        _bulk_read_backoff["skipping"] = 1
     else:
         _bulk_read_backoff["timeouts"] = 0
         _bulk_read_backoff["skip"] = 0
@@ -2595,7 +2607,11 @@ async def recheck_lookup_failed(
         ).scalars()
     )
     counts: dict[str, int] = {}
+    # #6010: the bulk read back-off is decided once per run, not per chunk.
+    skips_bulk = _bulk_read_run()
     if progress is not None:
+        if skips_bulk:
+            progress.phases["bulk_skipped"] = progress.phases.get("bulk_skipped", 0) + 1
         progress.selected = len(rows)
         selected = round(progress.phases.get("select", 0.0) + time.monotonic() - selecting, 3)
         progress.phases["select"] = selected
