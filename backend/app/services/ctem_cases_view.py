@@ -1887,6 +1887,7 @@ def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, 
                 "techniques": techniques,
                 "asset": str(detail.get("asset") or "").strip() or None,
                 "pushed": str(row.reason or "")[:300],
+                "rollback": str(detail.get("rollback") or "").strip()[:500] or None,
                 "at": row.at.isoformat() if row.at else None,
             }
         )
@@ -1912,38 +1913,118 @@ def covering_changes(changes: list[dict[str, Any]], technique: object, asset: ob
     return found
 
 
-def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """The groups of two or more deployed changes on one technique and asset scope (#6043), oldest first. Pure.
+def _change_identity(change: Mapping[str, Any]) -> str:
+    """The identity of a deployed change in an overlap group: its event id, else the object itself (#6111)."""
+    return str(change.get("event_id") or id(change))
 
-    A validation gate built after them names the overlap: the newer change of a group is the
-    duplicate to remove under ``ctem.production_change``, never new coverage to validate.
+
+def overlap_groups(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The overlap groups of the deployed changes, one per set of members and scope (#6043, #6111). Pure.
+
+    ``{changes, techniques, scope}``: two or more changes (oldest first, as *changes* lists them) on the
+    same techniques and asset scope (``None``: tenant-wide). A pair sharing four techniques is one group
+    on the four, never four groups; a third change sharing two of them is a second group on those two.
     """
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_technique: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for change in changes:
         scope = str(change.get("asset") or "").strip().lower()
         for technique in change.get("techniques") or []:
-            groups.setdefault((technique, scope), [])
-            if change not in groups[(technique, scope)]:
-                groups[(technique, scope)].append(change)
-    return [g for g in groups.values() if len(g) > 1]
+            members = by_technique.setdefault((technique, scope), [])
+            if change not in members:
+                members.append(change)
+    merged: dict[tuple[str, frozenset[str]], dict[str, Any]] = {}
+    for (technique, scope), members in by_technique.items():
+        if len(members) < 2:
+            continue
+        group = merged.setdefault(
+            (scope, frozenset(_change_identity(c) for c in members)),
+            {"changes": members, "techniques": [], "scope": members[0].get("asset") or None},
+        )
+        if technique not in group["techniques"]:
+            group["techniques"].append(technique)
+    return list(merged.values())
+
+
+def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The groups of two or more deployed changes on one technique and asset scope (#6043), oldest first. Pure.
+
+    Deduplicated by membership (#6111, :func:`overlap_groups`): the newer changes of a group duplicate
+    its first, each removed under its own ``ctem.production_change``, never new coverage to validate.
+    """
+    return [group["changes"] for group in overlap_groups(changes)]
+
+
+def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The deployed changes that duplicate an older one, once each (#6111). Pure.
+
+    ``{newer, first, techniques, scope}``: *newer* a later member of an overlap group, *first* that
+    group's oldest change, the techniques and scope of the first group naming it.
+    """
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for group in overlap_groups(changes):
+        first = group["changes"][0]
+        for newer in group["changes"][1:]:
+            identity = _change_identity(newer)
+            if identity in seen or identity == _change_identity(first):
+                continue
+            seen.add(identity)
+            out.append({"newer": newer, "first": first, "techniques": group["techniques"], "scope": group["scope"]})
+    return out
+
+
+def change_label(change: Mapping[str, Any], changes: list[dict[str, Any]] | None = None) -> str:
+    """How a card names a deployed detection change (#6111). Pure.
+
+    ``rule 784`` by the ids its integration returned when a person can read them and no other change of
+    *changes* has the same ids, else ``change N via defender`` (N its rank, oldest first, among *changes*);
+    never an event id.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    ids = ", ".join(str(i) for i in (change.get("ids") or [])[:3] if str(i).strip())
+    shared = any(
+        _change_identity(c) != _change_identity(change) and list(c.get("ids") or []) == list(change.get("ids") or [])
+        for c in changes or []
+    )
+    if ids and not shared and not unreadable_reasons(ids):
+        return f"rule {ids}" if change.get("kind") == "detection_rule" else f"{change.get('kind') or 'change'} {ids}"
+    rank = next(
+        (n for n, c in enumerate(changes or [], 1) if _change_identity(c) == _change_identity(change)),
+        None,
+    )
+    via = f" via {change['integration']}" if change.get("integration") else ""
+    return f"change {rank}{via}" if rank else f"the change{via}"
+
+
+#: Overlap groups one validation card names at most (#6043).
+_OVERLAP_GROUPS_SHOWN = 3
 
 
 def overlap_sentence(events: list[CtemCaseEvent]) -> str:
     """The sentence a validation gate of the case carries when two deployed detection changes overlap (#6043). Pure.
 
-    ``""`` when none do. It names the technique and scope and says the newer change is the
-    duplicate to remove under ``ctem.production_change`` with its rollback, never coverage to validate.
+    ``""`` when none do. One part per overlap group, deduplicated by membership (#6111), naming its
+    changes and which one duplicates which; the removal of each duplicate is its own production change
+    (``ctem_overlap_removal``), so the card points to it and asks for no action its options cannot carry.
     """
-    groups = overlapping_changes(applied_detection_changes_of(events))
+    changes = applied_detection_changes_of(events)
+    groups = overlap_groups(changes)
     if not groups:
         return ""
     parts = []
-    for group in groups[:3]:
-        shared = sorted(set.intersection(*(set(c.get("techniques") or []) for c in group)))
-        scope = group[0].get("asset") or "tenant-wide"
-        parts.append(f"{len(group)} deployed detection changes on {', '.join(shared)} ({scope})")
+    for group in groups[:_OVERLAP_GROUPS_SHOWN]:
+        names = [change_label(c, changes) for c in group["changes"]]
+        listed = ", ".join(names[:-1]) + f" and {names[-1]}"
+        newer = ", ".join(names[1:])
+        verb = "duplicates" if len(names) == 2 else "duplicate"
+        parts.append(
+            f"{listed} on {', '.join(group['techniques'])} ({group['scope'] or 'tenant-wide'}): "
+            f"{newer} {verb} {names[0]}"
+        )
+    removed = list(dict.fromkeys(change_label(d["newer"], changes) for d in overlap_duplicates(changes)))
     return (
-        f"Overlap: {'; '.join(parts)}. The newer one duplicates the first: remove it through a production "
+        f"Overlap: {'; '.join(parts)}. The removal of {', '.join(removed)} is tracked as its own production "
         "change with its rollback; it is not new coverage to validate."
     )
 

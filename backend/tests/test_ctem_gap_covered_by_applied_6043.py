@@ -82,7 +82,11 @@ def test_overlap_sentence_names_a_duplicate_to_remove() -> None:
 
     line = view_of.overlap_sentence([first, second])
 
-    assert line.startswith("Overlap: 2 deployed detection changes on T1221 (tenant-wide)")
+    # #6111: the changes are named and the removal is a pointer to its own decision.
+    assert line.startswith(
+        "Overlap: change 1 via defender and change 2 via defender on T1221 (tenant-wide): "
+        "change 2 via defender duplicates change 1 via defender"
+    )
     assert "not new coverage to validate" in line
     assert view_of.overlap_sentence([first]) == ""
 

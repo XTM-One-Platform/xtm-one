@@ -153,6 +153,10 @@ RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
 #: #6100: the kind of a rule change entry filed for a defect found on that rule (``ctem_cases.RULE_DEFECT``).
 RULE_DEFECT_KIND = "rule_defect"
+#: #6111: the kind of an entry removing a duplicate detection change (``ctem_overlap_removal.OVERLAP_REMOVAL``).
+OVERLAP_REMOVAL_KIND = "overlap_removal"
+#: The change entries that decide their rule alone: no card of the case folds into their decision.
+_RULE_ALONE_KINDS: frozenset[str] = frozenset({RULE_DEFECT_KIND, OVERLAP_REMOVAL_KIND})
 #: The production change decisions that serve the cases their ``payload.changes`` list.
 SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
@@ -626,10 +630,11 @@ def decides_card(decision_payload: object, card_payload: object) -> bool:
     decision naming none (the case's remediation or validation decision), folds as before (#5558);
     its drafted change is re-filed when the decision ends without deciding it.
     A rule's production change filed for a defect found on that rule (#6100, every change of kind
-    ``rule_defect``) decides the rule alone: no card of the case folds into it.
+    ``rule_defect``) decides the rule alone: no card of the case folds into it, nor into the removal of a
+    duplicate detection change (#6111, kind ``overlap_removal``).
     """
     changes = _changes(decision_payload)
-    if changes and all(_lower(c.get("kind")) == RULE_DEFECT_KIND for c in changes):
+    if changes and all(_lower(c.get("kind")) in _RULE_ALONE_KINDS for c in changes):
         return False
     technique = _lower(card_payload.get("technique")) if isinstance(card_payload, Mapping) else ""
     if not technique:
