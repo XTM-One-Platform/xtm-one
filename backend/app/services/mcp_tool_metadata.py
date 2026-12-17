@@ -149,6 +149,8 @@ _ADDITIVE_VERBS = frozenset(
         "publish",
         # Queues a new health cycle (``request_health_cycle``).
         "request",
+        # Starts one fresh run of a lost run (``rerun_lost_run``, #6042): adds a run, changes none.
+        "rerun",
         "run",
         "schedule",
         "send",

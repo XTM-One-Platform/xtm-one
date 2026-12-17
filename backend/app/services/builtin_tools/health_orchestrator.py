@@ -47,10 +47,14 @@ TOOL_NAMES: Final = (
     "get_health_cycle",
     "request_health_cycle",
     "get_platform_health",
+    "rerun_lost_run",
 )
 _MAX_LIMIT: Final = 50
 _GENERIC_ERROR: Final = "Platform Health could not answer this right now."
 _NOT_FOUND: Final = "No such target you may manage."
+_NO_LOST_RUN: Final = "No such lost run you may re-run."
+#: The Platform Health page's own 409 text (``POST /lost-runs/{run_id}/rerun``).
+_NOT_LOST: Final = "This run is not lost any more, or its assignment or agent no longer runs."
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -272,6 +276,7 @@ def build_health_orchestrator_tools(
         every module for an administrator, the generic modules and the agents they manage otherwise.
         """
         from app.api.v1.platform_health_findings import health_overview, list_health_findings
+        from app.core.config import settings
         from app.core.database import async_session
         from app.services.health.settings import load_health_settings
 
@@ -302,6 +307,11 @@ def build_health_orchestrator_tools(
                     "open_findings": findings.total,
                     "findings": [finding.model_dump(mode="json") for finding in findings.items],
                 }
+                # The deployment switch that decides whether a pushed delivery reaching a busy assignment
+                # is queued or dropped as ``overlap_suppressed`` (#6042); it guards no boundary.
+                page["event_queue"] = {
+                    "integration_event_queue_enabled": bool(settings.integration_event_queue_enabled)
+                }
                 if user.is_admin:
                     alerts = (await load_health_settings(db)).alert_emails
                     page["alert_emails"] = {
@@ -319,8 +329,49 @@ def build_health_orchestrator_tools(
             page, "Platform Health page"
         )
 
+    async def rerun_lost_run(run_id: str = "") -> str:
+        """Re-run, once, a lost run of ``xtm_one.runs_lost_unstarted`` with its own trigger payload (#6042).
+
+        The Platform Health page's re-run (``lost_runs.rerun``, #5738) for an agent: an administrator's
+        agent, or one acting for a person who manages the lost run's assignment (a fleet's orchestrator).
+        Audited like the page action. Offered in assignment runs too: it starts at most one run per lost
+        run (the lost run records ``requeued_as``), so it cannot fan out.
+        """
+        from app.core.database import async_session
+        from app.models.assignment import AssignmentRun
+        from app.services import lost_runs
+        from app.services.audit import log_audit
+
+        rid = _uuid(run_id)
+        if rid is None:
+            return "The `run_id` argument must be a run id from the lost runs get_platform_health lists."
+        try:
+            async with async_session() as db:
+                _principal, user = await _caller(db, user_id)
+                if user is None:
+                    return "A lost run is re-run for a signed-in person."
+                if not await _may_rerun(db, user, await db.get(AssignmentRun, rid)):
+                    return _NO_LOST_RUN
+                fresh_id = await lost_runs.rerun(db, str(rid))
+                if fresh_id is None:
+                    return _NOT_LOST
+                await log_audit(
+                    db,
+                    user=user,
+                    action="rerun",
+                    entity_type="assignment_run",
+                    entity_name=str(rid),
+                    summary=f"Re-ran lost assignment run {rid} as {fresh_id} (agent tool)",
+                    details={"run_id": str(rid), "rerun_as": fresh_id, "via": "rerun_lost_run"},
+                )
+                await db.commit()
+        except Exception:
+            logger.exception("rerun_lost_run failed")
+            return _GENERIC_ERROR
+        return f"Lost run {rid} re-run once as run {fresh_id}, with its own trigger payload."
+
     executor = CallableToolExecutor()
-    functions = [list_health_signals, list_health_cycles, get_health_cycle, get_platform_health]
+    functions = [list_health_signals, list_health_cycles, get_health_cycle, get_platform_health, rerun_lost_run]
     if allow_requests:
         functions.append(request_health_cycle)
     for fn in functions:
@@ -380,10 +431,34 @@ def build_health_orchestrator_tools(
                 },
             },
         ),
+        ToolDefinition(
+            name="rerun_lost_run",
+            description="Re-run once, with its own trigger payload, a lost run get_platform_health lists. Administrators, or the manager of its assignment. Audited.",
+            input_schema={
+                "type": "object",
+                "properties": {"run_id": {"type": "string", "description": "The lost run's id."}},
+                "required": ["run_id"],
+            },
+        ),
     ]
     if not allow_requests:
         definitions = [d for d in definitions if d.name != "request_health_cycle"]
     return definitions, executor
+
+
+async def _may_rerun(db: Any, user: Any, run: Any) -> bool:
+    """Whether *user* may re-run lost *run*: an administrator (the page's rule), or a person who manages
+    its assignment. A run they cannot reach answers like a missing one."""
+    from app.services.health.cycle_access import resolve_target
+
+    if run is None:
+        return False
+    if agent_tool_admin_bypass(user):
+        return True
+    if run.assignment_id is None:
+        return False
+    found = await resolve_target(db, user, await _group_ids(db, user), "assignment", run.assignment_id, is_admin=False)
+    return found is not None and found.can_manage
 
 
 async def _group_ids(db, user) -> list[str]:

@@ -12,7 +12,8 @@ nobody re-sends it.
 act: the assignment and its name, the trigger kind, the correlation key or event reference and the trigger payload.
 The Platform Health check ``xtm_one.runs_lost_unstarted`` shows them, and :func:`rerun` replays one of
 them once with its own trigger payload, on an administrator's request (the Platform Health re-run
-action). Nothing is replayed automatically: a lost run is re-run by a person or a fleet that knows
+action) or through the ``rerun_lost_run`` agent tool, for an administrator or the manager of the run's
+assignment (#6042). Nothing is replayed automatically: a lost run is re-run by a person or a fleet that knows
 whether its trigger still holds.
 """
 

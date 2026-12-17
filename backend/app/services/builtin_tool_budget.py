@@ -192,7 +192,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: agent gives a CTEM case to a team, a non-admin operator included; total 513,975 on 14 Dec 2026).
 #: Raised to 514_100 for ``decision_item_id`` on ``update_ctem_case`` (#6001: the loop applies a person's
 #: answered accept in that person's name; total 514,024 on 17 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 514_100
+#: Raised to 514_450 for ``rerun_lost_run`` in the health_orchestrator group (#6042: an agent re-runs a
+#: lost run, administrators or the manager of its assignment; total 514,353 on 17 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 514_450
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
