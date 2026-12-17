@@ -25050,6 +25050,7 @@
   "Pending sign-in by {name}": "Connexion attendue de {name}",
   "Until {date}": "Jusqu'au {date}",
   "Cancel request": "Annuler la demande",
+  "Keep request": "Conserver la demande",
   "Ask one person to sign this integration in with their own account. They only get the sign-in, are notified with a link, and lose the access once signed in or after 7 days.": "Demandez à une personne de connecter cette intégration avec son propre compte. Elle n'obtient que la connexion, reçoit une notification avec un lien et perd l'accès une fois connectée ou après 7 jours.",
   "Person (email)": "Personne (e-mail)",
   "Message (optional)": "Message (facultatif)",
@@ -25058,5 +25059,7 @@
   "The person is told and loses the sign-in access.": "La personne est prévenue et perd l'accès de connexion.",
   "Ask them again": "Redemander",
   "Integration signed in": "Intégration connectée",
-  "The person asked to sign an integration in did so with their own account.": "La personne à qui la connexion d'une intégration a été demandée l'a faite avec son propre compte."
+  "The person asked to sign an integration in did so with their own account.": "La personne à qui la connexion d'une intégration a été demandée l'a faite avec son propre compte.",
+  "Any active account. They get a notification with a link to sign in, and nothing else of this integration.": "Tout compte actif. La personne reçoit une notification avec un lien pour se connecter, et rien d'autre de cette intégration.",
+  "Shown to them in their notification.": "Affiché dans sa notification."
 }
