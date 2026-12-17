@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -40,6 +40,7 @@ WEB_GRACE_SECONDS = 90.0
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services.ctem_case_gate_route_repair import run_upgrade_repair as case_gate_route
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import (
         run_merged_work_cleanup,
@@ -71,6 +72,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-past-due-repair", past_due),
         # #4802: the items another case's close cancelled, reopened while their own case is open.
         ("ctem-cross-case-cancel-repair", cross_case_cancel),
+        # #6033: the open case gates an agent sent to one person move to the case's team route.
+        ("ctem-case-gate-route-repair", case_gate_route),
         ("ctem-gate-answer-repair", gate_answer),
         # #5144: the drift cases the declared-host sweep closed over an approved validation, reopened.
         ("ctem-drift-validation-reopen", drift_validation_reopen),

@@ -2673,6 +2673,13 @@ async def create_work_item(
             run_person_id=getattr(writer, "run_person_id", None),
             run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
         )
+        # A case gate waits for the case's decision route, never a person the agent picked (#6033).
+        routed = await _case_gate_route(db, key, bool(needs_human), recipient, resolved=(waits_for, waits_for_groups))
+        if routed is not None:
+            waits_for, waits_for_groups, routed_line = routed
+            if routed_line:
+                description = f"{routed_line}\n\n{description}" if description else routed_line
+                ask_warnings.append(routed_line)
         # A CTEM decision of a kind already asked of the same person joins one grouped card (#2451).
         grouped = None
         link_report: dict[str, Any] | None = None
@@ -3384,6 +3391,18 @@ async def update_work_item(
                 run_person_id=getattr(writer, "run_person_id", None),
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
             )
+            # A case gate waits for the case's decision route, never a person the agent picked (#6033).
+            routed = await _case_gate_route(
+                db,
+                item.correlation_key,
+                bool(human),
+                recipient,
+                resolved=(item.waits_for_user_id, item.waits_for_group_ids),
+            )
+            if routed is not None:
+                item.waits_for_user_id, item.waits_for_group_ids, routed_line = routed
+                if routed_line:
+                    ask_warnings.append(routed_line)
         previous_status = item.status
         # What the item waited on before this write: a fleet health card about it
         # is superseded when that changes (#3820).
@@ -7845,6 +7864,49 @@ async def _resolved_recipient_and_groups(
     if found.group_ids:
         return None, list(found.group_ids)
     return (found.user_id if found.user_id != item_user_id else None), None
+
+
+async def _case_gate_route(
+    db: Any,
+    key: str | None,
+    needs_human: bool,
+    recipient: str | None,
+    *,
+    resolved: tuple[uuid.UUID | None, list[str] | None] = (None, None),
+) -> tuple[uuid.UUID | None, list[str] | None, str | None] | None:
+    """``(waits_for_user_id, waits_for_group_ids, line)`` of a case gate routed to its case (#6033).
+
+    A ``needs_human`` item keyed by a case gate prefix and a case id waits for
+    ``ctem_decision_routing.route_decision`` of that case: the owning team, the
+    owner, then the fallback chain of #5151. A recipient the agent named is not
+    the recipient: when *resolved* (what it resolved to) differs from the route,
+    *line* names the route and keeps the name as context on the card, and the
+    change is logged; *line* is ``None`` when nothing was named or the name is
+    the route. ``None`` for any other item, an unknown case or an empty route:
+    the recipient resolved from the write stands.
+    """
+    if not needs_human or not key:
+        return None
+    from app.services import ctem_decision_routing
+
+    if ctem_decision_routing.gate_case_id(key) is None:
+        return None
+    route = await ctem_decision_routing.gate_route(db, key)
+    if route is None:
+        return None
+    user_id, group_ids = ctem_decision_routing.card_target(route)
+    named = (recipient or "").strip()
+    same = resolved[0] == user_id and list(resolved[1] or []) == list(group_ids or [])
+    if not named or same:
+        return user_id, group_ids, None
+    logger.info(
+        "CTEM case gate %s routed to %s (%s), not to the recipient named %r (#6033)",
+        key,
+        route.recipient,
+        route.via,
+        named,
+    )
+    return user_id, group_ids, ctem_decision_routing.routed_note(route, named)
 
 
 async def _resolved_recipients(
