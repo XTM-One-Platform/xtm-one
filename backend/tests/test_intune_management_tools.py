@@ -70,6 +70,11 @@ READ_TOOLS = {
     "intune_list_mobile_apps",
     "intune_get_app_install_status",
     "intune_get_app_assignments",
+    "intune_list_admin_templates",
+    "intune_get_admin_template",
+    "intune_list_security_intents",
+    "intune_get_security_intent",
+    "intune_get_policy_device_status",
 }
 
 INSTALL_REPORT = "/beta/deviceManagement/reports/getDeviceInstallStatusReport"
