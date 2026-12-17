@@ -4165,6 +4165,30 @@ async def _test_integration(
             ok, message = False, f"{integration.name} connection failed"
         return {"status": "ok" if ok else "error", "message": message}
 
+    # Carta mints a bearer from the company's API app (client credentials):
+    # the secret is in api_key_enc, the environment, client id and scopes in
+    # extra_config. Validate by listing the issuers the app reaches.
+    if integration.provider == "carta":
+        from app.integrations.providers.carta import (
+            token_from_config as carta_token_from_config,
+        )
+        from app.integrations.providers.carta import (
+            validate_connection as carta_validate,
+        )
+
+        carta_extra: dict[str, object] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decrypted = decrypt_json(integration.extra_config_enc)
+                carta_extra = decrypted if isinstance(decrypted, dict) else {}
+        carta_secret = (await reveal_field(integration, "api_key_enc")) or ""
+        try:
+            ok, message = await carta_validate(carta_token_from_config(carta_secret, carta_extra))
+        except Exception:
+            logger.debug("Carta connectivity check failed", exc_info=True)
+            ok, message = False, f"{integration.name} connection failed"
+        return {"status": "ok" if ok else "error", "message": message}
+
     # Rydoo mints a bearer from an API client (client credentials): the secret
     # is in api_key_enc, the client id in extra_config. Validate by listing the
     # company's branches (its legal entities).
