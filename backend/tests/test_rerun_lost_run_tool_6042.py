@@ -87,7 +87,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _resolve(
         _db: Any, user: Any, _groups: Any, target_type: str, target_id: Any, *, is_admin: bool | None = None
     ) -> SimpleNamespace:
-        assert target_type == "assignment" and is_admin is False
+        assert target_type == "assignment" and not is_admin
         return SimpleNamespace(can_manage=(user.id, target_id) in state["managed"])
 
     async def _groups(_db: Any, _user: Any) -> list[str]:

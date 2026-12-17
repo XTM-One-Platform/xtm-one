@@ -457,7 +457,10 @@ async def _may_rerun(db: Any, user: Any, run: Any) -> bool:
         return True
     if run.assignment_id is None:
         return False
-    found = await resolve_target(db, user, await _group_ids(db, user), "assignment", run.assignment_id, is_admin=False)
+    group_ids = await _group_ids(db, user)
+    found = await resolve_target(
+        db, user, group_ids, "assignment", run.assignment_id, is_admin=agent_tool_admin_bypass(user)
+    )
     return found is not None and found.can_manage
 
 
