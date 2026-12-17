@@ -25050,6 +25050,7 @@
   "Pending sign-in by {name}": "{name} さんのサインイン待ち",
   "Until {date}": "{date} まで",
   "Cancel request": "依頼を取り消す",
+  "Keep request": "依頼を維持",
   "Ask one person to sign this integration in with their own account. They only get the sign-in, are notified with a link, and lose the access once signed in or after 7 days.": "1 人に、ご自身のアカウントでこの連携にサインインするよう依頼します。付与されるのはサインインのみで、リンク付きで通知され、サインイン後または 7 日後にアクセスは失われます。",
   "Person (email)": "相手 (メール)",
   "Message (optional)": "メッセージ (任意)",
@@ -25058,5 +25059,7 @@
   "The person is told and loses the sign-in access.": "相手に通知され、サインインのアクセスは失われます。",
   "Ask them again": "再依頼",
   "Integration signed in": "連携にサインイン済み",
-  "The person asked to sign an integration in did so with their own account.": "サインインを依頼された人が、自身のアカウントで連携にサインインしました。"
+  "The person asked to sign an integration in did so with their own account.": "サインインを依頼された人が、自身のアカウントで連携にサインインしました。",
+  "Any active account. They get a notification with a link to sign in, and nothing else of this integration.": "有効なアカウントなら誰でも指定できます。相手にはサインイン用リンク付きの通知が届き、この連携のそれ以外の部分は共有されません。",
+  "Shown to them in their notification.": "相手への通知に表示されます。"
 }
