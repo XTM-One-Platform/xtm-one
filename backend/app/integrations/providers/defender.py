@@ -953,13 +953,33 @@ _KQL_LITERAL = re.compile(r""""([^"]*)"|'([^']*)'""")
 _KQL_TABLE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
 
 
+def _strip_kql_comment(line: str) -> str:
+    """A KQL line without its ``//`` comment; a ``//`` inside a string literal (a URL) is kept. Pure."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
 def _query_shape(query: Any) -> tuple[str, str, frozenset[str]]:
     """A KQL query's identity (#6043): its normalised text, its first table and its string literals. Pure.
 
     Comments, case and spacing do not count; the literals are what the rule targets (a process, a
     command line, a path).
     """
-    lines = [ln.split("//", 1)[0] for ln in str(query or "").splitlines()]
+    lines = [_strip_kql_comment(ln) for ln in str(query or "").splitlines()]
     text = " ".join(" ".join(lines).casefold().split())
     head = _KQL_TABLE.match(text)
     table = head.group(1).casefold() if head else ""

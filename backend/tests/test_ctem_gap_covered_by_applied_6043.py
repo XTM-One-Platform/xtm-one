@@ -281,3 +281,18 @@ def test_defender_duplicate_by_query_or_technique_and_targets() -> None:
     assert "T1221" in _rule_duplicate_problems([existing], same_targets, ["t1221"])[0]
     assert _rule_duplicate_problems([existing], same_targets, ["T1059"]) == []
     assert _rule_duplicate_problems([existing], different, ["T1221"]) == []
+
+
+def test_defender_duplicate_keeps_a_double_slash_inside_a_literal() -> None:
+    """A ``//`` in a quoted URL is not a comment: two rules differing after the scheme are distinct."""
+    from app.integrations.providers.defender import _query_shape, _rule_duplicate_problems
+
+    first = 'DeviceNetworkEvents | where RemoteUrl == "http://a.example" | where RemotePort == 80'
+    second = 'DeviceNetworkEvents | where RemoteUrl == "http://b.example" | where RemotePort == 80'
+    existing = {"id": "901", "displayName": "a", "queryCondition": {"queryText": first}}
+
+    assert _rule_duplicate_problems([existing], second, []) == []
+    text, _table, literals = _query_shape(first + "  // trailing comment")
+    assert "remoteport == 80" in text and "trailing comment" not in text
+    assert literals == frozenset({"http://a.example"})
+    assert _query_shape("T | where A == 'x\\'//y' // c")[0] == "t | where a == 'x\\'//y'"
