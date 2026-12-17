@@ -301,16 +301,32 @@ def starts_work(option: object, label: object = None) -> bool:
     return not rules.closes_case(key)
 
 
-def unpaired_waited(events: Iterable[Any], gate: str) -> Any | None:
+def unpaired_waited(events: Iterable[Any], gate: str, work_item_id: str | None = None) -> Any | None:
     """The newest ``gate`` event of *gate* when it is ``waited`` (no later event of that gate), else ``None``. Pure.
 
-    *events* carry ``kind``, ``from_value``, ``to_value`` and ``at``, any order.
+    *events* carry ``kind``, ``from_value``, ``to_value`` and ``at``, any order. With *work_item_id*
+    (#6055), several gates of one key on one case (re-tests, a refiled gate) each pair their own wait:
+    once an event names that decision item, its own events alone decide (an answer already written for it
+    is never written again); before, an answer naming another item of the key is left out, so the answer
+    of one gate never hides the wait of the next (a wait asked once for several items of the key still
+    counts, #4839). Events with no item id (written before #6055, or by a run) are read as before.
     """
     of_gate = [e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) == gate]
+    if work_item_id:
+        own = [e for e in of_gate if getattr(e, "work_item_id", None) == work_item_id]
+        if own and getattr(max(own, key=lambda e: _utc(getattr(e, "at", None))), "to_value", None) != "waited":
+            return None
+        of_gate = [e for e in of_gate if not _of_another_item(e, work_item_id)]
     if not of_gate:
         return None
     newest = max(of_gate, key=lambda e: _utc(getattr(e, "at", None)))
     return newest if getattr(newest, "to_value", None) == "waited" else None
+
+
+def _of_another_item(event: Any, work_item_id: str) -> bool:
+    """Whether *event* ended the wait of another decision item than *work_item_id* (#6055). Pure."""
+    other = getattr(event, "work_item_id", None)
+    return bool(other) and other != work_item_id and getattr(event, "to_value", None) != "waited"
 
 
 def _utc(value: datetime | None) -> datetime:
@@ -407,7 +423,7 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
         .scalars()
         .all()
     )
-    waited = unpaired_waited(events, gate)
+    waited = unpaired_waited(events, gate, str(getattr(item, "id", "") or "") or None)
     if waited is None:
         return False
     db.add(_closing_answer(case, waited, now or datetime.now(UTC), evidence=DECISION_WITHDRAWN))
@@ -726,9 +742,11 @@ async def apply_answer(
         .all()
     )
     wrote = False
+    item_id = str(getattr(item, "id", "") or "") or None
     # #5966: an accept a person applies is always on the gate's history, a card filed without a waited event
     # included, so the case's trace (and the #5939 reason repair) names who accepted and with which option.
-    if unpaired_waited(events, gate) is not None or (accepting and accepted_until is not None):
+    # #6055: each gate item of a key writes its own answer, named by its work item id.
+    if unpaired_waited(events, gate, item_id) is not None or (accepting and accepted_until is not None):
         # The answer pairs the wait (#4655): waiting_on stops naming a gate nobody owes.
         try:
             case_loop.record_gate(
@@ -740,6 +758,7 @@ async def apply_answer(
                 option=option or "",
                 actor=by or rules.SYSTEM_ACTOR,
                 now=now,
+                work_item_id=item_id,
             )
             wrote = True
         except rules.CaseRuleError:
@@ -1038,6 +1057,7 @@ async def _pair_with_answer(db: AsyncSession, case: Any, waited: Any, *, now: da
             option=str((decision.answer or {}).get("option") or ""),
             actor=by or rules.SYSTEM_ACTOR,
             now=answered_at,
+            work_item_id=str(decision.source_id) if decision.source_id else None,
         )
     except rules.CaseRuleError:
         return False

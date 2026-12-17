@@ -3454,6 +3454,7 @@ def record_gate(
     now: datetime | None = None,
     package: str | None = None,
     history: Iterable[Any] | None = None,
+    work_item_id: str | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -3467,8 +3468,9 @@ def record_gate(
     (a gate names no member): the package the decision was filed for, passed
     or answered for. *history* (the case events before this write) makes a ``waited``
     idempotent (#4839): when the newest event of the gate already waits, unanswered, the
-    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
-    caller commits.
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). *work_item_id*
+    names the decision item the gate waits or was answered on (#6055): a case may carry several gates of
+    one key, and each pairs its own wait and answer. The caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
     from app.services.ctem_gate_answer import unpaired_waited
@@ -3478,6 +3480,7 @@ def record_gate(
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    item_id = str(work_item_id or "").strip()[:36] or None
     if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
         # Already asked and not answered yet: one ask, one answer.
         return case
@@ -3492,6 +3495,7 @@ def record_gate(
             reason=(by or "").strip()[:300] or None,
             evidence=(option or "").strip()[:300] or None,
             issue=(package or "")[:220] if key == REVIEW_GATE_KEY and parse_package_ref(package) else None,
+            work_item_id=item_id,
         )
     )
     # The gate moves the case status (#1503): waited parks it on a person, the answer moves it on.
