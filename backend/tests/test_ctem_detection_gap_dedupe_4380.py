@@ -145,6 +145,9 @@ async def test_an_answer_by_inject_finds_the_gap_it_was_seen_in(
             inject_id="inj-b",
             asset_id="host-1",
             outcome="done",
+            # #6045: a Done on a no_rule gap names the rule read back in the EDR.
+            rule_id="rule-1",
+            evidence="rule-1 read back: enabled, query as approved.",
         )
     )
     assert answered["gap"]["key"] == "host-1:T1003:no_rule" and answered["gap"]["answer"]["outcome"] == "done"

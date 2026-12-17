@@ -106,5 +106,8 @@ async def test_a_single_gap_is_answered_by_its_inject_as_before(
 ) -> None:
     case_env = validated
     await _propose(case_env, "no_rule")
-    answered = json.loads(await _answer(case_env, "done"))
+    # #6045: a Done on a no_rule gap names the rule read back in the EDR.
+    answered = json.loads(
+        await _answer(case_env, "done", rule_id="rule-1", evidence="rule-1 read back: enabled, query as approved.")
+    )
     assert answered["gap"]["key"] == "host-1:T1555.003:no_rule" and answered["gap"]["answer"]["outcome"] == "done"

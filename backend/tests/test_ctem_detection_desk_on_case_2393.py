@@ -139,6 +139,9 @@ async def test_an_answer_on_the_case_is_recorded_in_its_history(
         asset_id="host-1",
         outcome="done",
         by="soc lead",
+        # #6045: a Done on a no_rule gap names the rule read back in the EDR.
+        rule_id="rule-1",
+        evidence="rule-1 read back: enabled, query as approved.",
     )
     gap = json.loads(answered)["gap"]
     assert gap["answer"]["outcome"] == "done" and gap["answer"]["by"] == "soc lead"
