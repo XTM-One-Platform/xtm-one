@@ -4001,7 +4001,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
 
         from app.services.company_managed_writes import agent_writer
-        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect
+        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect, gap_recommendation
         from app.services.work_item import create_work_item
 
         technique = detail.get("technique")
@@ -4046,7 +4046,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         )
         options.append({"key": "declined", "label": "Declined", "effect": declined})
         keys = [o["key"] for o in options]
-        wanted = recommendation if recommendation in keys else "done"
+        # #6054: a no_response gap with no drafted control never recommends Done.
+        wanted = gap_recommendation(root_cause, detail.get("control"), recommendation, keys)
         # #5531: whole sentences on the card, the whole readable remediation under "Full context".
         ask = gap_ask(
             case.title,

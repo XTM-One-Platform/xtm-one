@@ -1145,6 +1145,11 @@ def _refiled_ask(
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
+        from app.services.ctem_detection_gap_merge import corrected_gap_ask
+
+        card = entry.get(ARTEFACT_PAYLOAD_FIELD)
+        # #6054: a no_response card filed with no drafted control is never asked again recommending Done.
+        own = corrected_gap_ask(dict(own), dict(card) if isinstance(card, Mapping) else {}, entry.get("root_cause"))
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
         kept["context"] = f"{lead} {str(own.get('context') or '').strip()}".strip()[:_ASK_CONTEXT_CHARS]
