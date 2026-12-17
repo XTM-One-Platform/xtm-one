@@ -220,6 +220,37 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
     return "\n".join(lines)
 
 
+#: The ``commission_key`` argument of ``spawn_background_task`` (#6023).
+COMMISSION_KEY_PROPERTY: dict[str, str] = {
+    "type": "string",
+    "description": (
+        "Optional key naming the work, e.g. 'hunt:THREAT_ID' or 'hunt:THREAT_ID:case:CASE_ID'. "
+        "When a task of yours or another agent already holds it on the same target agent (running, "
+        "or finished within 24 hours without failing), nothing is spawned and that task's id is "
+        "answered: read it with get_task_result instead of commissioning the same work twice."
+    ),
+}
+
+
+def commission_taken_text(taken: object, target_name: str, *, mine: bool) -> str:
+    """The answer of a spawn whose commission key another task holds (#6023).
+
+    Its first line is the refusal, so a caller never reads it as a spawn; it names
+    the holder by its full id and what to do with it.
+    """
+    task_id = getattr(taken, "task_id", "")
+    status = getattr(taken, "status", "")
+    key = getattr(taken, "commission_key", "")
+    whose = "you spawned" if mine else "another agent spawned for the same user"
+    return (
+        f"Not spawned: commission {key} is already held by background task {task_id} "
+        f"({status}) on {' '.join(target_name.split())}, which {whose}.\n"
+        f"Existing task ID: {task_id}\n"
+        f"Nothing was delegated: read that task with get_task_result({task_id}) and cite what it "
+        "produced (its draft and package); never commission the same work again."
+    )
+
+
 def _stopped_unfinished(result: Mapping[str, object]) -> bool:
     """Whether an ``incomplete`` task stopped before its work was done for a
     reason other than waiting on its own tasks (#2810): it will not continue,
@@ -414,11 +445,15 @@ def build_sub_agent_tools(
             )
         return owned, None
 
-    async def _spawn_background_task(agent_id: str, task: str, output_schema: object = None) -> str:
+    async def _spawn_background_task(
+        agent_id: str, task: str, output_schema: object = None, commission_key: str = ""
+    ) -> str:
         """Spawn a background task on another agent (or a copy of self).
 
         ``output_schema`` (optional) fixes the result's shape: the task's run
-        answers one JSON object valid against it.
+        answers one JSON object valid against it. ``commission_key`` (optional)
+        names the work: a task of the same user on the same agent holding that key
+        answers instead and nothing is spawned (#6023).
         """
         _call_schema, _schema_error = parse_call_output_schema(output_schema)
         if _schema_error:
@@ -483,6 +518,7 @@ def build_sub_agent_tools(
 
         from app.services.integration_tools import INHERITED_TEMPLATE_PICKS_KEY
         from app.services.sub_agent import (
+            CommissionTakenError,
             count_active_sub_agent_executions,
             create_sub_agent_task,
         )
@@ -538,6 +574,7 @@ def build_sub_agent_tools(
                 max_iterations=task_max_iterations,
                 element_scope=element_scope,
                 cap_scope=cap_scope,
+                commission_key=commission_key if isinstance(commission_key, str) else None,
                 # A task spawned in an evaluation's chain records its ledger,
                 # so the entry counts its work, and runs under the
                 # evaluation's tool approval setting.
@@ -566,6 +603,10 @@ def build_sub_agent_tools(
                     }
                     or None
                 ),
+            )
+        except CommissionTakenError as taken:
+            return commission_taken_text(
+                taken, getattr(target, "name", "") or "the agent", mine=taken.parent_agent_id == str(parent_agent_id)
             )
         except Exception as spawn_err:
             logger.error(
@@ -969,6 +1010,7 @@ def build_sub_agent_tools(
                         "description": "Detailed description of what the agent should do",
                     },
                     "output_schema": CALL_OUTPUT_SCHEMA_PROPERTY,
+                    "commission_key": COMMISSION_KEY_PROPERTY,
                 },
                 "required": ["agent_id", "task"],
             },
