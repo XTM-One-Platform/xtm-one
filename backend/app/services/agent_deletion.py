@@ -74,8 +74,12 @@ async def delete_agent(
     request: Request | None = None,
     via: str | None = None,
     successor_id: uuid.UUID | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Delete agent *agent_id* and everything it owns.
+
+    *audit_details* are added to its audit entries (the acting agent and run
+    of a deletion through the agent builder tools, #6000).
 
     *successor_id* names the agent its conversations continue with, for the
     owners who can use it (``conversation_continuity.record_agent_deletion``).
@@ -115,7 +119,7 @@ async def delete_agent(
         if refusal is not None:
             return refusal
 
-    refusal = await _delete_runs_in_batches(agent_id, authorize, request=request, via=via)
+    refusal = await _delete_runs_in_batches(agent_id, authorize, request=request, via=via, audit_details=audit_details)
     if refusal is not None:
         return refusal
 
@@ -127,7 +131,13 @@ async def delete_agent(
                     await db.rollback()
                     return actor
                 refused = await _delete_agent_rows(
-                    db, agent_id, actor=actor, request=request, via=via, successor_id=successor_id
+                    db,
+                    agent_id,
+                    actor=actor,
+                    request=request,
+                    via=via,
+                    successor_id=successor_id,
+                    audit_details=audit_details,
                 )
                 if isinstance(refused, str):
                     await db.rollback()
@@ -174,6 +184,7 @@ async def _delete_runs_in_batches(
     *,
     request: Request | None,
     via: str | None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Delete the agent's runs a committed batch at a time; a refusal stops it and is returned.
 
@@ -195,7 +206,9 @@ async def _delete_runs_in_batches(
                     return actor
                 batch = await _delete_run_batch(db, agent_id)
                 if batch.deleted and not audited:
-                    await _audit_run_purge(db, agent_id, actor=actor, request=request, via=via)
+                    await _audit_run_purge(
+                        db, agent_id, actor=actor, request=request, via=via, audit_details=audit_details
+                    )
                 await db.commit()
             except Exception:
                 await db.rollback()
@@ -218,6 +231,7 @@ async def _audit_run_purge(
     actor: User,
     request: Request | None,
     via: str | None,
+    audit_details: dict[str, str] | None = None,
 ) -> None:
     agent = await db.get(Agent, agent_id)
     if agent is None:
@@ -225,6 +239,7 @@ async def _audit_run_purge(
     details: dict = {"slug": agent.slug, "is_company_managed": agent.is_company_managed, "reason": "agent_deletion"}
     if via is not None:
         details["via"] = via
+    details.update(audit_details or {})
     await log_audit(
         db,
         user=actor,
@@ -246,6 +261,7 @@ async def _delete_agent_rows(
     request: Request | None,
     via: str | None,
     successor_id: uuid.UUID | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Every row an agent deletion removes or settles, in *db*'s transaction.
 
@@ -301,6 +317,7 @@ async def _delete_agent_rows(
         details["successor_agent_id"] = str(successor.id)
     if via is not None:
         details["via"] = via
+    details.update(audit_details or {})
     await log_audit(
         db,
         user=actor,

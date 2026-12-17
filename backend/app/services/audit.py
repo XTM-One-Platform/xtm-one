@@ -122,6 +122,13 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def redact_trigger_config(trigger_config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A copy of an assignment's ``trigger_config`` safe for audit details: its webhook secret masked."""
+    if not trigger_config or "webhook_secret" not in trigger_config:
+        return trigger_config
+    return {**trigger_config, "webhook_secret": "***"}
+
+
 def json_safe_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
     """Audit details as ``AuditLog.details`` can store them (#5886).
 
