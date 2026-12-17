@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The platform and worker images run as a non-root user
+
+**No migration. Action needed only on a deployment that relies on the images running as root.**
+
+- **What changes**: the platform (`Dockerfile`) and worker (`Dockerfile.worker`) images run as uid 1001, group 0, with the home `/home/xtmone`, unless the deployment sets a user. A Kubernetes deployment that sets `runAsUser` already ran as non-root and sees no change. The `docker-compose.yml` of this repository mounts no volume on the platform or the worker: nothing to do there.
+- **Action**: a volume or a bind mount that the platform or the worker writes to must be writable by uid 1001 or group 0. A video render lane granted with `cap_add: [SYS_NICE]` no longer takes effect for a non-root process: use `ulimits: {nice: 40}` with Compose, or run the worker as root (`user: "0"`) as before.
+- **To keep root**: set `user: "0"` on the service (Compose) or `runAsUser: 0` (Kubernetes).
+
 ## The bundled object storage runs RustFS instead of Silo
 
 **No schema migration. Action for every deployment that runs the `docker-compose.yml` of this repository, external S3 included.**
