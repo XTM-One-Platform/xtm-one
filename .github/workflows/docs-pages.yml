@@ -40,6 +40,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          # mike pushes gh-pages with the job token.
+          persist-credentials: true
           fetch-depth: 0
 
       - name: Setup Python

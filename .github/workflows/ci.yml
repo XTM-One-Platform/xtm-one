@@ -78,6 +78,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -126,6 +128,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 
@@ -158,6 +162,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 
@@ -186,6 +192,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -229,6 +237,8 @@ jobs:
         working-directory: apps/microsoft-office
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -248,6 +258,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/betterleaks/betterleaks:v1.9.0 dir /repo --redact -v
 
       - name: Stop the merge group at its first red job
@@ -279,6 +291,8 @@ jobs:
       frontend-build: ${{ steps.select.outputs.frontend-build }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Fetch the selection base
         id: base
@@ -366,6 +380,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.unit-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -515,6 +531,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.chromium-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -700,6 +718,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -746,6 +766,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.frontend-unit-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -803,6 +825,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -865,6 +889,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # PYTEST_SELECTED_FILES below reads the selection's backend-tests.txt.
       - uses: actions/download-artifact@v8
@@ -1000,6 +1026,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 
