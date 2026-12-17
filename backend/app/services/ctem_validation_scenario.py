@@ -2435,11 +2435,16 @@ async def complete_gate_ask(
     OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
     sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302); a
     healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507);
-    when no reader resolves at all, the recommendation stays the agent's (#5643).
+    when no reader resolves at all, the recommendation stays the agent's (#5643). Every run option is led by
+    an unscored sentence while a check fails under OpenAEV scoring (#6091).
     """
     if not ask:
         return ask
     from app.services import ctem_control_measurement as measurement
+    from app.services import ctem_validation_healthcheck as healthcheck
+
+    # #6091: the card is completed from the agent's own effects; the unscored sentence is written again below.
+    ask = healthcheck.without_unscored(ask)
 
     case_id = measurement.case_id_of(correlation_key)
     if case_id is None:
@@ -2484,8 +2489,6 @@ async def complete_gate_ask(
     if atomic or not found or not found.get("scenario_id"):
         return out
     out = _with_other_scenario(out, found, latest)
-    from app.services import ctem_validation_healthcheck as healthcheck
-
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
     if errors is not None:
         return healthcheck.apply_errors(out, errors, payload=payload)

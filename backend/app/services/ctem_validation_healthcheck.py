@@ -44,7 +44,13 @@ reason (``payload.recommendation_reason``, else the option's label) beside the m
 Whether an option runs the whole scope is read from the agent's own words (#5662): the platform's
 closing sentences ("Not tested: ...", "A run validates only the playable part, never the whole
 threat.") and negated scope words ("never the whole", "not every") never count, and an option that
-names its own injects or assets (``approved_inject_ids``, ``inject_ids``, ``asset_ids``) is bounded.
+names its own injects, assets or steps (:data:`_BOUNDING_FIELDS`, ``planned_steps`` included, #6091) or one
+device ("on one device", "4 planned steps") is bounded.
+
+A bounded run is unscored too (#6091): under a failing check and OpenAEV scoring, every option that runs
+gets the :data:`UNSCORED_LEAD` sentence first in its effect, so no option promises a verdict the card
+already says the platform cannot give. The bounded recommendation stays the agent's; the sentence is
+re-written on every completion and removed when the healthcheck recovers (:func:`without_unscored`).
 """
 
 from __future__ import annotations
@@ -80,6 +86,10 @@ _MAX_REASON_CHARS = 160
 VERDICT_LEAD = "Verdict read outside OpenAEV scoring:"
 #: The first words of the card line keeping the agent's recommendation beside a move (#5662).
 AGENT_LEAD = "Agent recommended"
+#: The first words of the sentence a run option's effect leads with under a failing check (#6091).
+UNSCORED_LEAD = "Results unscored:"
+#: That sentence as a previous completion wrote it, removed before each re-write (#6091).
+_UNSCORED = re.compile(rf"^{re.escape(UNSCORED_LEAD)}[^.]*\.\s*")
 #: The verdict source of a gate whose payload declares none: OpenAEV scores the run (#5662).
 OPENAEV_SCORE = "openaev_score"
 #: The verdict sources a gate may declare, and how the card says each one (#5662).
@@ -131,7 +141,21 @@ _NEGATED_WHOLE = re.compile(
     re.I,
 )
 #: The option fields that bound a run to named injects or assets (#5662).
-_BOUNDING_FIELDS = ("approved_inject_ids", "inject_ids", "asset_ids")
+_BOUNDING_FIELDS = (
+    "approved_inject_ids",
+    "inject_ids",
+    "asset_ids",
+    "approved_asset_ids",
+    "device_ids",
+    "endpoint_ids",
+    "planned_steps",
+)
+#: An option bounded in its own words to one target or to counted planned steps (#6091).
+_BOUNDED_WORDS = re.compile(
+    r"\b(?:one|a\s+single|single|1)\s+(?:device|endpoint|host|asset|machine|workstation|server)s?\b"
+    r"|\b\d+\s+planned\s+steps?\b",
+    re.I,
+)
 
 
 def failing_types(rows: object) -> list[str]:
@@ -261,12 +285,17 @@ def _agent_text(option: Mapping[str, Any]) -> str:
 
 
 def _bounded(option: Mapping[str, Any]) -> bool:
-    """Whether *option* names its own injects or assets, so never the whole scope (pure, #5662)."""
+    """Whether *option* names its own injects, assets or steps, or one device, so never the whole scope (pure).
+
+    #5662 read the id fields; #6091 adds a planned step list and the agent's own words for one target.
+    """
     for field in _BOUNDING_FIELDS:
         value = option.get(field)
-        if isinstance(value, list | tuple) and any(str(v or "").strip() for v in value):
+        if isinstance(value, list | tuple) and any(str(v or "").strip() for v in value if not isinstance(v, Mapping)):
             return True
-    return False
+        if isinstance(value, list | tuple) and any(isinstance(v, Mapping) and v for v in value):
+            return True
+    return bool(_BOUNDED_WORDS.search(_NEGATED_WHOLE.sub(" ", _agent_text(option))))
 
 
 def runs_whole_scope(option: Mapping[str, Any]) -> bool:
@@ -318,6 +347,46 @@ def runs_sample(option: Mapping[str, Any]) -> bool:
     return _runs(option) and bool(_SAMPLE.search(_text(option)))
 
 
+def unscored_sentence(types: Iterable[str]) -> str:
+    """The sentence a run option's effect leads with while a check fails under OpenAEV scoring (pure, #6091)."""
+    names = ", ".join(_type_words(t) for t in types) or "unknown"
+    return f"{UNSCORED_LEAD} the {names} check failed in OpenAEV, so results may come back unscored."
+
+
+def without_unscored(ask: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """*ask* with the :data:`UNSCORED_LEAD` sentence removed from every option's effect (pure, #6091).
+
+    The card is completed from the agent's own effects, so every guard that reads an effect's first words
+    (an unsafe step, a re-enable) sees them as the agent wrote them; :func:`apply_errors` writes it again.
+    """
+    if not ask or not isinstance(ask.get("options"), list):
+        return ask
+    options: list[Any] = []
+    changed = False
+    for option in ask["options"]:
+        effect = option.get("effect") if isinstance(option, Mapping) else None
+        if isinstance(effect, str) and _UNSCORED.match(effect.strip()):
+            option = {**option, "effect": _UNSCORED.sub("", effect.strip(), count=1)}
+            changed = True
+        options.append(option)
+    return {**ask, "options": options} if changed else ask
+
+
+def _mark_unscored(options: list[Any], types: list[str]) -> list[Any]:
+    """*options* with every option that runs led by :func:`unscored_sentence` (pure, idempotent, #6091)."""
+    from app.services.ctem_validation_scenario import _runs
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    lead = unscored_sentence(types)
+    out: list[Any] = []
+    for option in options:
+        if isinstance(option, Mapping) and _runs(option):
+            effect = str(option.get("effect") or "").strip()
+            option = {**option, "effect": fit(f"{lead} {effect}".strip(), MAX_EFFECT_CHARS)}
+        out.append(option)
+    return out
+
+
 def _runs_nothing(option: Mapping[str, Any]) -> bool:
     from app.services.ctem_validation_scenario import _intent, _runs
 
@@ -356,7 +425,7 @@ def apply_errors(
     from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence
     from app.services.decision_ask import full_context, lead_full_context
 
-    out = dict(ask)
+    out = dict(without_unscored(ask) or {})
     whole = full_context(out)
     rest = _without_healthcheck_line(whole)
     if types is not None and not types:
@@ -381,6 +450,9 @@ def apply_errors(
         if better is not None:
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
+    if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
+        # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
+        out["options"] = _mark_unscored(out["options"], types)
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types)
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
