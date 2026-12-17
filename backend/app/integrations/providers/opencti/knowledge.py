@@ -7773,11 +7773,12 @@ def register_knowledge(
     async def _undisclosed_content(did: str) -> str | None:
         """The refusal of a draft whose approval card did not disclose what it holds now, else ``None`` (#6073).
 
-        ``draft_card_fn`` answers, for a draft with an approval card, the text
-        the person was shown (the answered card's context, else the waiting
-        one's); ``None`` when no card gates it (a gate that runs without
-        approval). The draft is read whole and compared with the fingerprint
-        the card names: a change since, or a card naming none, applies nothing.
+        ``draft_card_fn`` answers, for a draft whose approval card a person
+        answered, the text that person was shown; ``None`` when no card gates
+        it or the card still waits (a gate that runs without approval applies
+        it, no person approved its content: review of #6082). The draft is
+        read whole and compared with the fingerprint the card names: a change
+        since, or a card naming none, applies nothing.
         """
         if draft_card_fn is None:
             return None
