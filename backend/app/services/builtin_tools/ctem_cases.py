@@ -39,6 +39,7 @@ from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
+from app.services.time_after_write import times_after, write_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -1846,6 +1847,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     case_scenario.record_scenario(
                         db, case, scenario, case_scenario.scenario_of(history), actor=agent_id
                     )
+                # #6088: a time later than this write cannot have been observed: the text is kept,
+                # the times are named on the case history and in the answer, never refused.
+                written_at = datetime.now(UTC)
+                late_times = times_after("\n".join(t for t in (evidence, note, reason) if t), written_at)
+                late_note = write_note(late_times, written_at)
+                if late_note:
+                    db.add(case_loop._event(case.id, rules.SYSTEM_ACTOR, "note", written_at, reason=late_note[:1000]))
                 await db.commit()
                 committed = True
                 await case_loop.publish_pending(owner_events)
@@ -1907,6 +1915,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "unchanged": unchanged,
                             "history_written": written,
                             **({"side_findings": side_written} if side_written else {}),
+                            **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
                         }
                     }
                 )

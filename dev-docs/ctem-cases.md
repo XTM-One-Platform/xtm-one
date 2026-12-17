@@ -1925,6 +1925,18 @@ keep each source's `source_ids`, #2385). The two one-off repairs
 `POST /ctem-cases/threat-packages/repair`) left the agent surface and stay
 administrator REST routes.
 
+Times later than the write (#6088): `update_ctem_case` reads the explicit UTC
+times in `evidence`, `note` and `reason` (`app/services/time_after_write.py`:
+ISO 8601 with an offset, or `HH:MMZ` / `HH:MM UTC` dated the day of the write)
+and names those later than the write plus 60 s. Nothing is refused: the text is
+stored, a system `note` event names the times on the case history, and the
+answer carries `time_after_write` and `time_note` so the agent corrects them in
+the same run. A time after a future-facing word (expires, due, scheduled, next,
+deadline, valid) is a plan and is not read. The task-result readers
+(`get_task_result`, `get_full_task_result`) run the same check on a delegated
+answer against the task's `completed_at` and add one `[platform]` line naming
+the times, so an orchestrator never relays them as observed.
+
 ## 9. UX decisions (round 1, 13 Nov 2026)
 
 1. Command center widget: in the default layout right after Act now, as a
