@@ -83,9 +83,12 @@ _TAB_KEYS = {
 _ENVELOPE_STATUSES = frozenset(
     {"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"}
 )
-# listStatusChanges user_filter: whose envelopes the listing covers. Without it DocuSign returns
-# the envelopes the caller sent or receives; shared_with_me adds those other users shared with them.
-_ENVELOPE_USER_FILTERS = frozenset({"all", "owned_by_me", "sent_by_me", "shared_with_me"})
+# listStatusChanges user_filter (eSignature REST v2.1): narrows the listing to the envelopes the
+# caller sent, receives, or receives without having sent. Without it DocuSign returns both. It never
+# widens the listing to other users' envelopes: user_id (the sender's account user id) does that.
+_ENVELOPE_USER_FILTERS = frozenset({"sender", "recipient", "recipient_only"})
+_USER_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 # ---------------------------------------------------------------------------
@@ -1129,6 +1132,8 @@ def build_tools(
         search_text: str = "",
         count: int = 20,
         user_filter: str = "",
+        sent_by: str = "",
+        folder_ids: str = "",
     ) -> str:
         """List envelopes changed since from_date (default: the last 30 days), newest first."""
         params: dict[str, Any] = {
@@ -1153,6 +1158,27 @@ def build_tools(
             if scope not in _ENVELOPE_USER_FILTERS:
                 return f"Error: user_filter must be one of {', '.join(sorted(_ENVELOPE_USER_FILTERS))}."
             params["user_filter"] = scope
+        folders = [f.strip() for f in (folder_ids or "").split(",") if f.strip()]
+        if folders:
+            if any(not _FOLDER_ID.match(f) for f in folders):
+                return "Error: folder_ids must be folder ids separated by commas."
+            params["folder_ids"] = ",".join(folders)
+        sender = (sent_by or "").strip()
+        if sender:
+            if _USER_GUID.match(sender):
+                params["user_id"] = sender
+            elif "@" in sender:
+                found, u_err = await _call(
+                    "get", "users", f"find the account user {sender}", params={"email": sender}, read=True
+                )
+                if u_err:
+                    return u_err
+                users = [u for u in (found or {}).get("users", []) if isinstance(u, dict) and u.get("userId")]
+                if not users:
+                    return f"Error: no user of this DocuSign account has the email {sender}."
+                params["user_id"] = users[0]["userId"]
+            else:
+                return "Error: sent_by must be an account user id (GUID) or an email."
         data, err = await _call("get", "envelopes", "list envelopes", params=params, read=True)
         if err:
             return err
@@ -1481,9 +1507,9 @@ def build_tools(
             description=(
                 "List DocuSign envelopes changed since from_date (ISO 8601; default the last 30 days), newest "
                 "first, optionally until to_date, with a status filter (sent, delivered, completed, declined, "
-                "voided, created) and a search text over subjects and recipients. user_filter widens or narrows "
-                "whose envelopes are listed: shared_with_me for the envelopes other users shared with you "
-                "(Shared Access), all, owned_by_me or sent_by_me; default: the ones you sent or receive."
+                "voided, created) and a search text over subjects and recipients. Default: the envelopes you "
+                "sent or receive; user_filter narrows them, sent_by lists another account user's envelopes "
+                "(Shared Access), folder_ids one or more folders."
             ),
             input_schema={
                 "type": "object",
@@ -1496,8 +1522,13 @@ def build_tools(
                     "user_filter": {
                         "type": "string",
                         "enum": sorted(_ENVELOPE_USER_FILTERS),
-                        "description": "shared_with_me: envelopes other users shared with you.",
+                        "description": "sender: sent by you; recipient: you receive; recipient_only: you receive, not sent.",
                     },
+                    "sent_by": {
+                        "type": "string",
+                        "description": "User id (GUID) or email of the account user whose sent envelopes to list.",
+                    },
+                    "folder_ids": {"type": "string", "description": "Folder ids, separated by commas."},
                 },
             },
             source=_SOURCE,

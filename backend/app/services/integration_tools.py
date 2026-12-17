@@ -7105,6 +7105,10 @@ async def _build_integration_tools_inner(
                     ) and not is_read_only_binding(integration_id, _read_only_ids):
                         _builder_kwargs["gated_draft_validation"] = True
                         _builder_kwargs["case_draft_fn"] = _make_case_draft_fn()
+                        # #6073: a validation applies only what its approval card disclosed.
+                        from app.services.pir_draft_card import make_draft_card_fn
+
+                        _builder_kwargs["draft_card_fn"] = make_draft_card_fn(str(context.get("user_id") or "") or None)
                     # The CTEM validation gate waits: a security coverage
                     # carrying a periodicity would start its OpenAEV scenario
                     # before the decision, so the tool refuses it (#2102).
