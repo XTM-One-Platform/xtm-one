@@ -1696,6 +1696,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     written = [_written(e) for e in after if e.id not in known]
                 except Exception:
                     logger.info("CTEM case update: written events unreadable for %s", wanted, exc_info=True)
+                if isinstance(applied_change, dict) and str(applied_change.get("kind") or "").strip() == (
+                    "detection_rule"
+                ):
+                    # #6051: a re-filed folded rule this applied change covers closes now, as after a gap answer.
+                    from app.services.work_item_case_decision_fold import settle_refiled_after_answer
+
+                    await settle_refiled_after_answer(case.id)
                 return _dump(
                     {
                         "updated": {
