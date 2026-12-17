@@ -181,7 +181,7 @@ def build_tools(
         base_url, headers, executor, persist_file_fn=persist_file_fn
     )
     tools += register_taxonomy(base_url, headers, executor)
-    tools += register_findings(base_url, headers, executor)
+    tools += register_findings(base_url, headers, executor, capabilities=capabilities)
     tools += register_threat_arsenal(
         base_url, headers, executor, capabilities=capabilities
     )
