@@ -472,7 +472,11 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
             seen["steps"] = list(steps)
         if rewrite_with:
             seen["rewrite_with"] = list(rewrite_with)
-        return {"connected": True, "action": "created" if create else "pulled", "notes": []}
+        if outcome[0]:
+            return {"connected": True, **outcome[0], "notes": []}
+        return {"connected": True, "action": "created" if create else "pulled", "created": bool(create), "notes": []}
+
+    outcome: list[dict[str, Any]] = [{}]
 
     async def _preconditions(_db, _case_id) -> list[str]:
         return ["check the repository holds no secrets"]
@@ -527,6 +531,16 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     assert (
         seen.pop("steps") == ["Apply the approved patch"] and body["steps_source"] == ctem_ticketing.STEPS_FROM_OPTION
     )
+    # #6005 review: no steps_source when no ticket was written (the existing ticket answered again, a refusal).
+    outcome[0] = {"action": "pulled", "created": False}
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["x"]))
+    assert "steps_source" not in body
+    seen.pop("steps", None)
+    outcome[0] = {"action": "created", "created": True, "refused": "daily cap reached"}
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["x"]))
+    assert "steps_source" not in body
+    seen.pop("steps", None)
+    outcome[0] = {}
     # A sync with steps asks the open ticket's steps section to be rewritten; it opens nothing.
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), steps=["other"])
     assert "steps" not in seen and seen.pop("rewrite_with") == ["other"]

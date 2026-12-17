@@ -2560,7 +2560,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     **_relink_args(relink_key, recreate),
                     rewrite_with=given if not opens and not (moving or adopting) else [],
                 )
-                if opens and isinstance(answer, dict) and answer.get("connected") and plan:
+                # #6005 review: named only when a ticket was opened with the plan, never on a refusal or on
+                # the case's existing ticket answered again (its body is unchanged).
+                wrote = isinstance(answer, dict) and answer.get("created") and not answer.get("refused")
+                if opens and wrote and plan:
                     answer["steps_source"] = source
                 await db.commit()
                 await case_loop.publish_pending(pending)
