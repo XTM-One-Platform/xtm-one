@@ -1111,6 +1111,8 @@ class FindingFilter:
     stable_assets_only: bool = False
     seen_since: datetime | None = None
     query: str = ""
+    #: #6017: part of the asset key, ANDed with ``query`` (an asset and a CVE name one device / CVE pair).
+    asset: str = ""
     #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
     #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
     cve_code_flaws_as_vulnerabilities: bool = False
@@ -1150,6 +1152,8 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
         clauses.append(F.asset_quality == "stable")
     if flt.seen_since is not None:
         clauses.append(F.last_seen_at >= flt.seen_since)
+    if flt.asset:
+        clauses.append(func.lower(F.asset_key).like(f"%{flt.asset.lower()[:100]}%"))
     if flt.query:
         like = f"%{flt.query.lower()[:100]}%"
         clauses.append(

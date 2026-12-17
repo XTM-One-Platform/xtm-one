@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -76,7 +76,7 @@ async def test_an_administrator_lists_open_findings_with_the_filter(world: Simpl
     assert organization_id == ORG
     assert flt.states == ("open",)
     assert flt.severities == ("critical", "high")
-    assert flt.kev is True and flt.query == "web-01"
+    assert flt.kev is True and flt.asset == "web-01" and flt.query == ""
     assert limit == 200, "the page is bounded for an agent"
 
 
@@ -117,3 +117,46 @@ def test_the_inventory_tile_serves_the_findings_reads() -> None:
     assert all(executor.handler(name) is not None for name in CTEM_FINDING_TOOL_NAMES)
     ctem_defs, _ = build_ctem_tools(user_id=str(uuid.uuid4()), agent_id="")
     assert not set(CTEM_FINDING_TOOL_NAMES) & {d.name for d in ctem_defs}
+
+
+async def test_asset_and_query_reach_the_filter_apart(world: SimpleNamespace) -> None:
+    """#6017: ``query`` is no longer dropped when ``asset`` is set."""
+    world.db = _Db(SimpleNamespace(is_admin=True))
+    await _handler(LIST_FINDINGS_TOOL)(asset=" host-a ", query="CVE-2026-0001")
+    _org, flt, _limit, _cursor = world.listed[0]
+    assert (flt.asset, flt.query) == ("host-a", "CVE-2026-0001")
+
+
+def _matching(flt: Any) -> set[str]:
+    """The titles of the seeded rows *flt*'s clauses select (one SQL dialect is enough for the AND)."""
+    from sqlalchemy import Table, create_engine, select
+    from sqlalchemy.orm import Session
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    engine = create_engine("sqlite://")
+    cast(Table, F.__table__).create(engine)
+    rows = [("a1", "host-a", "CVE-X"), ("a2", "host-a", "CVE-Y"), ("b1", "host-b", "CVE-X")]
+    with Session(engine) as db:
+        for title, asset, cve in rows:
+            db.add(
+                F(
+                    organization_id=ORG,
+                    source_provider="defender",
+                    asset_key=asset,
+                    finding_key=cve,
+                    kind="vulnerability",
+                    title=title,
+                )
+            )
+        db.commit()
+        found = db.execute(select(F.title).where(*exposure_findings.filter_clauses(ORG, flt))).scalars()
+        return {title for title in found if title}
+
+
+def test_asset_and_query_combine_with_and() -> None:
+    """#6017 acceptance: asset A and CVE-X is one row; asset alone and query alone are unchanged."""
+    flt = exposure_findings.FindingFilter
+    assert _matching(flt(asset="host-a", query="CVE-X")) == {"a1"}
+    assert _matching(flt(asset="HOST-A")) == {"a1", "a2"}
+    assert _matching(flt(query="cve-x")) == {"a1", "b1"}

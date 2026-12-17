@@ -104,8 +104,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
         except ValueError:
             return "cursor must be the next_cursor a previous list_exposure_findings answered."
         states = _list(state) or ("open",)
-        # ``asset`` narrows on the asset key; ``query`` also matches the finding key and the title.
-        text = (str(asset).strip() or str(query).strip())[:100]
+        # #6017: ``asset`` narrows on the asset key and ``query`` on the finding key, asset key or title, ANDed.
         flt = findings.FindingFilter(
             providers=_list(source),
             integration_ids=_list(integration_id),
@@ -116,7 +115,8 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
             min_cvss=min_cvss,
             min_epss=min_epss,
             seen_since=seen_since,
-            query=text,
+            asset=str(asset or "").strip()[:100],
+            query=str(query or "").strip()[:100],
         )
         size = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
         try:
@@ -177,8 +177,11 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
                     "kind": _strings(FINDING_KINDS),
                     "state": _strings(FINDING_STATES),
                     "severity": _strings(),
-                    "asset": {"type": "string", "description": "Part of the asset key."},
-                    "query": {"type": "string", "description": "Part of the finding key, asset key or title."},
+                    "asset": {"type": "string", "description": "Part of the asset key; ANDed with query."},
+                    "query": {
+                        "type": "string",
+                        "description": "Part of the finding key, asset key or title; ANDed with asset.",
+                    },
                     "kev": {"type": "boolean"},
                     "min_cvss": {"type": "number", "minimum": 0, "maximum": 10},
                     "min_epss": {"type": "number", "minimum": 0, "maximum": 1},
