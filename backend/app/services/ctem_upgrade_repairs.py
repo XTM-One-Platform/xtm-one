@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -59,6 +59,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
+    from app.services.ctem_threat_reach_backfill import run_upgrade_repair as threat_reach_backfill
     from app.services.inventory.opencrq_detail_repair import run_upgrade_repair as opencrq_detail
     from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
@@ -94,6 +95,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("inventory-opencrq-detail-repair", opencrq_detail),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
+        # #6008: the open threat cases opened on a reach with no verified version close as not relevant.
+        ("ctem-threat-reach-backfill", threat_reach_backfill),
         # The longest (16 minutes on a large tenant) last, so it never delays the others.
         ("ctem-vulnerability-backfill", vulnerability_backfill),
     ]

@@ -1061,6 +1061,8 @@ The close guard: every close (`ctem_cases_store.update_case` for a person's or a
 
 At upgrade, `ctem-side-finding-backfill` (in `ctem_upgrade_repairs`, its own marker and advisory lock) logs a dry run, then records the accounts and IPv4 addresses on the note lines that name a side finding, over the cases closed in the last 30 days. Idempotent: a subject the case already holds as a `side_finding` event is skipped. The agent rule `CTEM_SIDE_FINDING_COVERAGE_RULE` and the two orchestrator personas say side findings go in `side_findings`, never only in a note.
 
+A threat reach with no verified version: on a `relevant_threat` signal the typed products come from the threat's own software list, so `ctem_scope_gate.threat_unverified_reach` reads the reach on the hops alone (`name_only_reach` with `typed_products` False); a threat whose hops are none `version_verified` stays a candidate (`to_validate`, kind `unverified_threat_reach`), after the PIR desk hunt rule. At upgrade, `ctem-threat-reach-backfill` (`services/ctem_threat_reach_backfill`, in `ctem_upgrade_repairs`, its own marker and advisory lock) logs a dry run, then resolves `not_relevant` (never accepted risk) the open threat cases in `new`, `analyzing` or `waiting_decision` whose every signal the gate of today keeps on that shape (confidence low, proven false). A case the Threat Relevance Analyst scored relevant, a case with a validation or a ticket, or a case with a member of another source is left alone; a held gate gets the close proposed.
+
 ## 5. Visibility
 
 Signals are organization data; their content is what the recorder chose to

@@ -991,6 +991,17 @@ def name_only_reach(resolution: Resolution, *, typed_products: bool = True) -> b
     return not any(hit.get("version_verified") for hit in hits)
 
 
+def threat_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether a threat reached the organization with no hop ``version_verified`` (#6008).
+
+    On a threat path the typed products come from the threat's own software list, not from the
+    inventory: they prove nothing about the hosts the hops reached, so the reach is read on the hops
+    alone (:func:`name_only_reach` with *typed_products* False). An asset, group, primary asset,
+    repository or domain the subject or its evidence names keeps today's path.
+    """
+    return facts.trigger_path in THREAT_PATHS and name_only_reach(resolution, typed_products=False)
+
+
 def version_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool:
     """Whether a CVE reached the organization with no running version proven (#2628, #2777).
 
@@ -1966,6 +1977,8 @@ def decide(
         or inferred_version_reach(facts, resolution)
         # #5986: nor an agent's row naming a host with no version fact: KEV never proves it.
         or unversioned_tool_reach(facts, resolution)
+        # #6008: nor a threat whose hops are none version verified, whatever products its own list names.
+        or threat_unverified_reach(facts, resolution)
     )
     confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach or coverage)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
