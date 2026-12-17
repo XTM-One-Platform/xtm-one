@@ -67,7 +67,7 @@
     "@formatjs/icu-messageformat-parser": "3.5.14",
     "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "4.3.0",
-    "@tanstack/query-core": "5.100.11",
+    "@tanstack/query-core": "5.108.7",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",

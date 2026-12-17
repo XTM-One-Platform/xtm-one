@@ -2548,13 +2548,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/query-core@npm:5.100.11":
-  version: 5.100.11
-  resolution: "@tanstack/query-core@npm:5.100.11"
-  checksum: 10c0/023dac8d751ba05ab3c85d930136f77c93c62639e6fe2cf3b5191bbcf7dbc34ddd29aade85478979b23d0347b3358388200c101f1bdde8561f175164cd888e5f
-  languageName: node
-  linkType: hard
-
 "@tanstack/query-core@npm:5.108.7":
   version: 5.108.7
   resolution: "@tanstack/query-core@npm:5.108.7"
@@ -4317,16 +4310,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"d3-geo@npm:3":
-  version: 3.1.1
-  resolution: "d3-geo@npm:3.1.1"
-  dependencies:
-    d3-array: "npm:2.5.0 - 3"
-  checksum: 10c0/d32270dd2dc8ac3ea63e8805d63239c4c8ec6c0d339d73b5e5a30a87f8f54db22a78fb434369799465eae169503b25f9a107c642c8a16c32a3285bc0e6d8e8c1
-  languageName: node
-  linkType: hard
-
-"d3-geo@npm:3.1.2":
+"d3-geo@npm:3, d3-geo@npm:3.1.2":
   version: 3.1.2
   resolution: "d3-geo@npm:3.1.2"
   dependencies:
@@ -8264,7 +8248,7 @@ __metadata:
     "@radix-ui/react-tooltip": "npm:1.2.16"
     "@revealjs/react": "npm:0.2.2"
     "@tailwindcss/postcss": "npm:4.3.0"
-    "@tanstack/query-core": "npm:5.100.11"
+    "@tanstack/query-core": "npm:5.108.7"
     "@tanstack/react-query": "npm:5.108.7"
     "@testing-library/dom": "npm:10.4.2"
     "@testing-library/jest-dom": "npm:7.0.1"
