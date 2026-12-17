@@ -113,7 +113,9 @@ def test_claims_verdict_elsewhere(text: str, claims: bool) -> None:
     assert healthcheck.claims_verdict_elsewhere(text) is claims
 
 
-@pytest.mark.parametrize("persona", ["ctem-threat-response-orchestrator.md", "ctem-vuln-prioritization-orchestrator.md"])
+@pytest.mark.parametrize(
+    "persona", ["ctem-threat-response-orchestrator.md", "ctem-vuln-prioritization-orchestrator.md"]
+)
 def test_every_ctem_orchestrator_carries_the_verdict_source_rule(persona: str) -> None:
     text = (_PERSONAS / persona).read_text(encoding="utf-8")
     line = next(line for line in text.splitlines() if line.startswith("- Verdict source of a validation gate"))

@@ -490,8 +490,10 @@ def apply_errors(
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
     # #6112: the agent wrote a verdict read outside OpenAEV without declaring verdict_source.
-    undeclared = bool(types) and source == OPENAEV_SCORE and (
-        claims_verdict_elsewhere(rest) or any(claims_verdict_elsewhere(_agent_text(o)) for o in options)
+    undeclared = (
+        bool(types)
+        and source == OPENAEV_SCORE
+        and (claims_verdict_elsewhere(rest) or any(claims_verdict_elsewhere(_agent_text(o)) for o in options))
     )
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
