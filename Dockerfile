@@ -243,6 +243,17 @@ RUN python /tmp/runner-release-key/embed_release_key.py /tmp/runner-release-key/
 # typically lose the +x bit).
 RUN chmod +x /app/start-uvicorn.sh
 
+# Run as a non-root user by default, as Kubernetes deployments already do
+# with runAsUser. Group 0, as there: the paths above made for any user stay
+# readable, and the Chromium NSS database stays writable (g+w). Its home holds
+# the npx and uvx caches of stdio MCP servers and, like /root and /, links
+# Chromium's certificate trust settings.
+RUN useradd --uid 1001 --gid 0 --create-home --home-dir /home/xtmone --shell /usr/sbin/nologin xtmone \
+    && mkdir /home/xtmone/.pki \
+    && ln -s /etc/chromium/nssdb /home/xtmone/.pki/nssdb \
+    && chmod -R g=u /home/xtmone
+USER 1001
+
 # Version metadata — injected at build time. Last, so a new version reuses
 # every cached layer above: a RUN after a changed ARG misses the cache.
 ARG APP_VERSION=0.0.0-dev
