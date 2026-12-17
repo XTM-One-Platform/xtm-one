@@ -10,7 +10,7 @@ built; a kept launch that would run those steps names them and asks for a confir
 
 #5093: a technique whose inject carries a payload but was disabled for safety is recorded under
 ``disabled_techniques``, shown as its own reason, never counted as "without a payload", and the completion
-gives it a cleanup command instead of building a new payload.
+rebuilds it as a new safe-by-design payload, never re-enabling it with a cleanup command (#6026).
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ def test_5093_disabled_techniques_are_their_own_reason_never_without_a_payload()
     assert "10 without a payload" not in card
 
 
-def test_5093_completion_builds_the_missing_and_gives_the_disabled_a_cleanup() -> None:
+def test_5093_completion_builds_the_missing_and_rebuilds_the_disabled_as_safe_payloads() -> None:
     ask = {
         "question": "Run?",
         "options": [{"key": "c", "label": "Do not run and clean up", "effect": "Delete the scenario."}],
@@ -208,8 +208,9 @@ def test_5093_completion_builds_the_missing_and_gives_the_disabled_a_cleanup() -
     out = scenario_mod.complete_ask(ask, _found(_DISABLED), None, "APT-X")
     completion = next(o for o in out["options"] if o["label"] == "Complete the scenario, then validate")
     assert "8 techniques that have none" in completion["effect"]
-    assert "cleanup command to the 2 injects disabled for safety" in completion["effect"]
-    assert "T1018" in completion["effect"] and "never rebuilding" in completion["effect"]
+    assert "rebuilds the 2 techniques disabled for safety" in completion["effect"]
+    assert "T1018" in completion["effect"] and "rebuilt as safe payloads" in completion["effect"]
+    assert "re-enabled" not in completion["effect"] and "cleanup command" not in completion["effect"]
 
 
 def test_5093_only_disabled_left_still_offers_the_cleanup_completion() -> None:
