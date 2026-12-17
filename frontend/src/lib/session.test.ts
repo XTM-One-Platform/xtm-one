@@ -18,6 +18,7 @@ import {
   idleWarningLeadMs,
   namedSessionEndReason,
   readSessionEndedParam,
+  remembersReturnPath,
   safeReturnPath,
   secondsLeft,
   sessionEndReason,
@@ -141,4 +142,20 @@ test("timers never exceed what setTimeout takes, nor go negative", () => {
   assert.equal(timerDelay(Number.MAX_SAFE_INTEGER, 0), MAX_TIMER_DELAY_MS);
   assert.equal(secondsLeft(10_400, 10_000), 1);
   assert.equal(secondsLeft(9_000, 10_000), 0);
+});
+
+test("the XTM Hub's Connect link is where the sign-in lands again, by its exact path", () => {
+  assert.equal(remembersReturnPath("/redirect/connect-xtm-hub"), true);
+  // Never a prefix: another /redirect/ route does not inherit it, nor do the pages of the app.
+  for (const path of ["/", "/agents", "/login", "/filigran-experience", "/redirect/other", "/redirect/", "/redirect/connect-xtm-hub/x"]) {
+    assert.equal(remembersReturnPath(path), false, path);
+  }
+});
+
+test("the Connect link comes back whole after the sign-in, query and hash kept", () => {
+  assert.equal(
+    safeReturnPath("/redirect/connect-xtm-hub?from=https://example.org"),
+    "/redirect/connect-xtm-hub?from=https://example.org",
+  );
+  assert.equal(safeReturnPath("/redirect/connect-xtm-hub"), "/redirect/connect-xtm-hub");
 });

@@ -44,6 +44,7 @@ restart, and the resolved id list reaches the frontend through
 | `Administration > Filigran Experience` sidebar entry | Not listed |
 | ⌘K palette destination | Not listed (the palette reads the same nav model) |
 | `/filigran-experience` | Redirects to `/` once `/auth/config` has answered |
+| `/redirect/connect-xtm-hub` (the Hub's Connect link, #3605) | Redirects to `/` once `/auth/config` has answered, no dialog |
 
 In Copilot or dev mode the entry and the route are gone whatever the flag says.
 
@@ -185,6 +186,62 @@ and the flag also decides where the links to it lead.
 In Copilot or dev mode no reference exists: `xtmHubRegistrationPath()` answers
 `null`, the card, the switcher row and the ⌘K entries are absent.
 
+## Connect from the Hub (deep link)
+
+The Hub's Connect product modal sends an administrator into XTM One with
+`/redirect/connect-xtm-hub` (#3605). It is **inbound only**: nothing in XTM One
+links to it (the switcher, the nav, the ⌘K palette and the home pill keep their
+targets; `Sidebar.test.tsx` and `product-switcher.test.ts` pin that). The
+Hub's `from` parameter is never read: the dialog always shows the configured Hub
+(the stored `hub_url`, else `default_hub_url`).
+
+| Visitor | Result |
+| ------- | ------ |
+| Flag off, or Copilot mode | The route does not exist: the user goes to `/`, no dialog, whatever the role (`FeatureFlagGate`, `XtmOneRoute`, as `/filigran-experience`) |
+| Signed out | The sign-in comes back to the link, then the row of the signed-in visitor applies |
+| Administrator | Lands on `/filigran-experience?connect=xtm-hub#xtm-hub`; the XTM Hub card opens the **Authorize connection** dialog |
+| Administrator, trial platform | Lands on `/filigran-experience#xtm-hub` with no parameter and no dialog (a trial platform gets no Connect) |
+| Anyone else | The home page under a **Contact your administrator** dialog; closing it replaces the URL with `/` |
+| Anyone else, trial platform | The home page, no dialog (nobody can connect a trial platform) |
+
+How it is built:
+
+- **The route** (`App.tsx`) is an exact path in the layout group, wrapped in
+  `FeatureFlagGate` and `XtmOneRoute` and **not** `AdminRoute` (a non-administrator
+  needs a page they can reach). `pages/ConnectXtmHubRedirect.tsx` decides with
+  `xtmHubDeepLinkTarget({ isAdmin, trial })` (`lib/xtm-hub.ts`, pure) once the
+  profile has loaded. The `<Navigate>` lives in that component, not in `App.tsx`:
+  `nav-reachability.test.ts` allows a `<Navigate to=` in `App.tsx` for `/` and
+  `/login` only. The role is `isAdmin`, as `AdminRoute` and the registration
+  endpoints read it.
+- **The return path after the sign-in** reuses `ProtectedRoute`'s `rememberReturnPath()`
+  (`lib/session-return.ts`, the key `SESSION_RETURN_PATH_KEY` the sign-in page
+  consumes, password and SSO). `remembersReturnPath(pathname)` (`lib/session.ts`)
+  names the exact paths that keep themselves, today `XTM_HUB_CONNECT_PATH` alone:
+  never a `/redirect/` prefix, so a later route under it does not inherit it.
+  `/decide/:token` does the same through `ProtectedRoute returnHere`.
+- **The landing** is `useXtmHubConnectLanding` (`pages/settings/`): the Filigran
+  Experience page reads `?connect=xtm-hub` once and gives `XtmHubExperienceCard`
+  `{ requested, consume }`, so the card stays router-free. Once the registration
+  is loaded and the check has settled (answered or failed), the card calls
+  `consume()` (the parameter is removed with `navigate(..., { replace: true })`,
+  the `#xtm-hub` hash kept, so a refresh does not reopen the dialog) and, when
+  Connect is offered (not Connected, not a trial platform), opens a
+  `ConfirmDialog`. Any other value of `connect` asks for nothing and is left in
+  the URL.
+- **Confirm** calls `useXtmHubConnect().connect()` synchronously from the click,
+  so the browser lets the Hub tab open (a user gesture), and the register
+  handshake above runs. It is locked, with the reachability reason shown in the
+  dialog, while the backend or the browser cannot reach the Hub, and for a stored
+  address the registration rule refuses. The dialog opens in those cases too: a
+  silent miss would hide why Connect does not work.
+
+Tests: `pages/ConnectXtmHubRedirect.test.tsx` (every row above, the route's
+guards read from `App.tsx`), `pages/ConnectXtmHubRedirect.return-path.test.tsx`
+(`ProtectedRoute` and the real sign-in page, SSO callback), `FiligranExperience.test.tsx`
+(the parameter, once, the hash, pending and failed checks), `XtmHubExperienceCard.test.tsx`
+(the dialog and its Confirm), `lib/xtm-hub.test.ts` and `lib/session.test.ts`.
+
 ## What stays live
 
 Everything else. Settings, `Settings > Platform` included, are unchanged
@@ -275,7 +332,7 @@ the docs; `frontend/src/pages/FiligranExperience.test.tsx` and
 `pages/settings/license-flow.test.tsx` pin the Enterprise Edition card and the
 license flow, `pages/settings/ParametersLicenseCard.test.tsx` and the license
 cases of `ParametersSection.xtm-hub.test.tsx` the Settings card that stays;
-`frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
+`frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`, `product-switcher.test.ts`,
 `pages/settings/XtmHubExperienceCard.test.tsx`,
 `pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check, Connect
 and Disconnect under `React.StrictMode`, with the real query client),

@@ -4,6 +4,7 @@ import { Suspense, lazy, useEffect } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { getToken } from "@/lib/api";
 import { rememberReturnPath } from "@/lib/session-return";
+import { remembersReturnPath } from "@/lib/session";
 import { termsOfUsePending } from "@/lib/terms-of-use";
 import { useAuth } from "@/hooks/useAuth";
 import { ctemMayView, homeIsCtemCommandCenter } from "@/lib/ctem-access";
@@ -179,6 +180,9 @@ const Roles = lazyWithRetry(() => import("@/pages/Roles"));
 const AdminObjects = lazyWithRetry(() => import("@/pages/AdminObjects"));
 const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
 const FiligranExperience = lazyWithRetry(() => import("@/pages/FiligranExperience"));
+/* The XTM Hub's Connect link (#3605): sends an administrator to the Authorize dialog of the page above.
+ * A component with props (the home page it draws a dialog over): React's lazy, which keeps them. */
+const ConnectXtmHubRedirect = lazy(() => import("@/pages/ConnectXtmHubRedirect"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
 const Settings = lazyWithRetry(() => import("@/pages/Settings"));
 const Profile = lazyWithRetry(() => import("@/pages/Profile"));
@@ -204,12 +208,14 @@ const PublicMCPServerDetail = lazyWithRetry(() => import("@/pages/public/PublicM
 const PublicCustomTools = lazyWithRetry(() => import("@/pages/public/PublicCustomTools"));
 const PublicCustomToolDetail = lazyWithRetry(() => import("@/pages/public/PublicCustomToolDetail"));
 
-function ProtectedRoute({ children, returnHere = false }: { children: React.ReactNode; returnHere?: boolean }) {
+export function ProtectedRoute({ children, returnHere = false }: { children: React.ReactNode; returnHere?: boolean }) {
   const token = getToken();
+  const { pathname } = useLocation();
   if (!token) {
     /* A page opened from outside the app (an answer link in Teams or an
-     * email) is where the sign-in lands again, SSO included. */
-    if (returnHere) rememberReturnPath();
+     * email, the XTM Hub's Connect link) is where the sign-in lands again,
+     * SSO included. */
+    if (returnHere || remembersReturnPath(pathname)) rememberReturnPath();
     return <Navigate to="/login" replace />;
   }
   return (
@@ -399,7 +405,7 @@ function CommandCenterRoute() {
  * instead of rendering the CTEM stage UI (which would otherwise show sample
  * data and contradict "Copilot/standalone dashboards are untouched"). The
  * backend CTEM endpoints are already guarded by `_require_xtm_one()`. */
-function XtmOneRoute({ children }: { children: React.ReactNode }) {
+export function XtmOneRoute({ children }: { children: React.ReactNode }) {
   const platformConfig = usePlatformConfig();
   if (!platformConfig) return <PageSkeleton />;
   if (!isXtmOneMode(platformConfig.platform_mode)) return <Navigate to="/" replace />;
@@ -847,6 +853,8 @@ export default function App() {
         <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
         {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off and in Copilot mode. */}
         <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute></FeatureFlagGate>} />
+        {/* Connect from the XTM Hub (#3605): an exact path, NOT behind AdminRoute (a non-admin gets a "contact your administrator" dialog on the home page), gone while the flag is off and in Copilot mode. The sign-in comes back here (`remembersReturnPath`). */}
+        <Route path="/redirect/connect-xtm-hub" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><Page><ConnectXtmHubRedirect><HomeRoute /></ConnectXtmHubRedirect></Page></XtmOneRoute></FeatureFlagGate>} />
         <Route path="/profile/agent-accounts/:accountId/:tab?" element={<Page><AgentAccountPage /></Page>} />
         <Route path="/profile/:tab?" element={<Page><Profile /></Page>} />
         <Route path="/desktop" element={<Page><Desktop /></Page>} />

@@ -266,6 +266,21 @@ describe("Sidebar", () => {
     }
   });
 
+  it("never links to the XTM Hub's Connect link, which is inbound only, whoever looks and whatever the flag says (#3605)", () => {
+    for (const isAdmin of [true, false]) {
+      for (const on of [false, true]) {
+        viewer.isAdmin = isAdmin;
+        flags.filigranExperience = on;
+        const { unmount } = renderSidebar();
+        // Opens the switcher: its rows are drawn only then.
+        expect(switcherRows().length).toBeGreaterThan(0);
+        expect(document.querySelector('a[href*="connect-xtm-hub"]')).toBeNull();
+        expect(document.querySelector('a[href*="/redirect/"]')).toBeNull();
+        unmount();
+      }
+    }
+  });
+
   it("links to the Filigran Experience page nowhere in Copilot mode, whatever the flag says (#3596)", () => {
     mode.xtmOne = false;
     flags.filigranExperience = true;
