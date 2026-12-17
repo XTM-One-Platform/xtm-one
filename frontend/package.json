@@ -64,7 +64,7 @@
     "world-atlas": "2.0.2"
   },
   "devDependencies": {
-    "@formatjs/icu-messageformat-parser": "3.5.14",
+    "@formatjs/icu-messageformat-parser": "3.5.18",
     "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "4.3.0",
     "@tanstack/query-core": "5.108.7",

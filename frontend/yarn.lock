@@ -693,15 +693,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@formatjs/icu-messageformat-parser@npm:3.5.14":
-  version: 3.5.14
-  resolution: "@formatjs/icu-messageformat-parser@npm:3.5.14"
-  dependencies:
-    "@formatjs/icu-skeleton-parser": "npm:2.1.11"
-  checksum: 10c0/5cb5375fa41c0ec62dc414ba7b0740319eeb1550d5ad338cdcea0f3d8490b82d2f3114bc5a7e03b15ebe69afb426fb2ee1023cb4d9779636120eb00b7bd875f4
-  languageName: node
-  linkType: hard
-
 "@formatjs/icu-messageformat-parser@npm:3.5.18":
   version: 3.5.18
   resolution: "@formatjs/icu-messageformat-parser@npm:3.5.18"
@@ -8242,7 +8233,7 @@ __metadata:
     "@fontsource/geologica": "npm:5.3.0"
     "@fontsource/ibm-plex-mono": "npm:5.3.0"
     "@fontsource/ibm-plex-sans": "npm:5.3.0"
-    "@formatjs/icu-messageformat-parser": "npm:3.5.14"
+    "@formatjs/icu-messageformat-parser": "npm:3.5.18"
     "@playwright/test": "npm:1.63.0"
     "@radix-ui/react-dialog": "npm:1.1.23"
     "@radix-ui/react-tooltip": "npm:1.2.16"
