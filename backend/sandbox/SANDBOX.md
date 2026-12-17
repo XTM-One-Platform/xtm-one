@@ -173,10 +173,10 @@ backend's own `pyproject.toml` for consistency:
 |---------|---------|
 | numpy | 2.4.6 |
 | pandas | 3.0.3 |
-| matplotlib | 3.10.9 |
+| matplotlib | 3.11.2 |
 | scipy | 1.17.1 |
 | tabulate | 0.10.0 |
-| PyYAML | 6.0.3 |
+| PyYAML | 6.0.4 |
 | openpyxl | 3.1.5 |
 | XlsxWriter | 3.2.9 |
 | pyzipper | 0.4.0 |
@@ -184,7 +184,7 @@ backend's own `pyproject.toml` for consistency:
 | cryptography | 50.0.0 |
 | av (PyAV) | 19.0.2 |
 | pypdf | 6.21.4 |
-| pypdfium2 | 5.13.0 |
+| pypdfium2 | 5.15.2 |
 
 `pyzipper`, `pycryptodomex` and `cryptography` give `code_interpreter` a
 password-protected archive without a 7z binary or a subprocess (the image is
