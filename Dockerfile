@@ -77,14 +77,20 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # build takes the latest Node 24 security release (nothing bumps an apt pin),
 # and fails below 24.22.1, the first release with the CA bundle that blocks the
 # compromised eMudhra intermediates; 24.18.1 cleared the CVEs.
+# The NodeSource apt source is declared here rather than by running their
+# setup script, and apt checks its packages against the signing key kept in
+# docker/ (fingerprint 6F71F525282841EEDAF851B42F59B5F99B1BE0B4). The pin
+# prefers it over Debian's older nodejs, as the setup script did.
+COPY docker/nodesource-repo.gpg.asc /etc/apt/keyrings/nodesource.asc
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
-    && curl -fsSL https://deb.nodesource.com/setup_24.x -o nodesource_setup.sh \
-    && bash nodesource_setup.sh \
-    && apt-get install -y --no-install-recommends nodejs \
+    && printf 'Types: deb\nURIs: https://deb.nodesource.com/node_24.x\nSuites: nodistro\nComponents: main\nSigned-By: /etc/apt/keyrings/nodesource.asc\n' \
+        > /etc/apt/sources.list.d/nodesource.sources \
+    && printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' \
+        > /etc/apt/preferences.d/nodejs \
+    && apt-get update && apt-get install -y --no-install-recommends nodejs \
     && node_version="$(dpkg-query -W -f='${Version}' nodejs)" \
     && { dpkg --compare-versions "$node_version" ge 24.22.1 \
         || { echo "nodejs $node_version is older than 24.22.1" >&2; exit 1; }; } \
-    && rm -f nodesource_setup.sh \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
