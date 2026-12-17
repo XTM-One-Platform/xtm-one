@@ -554,6 +554,36 @@ async def test_registering_serves_the_registration_but_never_the_token(monkeypat
         assert actions == ["create", "delete"]
 
 
+@pytest.mark.asyncio
+async def test_deleting_with_no_registration_stored_is_a_200_unregistered_and_unaudited():
+    # The Hub posts its unregister message even for a platform it did not know: the card then deletes
+    # what is stored, which is nothing. That is a success, every time, with nothing to audit.
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        async with _client(admin) as client:
+            first = await client.delete("/api/v1/xtm-hub/registration")
+            second = await client.delete("/api/v1/xtm-hub/registration")
+
+        for response in (first, second):
+            assert response.status_code == 200
+            assert response.json()["status"] == "unregistered"
+            assert (response.json()["connected"], response.json()["hub_organization_name"]) == (False, None)
+        assert await _registration(sessions) is None
+        async with sessions() as db:
+            deletes = (
+                (
+                    await db.execute(
+                        select(AuditLog).where(
+                            AuditLog.entity_type == "xtm_hub_registration", AuditLog.action == "delete"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert deletes == []
+
+
 class _FakeAutoRegisterHub:
     """Answers ``autoRegisterPlatform`` with ``success`` (or ``err``) and records each call and its credential.
 

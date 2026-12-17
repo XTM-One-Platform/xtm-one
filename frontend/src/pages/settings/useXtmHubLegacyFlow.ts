@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The legacy XTM Hub registration flow, shared by the two cards that run it:
- * Settings > Platform (`XtmHubRegistrationCard`) and, for Disconnect only,
- * Filigran Experience (`XtmHubExperienceCard`: its Connect runs the Hub tab
- * handshake, `useXtmHubConnect`). It goes with the legacy card (#4434) and
- * once Disconnect goes through the Hub (#4431).
+ * The legacy XTM Hub registration flow of Settings > Platform
+ * (`XtmHubRegistrationCard`), its only user now: Filigran Experience
+ * (`XtmHubExperienceCard`) runs the Hub tab handshake for Connect
+ * (`useXtmHubConnect`) and Disconnect (`useXtmHubDisconnect`). It goes with
+ * the legacy card (#4434).
  *
  * The Hub page `/redirect/register-xtmone` (or `unregister-xtmone`) is opened
  * in a popup - never `noopener`, or it could not post back - and posts its

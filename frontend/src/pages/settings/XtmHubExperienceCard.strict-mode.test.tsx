@@ -2,14 +2,14 @@
 // with the real TanStack Query client (only the network layer is mocked): the
 // development build mounts, unmounts and remounts every component, and the
 // check must neither hang the card on "Checking..." nor be sent twice, and the
-// Hub tab handshake Connect starts must survive the remount and turn the card
-// Connected with no reload.
+// Hub tab handshakes Connect and Disconnect (#3602) start must survive the
+// remount and turn the card Connected, or Not connected, with no reload.
 
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { IntlProvider } from "react-intl";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ToastProvider } from "@/components/ui/toast";
 import { testQueryClient } from "@/testing/providers";
@@ -91,6 +91,7 @@ function mount(client = testQueryClient()) {
 beforeEach(() => {
   net.get.mockReset();
   net.post.mockReset();
+  net.delete.mockReset();
 });
 afterEach(() => cleanup());
 
@@ -181,6 +182,74 @@ describe("XtmHubExperienceCard Connect under StrictMode", () => {
     const registrations = net.post.mock.calls.filter(([path]) => path === "/xtm-hub/registration");
     expect(registrations).toHaveLength(1);
     expect(registrations[0][1]).toEqual({ hub_url: HUB, token });
+    open.mockRestore();
+  });
+});
+
+describe("XtmHubExperienceCard Disconnect under StrictMode", () => {
+  const unregister = (tab: unknown, state: string | null) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { action: "unregister", state },
+          origin: HUB,
+          source: tab as MessageEventSource,
+        }),
+      );
+    });
+
+  it("opens exactly one tab after the card was mounted, unmounted and mounted again, and turns Not connected, with no reload, on the Hub's answer", async () => {
+    answer(connected, connected);
+    net.delete.mockResolvedValue(registration);
+    const tab = { closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const client = testQueryClient();
+    mount(client).unmount();
+    mount(client);
+    await leavesChecking();
+
+    fireEvent.click(screen.getByText("Disconnect from XTM Hub"));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Waiting for the XTM Hub window...")).toBeTruthy();
+    const state = new URL(String(open.mock.calls[0][0])).searchParams.get("state");
+    unregister(tab, state);
+
+    expect(await screen.findByText("Connect to XTM Hub")).toBeTruthy();
+    expect(screen.getByText("Not connected")).toBeTruthy();
+    expect(screen.queryByText("Disconnect from XTM Hub")).toBeNull();
+    expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
+    expect(net.delete).toHaveBeenCalledTimes(1);
+    expect(net.delete.mock.calls[0][0]).toBe("/xtm-hub/registration");
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
+  it("never deletes for a message of another state, and lets Disconnect be tried again after the Hub's cancel", async () => {
+    answer(connected, connected);
+    const tab = { closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    mount();
+    await leavesChecking();
+
+    fireEvent.click(screen.getByText("Disconnect from XTM Hub"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
+    unregister(tab, "another-state");
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { action: "cancel", state: new URL(String(open.mock.calls[0][0])).searchParams.get("state") },
+          origin: HUB,
+          source: tab as unknown as MessageEventSource,
+        }),
+      );
+    });
+
+    expect(await screen.findByText("XTM Hub disconnection cancelled. This platform is still connected.")).toBeTruthy();
+    expect(net.delete).not.toHaveBeenCalled();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect from XTM Hub" })).toBeEnabled();
     open.mockRestore();
   });
 });

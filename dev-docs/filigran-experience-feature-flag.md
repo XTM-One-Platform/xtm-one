@@ -87,9 +87,9 @@ it. It is **not** the card of `Settings > Platform`: that one,
 token-paste fallback, Forget locally, a Hub URL field), so with the flag on the
 two cards show the same registration, designed differently, until the flag is
 removed. The legacy card runs the legacy Hub popup flow
-(`useXtmHubLegacyFlow`); the new card's Connect runs the Hub tab handshake
-(`useXtmHubConnect`, below) and its Disconnect still runs that popup, until it
-goes through the Hub too (#4431). The card is **XTM One only**, like the page,
+(`useXtmHubLegacyFlow`, used by that card alone); the new card's Connect and
+Disconnect run the Hub tab handshake (`useXtmHubConnect`, `useXtmHubDisconnect`,
+below). The card is **XTM One only**, like the page,
 and the flag also decides where the links to it lead.
 
 `XtmHubExperienceCard`, what it shows and does:
@@ -131,7 +131,31 @@ and the flag also decides where the links to it lead.
   tab (a confirmation left open there would register a platform that never gets
   its token); a restart leaves it open and reuses it. One handshake runs at a time, and the
   buttons are locked while one waits or the token is being registered.
-  **Disconnect** still opens the legacy popup.
+  **Disconnect** (Connected) asks for a confirmation (a controlled
+  `ConfirmDialog`), and its confirm click itself calls `useXtmHubDisconnect`,
+  which runs `startXtmHubHandshake` with the `unregister` action through the
+  same `useXtmHubTab` plumbing as Connect: the Hub's unregister page opens in
+  the named tab (never after an `await`, or the browser blocks it), the card
+  shows the same waiting notice with Cancel and moves the focus to that Cancel
+  (the Disconnect button it came from is gone). There is no local-only
+  disconnect and no popup on this card: the local data goes only once the Hub
+  confirmed, with `DELETE /xtm-hub/registration` (admin, idempotent) after the
+  Hub's `unregister` message, read only from that tab, from the Hub's origin,
+  with this handshake's `state`. The Hub posts `unregister` even for a
+  platform it did not know, and the DELETE of nothing is a `200`
+  `unregistered`, so XTM One cleans its own data either way. The mutation sets
+  the registration cache and refreshes the status, so the card turns Not
+  connected with no reload; its success and error toasts are the mutation's own
+  (they still show when the page was left mid-request). Every other end leaves
+  the connection untouched and Disconnect clickable for a retry: a cancel on the
+  Hub or a tab seen closed tell "cancelled, still connected" in a neutral toast
+  (as OpenCTI's Filigran Experience does), a blocked tab, a timeout, a
+  `register` answer instead of an unregistration and a failing DELETE are
+  error toasts, and the card's own Cancel or leaving the page is silent.
+  Disconnect is locked while the DELETE is pending. A platform in Connectivity
+  lost has no Disconnect: the way out is `Forget locally` on `Settings >
+  Platform`. The `unregister` message is trusted from the browser, as Connect's
+  `register` is: the Hub API has no proof of it.
 - **Unreachable Hub**: Connect and Disconnect stay visible but are disabled,
   with the reason shown, while the backend (`hub_reachable` of `GET
   /xtm-hub/registration/status`) or the browser (`useXtmHubBrowserReachable`,
@@ -253,8 +277,12 @@ license flow, `pages/settings/ParametersLicenseCard.test.tsx` and the license
 cases of `ParametersSection.xtm-hub.test.tsx` the Settings card that stays;
 `frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
 `pages/settings/XtmHubExperienceCard.test.tsx`,
-`pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check under
-`React.StrictMode`, with the real query client),
+`pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check, Connect
+and Disconnect under `React.StrictMode`, with the real query client),
+`pages/settings/useXtmHubConnect.test.tsx` and
+`pages/settings/useXtmHubDisconnect.test.tsx` (the handshake of each action),
+`backend/tests/test_xtm_hub_registration_postgres.py` (`DELETE /registration`,
+also with nothing stored),
 `backend/tests/test_xtm_hub_connect_origins.py` (the origin and the flag gate),
 `lib/commands/xtm-hub-commands.test.ts` and
 `pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

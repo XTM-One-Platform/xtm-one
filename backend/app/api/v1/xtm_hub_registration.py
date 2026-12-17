@@ -21,7 +21,11 @@
 - ``POST /registration/check`` (admin): ask the Hub now (XTM One mode; in
   Copilot mode it asks nothing and serves the stored registration).
 - ``DELETE /registration`` (admin): forget the registration locally (the Hub
-  side is removed from the Hub's unregister page).
+  side is removed from the Hub's unregister page). The Filigran Experience
+  card calls it only after the Hub's ``unregister`` message, which the Hub
+  posts even for a platform it did not know; Settings > Platform calls it for
+  Forget locally too. Idempotent: nothing stored answers ``200``
+  ``unregistered`` and audits nothing.
 
 The rules live in ``services/xtm_hub_registration.py``.
 """
