@@ -136,7 +136,10 @@ async def _decide_within(
         if not ready:
             logger.info("CTEM %s waits for the gate reads still building", name)
             return {"gate_reads_pending": 1, "stopped": 1, "phases": dict(progress.phases)}
+        opening = time.monotonic()
         async with async_session() as db:
+            # #6010: the session set-up is a phase of its own, so no part of a run is left outside the phases.
+            progress.phases["session"] = round(time.monotonic() - opening, 3)
             left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
             try:
                 done: dict[str, Any] = dict(await asyncio.wait_for(call(db), timeout=left))

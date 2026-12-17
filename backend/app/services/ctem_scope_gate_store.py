@@ -1599,7 +1599,14 @@ async def _prepare_rows(
     # #4409 fourth reopen: the CVE software and scores of every row in a few round trips first, so the
     # per-row reads below are cache hits instead of one OpenCTI credential lookup and 2-4 calls per row.
     await _prefetch_cves_bulk(
-        db, rows, profiles=profiles, release=release, deadline=deadline, states=states, stats=stats
+        db,
+        rows,
+        profiles=profiles,
+        release=release,
+        deadline=deadline,
+        states=states,
+        stats=stats,
+        backoff=row_seconds is not None,
     )
     # #4524: the threat software and fixed versions of every row in one access per reader, concurrently.
     # #5988: the lookup retry (*row_seconds*) takes the threat and fix reads of the head rows its window can
@@ -1688,6 +1695,10 @@ BULK_READ_SHARE = 0.5
 PREFETCH_ROW_SECONDS = 1.0
 #: #5988: the CPU seconds per row the bounded bulk prefetches of this process measured (``None``: not yet).
 _prefetch_row_cost: list[float | None] = [None]
+#: #6010: the seconds one bulk threat and fix prefetch spends whatever its row count (the credential lookup,
+#: 0.1-1.2 s on a production platform, one HTTP round trip, the resolve set-up): taken off a prefetch's seconds
+#: before they are divided by its rows, so a 1-row prefetch never charges that fixed cost to its one row.
+PREFETCH_ROUND_TRIP_SECONDS = 1.0
 
 
 def prefetch_row_bound(rows: int, deadline: float | None) -> int:
@@ -1713,15 +1724,23 @@ def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
     :data:`PREFETCH_ROW_SECONDS`: the estimate is process-wide, and a prefetch that answered fast because it
     had little to resolve (memoized resolves, a small organization) must not shrink the bound a large profile
     gets back to the whole chunk.
+
+    #6010: the fixed :data:`PREFETCH_ROUND_TRIP_SECONDS` is taken off before the seconds are divided by the rows,
+    and a prefetch of fewer rows than :data:`CPU_LANE_SIZE` is charged the lane places it used, never all of
+    them: a 1.9 s prefetch of one row set the cost to 3.8 s, the next bound was 1 row again, and the estimate
+    ratcheted at 1 row. A cut of a 1-row prefetch says nothing of the cost per row (the bound never goes under
+    one row): it keeps the cost known instead of doubling it, so an answered prefetch brings it back down
+    toward :data:`PREFETCH_ROW_SECONDS`.
     """
     if rows <= 0:
         return
     known = _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS
+    lanes = min(CPU_LANE_SIZE, rows)
+    own = max(0.0, seconds - PREFETCH_ROUND_TRIP_SECONDS) * lanes / rows
     if cut:
-        measured = max(known * 2, seconds * CPU_LANE_SIZE / rows)
+        measured = known if rows == 1 else max(known * 2, own)
     else:
-        measured = seconds * CPU_LANE_SIZE / rows
-        measured = measured if _prefetch_row_cost[0] is None else (measured + known) / 2
+        measured = own if _prefetch_row_cost[0] is None else (max(PREFETCH_ROW_SECONDS, own) + known) / 2
     _prefetch_row_cost[0] = min(60.0, max(PREFETCH_ROW_SECONDS, measured))
 
 
@@ -1742,6 +1761,7 @@ async def _prefetch_cves_bulk(
     deadline: float | None,
     states: tuple[str, ...],
     stats: dict[str, float] | None = None,
+    backoff: bool = False,
 ) -> int:
     """#4409 fourth reopen: the CVE software and scores of *rows*, read for all of them at once; never raises.
 
@@ -1757,6 +1777,11 @@ async def _prefetch_cves_bulk(
     #4409 fifth reopen: *stats* (when given) adds ``bulk_cves_requested``, ``bulk_keys``, ``bulk_keys_seeded``,
     ``bulk_elapsed`` (seconds) and the round trip figures of :func:`ctem_cve_software.cves_bulk`, so a pass's
     phases say whether the bulk read was reached, answered or cut by its window.
+
+    #6010: *backoff* (the lookup retry): a bulk read that timed out with nothing answered is skipped on the
+    next runs of this process (:func:`_bulk_read_skipped`, counted ``bulk_skipped``), so a read that keeps
+    timing out no longer takes :data:`BULK_READ_SHARE` of every short window; the rows read their CVEs
+    themselves, as when the bulk read answers nothing.
     """
     from app.services import ctem_cve_software
 
@@ -1766,6 +1791,9 @@ async def _prefetch_cves_bulk(
         stats[name] = round(stats.get(name, 0.0) + value, 3)
 
     started = time.monotonic()
+    timeouts = stats.get("bulk_timeouts", 0.0)
+    answered = stats.get("bulk_cves_answered", 0.0)
+    read = False
     try:
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
@@ -1791,9 +1819,17 @@ async def _prefetch_cves_bulk(
         _add("bulk_cves_requested", sum(len(cves) for cves in wanted.values()))
         if not wanted:
             return 0
+        if backoff and _bulk_read_skipped():
+            _add("bulk_skipped", 1)
+            return 0
+        read = True
         bound = deadline
         if deadline is not None:
             bound = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+            if backoff:
+                # #6010: the lookup retry's bulk read is capped in seconds too, so a read that times out never
+                # takes half of a window the selection already shortened.
+                bound = min(bound, time.monotonic() + BULK_READ_SECONDS_MAX)
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
@@ -1828,6 +1864,35 @@ async def _prefetch_cves_bulk(
         return 0
     finally:
         _add("bulk_elapsed", time.monotonic() - started)
+        if backoff and read:
+            timed_out = stats.get("bulk_timeouts", 0.0) > timeouts
+            _note_bulk_read(timed_out=timed_out and stats.get("bulk_cves_answered", 0.0) <= answered)
+
+
+#: #6010: the most seconds the lookup retry's bulk CVE read takes (it answered in 0.8-3.3 s on a production platform).
+BULK_READ_SECONDS_MAX = 3.0
+#: #6010: the most lookup retry runs in a row a timing-out bulk CVE read is skipped for before it is tried again.
+BULK_SKIP_RUNS_MAX = 4
+#: #6010: the bulk CVE read's timeouts in a row in this process, and the runs still to skip before the next try.
+_bulk_read_backoff: dict[str, int] = {"timeouts": 0, "skip": 0}
+
+
+def _bulk_read_skipped() -> bool:
+    """#6010: whether this lookup retry run skips the bulk CVE read (one skipped run counted off)."""
+    if _bulk_read_backoff["skip"] <= 0:
+        return False
+    _bulk_read_backoff["skip"] -= 1
+    return True
+
+
+def _note_bulk_read(*, timed_out: bool) -> None:
+    """#6010: one bulk CVE read taken: after *n* timeouts in a row the next ``min(n, BULK_SKIP_RUNS_MAX)`` runs skip it."""
+    if timed_out:
+        _bulk_read_backoff["timeouts"] += 1
+        _bulk_read_backoff["skip"] = min(_bulk_read_backoff["timeouts"], BULK_SKIP_RUNS_MAX)
+    else:
+        _bulk_read_backoff["timeouts"] = 0
+        _bulk_read_backoff["skip"] = 0
 
 
 async def _prefetch_rows_bulk(
@@ -2509,6 +2574,11 @@ async def recheck_lookup_failed(
             ),
         ),
     )
+    # #6010: the selection is a phase of its own (``select``), and it takes only the rows the last runs of this
+    # process reached (:func:`lookup_retry_limit`): 500 rows with their decisions took 7-8 s of a 20 s run, and
+    # the read window left after it reached one row.
+    limit = lookup_retry_limit(batch)
+    selecting = time.monotonic()
     rows = list(
         (
             await db.execute(
@@ -2520,13 +2590,17 @@ async def recheck_lookup_failed(
                     due,
                 )
                 .order_by(CtemSignal.updated_at)
-                .limit(max(1, int(batch)))
+                .limit(limit)
             )
         ).scalars()
     )
     counts: dict[str, int] = {}
     if progress is not None:
         progress.selected = len(rows)
+        selected = round(progress.phases.get("select", 0.0) + time.monotonic() - selecting, 3)
+        progress.phases["select"] = selected
+        progress.phases["select_seconds"] = selected
+        progress.phases["select_limit"] = limit
     for start in range(0, len(rows), LOOKUP_RETRY_CHUNK):
         if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
@@ -2559,7 +2633,36 @@ async def recheck_lookup_failed(
         if done.get("deferred", 0) > len(cut):
             counts["deferred"] += len(rows) - start - len(chunk)
             break
+    _note_lookup_reach(len(rows) - counts.get("deferred", 0))
     return counts
+
+
+#: #6010: the rows the last lookup retry run of this process reached (decided or cut; ``None``: no run yet).
+_lookup_retry_reached: list[int | None] = [None]
+#: #6010: the chunks the first lookup retry run of a process selects, before any run measured its reach.
+LOOKUP_RETRY_FIRST_CHUNKS = 4
+
+
+def lookup_retry_limit(batch: int) -> int:
+    """#6010: how many rows :func:`recheck_lookup_failed` selects: *batch*, bounded by what the last run reached.
+
+    Twice the rows the last run of this process reached, rounded up to whole :data:`LOOKUP_RETRY_CHUNK` chunks,
+    never under two chunks and never over *batch*: a run that reaches 25 rows no longer loads 500 rows (and their
+    decisions) before its read window is computed, and a run that reaches its whole selection lets the next one
+    select twice as many, up to *batch*. Before any run of this process, :data:`LOOKUP_RETRY_FIRST_CHUNKS` chunks.
+    """
+    batch = max(1, int(batch))
+    reached = _lookup_retry_reached[0]
+    if reached is None:
+        return min(batch, LOOKUP_RETRY_FIRST_CHUNKS * LOOKUP_RETRY_CHUNK)
+    wanted = max(2 * LOOKUP_RETRY_CHUNK, 2 * reached)
+    wanted = -(-wanted // LOOKUP_RETRY_CHUNK) * LOOKUP_RETRY_CHUNK
+    return min(batch, wanted)
+
+
+def _note_lookup_reach(reached: int) -> None:
+    """#6010: keep the rows one lookup retry run reached for :func:`lookup_retry_limit`."""
+    _lookup_retry_reached[0] = max(0, int(reached))
 
 
 #: #4293: how many rows :func:`recheck_lookup_failed` decides before it commits them.

@@ -372,7 +372,8 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     ((state, outcome),) = kept
     assert state == ctem_pass_runs.PARTIAL
     # #4349: the outcome carries the seconds of each step it reached.
-    assert set(outcome.pop("phases")) == {"gate_reads"}
+    # #6010: and the session set-up, so no part of the run is left outside the phases.
+    assert set(outcome.pop("phases")) == {"gate_reads", "session"}
     assert outcome == {"to_validate": 20, "discarded": 5, "deferred": 25, "stopped": 1}
 
 
