@@ -88,10 +88,23 @@ def test_one_product_word_of_a_multi_word_cpe_names_no_product(ref: str, label: 
         (VEEAM_CPE, "Service Provider Console"),
         ("cpe:2.3:a:mozilla:firefox:*:*:*:*:*:*:*:*", "Mozilla Firefox"),
         ("cpe:2.3:a:oracle:vm_virtualbox:*:*:*:*:*:*:*:*", "VirtualBox"),
+        ("cpe:2.3:a:mozilla:firefox:*:*:*:*:*:*:*:*", "Firefox"),
+        ("cpe:2.3:a:adobe:acrobat:*:*:*:*:*:*:*:*", "Acrobat"),
     ],
 )
 def test_a_label_carrying_the_cpe_product_names_it(ref: str, label: str) -> None:
     assert pa.names_product(ref, label) is True
+
+
+def test_a_generic_single_word_cpe_product_names_no_label() -> None:
+    assert pa.cpe_label_names_product("cpe:2.3:a:acme:agent:*:*:*:*:*:*:*:*", "Agent") is False
+
+
+def test_a_single_word_cpe_product_without_its_vendor_still_verifies_below_the_fix() -> None:
+    """Review of #6079: ``Firefox`` (no vendor) holds the whole product of ``mozilla:firefox``."""
+    hits = _reach("cpe:2.3:a:mozilla:firefox:*:*:*:*:*:*:*:*", "Firefox", version="120.0", fix="121.0")
+    assert len(hits) == 1
+    assert hits[0]["version_verified"] is True and hits[0]["version_basis"] == "below_fix"
 
 
 def test_the_full_vendor_and_product_label_still_verifies_below_the_fix() -> None:

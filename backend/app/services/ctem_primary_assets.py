@@ -1065,9 +1065,10 @@ def cpe_label_names_product(ref: str, label: str) -> bool:
     vendor, the label still carries the product when it holds every product word but a leading one
     that is the vendor (``Service Provider Console`` for ``veeam:veeam_service_provider_console``,
     two words or more left) or a token of two characters at most (``VirtualBox`` for
-    ``oracle:vm_virtualbox``), unless the words left are only generic ones (``Agent``). One product
-    word of several never does: ``Console`` is not ``veeam_service_provider_console``, ``events`` not
-    ``i/o_events``.
+    ``oracle:vm_virtualbox``), unless the words left are only generic ones (``Agent``). A product of
+    one word is the whole product: a label holding it carries it (``Firefox`` for ``mozilla:firefox``),
+    unless that word is generic. One product word of several never does: ``Console`` is not
+    ``veeam_service_provider_console``, ``events`` not ``i/o_events``.
     """
     if cpe_names_label(ref, label):
         return True
@@ -1076,9 +1077,12 @@ def cpe_label_names_product(ref: str, label: str) -> bool:
         return False
     vendor, product = parsed
     product_words = _TOKEN.findall(product)
-    if len(product_words) < 2:
-        return False
     label_words = set(_TOKEN.findall(str(label or "").lower()))
+    if len(product_words) == 1:
+        word = product_words[0]
+        return word in label_words and word not in GENERIC_PRODUCT_WORDS
+    if not product_words:
+        return False
     lead, rest = product_words[0], product_words[1:]
     if not all(w in label_words for w in rest) or all(w in GENERIC_PRODUCT_WORDS for w in rest):
         return False
