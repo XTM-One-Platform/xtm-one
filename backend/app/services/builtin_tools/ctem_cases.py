@@ -2501,8 +2501,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
-        carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        *recreate* opens a new one; the old ticket stays in the case history. #4801, #6005: a ticket the call
+        opens carries the answered option's own steps, else the *steps* given, else the decision's flat list;
+        the answer names ``steps_source``. A sync with *steps* rewrites the open ticket's steps section, or
+        its notes say why the body is unchanged.
         #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
         if detach and (create or recreate or str(relink_key or "").strip()):
@@ -2556,9 +2558,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
-                # #4801: the steps the person approved at the Mobilize gate win; the argument is the fallback.
-                approved = await ctem_ticketing.approved_steps(db, shown[0].id) if opens else []
-                plan = approved or (ctem_ticketing.clean_steps(steps) if opens else [])
+                # #6005: the answered option's own steps win, then the caller's, then the decision's flat list,
+                # which ties no step to an option (#4801 made the argument a fallback only).
+                given = ctem_ticketing.clean_steps(steps)
+                approved, source = await ctem_ticketing.approved_plan(db, shown[0].id) if opens else ([], "")
+                plan, source = ctem_ticketing.pick_plan(approved, source, given) if opens else ([], "")
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -2572,7 +2576,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     shown_priority=str((shown[2] or {}).get("priority") or ""),
                     **_move_args(moving, adopting),
                     **_relink_args(relink_key, recreate),
+                    rewrite_with=given if not opens and not (moving or adopting) else [],
                 )
+                # #6005 review: named only when a ticket was opened with the plan, never on a refusal or on
+                # the case's existing ticket answered again (its body is unchanged).
+                wrote = isinstance(answer, dict) and answer.get("created") and not answer.get("refused")
+                if opens and wrote and plan:
+                    answer["steps_source"] = source
                 await db.commit()
                 await case_loop.publish_pending(pending)
                 return _dump(answer)
