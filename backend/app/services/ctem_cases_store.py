@@ -1095,6 +1095,24 @@ async def answer_open_evidence_requests(
 
 #: Most closed cases one sweep heals (#3560).
 ORPHAN_HEAL_BATCH = 200
+#: A key of any prefix whose last ``:`` segment is a UUID (``sla-brief:<case id>``, #6002), as a regex.
+_KEY_UUID_TAIL = r":[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+
+
+def _orphan_case_id(key: object, payload: object) -> uuid.UUID | None:
+    """The case an open item names for the heal (#6002): ``case_id_of``, else the UUID ending a key of any prefix."""
+    from app.services.work_item_ctem_case import case_id_of
+
+    found = case_id_of(key, payload)
+    if found is not None:
+        return found
+    head, sep, last = str(key or "").rpartition(":")
+    if not sep or not head:
+        return None
+    try:
+        return uuid.UUID(last)
+    except ValueError:
+        return None
 
 
 async def cancel_orphaned_close_work(
@@ -1103,8 +1121,11 @@ async def cancel_orphaned_close_work(
     """End the work a close left open on a closed case (#3560); answers how many cases were healed.
 
     The closes before #3337 and #3563 cancelled nothing, so a case already in a closed state
-    can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
-    closed case with an open item filed (created, or requeued) at or before its close (``state_since``) gets
+    can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue), and
+    an agent built outside the loop can leave items keyed by another prefix that name the case
+    in ``payload.ctem_case_id`` or end their key with its id (#6002), as ``cancel_case_work``
+    selects them (``_belongs_to``). A closed case with an open item filed (created, or
+    requeued) at or before its close (``state_since``) gets
     :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
     item (a run's or an active flow's) stays with it, its open evidence requests are answered.
     An item, a timer or an evidence request filed after the close is new work: it never
@@ -1113,8 +1134,8 @@ async def cancel_orphaned_close_work(
     """
     from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_case_delete import filed_at
-    from app.services.work_item_ctem_case import CTEM_KEY_PREFIX, case_id_of
+    from app.services.ctem_case_delete import CASE_LINK_FIELD, filed_at
+    from app.services.work_item_ctem_case import CTEM_KEY_PREFIX
 
     now = now or datetime.now(UTC)
     flow_holds = (
@@ -1129,7 +1150,12 @@ async def cancel_orphaned_close_work(
         await db.execute(
             select(WorkItem.correlation_key, WorkItem.payload, WorkItem.created_at).where(
                 WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
-                WorkItem.correlation_key.startswith(CTEM_KEY_PREFIX),
+                or_(
+                    WorkItem.correlation_key.startswith(CTEM_KEY_PREFIX),
+                    # #6002: an item of another prefix linked to its case, as ``_belongs_to`` reads it.
+                    WorkItem.payload[CASE_LINK_FIELD].as_string() != "",
+                    WorkItem.correlation_key.regexp_match(_KEY_UUID_TAIL),
+                ),
                 # A held item stays with its run: it never selects its case again.
                 or_(
                     WorkItem.status.notin_(("claimed", "in_progress")),
@@ -1140,7 +1166,7 @@ async def cancel_orphaned_close_work(
     ).all()
     oldest: dict[uuid.UUID, datetime] = {}
     for key, payload, created in rows:
-        case_id = case_id_of(key, payload)
+        case_id = _orphan_case_id(key, payload)
         # A requeue files the item again: an item put back after the close is new work.
         created_at = filed_at(created, payload)
         if case_id is None or created_at is None:

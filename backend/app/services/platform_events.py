@@ -989,6 +989,84 @@ async def ctem_event_error(trigger_type: object, trigger_config: object, user_id
     )
 
 
+#: The loop role that already covers each CTEM event (#6002); an event absent here is the orchestrator's.
+CTEM_LOOP_ROLE_BY_EVENT: dict[str, str] = {
+    "ctem_signal.recorded": "Relevance (Threat Relevance Analyst)",
+    "ctem_signal.triaged": "Relevance (Threat Relevance Analyst)",
+    "ctem_case.validation_started": "Validation (OpenAEV Scenario Creator)",
+    "ctem_case.validation_finished": "Validation (OpenAEV Scenario Creator)",
+    "ctem_case.retest_requested": "Validation (OpenAEV Scenario Creator)",
+}
+CTEM_LOOP_ORCHESTRATOR_ROLE = "Loop Orchestrator"
+#: The builder argument a person's go travels in when they still want an agent beside the loop (#6002).
+CTEM_LOOP_CONFIRM_ARG = "confirm_outside_ctem_loop"
+
+
+def ctem_loop_roles(names: Iterable[str]) -> list[str]:
+    """The CTEM loop roles that cover *names*, in first-seen order, deduplicated (#6002). Pure."""
+    roles: list[str] = []
+    for name in names:
+        if not is_ctem_event(name):
+            continue
+        role = CTEM_LOOP_ROLE_BY_EVENT.get(name, CTEM_LOOP_ORCHESTRATOR_ROLE)
+        if role not in roles:
+            roles.append(role)
+    return roles
+
+
+async def _in_builtin_fleet(agent_id: object) -> bool:
+    """Whether *agent_id* is a home member of a built-in (seeded) fleet or of a fork of one."""
+    from sqlalchemy import or_, select
+
+    from app.core.database import async_session
+    from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+
+    aid = safe_uuid(str(agent_id)) if agent_id else None
+    if aid is None:
+        return False
+    async with async_session() as db:
+        found = (
+            await db.execute(
+                select(Fleet.id)
+                .join(FleetMember, FleetMember.fleet_id == Fleet.id)
+                .where(
+                    FleetMember.agent_id == aid,
+                    FleetMember.role == FLEET_ROLE_MEMBER,
+                    or_(Fleet.is_builtin.is_(True), Fleet.forked_from.is_not(None)),
+                )
+                .limit(1)
+            )
+        ).first()
+    return found is not None
+
+
+async def ctem_loop_duplicate_error(
+    trigger_type: object, trigger_config: object, agent_id: object, *, confirmed: bool = False
+) -> str | None:
+    """The refusal for an agent-built trigger on CTEM case or signal events outside the seeded loop (#6002).
+
+    The built-in CTEM loop fleet already reacts to every ``ctem_case.*`` and
+    ``ctem_signal.*`` event under its gates, case ownership and close cleanup;
+    a second subscriber runs beside it unsupervised. An agent whose home fleet is
+    a built-in fleet passes, and so does *confirmed* (a person was told the loop
+    covers it and still wants the agent). Judged on the trigger as it will be saved,
+    after :func:`trigger_config_error`.
+    """
+    if confirmed or trigger_type != TRIGGER_TYPE or not isinstance(trigger_config, dict):
+        return None
+    roles = ctem_loop_roles(event_names(trigger_config))
+    if not roles:
+        return None
+    if await _in_builtin_fleet(agent_id):
+        return None
+    return (
+        "Refused: the built-in CTEM loop fleet already handles these CTEM events (covering role: "
+        f"{', '.join(roles)}). Tell the person the loop covers it and delegate to the Loop Orchestrator "
+        "for a change in it. Only if the person, told this, still wants a separate agent, call again "
+        f"with {CTEM_LOOP_CONFIRM_ARG}=true. Nothing was saved."
+    )
+
+
 # -- Payload builders ------------------------------------------------------------
 
 

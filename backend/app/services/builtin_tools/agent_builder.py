@@ -180,6 +180,12 @@ _ACTIVATION_CHECK_SCHEMA: dict = {
     "default": "",
 }
 
+#: The go of a person told the CTEM loop already covers ctem_case.* / ctem_signal.* events (#6002).
+_CONFIRM_OUTSIDE_CTEM_LOOP_SCHEMA: dict = {
+    "type": "boolean",
+    "description": "A person told the CTEM loop covers it wants it",
+}
+
 #: Commit message of the versions an ``update_agent`` call records, so the
 #: Versioning tab says where the edit came from.
 BUILDER_EDIT_COMMIT_MESSAGE = "Edited through the agent builder"
@@ -4493,6 +4499,7 @@ def build_agent_builder_tool(
         activation_check: str | dict | None = "",
         wait_policy: object = "",
         organization_context_mode: str = "",
+        confirm_outside_ctem_loop: bool = False,
     ) -> str:
         from app.models.assignment import Assignment, assignment_text_length_error
         from app.services.assignment_activation_check import parse_activation_check
@@ -4612,6 +4619,13 @@ def build_agent_builder_tool(
                 ctem_err = await ctem_event_error(trigger_type, trig_config, user_id)
                 if ctem_err is not None:
                     return ctem_err
+                from app.services.platform_events import ctem_loop_duplicate_error
+
+                loop_err = await ctem_loop_duplicate_error(
+                    trigger_type, trig_config, agent.id, confirmed=confirm_outside_ctem_loop is True
+                )
+                if loop_err is not None:
+                    return loop_err
                 from app.services.trigger_provisioning import provision_spec_error
 
                 provision_err = provision_spec_error(trigger_type, trig_config)
@@ -8188,6 +8202,7 @@ def build_agent_builder_tool(
         section: str = "",
         content: str = "",
         fix_applied: str = "",
+        confirm_outside_ctem_loop: bool = False,
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.assignment import assignment_text_length_error
@@ -8456,6 +8471,16 @@ def build_agent_builder_tool(
                 )
                 if ctem_err is not None:
                     return f"{ctem_err} Nothing was saved."
+                from app.services.platform_events import ctem_loop_duplicate_error
+
+                loop_err = await ctem_loop_duplicate_error(
+                    trigger_type or assignment.trigger_type,
+                    assignment.trigger_config if parsed_config is None else parsed_config,
+                    assignment.agent_id,
+                    confirmed=confirm_outside_ctem_loop is True,
+                )
+                if loop_err is not None:
+                    return loop_err
                 if parsed_config is not None:
                     from app.services.trigger_provisioning import provision_spec_error
 
@@ -14326,15 +14351,12 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="create_assignment",
             description=(
-                "Add a new assignment to an existing agent. Assignments are automation rules "
-                "that define when and how an agent should act. Each assignment has a trigger "
-                "(schedule, webhook, integration_event, manual, or work_item), an action prompt that "
-                "instructs the agent what to do, optional gates that decide whether to "
-                "run (activation_check: a read-only tool call tested with no model call; "
+                "Add an assignment (when and how an agent acts) to an agent. It has a trigger "
+                "(schedule, webhook, integration_event, manual, work_item or platform_event), "
+                "an action prompt, optional gates (activation_check: a read-only tool call tested with no model call; "
                 "then activation_prompt), and execution settings (human-in-the-loop, "
                 "AI label, notifications, digest, dry run, loop protection, retries, and "
-                "the iteration / timeout limits). Use this after create_agent to add "
-                "custom assignments beyond the template defaults."
+                "the iteration / timeout limits)."
             ),
             input_schema={
                 "type": "object",
@@ -14399,6 +14421,7 @@ def build_agent_builder_tool(
                         ),
                         "default": "",
                     },
+                    "confirm_outside_ctem_loop": _CONFIRM_OUTSIDE_CTEM_LOOP_SCHEMA,
                     "activation_check": _ACTIVATION_CHECK_SCHEMA,
                     "description": {
                         "type": "string",
@@ -15677,6 +15700,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": "PR or item whose fix this trigger_config applies: friction recorded disposed",
                     },
+                    "confirm_outside_ctem_loop": _CONFIRM_OUTSIDE_CTEM_LOOP_SCHEMA,
                     "activation_check": _ACTIVATION_CHECK_SCHEMA,
                     "delay": {
                         "type": "string",
