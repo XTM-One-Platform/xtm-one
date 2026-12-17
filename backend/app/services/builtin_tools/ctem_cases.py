@@ -1690,6 +1690,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await db.commit()
                 committed = True
                 await case_loop.publish_pending(owner_events)
+                if applied_change is not None:
+                    # #6043: a gap card filed just before this change was recorded is settled, never deployed twice.
+                    from app.services.work_item_case_decision_fold import settle_gaps_after_applied_change
+
+                    await settle_gaps_after_applied_change(case.id)
                 # A compact answer (#2092): what this call wrote, never the whole case re-read
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []
@@ -3121,6 +3126,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     await db.commit()
                     return _dump(_residual_answer(str(case.id), gap_key, accepted))
+                # #6043: a detection change the case deployed or a person approved at Mobilize for this
+                # technique and asset is the fix: the gap is linked to it, no second rule is asked for.
+                covered, related = (
+                    await _covering_fixes(db, case, technique, asset) if root_cause == "no_rule" else ([], [])
+                )
+                if covered:
+                    detail["covered_by"] = covered
+                    return await _record_covered_gap(db, case, gap_key, root_cause, remediation, detail, covered, now)
+                if related:
+                    detail["related_changes"] = related
                 rule, response = str(rule_id or "").strip(), str(response_action or "").strip()
                 if root_cause == "no_response" and rule and response:
                     item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
@@ -3898,12 +3913,91 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f" Its decision item {item_id} was filed and could not be withdrawn: cancel it."
         return " Its decision item was withdrawn."
 
+    async def _covering_fixes(
+        db: AsyncSession, case: Any, technique: str, asset: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The case's fixes for a ``no_rule`` gap (#6043): those covering it, and those on its technique elsewhere.
+
+        A fix is a deployed detection change (an ``applied_change`` event naming the technique) or a
+        change a person approved in the case's Mobilize decision. Covering: same technique and a scope
+        that takes in the gap's asset (tenant-wide or that asset). Related: same technique, another
+        asset scope: the card names them and never recommends deploying the draft.
+        """
+        from app.services import ctem_cases_store as store
+        from app.services import ctem_cases_view as view_of
+        from app.services.work_item_case_decision_fold import approved_mobilize_changes
+
+        if not view_of.techniques_in(technique):
+            return [], []
+        events = (await store.events_of(db, [case.id])).get(case.id, [])
+        fixes = view_of.applied_detection_changes_of(events) + await approved_mobilize_changes(db, case.id)
+        covered = view_of.covering_changes(fixes, technique, asset)
+        related = [f for f in view_of.covering_changes(fixes, technique) if f not in covered]
+        return covered, related
+
+    def _fix_words(fix: dict[str, Any]) -> str:
+        """One fix in words, no id (a card refuses ids): what it is, on which techniques and scope (#6043). Pure."""
+        what = (
+            "a change approved in the case's Mobilize decision"
+            if fix.get("kind") == "approved"
+            else f"a deployed {str(fix.get('kind') or 'change').replace('_', ' ')}"
+            + (f" via {fix['integration']}" if fix.get("integration") else "")
+        )
+        scope = f"on {fix['asset']}" if fix.get("asset") else "tenant-wide"
+        return f"{what} for {', '.join(fix.get('techniques') or [])} ({scope})"
+
+    async def _record_covered_gap(
+        db: AsyncSession,
+        case: Any,
+        gap_key: str,
+        root_cause: str,
+        remediation: str,
+        detail: dict[str, Any],
+        covered: list[dict[str, Any]],
+        now: datetime,
+    ) -> str:
+        """A gap the case already fixed (#6043): its event linked to the fix and answered covered, no card."""
+        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
+        from app.services import ctem_cases_view as view_of
+
+        words = "; ".join(_fix_words(c) for c in covered)
+        for to_value, reason, evidence in (
+            (root_cause, str(remediation or "").strip()[:1000] or None, json.dumps(detail, ensure_ascii=False)),
+            (f"answered:{view_of.COVERED_OUTCOME}", f"covered by {words}"[:300], None),
+        ):
+            db.add(
+                CtemCaseEventRow(
+                    case_id=case.id,
+                    actor=agent_id,
+                    kind=view_of.DETECTION_GAP_KIND,
+                    at=now,
+                    from_value=gap_key,
+                    to_value=to_value,
+                    reason=reason,
+                    evidence=evidence,
+                )
+            )
+        await db.commit()
+        return _dump(
+            {
+                "case_id": str(case.id),
+                "gap": gap_key,
+                "decision_item_id": None,
+                "recorded": "covered",
+                "covered_by": covered,
+                "note": f"Covered by {words}: file no decision item and deploy no second rule. "
+                "Re-test the gap against the change already deployed.",
+            }
+        )
+
     async def _file_desk_gap(
         case: Any, decision_key: str, root_cause: str, remediation: str, detail: dict[str, Any], recommendation: str
     ) -> dict[str, Any]:
         """The case-scoped decision of one gap: the caller's own item under its own key, carrying the case (#2393).
 
         The created (or deduplicated) item; ``ValueError`` when the item is refused as written.
+        #6043: a change on the same technique elsewhere on the case (``detail['related_changes']``) is
+        named on the card, which then recommends keeping it (``declined``), never deploying the draft.
         """
 
         from app.services.company_managed_writes import agent_writer
@@ -3938,19 +4032,33 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "no re-test.",
                 }
             )
-        options.append({"key": "declined", "label": "Declined", "effect": "The gap stays open on the case, recorded."})
+        related = [r for r in detail.get("related_changes") or [] if isinstance(r, dict)]
+        related_line = (
+            f"Already on this technique for the case: {'; '.join(_fix_words(r) for r in related)}. "
+            "Keep it; deploy this draft only for what it does not cover."
+            if related
+            else ""
+        )
+        declined = (
+            "Keep the change already on this technique; the gap stays open on the case, recorded."
+            if related
+            else "The gap stays open on the case, recorded."
+        )
+        options.append({"key": "declined", "label": "Declined", "effect": declined})
         keys = [o["key"] for o in options]
+        wanted = recommendation if recommendation in keys else "done"
         # #5531: whole sentences on the card, the whole readable remediation under "Full context".
         ask = gap_ask(
             case.title,
-            remediation,
+            f"{related_line} {remediation or ''}".strip(),
             {
                 "question": fix,
                 "options": options,
-                "recommendation": recommendation if recommendation in keys else "done",
+                # #6043: a fix already on the technique is never doubled on the card's recommendation.
+                "recommendation": "declined" if related and wanted == "done" else wanted,
             },
         )
-        body = [f"CTEM case {case.id}.", f"Root cause: {root_cause}.", str(remediation or "").strip()]
+        body = [f"CTEM case {case.id}.", f"Root cause: {root_cause}.", related_line, str(remediation or "").strip()]
         if detail.get("rule_draft"):
             body.append(f"Drafted rule ({detail.get('rule_language') or 'rule'}):\n{detail['rule_draft']}")
         item = await create_work_item(

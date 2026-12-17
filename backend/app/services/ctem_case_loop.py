@@ -3834,8 +3834,12 @@ def record_applied_change(
     nobody can revert is refused. An open case moves to ``remediating``, unless it
     waits on an open gate (*gated*, #5115: the event is written, the case stays). The
     gate itself is written by :func:`record_gate`. The caller commits.
+    #6043: the ATT&CK techniques it covers (``technique``, else the ids written in ``pushed``) and its
+    ``asset`` scope join the evidence, so a detection gap of the same technique is recognised as covered.
     """
     import json
+
+    from app.services.ctem_cases_view import techniques_in
 
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
@@ -3856,6 +3860,13 @@ def record_applied_change(
             "an applied change needs the ids the integration returned; a change not pushed is a proposal"
         )
     at = now or datetime.now(UTC)
+    detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
+    techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
+    if techniques:
+        detail["techniques"] = techniques
+    asset = str(change.get("asset") or "").strip()[:120]
+    if asset:
+        detail["asset"] = asset
     db.add(
         _event(
             case.id,
@@ -3865,7 +3876,7 @@ def record_applied_change(
             from_value=integration,
             to_value=kind,
             reason=pushed,
-            evidence=json.dumps({"ids": ids, "rollback": rollback}),
+            evidence=json.dumps(detail),
         )
     )
     moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}", gated=gated)
