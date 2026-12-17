@@ -527,3 +527,10 @@ def test_setup_guide_scopes_fit_next_to_their_description():
     for permission in permissions:
         assert len(permission["scope"]) <= 40, permission["scope"]
         assert permission["description"]
+
+
+def test_tag_filter_is_a_string_in_the_two_operations():
+    """The API reference describes tag_filter as a pattern ("production-*", "semver-production"): never an integer."""
+    ops = {op["name"]: op for op in _tools.operations()}
+    for name in ("update_aikido_tag_filter", "clone_aikido_container"):
+        assert ops[name]["body"]["schema"]["properties"]["tag_filter"]["type"] == "string", name
