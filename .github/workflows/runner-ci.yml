@@ -48,6 +48,8 @@ jobs:
         working-directory: apps/runner
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust (rustfmt + clippy)
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -151,6 +153,8 @@ jobs:
         working-directory: apps/runner
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # install.ps1 compiles its release-signature verifier with Add-Type; the
       # installer tests run under PowerShell 7 on Linux, so the Windows
@@ -262,6 +266,8 @@ jobs:
         working-directory: apps/runner
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -346,6 +352,8 @@ jobs:
         working-directory: apps/runner
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable

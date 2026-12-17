@@ -27,6 +27,8 @@ jobs:
     # non-blocking check (spec FR-007/FR-008), not a build gate.
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Check the image reference
         env:
