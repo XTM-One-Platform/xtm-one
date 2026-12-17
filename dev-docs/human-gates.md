@@ -346,6 +346,33 @@ one-off boot handoff of #2871 was removed in #5124), the delegate as `agent <nam
 carries no actor; the decision row still records the person by id, so the
 recipient rule and the resume are unchanged.
 
+**An answer is always applied (#5996).** A work item answer reopens the
+item to its owner agent. When an enabled inbox or a Gate answered listener of
+the owner takes it (`work_item_answer_consumers.has_answer_consumer`), that
+consumer applies it, as before. When none does, the platform starts a run of
+the owner agent for that item itself, right after the answer commits
+(`apply_unapplied_answers`): a run-once task as the person who answered
+(`payload.answer.by_user_id`), its run payload naming the item
+(`work_item_id`) so no second run starts while it is in flight, on fixed
+platform text that follows the Gate answered steps (claim, read
+`payload.answer`, apply, read back, complete). The attempt is stamped on
+`payload.answer.fallback` before the run leaves; a run that ended without
+applying the answer is retried after 10 minutes, three runs at most. The only
+answers left unapplied are those whose owner agent is disabled or whose owner
+account is deactivated: `payload.answer.unapplied_reason` and the item's note
+name it, the card toast says it by the agent's name (`answer_warning`
+`owner_disabled` or `owner_deactivated`, `answer_warning_agent`), and the
+filing warning of `create_work_item` / `update_work_item` names it at filing.
+The card never says the automations are off. Every pending answer of an agent
+is applied once when a consumer appears: the agent enabled, a `work_item` or
+`platform_event` assignment of it created enabled, enabled, or its trigger
+changed (mapper hooks on `Agent` and `Assignment`, at the commit), and a
+resume, each under the row lock with the same once-guard (`replayed_at` for a
+consumer, the fallback stamp for a run). Fleet health
+`answered_decision_unapplied` reports an owed answer with no run in flight
+after 2 minutes; it is a safe fix: `get_fleet_health(apply_safe_fixes=true)`
+applies it the same way.
+
 ## 7. F. Long waits (decided: F3)
 
 A run that waits long holds a worker slot of nothing but also its assignment's

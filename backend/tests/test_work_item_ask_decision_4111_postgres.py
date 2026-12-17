@@ -157,8 +157,12 @@ async def test_do_it_on_a_decision_answers_the_recommended_option() -> None:
     assert view["status"] == "open" and view["needs_human"] is False
     assert view["payload"]["answer"]["option"] == "ship"
     assert "ANSWERED by Person: [ship]" in view["description"].splitlines()[0]
-    # The answer is the wake: no ask run, the owner's decision consumers hear it.
-    assert spawn.await_count == 0
+    # The answer is the wake: no ask run. This owner has no decision consumer, so the one run
+    # started is the answer's own fallback run of the owner for the item (#5996).
+    from app.services.work_item_answer_consumers import FALLBACK_ORIGIN
+
+    assert spawn.await_count == 1 and spawn.await_args is not None
+    assert spawn.await_args.kwargs["extra_metadata"] == {"origin": FALLBACK_ORIGIN, "work_item_id": item_id}
 
 
 def test_ask_answer_option_reads_the_decision() -> None:

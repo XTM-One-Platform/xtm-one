@@ -2685,7 +2685,10 @@ def build_fleet_tools(
                 "type": "object",
                 "properties": {
                     "fleet_id": fleet_ref,
-                    "apply_safe_fixes": {"type": "boolean", "description": "Release orphaned claims."},
+                    "apply_safe_fixes": {
+                        "type": "boolean",
+                        "description": "Release orphaned claims; apply answers nothing applied.",
+                    },
                 },
                 "required": ["fleet_id"],
             },

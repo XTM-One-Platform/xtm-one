@@ -213,16 +213,22 @@ export function useCompleteWorkItem() {
   });
 }
 
-/** The answered item; `answer_warning` names why the answer is not applied yet (#3127). */
-export type AnsweredWorkItem = WorkItem & { answer_warning?: "no_enabled_consumer" };
+/**
+ * The answered item; `answer_warning` names why the answer is not applied yet (#3127, #5996): the owner
+ * agent is disabled or its account deactivated, `answer_warning_agent` naming it. Absent: applied.
+ */
+export type AnsweredWorkItem = WorkItem & {
+  answer_warning?: "owner_disabled" | "owner_deactivated";
+  answer_warning_agent?: string;
+};
 
 /**
  * Answer the decision an item waits for (`POST /work-items/{id}/answer`):
  * an option key, a free text, or both. The item goes back to its owner
  * agent's queue with the answer on it. The decision card toasts a failure
  * itself with a translated hint, so the global error toast (raw backend
- * detail) stays quiet. `answer_warning` is set when nothing enabled will
- * apply the answer yet (#3127): the card says so instead of "sent".
+ * detail) stays quiet. `answer_warning` is set when the owner agent cannot
+ * apply the answer yet (#3127, #5996): the card says why instead of "sent".
  */
 export function useAnswerWorkItem() {
   const qc = useQueryClient();

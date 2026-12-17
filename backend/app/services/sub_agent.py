@@ -793,6 +793,7 @@ async def create_sub_agent_task(
     element_scope: dict | None = None,
     cap_scope: str | None = None,
     own_run_trigger: str | None = None,
+    run_payload: dict[str, Any] | None = None,
 ) -> SubAgentTask | None:
     """Create a sub-agent task record and schedule its background execution.
 
@@ -856,6 +857,10 @@ async def create_sub_agent_task(
     ``cap_scope`` is the fan-out cap's scope for a run that has neither a
     parent run nor a conversation (an evaluated turn): stored on the
     task and its payload, and counted only when the other two are absent.
+
+    ``run_payload`` adds keys to the child run's ``trigger_payload`` (never
+    over the ones set here): a run started for a work item names it as
+    ``work_item_id``, so the reads of runs in flight for an item see it (#5996).
     """
     # ── Cycle guard (before any DB work) ─────────────────────────────────
     # Extend the chain with the parent FIRST so self-delegation and
@@ -953,6 +958,7 @@ async def create_sub_agent_task(
                     is_company_managed=child_company_managed,
                     parent_run_id=uuid.UUID(parent_run_id) if parent_run_id else None,
                     trigger_payload={
+                        **(run_payload or {}),
                         "trigger_type": own_run_trigger or "delegation",
                         "parent_agent_id": parent_agent_id,
                         "parent_run_id": parent_run_id,

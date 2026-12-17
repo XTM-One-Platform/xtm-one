@@ -213,30 +213,22 @@ async def test_runs_in_flight_are_read_by_the_item_id_of_their_payload_5416() ->
 def test_the_replay_is_scheduled_once_per_agent_for_consumer_triggers_only():
     session = SimpleNamespace(info={})
     db = SimpleNamespace(sync_session=session)
-    listened: list[str] = []
-    from sqlalchemy import event
-
-    original = event.listen
-    try:
-        event.listen = lambda target, name, fn: listened.append(name)  # type: ignore[assignment]
-        agent = uuid.uuid4()
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="schedule", agent_id=agent))
-        assert session.info == {}
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="platform_event", agent_id=agent))
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="work_item", agent_id=agent))
-    finally:
-        event.listen = original  # type: ignore[assignment]
+    agent = uuid.uuid4()
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="schedule", agent_id=agent))
+    assert session.info == {}
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="platform_event", agent_id=agent))
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="work_item", agent_id=agent))
     assert session.info[consumers._SESSION_KEY] == {agent}
-    assert listened == ["after_commit", "after_rollback"]
 
 
 # ── the fleet health finding ──────────────────────────────────────────────
 
 
-def test_the_finding_is_an_owner_fix_with_its_advice():
-    assert signals.FINDING_FIX["answered_decision_unapplied"] == signals.FIX_OWNER
-    assert "enable" in signals.FINDING_ADVICE["answered_decision_unapplied"]
+def test_the_finding_is_a_safe_fix_the_platform_applies_5996() -> None:
+    assert signals.FINDING_FIX["answered_decision_unapplied"] == signals.FIX_AUTO
+    assert "run of the owner agent" in signals.FINDING_ADVICE["answered_decision_unapplied"]
     assert timedelta(minutes=15) == signals.UNAPPLIED_AFTER
+    assert timedelta(minutes=2) == signals.ANSWER_UNAPPLIED_AFTER
     # The queued finding never sends the operator to enable anything (#5416).
     advice = signals.FINDING_ADVICE["answered_decision_queued"]
     assert advice.startswith("Nothing to enable")
@@ -246,7 +238,7 @@ def test_the_finding_is_an_owner_fix_with_its_advice():
 def _rows_db(rows: list[tuple[uuid.UUID, dict[str, Any]]], *, items: dict[uuid.UUID, Any] | None = None) -> MagicMock:
     db = MagicMock()
     result = MagicMock()
-    result.all.return_value = rows
+    result.all.return_value = [(wid, payload, NOW - timedelta(minutes=20)) for wid, payload in rows]
     db.execute = AsyncMock(return_value=result)
     db.get = AsyncMock(side_effect=lambda _model, wid: (items or {}).get(wid))
     return db
@@ -301,7 +293,8 @@ async def test_a_flagged_answer_is_unapplied_and_an_unflagged_one_is_not_reporte
     monkeypatch.setattr(consumers, "items_with_runs_in_flight", in_flight)
     db = _rows_db([(flagged, _answered(True)), (unflagged, _answered(None))])
     assert await signals._answered_unapplied(db, True, NOW) == ([flagged], [])
-    in_flight.assert_not_awaited()
+    # Only the owed answer is read for a run in flight (#5996).
+    in_flight.assert_awaited_once_with(db, [flagged])
 
 
 def test_the_queued_finding_names_the_queue_not_missing_automation_5416() -> None:
@@ -311,7 +304,8 @@ def test_the_queued_finding_names_the_queue_not_missing_automation_5416() -> Non
     summary = only_queued[0].summary
     assert "owner's queue" in summary and "no enabled automation" not in summary
     both = {f.kind: f for f in signals.answered_findings([flagged_id], [queued_id])}
-    assert "no enabled automation" in both["answered_decision_unapplied"].summary
+    assert "no run of their owner is applying them" in both["answered_decision_unapplied"].summary
+    assert "2 minutes" in both["answered_decision_unapplied"].summary
     assert signals.answered_findings([], []) == []
 
 
