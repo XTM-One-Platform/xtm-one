@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon, Textarea } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { userSelectOption } from "@/components/ui/entity-select-options";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useCancelSignInHandoff, useRequestSignInHandoff } from "@/hooks/api/useIntegrationApi";
-import { formatShortDate } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
-import type { Integration } from "@/types";
+import type { Integration, UserDirectoryItem } from "@/types";
 
 /**
  * The sign-in handoff of an OAuth integration (#6106).
@@ -33,14 +34,23 @@ export function SignInHandoffCard({
   onAuthorize?: () => void;
   authorizing?: boolean;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const [ConfirmEl, confirm] = useConfirm();
   const request = useRequestSignInHandoff();
   const cancel = useCancelSignInHandoff();
-  const [person, setPerson] = useState("");
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<UserDirectoryItem | null>(null);
   const [message, setMessage] = useState("");
   const handoff = integration.sign_in_handoff ?? null;
+  const searching = !handoff && canManage && integration.auth_type === "oauth";
+  const { data: people, isError: searchFailed } = useUserDirectory(searching ? query : "");
+  // The answer of the current search, the picked person kept in it.
+  const options = useMemo(() => {
+    const list = [...(people ?? [])];
+    if (picked && !list.some((p) => p.id === picked.id)) list.unshift(picked);
+    return list.map((p) => userSelectOption(p));
+  }, [people, picked]);
 
   if (handoff?.is_viewer_signer) {
     return (
@@ -74,7 +84,8 @@ export function SignInHandoffCard({
       { integrationId: integration.id, user, message: message.trim() || undefined },
       {
         onSuccess: () => {
-          setPerson("");
+          setPicked(null);
+          setQuery("");
           setMessage("");
           toast({ title: t_i18n("Sign-in requested"), description: t_i18n("They were notified with a link to this integration."), variant: "success" });
         },
@@ -87,6 +98,8 @@ export function SignInHandoffCard({
       title: "Cancel the sign-in request?",
       description: "The person is told and loses the sign-in access.",
       confirmLabel: "Cancel request",
+      // The keep side is named: "Cancel" beside "Cancel request" reads as the same act.
+      cancelLabel: "Keep request",
       variant: "warning",
     });
     if (!confirmed) return;
@@ -109,20 +122,20 @@ export function SignInHandoffCard({
           <>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="outline" className="content-caption">
-                {t_i18n("Pending sign-in by {name}", { name: handoff.signer_name ?? "" })}
+                {t_i18n("Pending sign-in by {name}", { name: handoff.signer_name || t_i18n("A colleague") })}
               </Badge>
               {handoff.expires_at && (
                 <span className="content-caption text-default-secondary">
-                  {t_i18n("Until {date}", { date: formatShortDate(handoff.expires_at) })}
+                  {t_i18n("Until {date}", { date: intl.formatDate(handoff.expires_at, { month: "short", day: "numeric" }) })}
                 </span>
               )}
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" size="sm" className="gap-1.5" disabled={request.isPending} onClick={() => send(handoff.signer_user_id)}>
+              <Button variant="secondary" className="gap-1.5" disabled={request.isPending} onClick={() => send(handoff.signer_user_id)}>
                 <Icon name="send" size={16} aria-hidden />
                 {t_i18n("Ask them again")}
               </Button>
-              <Button variant="ghost" size="sm" className="gap-1.5" disabled={cancel.isPending} onClick={() => void handleCancel()}>
+              <Button variant="ghost" className="gap-1.5" disabled={cancel.isPending} onClick={() => void handleCancel()}>
                 <Icon name="x" size={16} aria-hidden />
                 {t_i18n("Cancel request")}
               </Button>
@@ -133,21 +146,49 @@ export function SignInHandoffCard({
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (person.trim()) send(person.trim());
+              if (picked) send(picked.id);
             }}
           >
             <p className="content-compact text-default-secondary">
               {t_i18n("Ask one person to sign this integration in with their own account. They only get the sign-in, are notified with a link, and lose the access once signed in or after 7 days.")}
             </p>
-            <div className="space-y-1.5">
-              <Label htmlFor="sign-in-handoff-person">{t_i18n("Person (email)")}</Label>
-              <Input id="sign-in-handoff-person" aria-label={t_i18n("Person (email)")} type="email" value={person} onChange={(e) => setPerson(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sign-in-handoff-message">{t_i18n("Message (optional)")}</Label>
-              <Textarea id="sign-in-handoff-message" rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} />
-            </div>
-            <Button type="submit" size="sm" className="gap-1.5" disabled={request.isPending || !person.trim()}>
+            <SettingsField
+              id="sign-in-handoff-person"
+              label={t_i18n("Person")}
+              helper={t_i18n("Any active account. They get a notification with a link to sign in, and nothing else of this integration.")}
+              error={searchFailed ? t_i18n("The search failed. Try again.") : undefined}
+            >
+              <SearchableSelect
+                id="sign-in-handoff-person"
+                aria-label={t_i18n("Person")}
+                aria-describedby={settingsFieldHintId("sign-in-handoff-person")}
+                options={options}
+                value={picked?.id ?? ""}
+                onValueChange={(value) => {
+                  const next = (people ?? []).find((p) => p.id === value) ?? (picked?.id === value ? picked : null);
+                  setPicked(next);
+                }}
+                onSearchChange={setQuery}
+                placeholder={t_i18n("Search by name or email")}
+                emptyMessage={query.trim().length < 2 ? t_i18n("Type at least 2 characters") : t_i18n("No one found")}
+              />
+            </SettingsField>
+            <SettingsField
+              id="sign-in-handoff-message"
+              label={t_i18n("Message (optional)")}
+              helper={t_i18n("Shown to them in their notification.")}
+            >
+              <Textarea
+                id="sign-in-handoff-message"
+                aria-label={t_i18n("Message (optional)")}
+                aria-describedby={settingsFieldHintId("sign-in-handoff-message")}
+                rows={2}
+                maxLength={1000}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </SettingsField>
+            <Button type="submit" className="gap-1.5" disabled={request.isPending || !picked}>
               <Icon name="send" size={16} aria-hidden />
               {t_i18n("Ask to sign in")}
             </Button>

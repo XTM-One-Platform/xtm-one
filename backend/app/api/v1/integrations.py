@@ -1218,6 +1218,15 @@ async def list_integrations(
         )
         for r in integrations
     ]
+    # The pending sign-in handoff of each row its reader manages (#6106): the
+    # integration page reads its row from this list.
+    from app.services.integration_sign_in_handoff import describe_many as describe_handoffs
+
+    managed = [resp.id for resp in responses if resp.can_manage or user.is_admin]
+    handoffs = await describe_handoffs(db, managed, user.id)
+    for resp in responses:
+        if str(resp.id) in handoffs:
+            resp.sign_in_handoff = handoffs[str(resp.id)]
     await attach_vault_failures(responses, Integration.__tablename__)
     return responses
 

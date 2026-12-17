@@ -25050,6 +25050,7 @@
   "Pending sign-in by {name}": "Pending sign-in by {name}",
   "Until {date}": "Until {date}",
   "Cancel request": "Cancel request",
+  "Keep request": "Keep request",
   "Ask one person to sign this integration in with their own account. They only get the sign-in, are notified with a link, and lose the access once signed in or after 7 days.": "Ask one person to sign this integration in with their own account. They only get the sign-in, are notified with a link, and lose the access once signed in or after 7 days.",
   "Person (email)": "Person (email)",
   "Message (optional)": "Message (optional)",
@@ -25058,5 +25059,7 @@
   "The person is told and loses the sign-in access.": "The person is told and loses the sign-in access.",
   "Ask them again": "Ask them again",
   "Integration signed in": "Integration signed in",
-  "The person asked to sign an integration in did so with their own account.": "The person asked to sign an integration in did so with their own account."
+  "The person asked to sign an integration in did so with their own account.": "The person asked to sign an integration in did so with their own account.",
+  "Any active account. They get a notification with a link to sign in, and nothing else of this integration.": "Any active account. They get a notification with a link to sign in, and nothing else of this integration.",
+  "Shown to them in their notification.": "Shown to them in their notification."
 }

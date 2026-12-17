@@ -41,6 +41,9 @@ class _Result:
     def all(self):
         return self._value or []
 
+    def scalars(self):
+        return iter([self._value] if self._value is not None else [])
+
 
 class _Db:
     """A session holding at most one handoff row."""
@@ -217,6 +220,27 @@ async def test_an_expired_handoff_grants_nothing(sent):
     db = _Db(row=_pending(integration, signer, owner, expires_in=timedelta(seconds=-1)))
     assert await handoff.signer_handoff(db, signer.id, integration.id) is None
     assert await handoff.complete_on_sign_in(db, integration, str(signer.id)) is None
+
+
+async def test_describe_many_carries_the_pending_handoff_for_the_list(sent):
+    # The integration page reads its row from the list: the list must carry
+    # the pending request or the owner never sees it (UX round 1, B1).
+    owner, signer = _user("owner"), _user("signer")
+    integration = _integration(owner)
+    db = _Db(row=_pending(integration, signer, owner), users={signer.id: signer, owner.id: owner})
+    described = await handoff.describe_many(db, [integration.id, uuid.uuid4()], owner.id)
+    assert list(described) == [str(integration.id)]
+    entry = described[str(integration.id)]
+    assert entry["signer_name"] == "Signer" and entry["requested_by_name"] == "Owner"
+    assert entry["is_viewer_signer"] is False
+    assert await handoff.describe_many(db, [], owner.id) == {}
+
+
+async def test_describe_many_skips_an_expired_handoff(sent):
+    owner, signer = _user("owner"), _user("signer")
+    integration = _integration(owner)
+    db = _Db(row=_pending(integration, signer, owner, expires_in=timedelta(seconds=-1)))
+    assert await handoff.describe_many(db, [integration.id], owner.id) == {}
 
 
 async def test_cancel_tells_the_signer(sent):

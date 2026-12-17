@@ -138,6 +138,33 @@ async def describe(db: AsyncSession, integration_id: Any, viewer_id: Any) -> dic
     if row is None:
         return None
     names = await _names(db, row.signer_user_id, row.requested_by_user_id)
+    return _described(row, names, viewer_id)
+
+
+async def describe_many(db: AsyncSession, integration_ids: Any, viewer_id: Any) -> dict[str, dict[str, Any]]:
+    """The pending handoffs of several integrations in two queries, keyed by integration id.
+
+    The integrations list carries them for the rows its reader manages, so the
+    Overview card shows the pending request the page reads from that list.
+    """
+    ids = [i for i in (_uuid(x) for x in integration_ids) if i is not None]
+    if not ids:
+        return {}
+    rows = [
+        row
+        for row in (
+            await db.execute(select(IntegrationSignInHandoff).where(IntegrationSignInHandoff.integration_id.in_(ids)))
+        ).scalars()
+        if not _expired(row)
+    ]
+    if not rows:
+        return {}
+    people = {u for row in rows for u in (row.signer_user_id, row.requested_by_user_id)}
+    names = await _names(db, *people)
+    return {str(row.integration_id): _described(row, names, viewer_id) for row in rows}
+
+
+def _described(row: Any, names: dict[uuid.UUID, str], viewer_id: Any) -> dict[str, Any]:
     return {
         "signer_user_id": str(row.signer_user_id),
         "signer_name": names.get(row.signer_user_id),
