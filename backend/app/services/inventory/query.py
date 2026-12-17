@@ -141,6 +141,9 @@ CATEGORY_SOURCES: dict[str, tuple[str, ...]] = {
     "source_code": ("github", "gitlab", "snyk"),
     "generic_asset": (),
 }
+#: The asset categories that hold no operating system (#6011): an OS query never answers one of them
+#: through a software row (a code repository's SBOM lists crates, not the system of a host).
+NO_OS_CATEGORIES = frozenset({"source_code", "identity", "saas_application"})
 #: What a zero of an uncovered category means, said with every coverage block (#4605).
 COVERAGE_NOTE = "0 means not inventoried, not not affected"
 
@@ -618,8 +621,23 @@ def _like_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _language_package(ecosystem: object, purl: object) -> bool:
+    """Whether a software row is a language package (#6011): an ecosystem, or the purl of a package type.
+
+    A cargo crate or an npm package named ``windows`` or ``linux`` is a library a build pulls in,
+    never the operating system a host runs.
+    """
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+
+    if str(ecosystem or "").strip():
+        return True
+    text = str(purl or "").strip()
+    fields = purl_fields(text) if text.lower().startswith("pkg:") else None
+    return fields is not None and fields[0] in ECOSYSTEM_TARGETS
+
+
 async def _software_named(
-    db: AsyncSession, organization_id: uuid.UUID, product: str, vendor: str
+    db: AsyncSession, organization_id: uuid.UUID, product: str, vendor: str, *, packages: bool = True
 ) -> list[tuple[uuid.UUID, str]]:
     """The software a product name stands for, ``(id, name)`` (#2748).
 
@@ -636,6 +654,10 @@ async def _software_named(
     publisher words (``Google Chrome`` reads the record of vendor ``google`` product ``chrome``),
     so a name and its short product answer the same software. A record behind a trailing
     ``for <platform>`` (``litellm_for_mac``, ``Google Chrome for Linux``) is the same product too.
+
+    A package-qualified name (``cargo:windows``, ``pkg:cargo/windows``) reads that ecosystem's rows
+    only, as :func:`_resolve_software` does (#3910). With *packages* false, the language packages
+    (:func:`_language_package`) are left out: an operating system is never a crate (#6011).
     """
     soft = OrganizationSoftware
     where: list[Any] = [soft.organization_id == organization_id]
@@ -647,8 +669,15 @@ async def _software_named(
     except ValueError:
         software_id = None
     if software_id is not None:
-        by_id = (await db.execute(select(soft.id, soft.name).where(*where, soft.id == software_id))).all()
-        return [(row[0], str(row[1] or "")) for row in by_id]
+        by_id = (
+            await db.execute(
+                select(soft.id, soft.name, soft.ecosystem, soft.purl).where(*where, soft.id == software_id)
+            )
+        ).all()
+        return [(row[0], str(row[1] or "")) for row in by_id if packages or not _language_package(row[2], row[3])]
+    text, ecosystem = _software_ref(text)
+    if ecosystem is not None:
+        where.append(soft.ecosystem == ecosystem)
     key = _key(text)
     # The search form too (#5408): ``.NET Framework`` names the Defender product ``.net_framework``.
     folded = software_store.search_key(text)
@@ -680,7 +709,7 @@ async def _software_named(
     ]
     rows = (
         await db.execute(
-            select(soft.id, soft.name, soft.vendor, soft.product_key, soft.name_key)
+            select(soft.id, soft.name, soft.vendor, soft.product_key, soft.name_key, soft.ecosystem, soft.purl)
             .where(*where, or_(soft.name_key == key, *candidates, *behind_publisher, *platform_keyed))
             .order_by(soft.name_key, soft.id)
             .limit(MAX_PRODUCT_CANDIDATES)
@@ -688,8 +717,9 @@ async def _software_named(
     ).all()
     return [
         (sid, str(name or ""))
-        for sid, name, row_vendor, product_key, name_key in rows
-        if name_key == key or _product_named(key, folded, publisher_key(row_vendor), str(product_key or ""))
+        for sid, name, row_vendor, product_key, name_key, row_ecosystem, row_purl in rows
+        if (name_key == key or _product_named(key, folded, publisher_key(row_vendor), str(product_key or "")))
+        and (packages or not _language_package(row_ecosystem, row_purl))
     ]
 
 
@@ -796,8 +826,10 @@ async def find_assets_running(
         named = await _software_named(db, organization_id, product, vendor)
         if system is not None:
             # #4602: an operating system is held in the asset's os_family / os_version, not as software;
-            # a software row is read only when it names that system itself (not Windows Terminal for Windows).
-            itself = [(sid, name) for sid, name in named if operating_system_named(name, "", "") == system]
+            # a software row is read only when it names that system itself (not Windows Terminal for Windows),
+            # and never a language package named like it (the cargo crate ``windows``, #6011).
+            systems = await _software_named(db, organization_id, product, vendor, packages=False)
+            itself = [(sid, name) for sid, name in systems if operating_system_named(name, "", "") == system]
             if not itself:
                 others = sorted({name for _sid, name in named})[:MAX_SIMILAR]
                 return await _assets_on_system(db, organization_id, system, bounds, start, size, filters, others)
@@ -903,6 +935,14 @@ async def find_assets_running(
     if wanted:
         matching = select(OrganizationAsset.id).where(*store._asset_where(organization_id, filters=wanted))
         base.append(inst.asset_id.in_(matching))
+    if system is not None:
+        # #6011: a software row never stands for the operating system of an asset that holds none
+        # (a code repository, an identity, a SaaS tenant): its packages are not a host's system.
+        no_system = select(OrganizationAsset.id).where(
+            OrganizationAsset.organization_id == organization_id,
+            store._field_value("category").in_(sorted(NO_OS_CATEGORIES)),
+        )
+        base.append(~inst.asset_id.in_(no_system))
     extra["filters"] = wanted
     total = (await db.execute(select(func.count(func.distinct(inst.asset_id))).where(*base))).scalar() or 0
     asset_ids = [
