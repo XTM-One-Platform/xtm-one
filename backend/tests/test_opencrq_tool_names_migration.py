@@ -260,7 +260,7 @@ class TestItIsSafeToRunTwice:
         assert '{column} ~ :pattern"' in source
 
     def test_writes_are_batched(self, source):
-        assert '"ORDER BY id LIMIT :batch"' in source
+        assert "ORDER BY id LIMIT :batch" in source
         assert '"batch": _BATCH' in source
 
     def test_it_never_casts_to_jsonb(self, source):

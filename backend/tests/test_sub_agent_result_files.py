@@ -1391,9 +1391,7 @@ def test_every_persist_callback_is_bound_to_its_executor():
     calls = source.count("_make_persist_file_fn(")
     assert calls >= 4  # the definition + three call sites
     assert (
-        source.count("_make_persist_file_fn(context, executor)")
-        + source.count("_make_persist_file_fn(\n                        context, executor\n                    )")
-        + source.count("_make_persist_file_fn(ctx, executor)")
+        source.count("_make_persist_file_fn(context, executor)") + source.count("_make_persist_file_fn(ctx, executor)")
         == calls - 1
     )
 
