@@ -32,7 +32,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -74,10 +74,25 @@ LIST_RETRY_AFTER_SECONDS = 30
 LIST_POLL_SECONDS = 0.25
 #: Decoded views kept per worker, by the digest of their stored JSON (#2232).
 DECODED_VIEWS_MAX = 16
-#: How long a viewer's previous view answers a list read, marked stale, while the new one builds (#2232):
-#: a build after a case-opening drain outlived :data:`VIEW_TTL_SECONDS` on ctem.one, leaving only a 503,
-#: and an hour still left a 503 when rollouts killed the builds in flight: any age beats an empty list.
+#: How long a viewer's previous view is KEPT (#2232): a build after a case-opening drain outlived
+#: :data:`VIEW_TTL_SECONDS` on ctem.one, and an hour still left a 503 when rollouts killed the builds
+#: in flight. Kept is not served: a list read serves it only up to :data:`STALE_VIEW_SERVE_SECONDS`.
 STALE_VIEW_TTL_SECONDS = 7 * 24 * 3600
+#: The oldest previous view a list read answers from, marked stale (#5984): a viewer whose build kept
+#: failing was served a 58 h old view as current. Past it the read waits
+#: :data:`LIST_BUILD_WAIT_SECONDS` for the build, then answers partial (every product member
+#: unjudged), never the old figures.
+STALE_VIEW_SERVE_SECONDS = 3600
+#: How long the record of a viewer's failing background builds lives without a new failure (#5984).
+BUILD_FAILURE_TTL_SECONDS = STALE_VIEW_TTL_SECONDS
+#: What a reason of ``products_missing`` means for the viewer (#5984), so an answer explains it.
+PRODUCT_MISSING_MEANINGS = {
+    "rejected": "the product refused this viewer's identity (401 or 403): its members are refused to this viewer",
+    "not_connected": "no account of this viewer is connected to the product: its members are refused to this viewer",
+    "timeout": "the product did not answer in time: its members are unjudged, neither listed nor hidden",
+    "too_large": "the product could not answer the query: its members are unjudged, neither listed nor hidden",
+    "unavailable": "the product could not be read: its members are unjudged, neither listed nor hidden",
+}
 #: How long one pod's build lock lives without a refresh (#2232): short, so a pod a rollout stops while it
 #: builds leaves the lock to the next pod within a minute instead of blocking every build for 15.
 BUILD_LOCK_SECONDS = 60
@@ -149,6 +164,14 @@ class ViewerView:
     built_at: datetime | None = None
     #: True when a list read answered from an older generation's view (#2092, #2113).
     stale: bool = False
+    #: Why a list read could not answer from a current view (#5984): ``expired`` (the previous view
+    #: is past :data:`STALE_VIEW_SERVE_SECONDS` and the build did not land in the wait), else None.
+    #: Never stored: a read annotates its own copy.
+    partial_reason: str | None = None
+    #: The age of the previous view a partial answer refused to serve (#5984).
+    unserved_age_seconds: int | None = None
+    #: The record of this viewer's failing background builds (#5984): ``{failures, cause, since}``.
+    rebuild_failing: dict[str, Any] | None = None
 
     def sees(self, member_id: str) -> bool:
         return member_id in self.issues or member_id in self.unavailable or member_id in self.signals
@@ -177,13 +200,26 @@ class ViewerView:
     def condition(self) -> dict[str, Any]:
         """What this view could read (#2113), so a count it leaves out is never read as hidden."""
         age = int((datetime.now(UTC) - self.built_at).total_seconds()) if self.built_at else None
-        return {
-            "complete": self.complete and not self.missing,
-            "capped": not self.complete,
+        missing = {p: self.reasons.get(p, "unavailable") for p in self.missing}
+        out: dict[str, Any] = {
+            "complete": self.complete and not self.missing and self.partial_reason is None,
+            "capped": not self.complete and self.partial_reason is None,
             "stale": self.stale,
             "age_seconds": max(0, age) if age is not None else None,
-            "products_missing": {p: self.reasons.get(p, "unavailable") for p in self.missing},
+            "products_missing": missing,
         }
+        if missing:
+            # #5984: "rejected" alone did not tell a briefing which access was missing.
+            out["products_missing_meaning"] = {
+                p: PRODUCT_MISSING_MEANINGS.get(r, PRODUCT_MISSING_MEANINGS["unavailable"]) for p, r in missing.items()
+            }
+        if self.partial_reason is not None:
+            out["partial_reason"] = self.partial_reason
+            out["unserved_age_seconds"] = self.unserved_age_seconds
+        if self.rebuild_failing:
+            out["reason"] = "rebuild_failing"
+            out["rebuild_failing"] = dict(self.rebuild_failing)
+        return out
 
     def to_json(self) -> str:
         return json.dumps(
@@ -300,6 +336,11 @@ def _latest_key(user_id: str, vertical: str) -> str:
 def _previous_key(user_id: str, vertical: str) -> str:
     """The viewer's newest built view, whatever its generation (#2232), kept :data:`STALE_VIEW_TTL_SECONDS`."""
     return f"ctem:cases:view-previous:{user_id}:{vertical}"
+
+
+def _build_failures_key(user_id: str, vertical: str) -> str:
+    """The record of the viewer's failing background builds (#5984): ``{failures, cause, since}``."""
+    return f"ctem:cases:view-build-failures:{user_id}:{vertical}"
 
 
 def _build_lock_key(user_id: str, vertical: str, generation: str) -> str:
@@ -813,14 +854,102 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
     view of the current generation past :data:`VIEW_TTL_SECONDS` answers the same way.
     With no kept view at all, the background build is awaited for
     :data:`LIST_BUILD_WAIT_SECONDS`.
+
+    An older view past :data:`STALE_VIEW_SERVE_SECONDS` is never served (#5984): the read waits
+    the same bounded time for the build, then answers partial (:func:`_partial_view`). Either
+    answer carries the record of the viewer's failing builds, so its age never grows silently.
     """
+    failing = await _build_failures(client, user_id, vertical)
     older = await _older_view(client, user_id, vertical, generation, same_generation=True)
+    unserved: int | None = None
+    if older is not None and _age_seconds(older) > STALE_VIEW_SERVE_SECONDS:
+        unserved = int(_age_seconds(older))
+        older = None
     if older is not None:
         mark("cache", "stale")
         _revalidate(user_id, vertical, generation)
         # The cases opened since it was built have members it never judged (#2113): unjudged, never hidden.
         older.stale = True
+        older.rebuild_failing = failing
         return older
+    try:
+        built = await _await_build(client, user_id, vertical, generation)
+    except ViewRebuildingError:
+        if unserved is None:
+            raise
+        mark("cache", "partial")
+        return _partial_view(unserved, await _build_failures(client, user_id, vertical))
+    return built
+
+
+def _partial_view(unserved_age: int, failing: dict[str, Any] | None) -> ViewerView:
+    """The view a list read answers when its previous view is too old and no build landed (#5984).
+
+    Capped with nothing judged: every product member is unjudged (``counts_partial``), never
+    hidden and never shown from figures read ``unserved_age`` seconds ago. Signal members are
+    still read fresh by :func:`viewer_view`.
+    """
+    return ViewerView(
+        complete=False,
+        judged=set(),
+        partial_reason="expired",
+        unserved_age_seconds=unserved_age,
+        rebuild_failing=failing,
+    )
+
+
+async def _build_failures(client: Any, user_id: str, vertical: str) -> dict[str, Any] | None:
+    """The record of the viewer's failing background builds (#5984), None when the last build landed."""
+    if client is None:
+        return None
+    try:
+        raw = await client.get(_build_failures_key(user_id, vertical))
+        data = json.loads(raw) if raw else None
+    except Exception:
+        logger.info("CTEM cases: build failure record unreadable for %s", user_id, exc_info=True)
+        return None
+    return data if isinstance(data, dict) and data.get("failures") else None
+
+
+async def _record_build_failure(client: Any, user_id: str, vertical: str, exc: BaseException) -> None:
+    """Count one failed background build of the viewer's view and log it at WARNING (#5984).
+
+    Logged at INFO before, so a viewer whose build kept failing (a product refusing the identity,
+    a crash in the read) stayed on the same old view for days with no signal at all.
+    """
+    cause = f"{type(exc).__name__}: {exc}"[:300]
+    previous = await _build_failures(client, user_id, vertical) or {}
+    failures = int(previous.get("failures") or 0) + 1
+    since = previous.get("since") or datetime.now(UTC).isoformat()
+    logger.warning(
+        "CTEM cases: background view build failed for viewer %s (vertical %s, failure %d since %s): %s",
+        user_id,
+        vertical,
+        failures,
+        since,
+        cause,
+    )
+    if client is None:
+        return
+    try:
+        record = json.dumps({"failures": failures, "cause": cause, "since": since})
+        await client.set(_build_failures_key(user_id, vertical), record, ex=BUILD_FAILURE_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: build failure record not written for %s", user_id, exc_info=True)
+
+
+async def _clear_build_failures(client: Any, user_id: str, vertical: str) -> None:
+    """Forget the viewer's failing builds once one landed (#5984)."""
+    if client is None:
+        return
+    try:
+        await client.delete(_build_failures_key(user_id, vertical))
+    except Exception:
+        logger.info("CTEM cases: build failure record not cleared for %s", user_id, exc_info=True)
+
+
+async def _await_build(client: Any, user_id: str, vertical: str, generation: str) -> ViewerView:
+    """The view of *generation* within :data:`LIST_BUILD_WAIT_SECONDS`, else :class:`ViewRebuildingError`."""
     deadline = time.perf_counter() + LIST_BUILD_WAIT_SECONDS
     task = _revalidate(user_id, vertical, generation)
     if task is not None:
@@ -885,8 +1014,10 @@ def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 
 
             async with async_session() as db:
                 await _product_view(db, user_id, vertical, fresh=False)
-        except Exception:
-            logger.info("CTEM cases: background view build failed for %s", user_id, exc_info=True)
+        except Exception as exc:
+            await _record_build_failure(client, user_id, vertical, exc)
+        else:
+            await _clear_build_failures(client, user_id, vertical)
         finally:
             keep.cancel()
             await _release_build_lock(client, lock)
@@ -1556,6 +1687,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     if package:
         # The threat package a review gate was filed, passed or answered for, to an OpenCTI reader (#4177).
         named = {"package": package if view.opencti else None}
+    if row.kind == "gate" and getattr(row, "work_item_id", None):
+        # The decision item a gate waited or was answered on (#6055): several gates of one key told apart.
+        named["work_item_id"] = row.work_item_id
     if row.kind == "threat_package":
         # ``from`` holds the coverage id, never a previous value (#2429): named alongside.
         named = {
@@ -1695,12 +1829,123 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             "evidence": detail.get("evidence"),
             "rule_draft": detail.get("rule_draft") or before.get("rule_draft"),
             "rule_language": detail.get("rule_language") or before.get("rule_language"),
+            # #6052: the endpoint prevention control a no_response gap is fixed by, its Done read back.
+            "prevention_change": detail.get("prevention_change") or before.get("prevention_change"),
             "decision_item_id": detail.get("item_id") or before.get("decision_item_id"),
             "proposed_at": before.get("proposed_at") or at,
             "sightings": sightings,
             "answer": None,
         }
     return list(gaps.values())
+
+
+#: #6043: the answer of a detection gap the case already covers by a deployed or approved change
+#: (``to`` ``answered:covered``): no card, the gap re-tested against that change.
+COVERED_OUTCOME = "covered"
+#: #6043: the applied change kinds that cover a detection gap of their technique.
+DETECTION_CHANGE_KINDS: frozenset[str] = frozenset({"detection_rule", "configuration", "control_restored"})
+
+
+def techniques_in(text: object) -> list[str]:
+    """The ATT&CK technique ids written in *text* (a list or a string), upper-cased, in order, once each (#6043). Pure."""
+    values = text if isinstance(text, list | tuple) else [text]
+    found: list[str] = []
+    for value in values:
+        for match in _TECHNIQUE_ID.finditer(str(value or "")):
+            tid = match.group(0).upper()
+            if tid not in found:
+                found.append(tid)
+    return found[:50]
+
+
+def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
+    """The detection changes the case deployed (#6043), oldest first, each with its techniques and asset scope.
+
+    An ``applied_change`` of a kind in :data:`DETECTION_CHANGE_KINDS`: its techniques are those its
+    evidence names (written since #6043), else the ids its ``pushed`` text carries; its asset the
+    scope it was recorded with, ``None`` when it named none (tenant-wide). A change naming no
+    technique covers nothing. Pure.
+    """
+    out: list[dict[str, Any]] = []
+    rows = [e for e in events if e.kind == "applied_change" and (e.to_value or "") in DETECTION_CHANGE_KINDS]
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        try:
+            detail = json.loads(row.evidence or "{}")
+        except ValueError:
+            detail = {}
+        if not isinstance(detail, dict):
+            detail = {}
+        techniques = techniques_in(detail.get("techniques")) or techniques_in(row.reason)
+        if not techniques:
+            continue
+        out.append(
+            {
+                "event_id": str(row.id) if getattr(row, "id", None) else None,
+                "kind": row.to_value,
+                "integration": row.from_value,
+                "ids": [str(i) for i in detail.get("ids") or []][:20],
+                "techniques": techniques,
+                "asset": str(detail.get("asset") or "").strip() or None,
+                "pushed": str(row.reason or "")[:300],
+                "at": row.at.isoformat() if row.at else None,
+            }
+        )
+    return out
+
+
+def covering_changes(changes: list[dict[str, Any]], technique: object, asset: object = "") -> list[dict[str, Any]]:
+    """The deployed changes of *changes* on *technique* whose scope takes in *asset* (#6043). Pure.
+
+    Same technique (normalised; a sub-technique change covers that sub-technique only, a parent
+    change covers its sub-techniques) and an asset scope that is tenant-wide or the asset itself.
+    """
+    wanted = normalised_technique(str(technique or ""))
+    if not _TECHNIQUE_ID.fullmatch(wanted):
+        return []
+    host = str(asset or "").strip().lower()
+    found: list[dict[str, Any]] = []
+    for change in changes:
+        same = any(t == wanted or wanted.startswith(f"{t}.") for t in change.get("techniques") or [])
+        scope = str(change.get("asset") or "").strip().lower()
+        if same and (not scope or not host or scope == host):
+            found.append(change)
+    return found
+
+
+def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The groups of two or more deployed changes on one technique and asset scope (#6043), oldest first. Pure.
+
+    A validation gate built after them names the overlap: the newer change of a group is the
+    duplicate to remove under ``ctem.production_change``, never new coverage to validate.
+    """
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for change in changes:
+        scope = str(change.get("asset") or "").strip().lower()
+        for technique in change.get("techniques") or []:
+            groups.setdefault((technique, scope), [])
+            if change not in groups[(technique, scope)]:
+                groups[(technique, scope)].append(change)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def overlap_sentence(events: list[CtemCaseEvent]) -> str:
+    """The sentence a validation gate of the case carries when two deployed detection changes overlap (#6043). Pure.
+
+    ``""`` when none do. It names the technique and scope and says the newer change is the
+    duplicate to remove under ``ctem.production_change`` with its rollback, never coverage to validate.
+    """
+    groups = overlapping_changes(applied_detection_changes_of(events))
+    if not groups:
+        return ""
+    parts = []
+    for group in groups[:3]:
+        shared = sorted(set.intersection(*(set(c.get("techniques") or []) for c in group)))
+        scope = group[0].get("asset") or "tenant-wide"
+        parts.append(f"{len(group)} deployed detection changes on {', '.join(shared)} ({scope})")
+    return (
+        f"Overlap: {'; '.join(parts)}. The newer one duplicates the first: remove it through a production "
+        "change with its rollback; it is not new coverage to validate."
+    )
 
 
 #: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
@@ -2129,15 +2374,127 @@ async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
     scoping = body.get("scoping")
     relevance = scoping.get("relevance") if isinstance(scoping, dict) else None
     pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
-    if not pir_id:
+    if not pir_id or not isinstance(relevance, dict):
         return
-    from sqlalchemy import select
-
-    from app.models.organization_pir import OrganizationPir
-
-    row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
+    row = await _stored_pir(db, str(pir_id))
     if row is not None:
         relevance["pir"] = pir_quality(row)
+        return
+    # #6024: no stored row names it: the name the opening signal's PIR read carries, never null silently.
+    opening = body.get("opening_pir")
+    if isinstance(opening, dict) and opening.get("name") and _pir_key(opening.get("id")) == _pir_key(pir_id):
+        relevance["pir"] = {"id": str(pir_id), "name": str(opening["name"]), "missing": []}
+
+
+def _pir_key(value: object) -> str:
+    """#6024: a PIR id in one form: the OpenCTI internal id, ``pir--<uuid>`` read as ``<uuid>``. Pure."""
+    text_value = str(value or "").strip().lower()
+    return text_value.removeprefix("pir--")
+
+
+async def _stored_pir(db: Any, pir_id: str) -> Any:
+    """#6024: the stored PIR *pir_id* names, matched on the OpenCTI id in either form; ``None`` when none."""
+    from app.models.organization_pir import OrganizationPir
+
+    key = _pir_key(pir_id)
+    if not key:
+        return None
+    forms = list(dict.fromkeys([pir_id, key, f"pir--{key}"]))
+    query = select(OrganizationPir).where(OrganizationPir.pir_id.in_(forms)).limit(1)
+    try:
+        return (await db.execute(query)).scalars().first()
+    except Exception:
+        logger.info("CTEM cases: the stored PIR was not read", exc_info=True)
+        return None
+
+
+#: The trigger paths whose signal evidence carries a PIR read (``ctem_signal_listeners``, CTEM-05).
+_PIR_PATHS = ("relevant_threat", "new_vulnerability")
+
+
+def opening_pir_of(signals: Iterable[Any], bars: Mapping[str, int], default_bar: int) -> dict[str, Any] | None:
+    """#6024: the PIR match a case was opened on, from its signals' evidence. Pure.
+
+    ``{id, score, bar, entity}`` of the highest PIR score at delivery among *signals* (each a row with
+    ``evidence``, ``subject_label``, ``subject_ref``), its bar the PIR's own minimum in *bars* (the
+    Intelligence policy), else *default_bar*; ``None`` when no signal carries a PIR read.
+    """
+    best: dict[str, Any] | None = None
+    for signal in signals:
+        evidence = getattr(signal, "evidence", None)
+        pirs = evidence.get("pir") if isinstance(evidence, dict) else None
+        for pir in pirs if isinstance(pirs, list) else []:
+            if not isinstance(pir, Mapping):
+                continue
+            pir_id, score = str(pir.get("pir_id") or "").strip(), pir.get("score_at_delivery")
+            if not pir_id or not isinstance(score, int | float) or isinstance(score, bool):
+                continue
+            if best is not None and score <= best["score"]:
+                continue
+            entity = str(getattr(signal, "subject_label", "") or getattr(signal, "subject_ref", "") or "").strip()
+            best = {
+                "id": pir_id,
+                "score": score,
+                "bar": int(bars.get(pir_id, default_bar)),
+                "entity": entity[:300] or None,
+            }
+    return best
+
+
+async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
+    """#6024: serve ``opening_pir`` on a case read: the PIR match its signals were opened on, named.
+
+    ``{id, name, score, bar, entity}`` (:func:`opening_pir_of`, the name from the stored PIR, ``None``
+    when not stored), else ``None``. The case header names the PIR and its score against the bar before
+    any scoping verdict. A read path: nothing is written; an unreadable store serves ``None``.
+    """
+    body["opening_pir"] = None
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return
+    from app.services.ctem_trigger_rules import threshold_for
+
+    try:
+        query = select(
+            CtemSignal.evidence["pir"].label("pir"),
+            CtemSignal.subject_label,
+            CtemSignal.subject_ref,
+            CtemSignal.trigger_path,
+        ).where(CtemSignal.case_id == case_id, CtemSignal.trigger_path.in_(_PIR_PATHS))
+        rows = list((await db.execute(query)).all())
+        signals = [
+            SimpleNamespace(evidence={"pir": r.pir}, subject_label=r.subject_label, subject_ref=r.subject_ref)
+            for r in rows
+            if isinstance(r.pir, list) and r.pir
+        ]
+    except Exception:
+        logger.info("CTEM cases: the opening PIR was not read", exc_info=True)
+        return
+    if not signals:
+        return
+    profile = None
+    try:
+        from app.services.organization import profile as org_context
+
+        _row, profile = await org_context.current_profile(db, getattr(case, "organization_id", None))
+    except Exception:
+        logger.info("CTEM cases: the organization profile was not read for the opening PIR", exc_info=True)
+    kind = "threat" if any(r.trigger_path == "relevant_threat" for r in rows) else "vulnerability"
+    bars = getattr(profile, "pir_min_scores", None) or {}
+    found = opening_pir_of(signals, bars, threshold_for(getattr(profile, "prioritization_policy", None), kind))
+    if found is None:
+        return
+    stored = await _stored_pir(db, found["id"])
+    body["opening_pir"] = {
+        **found,
+        "name": (str(getattr(stored, "name", "") or "").strip() or None) if stored else None,
+    }
+
+
+async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
+    """#6024: the PIR facts of every case read path (the API and ``get_ctem_case``): opening, then decisive."""
+    await with_opening_pir(db, body, case)
+    await with_scoping_pir(db, body)
 
 
 def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:

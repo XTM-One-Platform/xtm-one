@@ -279,3 +279,7 @@ class CtemCaseEvent(Base):
     to_value: Mapped[str | None] = mapped_column(String(300), nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The decision work item a ``gate`` event was waited or answered for (#6055), else ``None``: several
+    #: gates of one key on one case (re-tests, a refiled gate) are paired and deduplicated per item.
+    #: No foreign key: the history outlives the item. Older events carry none (matched on the key).
+    work_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

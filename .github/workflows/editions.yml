@@ -29,4 +29,4 @@ jobs:
           version: "0.11.26"
 
       - name: Every file is classified and carries its header
-        run: uv run --quiet --no-project --python ">=3.13" --with "pyyaml==6.0.3" python backend/scripts/license_headers.py --check
+        run: uv run --quiet --no-project --python ">=3.13" --with "pyyaml==6.0.4" python backend/scripts/license_headers.py --check

@@ -3,10 +3,10 @@
 exports[`a line point inside a bar > writes its value next to its point, on the bar with its halo, clear of the bar's own - the figure as drawn 1`] = `
 [
   "s0 c0 22px @142,288 €10.0M",
-  "s0 c1 22px @231,260 €13.0M",
-  "s0 c2 22px @321,232 €16.0M",
-  "s0 c3 22px @411,195 €20.0M",
-  "s0 c4 22px @501,158 €24.0M",
+  "s0 c1 22px @232,260 €13.0M",
+  "s0 c2 22px @322,232 €16.0M",
+  "s0 c3 22px @412,195 €20.0M",
+  "s0 c4 22px @502,158 €24.0M",
   "s0 c5 22px @591,130 €27.0M",
   "s0 c6 22px @681,103 €30.0M",
   "s0 c7 22px @771,75 €33.0M",

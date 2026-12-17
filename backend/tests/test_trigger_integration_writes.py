@@ -407,6 +407,12 @@ def _builder(monkeypatch, db, *, assignment=None, caller=_USER):
     async def _caller(_db, _uid):
         return caller
 
+    async def _log_audit(_db, **_kwargs):
+        return None
+
+    import app.services.audit as audit_module
+
+    monkeypatch.setattr(audit_module, "log_audit", _log_audit)
     monkeypatch.setattr(database, "async_session", lambda: db)
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _writable_agent)
     monkeypatch.setattr(builtin_tools_module, "_load_writable_assignment_for_builder", _writable_assignment)

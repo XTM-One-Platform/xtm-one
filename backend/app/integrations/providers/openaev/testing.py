@@ -326,8 +326,24 @@ def payload_update_outcome(
     injector contract id, looked up after the PUT) names the contract of each
     version. A field the caller sent that the answered payload does not hold
     means nothing was applied: the answer is an error quoting both values,
-    never a success.
+    never a success. A command change also states the length OpenAEV stored
+    (xtm-one #5943), so a full replace that shortened the command shows.
     """
+    outcome = _payload_update_outcome_text(payload_id, requested, answered, contracts=contracts)
+    stored = answered.get("command_content")
+    if "command_content" in requested and isinstance(stored, str) and not outcome.startswith("Error:"):
+        outcome += f" Stored command: {len(stored)} characters."
+    return outcome
+
+
+def _payload_update_outcome_text(
+    payload_id: str,
+    requested: dict[str, Any],
+    answered: dict[str, Any],
+    *,
+    contracts: dict[str, str] | None = None,
+) -> str:
+    """The outcome of :func:`payload_update_outcome`, before the stored command length."""
     saved_id = str(answered.get("payload_id") or "")
     unchanged = [
         f"{key}: sent {value!r}, OpenAEV holds {answered.get(key)!r}"

@@ -669,6 +669,7 @@ def register(
         stagger_seconds: int = 0,
         approved: list[str] | None = None,
         filed: dict[str, bool] | None = None,
+        safety: dict[str, dict[str, Any]] | None = None,
     ) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
         """#4584: complete a case's own scenario in place before it is launched.
 
@@ -696,6 +697,11 @@ def register(
         and an approved inject built disabled for safety that runs on the sampled platforms is enabled
         for this launch and disabled again after it (*redisable*). The note lists the approved injects
         that run, those left disabled and why, and confirms nothing outside the approved set runs.
+
+        #6026: *safety* is the payload each inject disabled for safety carried when the gate was filed. Such
+        an inject is never enabled for the launch while it runs that payload (same contract and content): a
+        cleanup command added alone does not make it safe. The launch is refused, names it with its reason
+        and changes nothing; once its payload is rebuilt (a new contract) it runs as any approved inject.
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids, approved)
         if refusal:
@@ -748,6 +754,30 @@ def register(
                     + "; ".join(retired_lines)
                     + ". File the validation gate again with the successor in approved_inject_ids. "
                     "Nothing was changed or launched."
+                ),
+                [],
+                {},
+                [],
+                {},
+            )
+        from app.services.ctem_validation_scenario import same_payload
+
+        recorded = safety or {}
+        unsafe_lines = [
+            f"inject {i} ({stored_of[i].get('inject_title') or 'untitled'}) still runs the payload it was "
+            "disabled for safety with" + (f" ({recorded[i]['reason']})" if recorded[i].get("reason") else "")
+            for i in sorted(built_off)
+            if i in recorded and same_payload(recorded[i], stored_of[i])
+        ]
+        if unsafe_lines:
+            return (
+                False,
+                (
+                    "Case validation refused: an approved inject disabled for safety is never enabled with its "
+                    "payload unchanged, and a cleanup command added does not make it safe: "
+                    + "; ".join(unsafe_lines)
+                    + ". Rebuild it as a new safe-by-design payload and file the validation gate again, or leave "
+                    "it out of approved_inject_ids (not tested). Nothing was changed or launched."
                 ),
                 [],
                 {},
@@ -1377,9 +1407,21 @@ def register(
             expected: dict[str, bool] = {}
             approved: list[str] | None = None
             if case_ref:
-                from app.services.ctem_copy_simulation import approved_injects, filed_activations
+                from app.services.ctem_copy_simulation import (
+                    approved_injects,
+                    case_gate,
+                    filed_activations,
+                    gate_reference,
+                    safety_fingerprints,
+                    waiting_gate_refusal,
+                )
 
-                # #5431: the validation gate's approved set binds what a case launch runs.
+                # #6044: a newer gate item still waiting for its answer holds the launch; nothing is changed.
+                gate = await case_gate(case_ref, "Validation gate (#6044)")
+                waiting = waiting_gate_refusal(case_ref, gate)
+                if waiting:
+                    return prefix + waiting
+                # #5431: the answered validation gate's approved set binds what a case launch runs.
                 approved = await approved_injects(case_ref)
                 ok, case_note, restore, delays, redisable, expected = await _complete_in_place(
                     scenario_id,
@@ -1390,6 +1432,8 @@ def register(
                     approved,
                     # #5482: the activations the gate was filed with name an inject enabled out of band.
                     await filed_activations(case_ref),
+                    # #6026: the payload each inject disabled for safety carried at the gate's filing.
+                    await safety_fingerprints(case_ref),
                 )
                 if not ok:
                     reset = "\n".join(
@@ -1408,6 +1452,8 @@ def register(
 
                         outside = [i for i in dict.fromkeys(chosen) if i not in approved]
                         owner = await case_gate_owner(case_ref)
+                        # #6044: the refusal names the gate item it compared against.
+                        case_note += gate_reference(gate)
                         case_note += " " + case_gate_request(case_ref, scenario_id, outside, owner)
                     return prefix + case_note + (f"\n{reset}" if reset else "")
                 prefix += case_note + "\n"

@@ -1601,6 +1601,9 @@ def _add_platform_builder_tools(
         if run_id:
             # The parent of the run ``run_agent_once`` creates.
             builder_kwargs["run_id"] = run_id
+        if agent_id:
+            # The acting agent its create and delete audit entries name (#6000).
+            builder_kwargs["agent_id"] = agent_id
         ab_defs, ab_exec = build_agent_builder_tool(db, actor_id, **builder_kwargs)
         if read_only:
             from app.api.v1.mcp_xtm import XTM_MCP_READ_TOOLS

@@ -111,11 +111,15 @@ async def test_a_cve_opencti_did_not_answer_is_left_to_the_row(monkeypatch: pyte
     assert store._session_hit(db, ("cve_software", "reader", ("CVE-2026-0002",))) == ((), gate.LOOKUP_READ)
 
 
-async def test_a_full_relation_page_falls_back_to_the_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_full_relation_page_leaves_only_the_cut_cve_to_the_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #5972: the full page no longer drops the round trip; the CVE whose re-read is over the cap keeps its
+    # scores and answers no software (None), so only its rows read it one by one.
+    node = {"id": "v1", "name": "CVE-2026-0001", "x_opencti_cvss_base_score": 9.8}
     answers = iter(
         [
-            ({"vulnerabilities": {"edges": [{"node": {"id": "v1", "name": "CVE-2026-0001"}}]}}, None),
+            ({"vulnerabilities": {"edges": [{"node": node}]}}, None),
             ({"stixCoreRelationships": {"edges": [{"node": {}}] * cve.MAX_RELATIONS}}, None),
+            ({"stixCoreRelationships": {"edges": [{"node": {}}] * (cve.MAX_RELATIONS + 1)}}, None),
         ]
     )
 
@@ -123,4 +127,5 @@ async def test_a_full_relation_page_falls_back_to_the_rows(monkeypatch: pytest.M
         return next(answers)
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _graphql)
-    assert await cve.read_cves_bulk(None, "", {}, ["CVE-2026-0001"]) is None  # type: ignore[arg-type]
+    found = await cve.read_cves_bulk(None, "", {}, ["CVE-2026-0001"])  # type: ignore[arg-type]
+    assert found == {"CVE-2026-0001": (None, [node])}

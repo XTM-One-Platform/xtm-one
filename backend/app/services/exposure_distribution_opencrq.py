@@ -69,13 +69,21 @@ CWES_INPUT = "cwes"
 INSTALLED_VERSION_INPUT = "installedVersion"
 FIXED_VERSION_INPUT = "fixedVersion"
 FIX_AVAILABLE_INPUT = "fixAvailable"
+#: #5951: a weakness's readable name (its main value) and every item's description, sent under the same gate.
+NAME_INPUT = "name"
+DESCRIPTION_INPUT = "description"
 OPTIONAL_INPUTS: tuple[str, ...] = (
     WEAKNESS_INPUT,
     CWES_INPUT,
     INSTALLED_VERSION_INPUT,
     FIXED_VERSION_INPUT,
     FIX_AVAILABLE_INPUT,
+    NAME_INPUT,
+    DESCRIPTION_INPUT,
 )
+#: #5951: caps on the pushed name (the weakness cap) and description.
+NAME_MAX = WEAKNESS_MAX
+DESCRIPTION_MAX = 4000
 #: OpenCRQ's cap on a pushed version (opencrq#788).
 VERSION_MAX = 256
 #: #5232: a fixed version is a version (``1.2.3``, ``v2.0.0-rc1``, ``1:2.3-4``), never a sentence such as Defender's
@@ -87,12 +95,64 @@ _MAX_SCHEMA_WALK = 12
 
 
 def evidence_inputs(manifest: Any) -> frozenset[str]:
-    """The :data:`OPTIONAL_INPUTS` the OpenCRQ *manifest* names in ``upsertPushedEvidence`` (opencrq#762, #788)."""
+    """The :data:`OPTIONAL_INPUTS` the OpenCRQ *manifest* names in ``upsertPushedEvidence`` (opencrq#762, #788).
+
+    #5951: ``name`` and ``description`` are read on a finding item only (the ``findings`` array's items), never
+    on the procedure's own input, since an asset or a wrapper may name either word for something else.
+    """
     procedures = getattr(manifest, "procedures", None) or {}
     entry = procedures.get(EVIDENCE_PROCEDURE) if isinstance(procedures, Mapping) else None
     if not isinstance(entry, Mapping):
         return frozenset()
-    return frozenset(name for name in OPTIONAL_INPUTS if _names_property(entry.get("input"), name, 0))
+    schema = entry.get("input")
+    item = _finding_item_schema(schema)
+    out: set[str] = set()
+    for name in OPTIONAL_INPUTS:
+        if name in (NAME_INPUT, DESCRIPTION_INPUT):
+            if item is not None and _direct_property(item, name):
+                out.add(name)
+        elif _names_property(schema, name, 0):
+            out.add(name)
+    return frozenset(out)
+
+
+def _finding_item_schema(schema: Any) -> Mapping[str, Any] | None:
+    """#5951: the schema of one pushed finding: the item of the input's ``findings`` array, else the item of the
+    input itself when it is an array, else ``None``."""
+    if not isinstance(schema, Mapping):
+        return None
+    props = schema.get("properties")
+    holder = props.get("findings") if isinstance(props, Mapping) else schema
+    if not isinstance(holder, Mapping):
+        return None
+    items = holder.get("items")
+    return items if isinstance(items, Mapping) else None
+
+
+def _direct_property(schema: Mapping[str, Any], name: str) -> bool:
+    """Whether *schema* (an object, or a union or intersection of objects) declares *name* as its own property."""
+    props = schema.get("properties")
+    if isinstance(props, Mapping) and name in props:
+        return True
+    for key in ("allOf", "anyOf", "oneOf"):
+        parts = schema.get(key)
+        if isinstance(parts, list) and any(isinstance(p, Mapping) and _direct_property(p, name) for p in parts):
+            return True
+    return False
+
+
+def pushed_name(finding: Mapping[str, Any]) -> str | None:
+    """#5951: the readable name of a weakness: the finding's main value (its title without the ``on <asset>``
+    XTM One appends; a code scanning alert's rule description), else ``None`` (pure)."""
+    from app.services.exposure_findings import main_value
+
+    text = str(finding.get("main_value") or "").strip() or main_value(finding)
+    return text[:NAME_MAX] or None
+
+
+def pushed_description(finding: Mapping[str, Any]) -> str | None:
+    """#5951: the description the finding's source gave, else ``None`` (pure)."""
+    return str(finding.get("description") or "").strip()[:DESCRIPTION_MAX] or None
 
 
 def pushed_fixed_version(finding: Mapping[str, Any]) -> str | None:
@@ -273,6 +333,8 @@ def evidence_body(
     with no CVE names its ``weakness`` instead (exactly one of the two). #5230 #5232: each of ``cwes``,
     ``installedVersion``, ``fixedVersion`` and ``fixAvailable`` in *inputs* (opencrq#788) is sent on every item,
     null or empty when unknown, since OpenCRQ reads one left out as cleared; one not in *inputs* is never sent.
+    #5951: ``name`` (a weakness item only: :func:`pushed_name`) and ``description`` (every item, null when
+    none: :func:`pushed_description`) follow the same rule; ``weakness`` and ``externalId`` are unchanged.
     """
     weakness = WEAKNESS_INPUT in inputs
     cve = str(finding.get("finding_key") or "").strip().upper()
@@ -307,6 +369,12 @@ def evidence_body(
     if FIX_AVAILABLE_INPUT in inputs:
         fix = finding.get("fix_available")
         body[FIX_AVAILABLE_INPUT] = fix if isinstance(fix, bool) else None
+    # #5951: a weakness names itself (OpenCRQ keys its finding on the name, the weakness when none comes); a CVE
+    # is named by its id. Every item states its description, null when the source gave none.
+    if NAME_INPUT in inputs and "weakness" in named:
+        body[NAME_INPUT] = pushed_name(finding)
+    if DESCRIPTION_INPUT in inputs:
+        body[DESCRIPTION_INPUT] = pushed_description(finding)
     return body
 
 

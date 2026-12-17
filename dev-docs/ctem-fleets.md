@@ -2442,6 +2442,21 @@ why (`ROUTE_UNAVAILABLE_LINE`) and a `route` recommendation moves to `accept`.
 `repair_payload` first, then `route`, then `accept`. Tests:
 `tests/test_execution_fault_payload_repair_5724.py`.
 
+A payload repair moves the injects to the new payload version (#5945): OpenAEV
+saves a content change of a local payload as a new version with its own action
+and every inject keeps the old one, so the desk calls the update with
+`repoint_injects=true` (`PAYLOAD_REPAIR_REPOINT_RULE`, on both repair paths).
+The tool moves every scenario inject of the old action (the usages endpoint
+lists them; OpenAEV has no per-inject filter, and a scenario inject left on the
+old version would run the unrepaired payload), reads each back and ends with
+`Repoint verified:` or `Repoint NOT verified:` (`payload_repoint._verdict`;
+atomic testings and steps are listed, never moved, and never fail it). The
+repair counts as applied only on the verified line with the case's failed
+injects listed moved, or on an update that kept its action id (an in-place
+edit: managed and collector payloads, non-content fields); otherwise the item
+is never completed done and its card goes back to a person. Tests:
+`tests/test_payload_repair_repoint_5945.py`.
+
 A card routed or restored before #5487 carried the repair id and the raw
 injector id in its context (`decision_card_not_readable`): the next tick
 (`rewrite_routed_contexts`) replaces that line with the id-free line of the

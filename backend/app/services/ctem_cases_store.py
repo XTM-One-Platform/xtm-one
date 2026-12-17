@@ -142,6 +142,10 @@ def _split_priority(
     else the most urgent severity of the *origins*. The SLA is the earliest origin SLA of that severity,
     else ``now`` plus the severity's default SLA hours; the due date the earliest origin due date, else
     that SLA. Nothing when neither the members nor the origins give a severity.
+
+    #6024: a case is never born overdue on a date before its creation: an origin due date already
+    past at *now* is not copied, the due date is then the SLA, and an SLA already past too gives
+    ``now`` plus the severity's default SLA hours.
     """
     from app.services import ctem_case_loop as loop
 
@@ -149,9 +153,27 @@ def _split_priority(
     severity = PRIORITY_SEVERITY[rules.default_priority(read)] if read else _most_urgent(origins)
     if severity is None:
         return None, None, None
-    sla = _earliest(c.sla_due_at for c in origins if c.severity == severity)
-    sla = sla or now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
-    return severity, sla, _earliest(c.due_at for c in origins) or sla
+    own = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
+    sla = _earliest(c.sla_due_at for c in origins if c.severity == severity) or own
+    at = rules.as_utc(now) or now
+    due = _earliest(d for c in origins if (d := rules.as_utc(c.due_at)) is not None and d >= at)
+    return severity, sla, due or (sla if (rules.as_utc(sla) or sla) >= at else own)
+
+
+def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> str:
+    """#6024: the trigger path of a case a manual split creates, read from what it takes.
+
+    The path of the earliest moved signal (by ``first_seen_at``, the one that opened the subject);
+    with no moved signal naming one, the path the *origins* agree on; else ``new_vulnerability``, the
+    path of a reader case. Never the column default whatever the moved signals are. Pure.
+    """
+    floor = datetime.max.replace(tzinfo=UTC)
+    named = [s for s in signals if str(getattr(s, "trigger_path", "") or "").strip()]
+    if named:
+        first = min(named, key=lambda s: rules.as_utc(getattr(s, "first_seen_at", None)) or floor)
+        return str(first.trigger_path).strip()[:30]
+    paths = {str(c.trigger_path).strip() for c in origins if str(getattr(c, "trigger_path", "") or "").strip()}
+    return paths.pop()[:30] if len(paths) == 1 else "new_vulnerability"
 
 
 def _take_priority(target: CtemCase, merged: list[CtemCase]) -> str | None:
@@ -730,6 +752,8 @@ async def update_case(
     now: datetime | None = None,
     events: PendingEvents | None = None,
     recorded_for: str | None = None,
+    acceptance_answered: bool = False,
+    acting_agent: str | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -752,6 +776,12 @@ async def update_case(
 
     *recorded_for* (#5723) is the person an agent acts for: the side findings the close guard records
     become signals recorded for that person, the agent (*actor*) kept in ``recorded_by_agent_id``.
+
+    *acceptance_answered* (#6001): the caller checked that a person answered a gate decision of this case
+    with an accept; ``accepted_risk`` is then set (or, on a case already accepted, its reason and review
+    date edited, one ``state`` event, ``state_since`` kept) as that decision says, by an agent too. The
+    *actor* is then the person whose decision is applied; *acting_agent* names the agent that applies it
+    (the side findings it records keep that agent, never the person, as ``recorded_by_agent_id``).
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -825,6 +855,7 @@ async def update_case(
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
+            acceptance_answered=acceptance_answered,
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
             from app.services import ctem_case_side_findings as side
@@ -839,7 +870,7 @@ async def update_case(
                 now=now,
                 pending=outcomes,
                 recorded_by=recorded_for,
-                agent_id=actor if actor_kind == "agent" and recorded_for else None,
+                agent_id=(acting_agent or actor) if actor_kind == "agent" and recorded_for else None,
             )
             if failed:
                 raise rules.CaseRuleError(side.held_close_message(failed))
@@ -930,8 +961,10 @@ async def update_case(
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
             db.add(_event(case.id, actor, "note", reason=ended[:2000], at=now))
+        if case.state != state:
+            # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
+            case.state_since = now
         case.state = state
-        case.state_since = now
         if resolution_kind is not None:
             case.resolution_kind = resolution_kind
         elif state == "resolved":
@@ -1327,6 +1360,8 @@ async def create_manual_case(
         pinned_issues=wanted,
         state="new",
         state_since=now,
+        # #6024: the trigger path of the moved signals, never the column default.
+        trigger_path=_split_trigger_path(signals, origins),
         severity=severity,
         sla_due_at=sla_due_at,
         due_at=due_at,

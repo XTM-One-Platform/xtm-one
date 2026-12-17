@@ -10,10 +10,7 @@ on:
       - ".github/workflows/docs-pages.yml"
       - ".github/actions/uv-sync/**"
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: docs-pages
@@ -36,10 +33,15 @@ jobs:
     # connection must not hold the deploy for the default six hours. The
     # install may take about ten minutes to ride out a pypi.org outage.
     timeout-minutes: 30
+    # mike deploy --push pushes the gh-pages branch with the job token.
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          # mike pushes gh-pages with the job token.
+          persist-credentials: true
           fetch-depth: 0
 
       - name: Setup Python
@@ -124,6 +126,9 @@ jobs:
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -209,6 +209,8 @@ BULK_CVES = 50
 BULK_CONCURRENCY = 4
 #: Most ``has`` relations one bulk round trip reads (``MAX_RELATIONS`` per CVE list of a row before).
 BULK_MAX_RELATIONS = 5000
+#: #5972: the per CVE re-reads a full relations page takes at once, so only the CVEs it may have cut are left out.
+BULK_PAGE_FULL_CONCURRENCY = 8
 
 _OCTI_VULNS_BULK = """
 query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
@@ -277,11 +279,16 @@ async def read_cve_software(
 
 async def read_cves_bulk(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
-) -> dict[str, tuple[list[str], list[dict[str, Any]]]] | None:
+) -> dict[str, tuple[list[str] | None, list[dict[str, Any]]]] | None:
     """#4409 fourth reopen: per CVE (upper case) ``(software names, score nodes)`` of many *cves* in two round trips.
 
     The same reads as :func:`read_cve_software` and :func:`read_cve_scores`, for the CVEs of many signals
     at once: every CVE asked is answered (empty when OpenCTI does not hold it); ``None`` when OpenCTI fails.
+
+    #5972: a full ``has`` page no longer drops the whole round trip (its scores and the software of every
+    CVE): each CVE OpenCTI holds is read again on its own, :data:`BULK_PAGE_FULL_CONCURRENCY` at a time,
+    and only a CVE with more than :data:`MAX_RELATIONS` relations (or whose re-read failed) answers
+    ``None`` software, so its rows read it one by one while its scores and every other CVE are kept.
     """
     from app.integrations.providers.opencti._common import _graphql
     from app.services.ctem_metrics_collector import _fg
@@ -314,17 +321,41 @@ async def read_cves_bulk(
         logger.info("CTEM scope gate: OpenCTI CVE bulk software unavailable: %s", err)
         return None
     relations = _relations(data)
-    if len(relations) >= first:
-        # A full page may have cut a CVE's software: those rows are read one by one, as before.
-        logger.info("CTEM scope gate: OpenCTI CVE bulk software cut at %d relations, read per signal", first)
-        return None
-    for rel in relations:
-        name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
-        if name in out:
-            for value in software_names([rel]):
-                if value not in out[name][0]:
-                    out[name][0].append(value)
-    return out
+    answer: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = dict(out)
+    if len(relations) < first:
+        for rel in relations:
+            name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
+            if name in out:
+                _add_software(out[name][0], [rel])
+        return answer
+    # #5972: the page may have cut any CVE's software: each one is read again on its own instead.
+    logger.info("CTEM scope gate: OpenCTI CVE bulk software page full at %d relations, read per CVE", first)
+    slots = asyncio.Semaphore(BULK_PAGE_FULL_CONCURRENCY)
+
+    async def one(name: str, node_ids: list[str]) -> None:
+        try:
+            async with slots:
+                found, failed = await _graphql(
+                    client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, {"to": node_ids, "first": MAX_RELATIONS + 1}
+                )
+        except Exception as exc:  # one CVE's re-read never costs the others
+            found, failed = None, format_exception_message(exc)
+        rels = [] if failed else _relations(found)
+        if failed or len(rels) > MAX_RELATIONS:
+            answer[name] = (None, out[name][1])
+            return
+        _add_software(out[name][0], rels)
+
+    held = {name: sorted({str(n["id"]) for n in nodes if n.get("id")}) for name, (_s, nodes) in out.items()}
+    await asyncio.gather(*(one(name, node_ids) for name, node_ids in held.items() if node_ids))
+    return answer
+
+
+def _add_software(names: list[str], relations: list[dict[str, Any]]) -> None:
+    """#5972: the Software names of *relations* added to *names*, each once (in place)."""
+    for value in software_names(relations):
+        if value not in names:
+            names.append(value)
 
 
 async def cves_bulk(
@@ -334,13 +365,15 @@ async def cves_bulk(
     *,
     release: bool = False,
     stats: dict[str, float] | None = None,
-) -> tuple[dict[str, tuple[list[str], list[dict[str, Any]]]], str]:
+) -> tuple[dict[str, tuple[list[str] | None, list[dict[str, Any]]]], str]:
     """#4409 fourth reopen: :func:`read_cves_bulk` of *cves* with *reader*'s own OpenCTI access, in round trips of
     :data:`BULK_CVES` CVEs, :data:`BULK_CONCURRENCY` at a time, one credential lookup for all of them.
 
     Answers the CVEs of the round trips that answered (the others are absent) and ``LOOKUP_READ`` when one did.
     #4409 fifth reopen: *stats* (when given) adds ``bulk_round_trips``, ``bulk_round_trips_answered``,
     ``bulk_cves_answered``, ``bulk_credentials`` (seconds of the credential lookup) and ``bulk_timeouts``.
+    #5972: and ``bulk_software_page_full``, the CVEs answered with their scores but no software (``None``),
+    which a full relations page left to their rows' own read: OpenCTI answered, nothing failed.
     """
     stats = {} if stats is None else stats
 
@@ -375,7 +408,7 @@ async def cves_bulk(
     base_url, headers = cred
     probe = attach_probe(headers, base_url)
     slots = asyncio.Semaphore(BULK_CONCURRENCY)
-    out: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+    out: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = {}
 
     async def one(client: httpx.AsyncClient, chunk: list[str]) -> None:
         async with slots:
@@ -383,6 +416,9 @@ async def cves_bulk(
         if found is not None:
             out.update(found)
             _add("bulk_round_trips_answered", 1)
+            cut = sum(1 for software, _nodes in found.values() if software is None)
+            if cut:
+                _add("bulk_software_page_full", cut)
 
     chunks = [cves[i : i + BULK_CVES] for i in range(0, len(cves), BULK_CVES)]
     _add("bulk_round_trips", len(chunks))

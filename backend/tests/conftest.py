@@ -339,6 +339,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import ctem_copy_simulation
 
     monkeypatch.setattr(ctem_copy_simulation, "CASE_GUARD_ACTIVE", False)
+    # The answer replay a committed consumer write starts (#5996) reads the platform's engine:
+    # off unless the test of the replay turns it on.
+    from app.services import work_item_answer_consumers
+
+    monkeypatch.setattr(work_item_answer_consumers, "REPLAY_AT_COMMIT_ACTIVE", False)
     yield
 
 
@@ -387,6 +392,17 @@ def _ctem_exclusions_read_fresh() -> None:
     from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
+
+
+@pytest.fixture(autouse=True)
+def _ctem_lookup_retry_estimates_fresh() -> None:
+    """The lookup retry's process-wide estimates (#5988, #6010) start empty in every test."""
+    from app.services import ctem_scope_gate_store as store
+
+    store._prefetch_row_cost[0] = None
+    store._lookup_retry_reached[0] = None
+    store._bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
+    store._bulk_read_answered.clear()
 
 
 @pytest.fixture(autouse=True)

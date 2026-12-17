@@ -1819,6 +1819,12 @@ async def open_from_signal(
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
+        # #5961: a member's signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key
+        # whose newest resolved case a person closed by decision opens nothing either, active or passive.
+        from app.services.ctem_decided_hold import hold_on_decided
+
+        if await hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+            return None
     if case is None and not await case_opening.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
@@ -1992,6 +1998,8 @@ JOINED_OPEN_CASE_CODE = "joined_open_case"
 RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
 #: #5902: the ``reason_code`` of a signal with no new fact on a key settled below the relevance bar.
 SETTLED_NOT_RELEVANT_CODE = "settled_not_relevant"
+#: #5961: the ``reason_code`` of a member's signal with no new fact on a key a person closed by decision.
+DECIDED_NO_NEW_FACT_CODE = "decided_no_new_fact"
 
 
 def cve_case_keys(signal: Any) -> set[str]:
@@ -3446,6 +3454,7 @@ def record_gate(
     now: datetime | None = None,
     package: str | None = None,
     history: Iterable[Any] | None = None,
+    work_item_id: str | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -3459,8 +3468,9 @@ def record_gate(
     (a gate names no member): the package the decision was filed for, passed
     or answered for. *history* (the case events before this write) makes a ``waited``
     idempotent (#4839): when the newest event of the gate already waits, unanswered, the
-    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
-    caller commits.
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). *work_item_id*
+    names the decision item the gate waits or was answered on (#6055): a case may carry several gates of
+    one key, and each pairs its own wait and answer. The caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
     from app.services.ctem_gate_answer import unpaired_waited
@@ -3470,6 +3480,7 @@ def record_gate(
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    item_id = str(work_item_id or "").strip()[:36] or None
     if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
         # Already asked and not answered yet: one ask, one answer.
         return case
@@ -3484,6 +3495,7 @@ def record_gate(
             reason=(by or "").strip()[:300] or None,
             evidence=(option or "").strip()[:300] or None,
             issue=(package or "")[:220] if key == REVIEW_GATE_KEY and parse_package_ref(package) else None,
+            work_item_id=item_id,
         )
     )
     # The gate moves the case status (#1503): waited parks it on a person, the answer moves it on.
@@ -3522,7 +3534,12 @@ def record_evidence_request(
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem_gate_order import EVIDENCE_READERS, NO_READER, evidence_reader_value
+    from app.services.ctem_gate_order import (
+        EVIDENCE_READERS,
+        NO_READER,
+        evidence_reader_value,
+        unconfirmed_reader_none_refusal,
+    )
 
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -3542,6 +3559,11 @@ def record_evidence_request(
     if next_try and rules.as_utc(_parse_when(next_try)) is None:
         raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
     remediation = str(request.get("remediation") or "").strip()
+    if status == "open" and reader == NO_READER and history is not None:
+        # #5986: below the bar with exposure unproven, an unknown fact is read or settled, never mobilized.
+        refusal = unconfirmed_reader_none_refusal(history)
+        if refusal:
+            raise rules.CaseRuleError(refusal)
     if status == "open" and reader == NO_READER and not remediation:
         raise rules.CaseRuleError(
             "an evidence_request no connected source reads (reader none) names the remediation proposed and the "
@@ -3816,8 +3838,12 @@ def record_applied_change(
     nobody can revert is refused. An open case moves to ``remediating``, unless it
     waits on an open gate (*gated*, #5115: the event is written, the case stays). The
     gate itself is written by :func:`record_gate`. The caller commits.
+    #6043: the ATT&CK techniques it covers (``technique``, else the ids written in ``pushed``) and its
+    ``asset`` scope join the evidence, so a detection gap of the same technique is recognised as covered.
     """
     import json
+
+    from app.services.ctem_cases_view import techniques_in
 
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
@@ -3838,6 +3864,13 @@ def record_applied_change(
             "an applied change needs the ids the integration returned; a change not pushed is a proposal"
         )
     at = now or datetime.now(UTC)
+    detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
+    techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
+    if techniques:
+        detail["techniques"] = techniques
+    asset = str(change.get("asset") or "").strip()[:120]
+    if asset:
+        detail["asset"] = asset
     db.add(
         _event(
             case.id,
@@ -3847,7 +3880,7 @@ def record_applied_change(
             from_value=integration,
             to_value=kind,
             reason=pushed,
-            evidence=json.dumps({"ids": ids, "rollback": rollback}),
+            evidence=json.dumps(detail),
         )
     )
     moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}", gated=gated)
@@ -5289,8 +5322,10 @@ def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) 
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
 #: member reopened, a fix target moved, another case merged in (#5636: a fold brings its members, and
-#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one). A
-#: person's cancel or answer of a decision holds until one of them, or a reopen.
+#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one), a
+#: change applied through a bound integration (#6037: the outcome of the step a person approved). A
+#: person's cancel or answer of a decision holds until one of them, a new risk record
+#: (:data:`RISK_FACT_KIND`), or a reopen.
 FACT_EVENT_KINDS: tuple[str, ...] = (
     "validation",
     "signal",
@@ -5298,15 +5333,30 @@ FACT_EVENT_KINDS: tuple[str, ...] = (
     "issue_reopened",
     "retargeted",
     "merge",
+    "applied_change",
 )
+#: A risk record is a fact change only at a scenario and stage the case had no record for (#6037): the
+#: scenario a preparatory answer asked to create and price, or the plan's or re-test's new stage. The same
+#: scenario recorded again at the same stage moves nothing, so a re-record never lifts a hold (#4312).
+RISK_FACT_KIND = "risk"
+
+
+def _event_order(event: CtemCaseEvent) -> datetime:
+    return rules.as_utc(event.at) or datetime.min.replace(tzinfo=UTC)
 
 
 def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
-    """When the case's facts last changed (#4312): its newest fact event or reopen, else None."""
+    """When the case's facts last changed (#4312): its newest fact event, new risk record or reopen, else None."""
     newest: datetime | None = None
-    for event in events:
+    priced: set[tuple[str | None, str | None]] = set()
+    for event in sorted(events, key=_event_order):
         reopen = event.kind == "state" and event.from_value in CLOSED_STATES and event.to_value in OPEN_STATES
-        if event.kind in FACT_EVENT_KINDS or reopen:
+        fact = event.kind in FACT_EVENT_KINDS or reopen
+        if event.kind == RISK_FACT_KIND:
+            pair = (event.from_value, event.to_value)
+            fact = pair not in priced
+            priced.add(pair)
+        if fact:
             at = rules.as_utc(event.at)
             if at is not None and (newest is None or at > newest):
                 newest = at
@@ -5320,7 +5370,8 @@ async def held_decision(
 
     ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
     again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
-    signal or member, another case merged in (#5636), or a reopen.
+    signal or member, another case merged in (#5636), a change applied or a risk recorded at a new
+    scenario or stage (#6037: the outcome of a preparatory or approved step), or a reopen.
 
     A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
@@ -6696,6 +6747,8 @@ async def _record_control_members(
                 readings.append(data["evidence"])
         from types import SimpleNamespace
 
+        changed = 0
+        details: dict[str, dict[str, str]] = {}
         listed: list[tuple[list[str], dict[str, Any]]] = []
         for evidence in readings:
             devices = control_devices(evidence)
@@ -6714,8 +6767,12 @@ async def _record_control_members(
                     await _note_source_read(db, case, fix.key, answer, now=now)
                     if answer.read:
                         await _retitle_control_case(db, case, fix.key, answer, now=now)
+                if answer is not None and answer.read:
+                    # #5987: the read is the members' truth: recovered members close, returning ones reopen.
+                    changed += await _reconcile_control_members(db, case, fix.key, answer, now=now)
                 if answer is not None and answer.read and answer.devices:
                     listed.append((list(answer.devices), source_evidence))
+                    details = dict(getattr(answer, "details", None) or {})
         recorded = 0
         tried = 0
         # A source read can spend the fold's floor waiting: the members get a short floor of their own.
@@ -6741,12 +6798,15 @@ async def _record_control_members(
                     subject_kind="asset",
                     trigger_path="control_decay",
                     source=CONTROL_MEMBER_SOURCE,
-                    evidence=member_evidence,
+                    evidence=control_device_facts(member_evidence, details.get(device.lower()), now=now),
                 )
                 _event_row, why = await side.record(db, case, finding, actor=rules.SYSTEM_ACTOR, now=now)
                 if why is None:
                     recorded += 1
-        return recorded
+        if recorded:
+            # #5987: a device newly listed joins the case now (the gate confirmed it), not only as a side finding.
+            changed += await _join_loose_control_signals(db, case.organization_id, case, fix, events=None, now=now)
+        return recorded + changed
     except Exception:
         logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
         return 0
@@ -6754,6 +6814,179 @@ async def _record_control_members(
 
 #: #5584 reopen 4: how many times a member the intake refused is recorded again before it is left out.
 CONTROL_MEMBER_RETRIES = 3
+#: #5987: the ``reason`` lead of a member closed because the control read shows it healthy.
+CONTROL_MEMBER_RECOVERED = "recovered on the control read"
+#: #5987: the ``reason`` lead of a closed member the control read lists failing again.
+CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
+
+
+def _days_since(value: str, now: datetime) -> int | None:
+    """Whole days from the ISO 8601 *value* to *now*, ``None`` when it is not a time (#5987, pure)."""
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return max(0, (now - at).days)
+
+
+def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
+    """*evidence* with what the control read knows of one device (#5987, pure).
+
+    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (other
+    telemetry), ``sensor_last_event`` (the EDR's own last event), ``days_silent`` and, on a sensor
+    health control, the line saying the stale-device policy does not apply.
+    """
+    from app.services import ctem_control_source_members as source_members
+
+    out = dict(evidence)
+    info = info or {}
+    for key in ("device_id", "last_seen", "sensor_last_event"):
+        if info.get(key):
+            out[key] = str(info[key])[:100]
+    since = out.get("sensor_last_event") or out.get("last_seen")
+    days = _days_since(str(since), now) if since else None
+    if days is not None:
+        out["days_silent"] = days
+    if out.get("health_status"):
+        out["stale_policy"] = source_members.STALE_POLICY_LINE
+    return out
+
+
+async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues: list[str]) -> set[str]:
+    """The member *issues* of *case* whose latest ``issue_closed`` came from a control reconcile (#5987).
+
+    Only those may reopen when a read lists their device again: a member another pass closed (the
+    retired-asset pass of ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset,
+    a person) stays closed even when the source still lists the device. One read, none when *issues*
+    is empty.
+    """
+    if not issues:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemCaseEvent.issue, CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case.id,
+                CtemCaseEvent.kind == "issue_closed",
+                CtemCaseEvent.issue.in_(issues),
+            )
+            .order_by(CtemCaseEvent.at.asc())
+        )
+    ).all()
+    latest: dict[str, str] = {}
+    for issue, reason in rows:
+        latest[str(issue)] = str(reason or "")
+    return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
+
+
+async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
+    """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
+
+    A member is an asset signal of *case*. One the read no longer lists closes its member issue with the
+    read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
+    the source's page cap, or one that would close every open member (the control passing: the
+    validation decides that), closes nothing. A closed member reopens only when this reconcile closed
+    it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
+    Each member listed gets the read's facts on its
+    evidence. Never raises (logged); the caller commits.
+    """
+    from app.services import ctem_control_source_members as source_members
+
+    try:
+        failing = {str(d).strip().lower() for d in answer.devices}
+        details = dict(getattr(answer, "details", None) or {})
+        signals = (
+            (
+                await db.execute(
+                    select(CtemSignal).where(CtemSignal.case_id == case.id, CtemSignal.subject_kind == "asset")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        issues = {
+            str(m.external_id): m
+            for m in (
+                await db.execute(
+                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
+                )
+            )
+            .scalars()
+            .all()
+        }
+        rows = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
+        recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
+        open_count = sum(1 for _s, m in rows if m.open)
+        capped = len(answer.devices) >= source_members.MAX_DEVICES
+        if capped or (recovered and len(recovered) >= open_count):
+            recovered = []
+        control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
+        read_at = getattr(answer, "tried_at", "") or now.isoformat()
+        changed = 0
+        for signal, member in recovered:
+            member.open = False
+            changed += 1
+            info = details.get(str(signal.subject_ref or "").strip().lower()) or {}
+            status = "reporting" if signal.subject_ref in getattr(answer, "reporting", ()) else "not listed"
+            reason = (
+                f"{CONTROL_MEMBER_RECOVERED}: {source_members.SOURCE_LABEL} read at {read_at} shows "
+                f"{signal.subject_ref} {status} for {control}"
+                + (f" (last EDR event {info['sensor_last_event']})" if info.get("sensor_last_event") else "")
+            )
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        reopenable = await _closed_by_control_reconcile(
+            db,
+            case,
+            [
+                f"{SIGNAL_SOURCE}:{s.id}"
+                for s, m in rows
+                if not m.open and str(s.subject_ref or "").strip().lower() in failing
+            ],
+        )
+        for signal, member in rows:
+            name = str(signal.subject_ref or "").strip().lower()
+            if name not in failing:
+                continue
+            evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+            refreshed = control_device_facts(evidence, details.get(name), now=now)
+            if refreshed != evidence:
+                signal.evidence = refreshed
+            if member.open or f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
+                continue
+            member.open = True
+            changed += 1
+            reason = f"{CONTROL_MEMBER_FAILING_AGAIN}: {source_members.SOURCE_LABEL} read at {read_at} lists {signal.subject_ref} for {control}"
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        if changed:
+            logger.info(
+                "CTEM case %s: %s member(s) reconciled with the control read of %s (#5987)", case.id, changed, control
+            )
+        return changed
+    except Exception:
+        logger.warning("CTEM case %s: control members not reconciled (#5987)", case.id, exc_info=True)
+        return 0
+
+
 #: #5584 reopen 4: the ``from_value`` of the one note a control case keeps about its source read.
 SOURCE_READ_NOTE = "control source read"
 

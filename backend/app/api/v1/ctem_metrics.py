@@ -1635,6 +1635,47 @@ def _run_degraded_unassessed(run: Any, parsed: dict[str, Any]) -> bool:
     return str(parsed.get("score_read") or "").strip().lower() == "unknown"
 
 
+#: The products a briefing's ``coverage`` names, as the run's auth failures name them.
+_BRIEFING_PRODUCTS = ("opencti", "openaev")
+
+
+def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
+    """Mark a product partially covered when the run hit a 401 / 403 on it (#5962).
+
+    The briefing runs under the member's own module account: a refused call
+    means part of that product was not read. When the model left the product
+    out of ``coverage.unread``, an entry is added from the run's
+    ``integration_auth_failures``, so the briefing never claims full coverage
+    of a product it could only partly read. A result without a ``coverage``
+    object (a stage assessment) is returned unchanged.
+    """
+    coverage = parsed.get("coverage")
+    failures = getattr(run, "integration_auth_failures", None) or []
+    if not isinstance(coverage, dict) or not failures:
+        return parsed
+    unread = coverage.get("unread")
+    unread = list(unread) if isinstance(unread, list) else []
+    listed = {str(u.get("product") or "").lower() for u in unread if isinstance(u, dict)}
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+        product = str(failure.get("integration") or "").lower()
+        if product not in _BRIEFING_PRODUCTS or product in listed:
+            continue
+        tools = [t for t in failure.get("tools") or [] if t] or [failure.get("first_tool") or "a read"]
+        status = str(failure.get("status") or "")
+        reason = (
+            "this account was refused (401): its credential was rejected"
+            if status == "401"
+            else "this account is not allowed to make this call (403)"
+        )
+        unread.append({"product": product, "source": ", ".join(str(t) for t in tools), "reason": reason})
+        listed.add(product)
+    coverage["unread"] = unread
+    coverage["partial"] = sorted(p for p in listed if p in _BRIEFING_PRODUCTS)
+    return parsed
+
+
 def refresh_failed_hint(skipped: list[tuple[Any, dict[str, Any]]]) -> dict[str, Any] | None:
     """Why the newest refresh did not replace the artifact shown, from the runs
     :func:`_recent_vertical_artifacts` passed over; ``None`` when none was (#5518)."""
@@ -1705,6 +1746,7 @@ async def _recent_vertical_artifacts(
         parsed = _parse_briefing(r.result_summary)
         if not parsed:
             continue
+        parsed = _apply_auth_coverage(r, parsed)
         rv = parsed.get("vertical")
         if rv:
             if normalize_vertical(rv) == vertical:

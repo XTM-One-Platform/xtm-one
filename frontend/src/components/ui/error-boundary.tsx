@@ -35,12 +35,18 @@ interface ErrorBoundaryState {
   prevResetKey?: string | number;
 }
 
-/** True when the error indicates the backend / network is unreachable. */
+/**
+ * True when the error indicates the backend / network is unreachable.
+ * A TypeError alone is not one: a render bug (`Cannot read properties of
+ * undefined`) is a TypeError too, and must read as a page error, never as
+ * "Cannot connect to the server" (#5983). Only the messages a failed request
+ * carries count (Chrome "Failed to fetch", Firefox "NetworkError ...",
+ * Safari "Load failed").
+ */
 function isConnectionError(error: Error | null): boolean {
   if (!error) return false;
   if (error instanceof BackendUnavailableError) return true; // explicit backend-down signal
-  if (error instanceof TypeError) return true; // Failed to fetch, NetworkError
-  return /fetch|network|ECONNREFUSED/i.test(error.message);
+  return /fetch|network|ECONNREFUSED|load failed/i.test(error.message);
 }
 
 /**

@@ -59,6 +59,10 @@ APPROVED_INJECTS_KEY = "approved_inject_ids"
 #: The payload key of a validation gate recording the activation of every inject of its scenario when it was filed
 #: (#5482): an inject filed disabled and found enabled at the launch was enabled out of band and is left disabled.
 FILED_ACTIVATIONS_KEY = "filed_inject_activations"
+#: The payload key of a validation gate recording, for every inject of its scenario disabled for safety when it
+#: was filed, the payload it carried then (#6026): ``{inject id: {contract, content}}``. A launch never enables
+#: such an inject while its payload is unchanged: a cleanup command added alone does not make it safe.
+SAFETY_FINGERPRINTS_KEY = "safety_disabled_fingerprints"
 #: The payload key of a validation gate naming the OpenAEV scenario it re-tests (#5639): on a merged case the newest
 #: ``scenario`` event may belong to another threat, so the card, its links and its healthcheck read this one.
 SCENARIO_ID_KEY = "validation_scenario_id"
@@ -881,31 +885,60 @@ def _unsafe_phrase(steps: list[dict[str, str]], named: int = _LINE_UNSAFE) -> st
     return f"{_unsafe_head(steps)} ({listed})"
 
 
-def completion_option(found: Mapping[str, Any] | None) -> dict[str, str]:
-    """The stock completion, scoped to the techniques of *found* that have no payload (pure, #5093).
-
-    When techniques are disabled for safety, the completion names the ones to build and the disabled injects
-    to give a cleanup command; it never builds new payloads for them. Otherwise the stock option as is.
-    """
-    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
-
-    stock = NOT_PLAYABLE_OPTIONS[0]
-    gap = untested(found) if found else None
-    if not gap or not gap["disabled"]:
-        return dict(stock)
-    missing = _ids_text(list((found or {}).get("missing_ids") or []), gap["emulable"])
-    disabled = _ids_text(list((found or {}).get("disabled_ids") or []), gap["disabled"])
+def _completion_parts(found: Mapping[str, Any], gap: Mapping[str, Any]) -> tuple[str, str]:
+    """``(build, disabled)``: what a scoped completion builds and the disabled ids it names (pure, #5093)."""
+    missing = _ids_text(list(found.get("missing_ids") or []), gap["emulable"])
+    disabled = _ids_text(list(found.get("disabled_ids") or []), gap["disabled"])
     build = (
         f"builds payloads for the {gap['emulable']} techniques that have none" + (f" ({missing})" if missing else "")
         if gap["emulable"]
         else "builds no new payload"
     )
+    return build, disabled
+
+
+def completion_option(found: Mapping[str, Any] | None) -> dict[str, str]:
+    """The stock completion, scoped to the techniques of *found* that have no payload (pure, #5093, #6026).
+
+    When techniques are disabled for safety, the completion builds the missing ones and rebuilds each disabled
+    technique as a new safe-by-design payload; the disabled inject itself stays disabled, and without a rebuild
+    the technique is kept disabled and not tested. It never re-enables a disabled inject with a cleanup command
+    added (#6026: a cleanup cannot undo exposed credentials or a fetched binary). Otherwise the stock option as is.
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    stock = NOT_PLAYABLE_OPTIONS[0]
+    gap = untested(found) if found else None
+    if not found or not gap or not gap["disabled"]:
+        return dict(stock)
+    build, disabled = _completion_parts(found, gap)
+    named = f" ({disabled})" if disabled else ""
+    effect = (
+        f"The OpenAEV Payload Creator {build}, and rebuilds the {gap['disabled']} techniques disabled for safety"
+        f"{named} as new safe-by-design payloads (rebuilt as safe payloads); their injects stay disabled and one "
+        "not rebuilt is kept disabled, not tested. A new validation gate follows."
+    )
+    return {**stock, "effect": fit(effect, MAX_EFFECT_CHARS)}
+
+
+def _legacy_completion_effect(found: Mapping[str, Any] | None) -> str | None:
+    """The completion effect a card filed before #6026 carries, so a later pass never keeps it (pure).
+
+    That text re-enabled the disabled injects with a cleanup command added; it is recognised as the platform's
+    own stock option and replaced by :func:`completion_option`, never kept as an agent option.
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    gap = untested(found) if found else None
+    if not found or not gap or not gap["disabled"]:
+        return None
+    build, disabled = _completion_parts(found, gap)
     effect = (
         f"The OpenAEV Payload Creator {build}, and adds a cleanup command to the {gap['disabled']} injects "
         f"disabled for safety" + (f" ({disabled})" if disabled else "") + ", re-enabled once the healthcheck "
         "passes, never rebuilding their payloads; a new validation gate follows with the completed scenario."
     )
-    return {**stock, "effect": fit(effect, MAX_EFFECT_CHARS)}
+    return fit(effect, MAX_EFFECT_CHARS)
 
 
 def _incompatible_groups(found: Mapping[str, Any], ids: list[str]) -> list[tuple[str, list[str]]]:
@@ -1551,6 +1584,7 @@ def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapp
     would run are named: a step disabled for safety in the scenario is left out, and with none left the option
     is unchanged (#5162).
     """
+    option = _guard_reenable(option, source, found)
     steps = runnable_unsafe_steps(found)
     if not steps or not _runs(source):
         return option
@@ -1558,6 +1592,37 @@ def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapp
     if not effect.startswith(f"Confirm: {_unsafe_head(steps)}"):
         effect = _guarded_effect(steps, effect)
     return {**option, "effect": effect, "confirm": True}
+
+
+#: An option that enables an inject again in any wording (#6026): "re-enable", "enabled again", "turn back on".
+_REENABLES = re.compile(
+    r"\bre-?enabl\w*|\benabl\w*\s+(?:\w+\s+){0,3}again\b|\bturn\w*\s+(?:\w+\s+){0,3}back\s+on\b", re.I
+)
+#: The first words of the warning an option re-enabling injects disabled for safety leads with (#6026).
+REENABLE_LEAD = "Confirm: re-enables injects disabled for safety"
+#: A re-enable a negation turns off: "never re-enabled", "not enabled again", "without re-enabling".
+_NEGATED_REENABLE = re.compile(r"\b(?:never|not|no|without|nor)\s+(?:be\s+|being\s+)?(?:re-?enabl\w*|enabl\w*)", re.I)
+
+
+def _guard_reenable(option: dict[str, Any], source: Mapping[str, Any], found: Mapping[str, Any]) -> dict[str, Any]:
+    """*option* naming the injects disabled for safety with their reason and asking a confirmation when it
+    enables them again (pure, #6026, like the unsafe-step guard of #5091).
+
+    A disabled-for-safety inject is never made safe by a cleanup command added alone: an option that still
+    re-enables one says which and why it was disabled, then the person confirms it.
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    gap = untested(found) if found else None
+    text = f"{source.get('label') or ''} {source.get('effect') or ''}"
+    if not gap or not gap["disabled"] or not _REENABLES.search(_NEGATED_REENABLE.sub(" ", text)):
+        return option
+    effect = str(option.get("effect") or "").strip()
+    if effect.startswith(REENABLE_LEAD):
+        return {**option, "confirm": True}
+    named = "; ".join(_disabled_parts(found, gap["disabled"], list(found.get("disabled_ids") or [])))
+    lead = f"{REENABLE_LEAD}, a cleanup command does not make them safe ({named})."
+    return {**option, "effect": fit(f"{lead} {effect}", MAX_EFFECT_CHARS), "confirm": True}
 
 
 def _closing_tails(effect: str) -> list[str]:
@@ -1685,9 +1750,13 @@ def _completion_effects(scenario: Mapping[str, Any] | None) -> set[tuple[str, st
     from app.services.decision_ask import MAX_EFFECT_CHARS, fit
 
     option = completion_option(scenario)
-    return {
-        (option["label"], option["effect"]),
-        (option["label"], fit(option["effect"].rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)),
+    effects = [option["effect"]]
+    legacy = _legacy_completion_effect(scenario)
+    if legacy:
+        # #6026: the re-enabling text an older pass wrote is the platform's, never the agent's.
+        effects.append(legacy)
+    return {(option["label"], e) for e in effects} | {
+        (option["label"], fit(e.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)) for e in effects
     }
 
 
@@ -2023,6 +2092,130 @@ def _with_other_scenario(
     return lead_full_context(dict(ask), other_scenario_line(found, latest), rest, _MAX_CONTEXT_CHARS)
 
 
+def inject_fingerprint(row: object) -> dict[str, str | None]:
+    """``{contract, content}``: the payload an inject runs, for the safety guard of #6026 (pure).
+
+    *contract* is its injector contract id (the payload id); *content* a hash of ``inject_content`` when the
+    row carries it, else ``None``. A rebuilt payload is a new contract; a cleanup command added to the same
+    payload keeps both.
+    """
+    import hashlib
+    import json
+
+    if not isinstance(row, Mapping):
+        return {"contract": None, "content": None}
+    raw = row.get("inject_injector_contract")
+    contract = raw.get("injector_contract_id") if isinstance(raw, Mapping) else raw
+    content = None
+    if "inject_content" in row:
+        dumped = json.dumps(row.get("inject_content"), sort_keys=True, default=str)
+        content = hashlib.sha256(dumped.encode()).hexdigest()
+    return {"contract": str(contract) if contract else None, "content": content}
+
+
+def same_payload(filed: object, row: object) -> bool:
+    """Whether *row* still runs the payload a :data:`SAFETY_FINGERPRINTS_KEY` entry *filed* recorded (pure, #6026).
+
+    Same contract, and same content when both sides carry a content hash. An entry without a contract
+    matches nothing.
+    """
+    if not isinstance(filed, Mapping) or not filed.get("contract"):
+        return False
+    now = inject_fingerprint(row)
+    if now["contract"] != filed.get("contract"):
+        return False
+    return filed.get("content") is None or now["content"] is None or now["content"] == filed.get("content")
+
+
+def safety_fingerprints_of(payload: object) -> dict[str, dict[str, Any]] | None:
+    """``{inject id: {contract, content, reason}}`` a validation gate's *payload* recorded (pure, #6026)."""
+    raw = payload.get(SAFETY_FINGERPRINTS_KEY) if isinstance(payload, Mapping) else None
+    if not isinstance(raw, Mapping):
+        return None
+    out = {
+        str(k).strip(): dict(v)
+        for k, v in raw.items()
+        if isinstance(k, str) and k.strip() and isinstance(v, Mapping) and v.get("contract")
+    }
+    return out or None
+
+
+def safety_disabled_fingerprints(rows: object, found: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The :data:`SAFETY_FINGERPRINTS_KEY` entries of the disabled injects of *rows* (pure, #6026).
+
+    An inject counts as disabled for safety when it is disabled and runs a technique *found* records under
+    ``disabled_techniques``; each entry carries the recorded reason when one names the technique.
+    """
+    from app.integrations.providers.openaev._common import inject_technique_ids
+
+    disabled = {str(t).upper() for t in (found or {}).get("disabled_ids") or []}
+    items = rows.get("content") if isinstance(rows, Mapping) else rows
+    if not disabled or not isinstance(items, list):
+        return {}
+    reasons: dict[str, str] = {}
+    shared: str | None = None
+    for group in (found or {}).get("disabled_reasons") or []:
+        why = _plain(group.get("reason")) if isinstance(group, Mapping) else None
+        if not why:
+            continue
+        ids = [str(t).upper() for t in group.get("ids") or []]
+        if not ids:
+            shared = shared or why
+        for technique in ids:
+            reasons.setdefault(technique, why)
+    out: dict[str, dict[str, Any]] = {}
+    for row in items:
+        if not isinstance(row, Mapping) or not row.get("inject_id") or row.get("inject_enabled") is not False:
+            continue
+        techniques = [t.upper() for t in inject_technique_ids(dict(row)) if t.upper() in disabled]
+        fingerprint = inject_fingerprint(row)
+        if not techniques or not fingerprint["contract"]:
+            continue
+        why = next((reasons[t] for t in techniques if t in reasons), shared)
+        out[str(row["inject_id"])] = {**fingerprint, "techniques": techniques, "reason": why}
+    return out
+
+
+def carried_safety_fingerprints(
+    earlier: Mapping[str, Any] | None, fresh: Mapping[str, Any] | None
+) -> dict[str, dict[str, Any]]:
+    """The :data:`SAFETY_FINGERPRINTS_KEY` entries a gate filed again records (pure, #6026).
+
+    An inject an earlier gate of the case fingerprinted keeps that entry: the payload judged unsafe is the
+    one a launch compares with, so a rebuilt payload (new contract) runs. Only an inject no earlier gate
+    recorded takes its *fresh* entry.
+    """
+    out = {str(k): dict(v) for k, v in (fresh or {}).items() if isinstance(v, Mapping)}
+    out.update({str(k): dict(v) for k, v in (earlier or {}).items() if isinstance(v, Mapping)})
+    return out
+
+
+async def _earlier_safety_fingerprints(db: AsyncSession, case_id: object) -> dict[str, dict[str, Any]] | None:
+    """The :data:`SAFETY_FINGERPRINTS_KEY` entries of the newest validation gate filed for *case_id* (#6026).
+
+    ``None`` when no gate recorded any or the database cannot be read; never raises.
+    """
+    from sqlalchemy import select
+
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+
+    keys = [prefix + str(case_id) for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    try:
+        found = (
+            await db.execute(
+                select(WorkItem.payload)
+                .where(WorkItem.correlation_key.in_(keys))
+                .order_by(WorkItem.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    except Exception:
+        logger.info("CTEM validation: earlier safety fingerprints of case %s not read", case_id, exc_info=True)
+        return None
+    return safety_fingerprints_of(found)
+
+
 def activations_of(rows: object) -> dict[str, bool]:
     """``{inject id: enabled}`` of a GET /api/scenarios/{id}/injects answer, list or page (pure, #5482)."""
     items = rows.get("content") if isinstance(rows, Mapping) else rows
@@ -2078,11 +2271,18 @@ async def with_filed_activations(
         )
         if err or resp is None or not resp.content:
             return payload
-        activations = activations_of(resp.json())
+        rows = resp.json()
+        activations = activations_of(rows)
+        # #6026: the payload each inject disabled for safety carries now; a launch never enables it unchanged.
+        safety = safety_disabled_fingerprints(rows, found)
     except Exception:  # the gate is filed whatever OpenAEV answers
         logger.info("CTEM validation: activations of case %s not recorded at filing", case_id, exc_info=True)
         return payload
-    return {**given, FILED_ACTIVATIONS_KEY: activations} if activations else payload
+    # A gate filed again after a rebuild keeps the payload judged unsafe, never the rebuilt one (#6026).
+    safety = carried_safety_fingerprints(await _earlier_safety_fingerprints(db, case_id), safety)
+    if not activations:
+        return payload
+    return {**given, FILED_ACTIVATIONS_KEY: activations, **({SAFETY_FINGERPRINTS_KEY: safety} if safety else {})}
 
 
 def has_lead(context: str, lead: str) -> bool:
@@ -2184,6 +2384,39 @@ def complete_ask(
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out
+
+
+#: The lead of a validation card whose case deployed two overlapping detection changes (#6043).
+OVERLAP_LEAD = "Overlap:"
+
+
+async def with_overlap_lead(db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None) -> Any:
+    """*ask* of a validation gate led by the case's overlapping detection changes (#6043), else as given.
+
+    Two deployed changes on one technique and scope are a duplicate to remove, never new coverage:
+    the card says so first, so nobody plans the newer one as a test of its own. Never raises.
+    """
+    if not ask:
+        return ask
+    from app.services import ctem_control_measurement as measurement
+
+    case_id = measurement.case_id_of(correlation_key)
+    if case_id is None or OVERLAP_LEAD in str(ask.get("context") or ""):
+        return ask
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_cases_view import overlap_sentence
+
+    try:
+        events = (await store.events_of(db, [case_id])).get(case_id, [])
+    except Exception:  # the card is written whatever the case answers
+        logger.info("CTEM validation overlap unavailable for %s", case_id, exc_info=True)
+        return ask
+    line = overlap_sentence(events)
+    if not line:
+        return ask
+    from app.services.decision_ask import full_context, lead_full_context
+
+    return lead_full_context(dict(ask), line, full_context(ask), _MAX_CONTEXT_CHARS)
 
 
 async def complete_gate_ask(

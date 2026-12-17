@@ -24,6 +24,13 @@ owner never bounces a card between inboxes.
 
 The pure functions decide; :func:`route_decision` reads the facts and answers the
 ``recipient`` text ``create_work_item`` takes.
+
+Every case gate follows the route (#6033), not only the remediation card the platform files: a
+``needs_human`` item keyed by one of :data:`CASE_GATE_PREFIXES` and a case id waits for the case's
+route whatever recipient the agent named (:func:`gate_route`, read by ``create_work_item`` and
+``update_work_item``); a person the agent named is kept on the card as context. An owner change
+re-addresses every open case gate of the case, and a boot repair (``ctem_case_gate_route_repair``)
+moves the gates filed before the fix.
 """
 
 from __future__ import annotations
@@ -51,6 +58,23 @@ VIA_OWNING_GROUP_DECIDERS = "owning_group_deciders"
 VIA_FALLBACK = "decision_fallback"
 VIA_OPERATORS = "ctem_operators"
 VIA_NONE = "none"
+
+#: The gate keys of a case decision, each followed by the case id (#6033): the shared gates of both loops
+#: (``builtin_agents.CTEM_SHARED_GATE_PREFIXES``) and each loop's own (``CTEM_F1_GATE_PREFIXES``,
+#: ``CTEM_F2_GATE_PREFIXES``). A key whose tail is not a case id (a launch keyed by its scenario) routes nothing.
+CASE_GATE_PREFIXES: tuple[str, ...] = (
+    "ctem:scoping-not-relevant:",
+    "ctem:review:",
+    "ctem:validation:",
+    "ctem:remediation:",
+    "ctem:production-change:",
+    "ctem:accept-risk:",
+    "ctem:close-without-retest:",
+    "ctem:f1:launch:",
+    "ctem:f1:case-mobilize:",
+    "ctem:f2:validate:",
+    "ctem:f2:mobilize:",
+)
 
 
 @dataclass(frozen=True)
@@ -207,6 +231,50 @@ async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallb
 MOVED_AT_KEY = "decision_routed_at"
 
 
+def gate_case_id(correlation_key: object) -> uuid.UUID | None:
+    """The case id of a case gate key (one of :data:`CASE_GATE_PREFIXES`, then a case id), else ``None`` (pure)."""
+    key = str(correlation_key or "").strip()
+    for prefix in CASE_GATE_PREFIXES:
+        if key.startswith(prefix):
+            try:
+                return uuid.UUID(key[len(prefix) :].strip())
+            except ValueError:
+                return None
+    return None
+
+
+def routed_note(route: DecisionRoute, named: str | None = None) -> str:
+    """The note of a case gate the route addressed (pure): who it waits for and why, and who the agent named."""
+    line = f"Decision routed to the case owner: {route.recipient} ({route.via}, #5151)."
+    if named and named.strip():
+        line += f" Named by the agent: {named.strip()} (context only, #6033)."
+    return line
+
+
+async def gate_route(db: Any, correlation_key: object) -> DecisionRoute | None:
+    """The route a case gate keyed *correlation_key* waits for (#6033); ``None`` for any other key.
+
+    ``None`` too when the case is not found or its route names nobody: the write keeps the recipient it
+    resolved. A failed read is logged and answers ``None`` (in a savepoint, so the caller's transaction
+    stays usable): routing never fails a gate.
+    """
+    case_id = gate_case_id(correlation_key)
+    if case_id is None:
+        return None
+    try:
+        from app.models.ctem_case import CtemCase
+
+        async with db.begin_nested():
+            case = await db.get(CtemCase, case_id)
+    except Exception:
+        logger.info("CTEM gate route: case %s unreadable", case_id, exc_info=True)
+        return None
+    if case is None:
+        return None
+    route = await route_decision(db, case)
+    return route if route.recipient else None
+
+
 def card_target(route: DecisionRoute) -> tuple[uuid.UUID | None, list[str] | None]:
     """``(waits_for_user_id, waits_for_group_ids)`` of a card sent along *route* (pure)."""
     if route.group_ids:
@@ -255,7 +323,8 @@ async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
             await db.execute(
                 select(WorkItem)
                 .where(
-                    WorkItem.correlation_key == f"ctem:remediation:{case.id}",
+                    # Every gate of the case, not only the remediation card (#6033).
+                    WorkItem.correlation_key.in_([f"{prefix}{case.id}" for prefix in CASE_GATE_PREFIXES]),
                     WorkItem.needs_human.is_(True),
                     WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
                 )

@@ -21,6 +21,15 @@ case is joined or opened:
   already uses) and the accepted case records the sighting in its history (a ``signal`` event, no
   state change, no member added). An acceptance past its ``accepted_until`` holds nothing.
 
+#5971: a case accepted as a risk for its whole set of devices holds a CVE or fix key
+(``patch:vulnerability/<cve>``), never a ``patch:asset/<device>`` key, so the device read above never
+finds it and every late signal of one of its member devices opened a twin case on the same key. When
+the device read holds nothing, :func:`hold_on_accepted` also reads the valid accepted cases holding the
+signal's fix key (:func:`accepted_cases_of_key`) and holds the signal the same way when its subject is
+already a member and it brings no new fact (:func:`app.services.ctem_decided_hold.new_decision_fact`:
+KEV, PIR, proof of exploitation, a CVSS or EPSS rise, a fixed version no member recorded). A subject
+that is not a member, an expired acceptance or a new fact goes on as before.
+
 The caller commits.
 """
 
@@ -31,7 +40,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String, cast, select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -41,6 +50,11 @@ ACCEPTED_RISK_CODE = "accepted_risk"
 #: The note the accepted case's history gets for each held sighting.
 SIGHTING_NOTE = (
     "signal on a device accepted as a risk for this CVE or fix: case kept accepted, no other case joined (#5935)"
+)
+#: The note the accepted case's history gets for a member's signal held on its fix key.
+MEMBER_SIGHTING_NOTE = (
+    "signal on a member of a case accepted as a risk for this key, no new fact: case kept accepted, "
+    "no other case opened (#5971)"
 )
 #: How many accepted cases of one device are read; a device rarely holds more than a few.
 _READ_LIMIT = 20
@@ -140,6 +154,36 @@ async def accepted_cases_of_device(
     return [c for c in rows if key in (getattr(c, "keys", None) or []) and is_valid_acceptance(c, now)]
 
 
+async def accepted_cases_of_key(
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, keys: tuple[str, ...], now: datetime
+) -> list[Any]:
+    """The accepted-risk cases joinable through one of *keys* whose acceptance is still valid, oldest first (#5971)."""
+    from app.models.ctem_case import CtemCase
+    from app.services.ctem_case_loop import join_keys
+
+    wanted = [k for k in dict.fromkeys(keys) if k]
+    if not wanted:
+        return []
+    rows = (
+        await db.execute(
+            select(CtemCase)
+            .where(
+                CtemCase.organization_id == organization_id,
+                CtemCase.vertical == vertical,
+                CtemCase.state == "accepted_risk",
+                CtemCase.demo.is_(False),
+                CtemCase.accepted_until > now,
+                or_(*(cast(CtemCase.keys, String).contains(f'"{k}"', autoescape=True) for k in wanted)),
+            )
+            .order_by(CtemCase.state_since.asc())
+            .limit(_READ_LIMIT)
+        )
+    ).scalars()
+    # Read again in Python: a key is matched whole, through the keys a signal may join, and the
+    # acceptance is checked as the rule reads it.
+    return [c for c in rows if any(k in wanted for k in join_keys(c)) and is_valid_acceptance(c, now)]
+
+
 async def owner_name(db: AsyncSession, case: Any) -> str:
     """The name of the person or team owning *case*, ``""`` when neither is readable."""
     from app.models.group import Group
@@ -160,13 +204,22 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
     """Keep a device signal off every case while its device is accepted for that CVE or fix (#5935).
 
     Answers the accepted case the sighting was recorded on, else ``None`` (the signal goes on as
-    before). Reads only for a patch signal on a device. The caller holds the key lock and commits.
+    before). Reads only for a patch signal: first the device's own accepted cases (#5935), then the
+    accepted cases of the signal's fix key its subject is a member of (#5971). The caller holds the key
+    lock and commits.
     """
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
-
     if getattr(fix, "kind", None) != "patch":
         return None
+    held = await _hold_on_device(db, signal, fix, vertical=vertical, now=now)
+    if held is not None:
+        return held
+    return await hold_on_member(db, signal, fix, vertical=vertical, now=now)
+
+
+async def _hold_on_device(db: AsyncSession, signal: Any, fix: Any, *, vertical: str, now: datetime) -> Any:
+    """The #5935 read: the per-device accepted cases (``patch:asset/<device>``) sharing the signal's CVE or fix."""
+    from app.services import ctem_case_loop as loop
+
     key = device_key(signal)
     if not key:
         return None
@@ -187,6 +240,48 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
     if matched is None:
         return None
     case, shared = matched
+    await _hold(db, signal, case, now=now, why=f"device accepted as a risk on case {case.id} for the same {shared}")
+    logger.info("CTEM #5935: signal %s held on accepted case %s (%s)", signal.id, case.id, shared)
+    return case
+
+
+async def hold_on_member(db: AsyncSession, signal: Any, fix: Any, *, vertical: str, now: datetime) -> Any:
+    """Keep a member's signal with no new fact off a twin case of a key accepted as a risk (#5971).
+
+    Reads the valid accepted cases holding the signal's fix key (``fix.key``, its canonical spelling,
+    ``fix.aliases``); the first one the signal's subject is a member of and brings nothing new to
+    records the sighting and is answered, else ``None``. The caller holds the key lock and commits.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_decided_hold import decided_members, new_decision_fact
+
+    key = str(getattr(fix, "key", "") or "")
+    keys = (key, loop.canonical_key(key), *(getattr(fix, "aliases", ()) or ()))
+    for case in await accepted_cases_of_key(db, signal.organization_id, vertical, keys, now):
+        why = new_decision_fact(signal, await decided_members(db, case))
+        if why:
+            logger.info("CTEM #5971: signal %s not held on accepted case %s (%s)", signal.id, case.id, why)
+            continue
+        await _hold(
+            db,
+            signal,
+            case,
+            now=now,
+            why=f"member of case {case.id} accepted as a risk for this key, no new fact",
+            note=MEMBER_SIGHTING_NOTE,
+        )
+        logger.info("CTEM #5971: signal %s held on accepted case %s (member, no new fact)", signal.id, case.id)
+        return case
+    return None
+
+
+async def _hold(
+    db: AsyncSession, signal: Any, case: Any, *, now: datetime, why: str, note: str = SIGHTING_NOTE
+) -> None:
+    """Put *signal* on the watchlist on the acceptance of *case* and record the sighting there (no state change)."""
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
     until = _aware(case.accepted_until)
     until_day = until.date().isoformat() if until else ""
     owner = await owner_name(db, case)
@@ -196,9 +291,7 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
         **decision,
         "outcome": "watchlist",
         "state": "watchlist",
-        "reason": f"device accepted as a risk on case {case.id} for the same {shared} until {until_day}"[
-            : loop.COLUMN_MAX
-        ],
+        "reason": f"{why} until {until_day}"[: loop.COLUMN_MAX],
         "reason_code": ACCEPTED_RISK_CODE,
         "reason_params": {"owner": owner, "until": until_day, "case_id": str(case.id)},
     }
@@ -210,21 +303,22 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
-            reason=SIGHTING_NOTE,
+            reason=note,
         )
     )
-    logger.info("CTEM #5935: signal %s held on accepted case %s (%s)", signal.id, case.id, shared)
-    return case
 
 
 __all__ = [
     "ACCEPTED_RISK_CODE",
+    "MEMBER_SIGHTING_NOTE",
     "SIGHTING_NOTE",
     "accepted_cases_of_device",
+    "accepted_cases_of_key",
     "accepted_overlap",
     "case_sides",
     "device_key",
     "hold_on_accepted",
+    "hold_on_member",
     "is_valid_acceptance",
     "owner_name",
     "signal_sides",

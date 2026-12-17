@@ -38,7 +38,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -116,6 +116,9 @@ class ExposureFinding(Base):
     #: #5245: what the finding is, its asset aside (``services/exposure_findings.main_value``), written with the
     #: row: the Finding column of every findings table sorts and searches on it.
     main_value: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    #: #5951: what the finding is, in its source's words (a rule's, an advisory's or a CVE's description); null:
+    #: the source gave none. Pushed to OpenCRQ when its manifest takes ``description``.
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_link: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     #: The finding's id at its source (the reader's ``external_id``).
     external_id: Mapped[str | None] = mapped_column(String(300), nullable=True)

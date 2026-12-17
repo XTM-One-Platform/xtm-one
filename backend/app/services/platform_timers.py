@@ -25,7 +25,17 @@ Rules:
 
 * **One armed timer per (agent, correlation key).** Arming the same key again
   replaces the earlier timer (state ``replaced``), in one transaction under
-  the partial unique index ``uq_platform_timers_armed_key``.
+  the partial unique index ``uq_platform_timers_armed_key``; the answer carries
+  the replaced timer (its due time, payload and arming run). ``if_absent``
+  refuses instead, showing the armed timer, so a caller can merge rather than
+  overwrite.
+* **One scope for the three tools (#5995).** The keys of an agent are one
+  namespace, the one the unique index enforces: ``arm_timer`` (its replace
+  lookup), ``cancel_timer`` and ``list_timers`` read an agent's timers by
+  agent, whatever person the arming run acted for, so a run always sees, and
+  may cancel, the timer its arm would replace. The person a timer runs for
+  still decides who hears it at due time (below). Only ``list_timers`` called
+  without an agent reads by person.
 * **Unless.** A timer armed with ``unless_work_item_id`` is skipped, never
   fired, when that work item is done or cancelled by its due time; with
   ``unless_shared_state_key``, when that shared-state entry is resolved. Both
@@ -108,6 +118,18 @@ class TimerError(ValueError):
     """A timer request refused, with the words the caller is told."""
 
 
+class TimerExistsError(TimerError):
+    """``arm_timer(if_absent=True)`` refused: *existing* is the armed timer of the key."""
+
+    def __init__(self, existing: dict[str, Any]):
+        self.existing = existing
+        super().__init__(
+            f"timer `{existing['correlation_key']}` is already armed, due {existing['due_at']} "
+            f"(armed by run {existing.get('run_id') or 'unknown'}, payload "
+            f"{json.dumps(existing.get('payload') or {}, default=str)}): if_absent keeps it."
+        )
+
+
 def parse_due(value: Any, *, now: datetime | None = None) -> datetime:
     """``due_at`` as an aware UTC instant: ISO 8601 with its offset, ahead, within the horizon."""
     text = str(value or "").strip()
@@ -185,9 +207,15 @@ async def arm_timer(
     unless_work_item_id: str | None = None,
     unless_shared_state_key: str | None = None,
     run_id: str | uuid.UUID | None = None,
+    if_absent: bool = False,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Arm (or re-arm) the timer *correlation_key* of *agent_id*; (timer, replaced timer or None)."""
+    """Arm (or re-arm) the timer *correlation_key* of *agent_id*; (timer, replaced timer or None).
+
+    The armed timer of the key is looked up by agent, whatever person armed it
+    (the unique index's scope). *if_absent*: raise :class:`TimerExistsError`
+    with that timer instead of replacing it.
+    """
     from app.core.database import async_session
 
     uid, aid = safe_uuid(user_id), safe_uuid(agent_id)
@@ -218,6 +246,10 @@ async def arm_timer(
             )
         ).scalar_one_or_none()
         replaced = None
+        if previous is not None and if_absent:
+            existing = serialize_timer(previous)
+            await db.rollback()
+            raise TimerExistsError(existing)
         if previous is not None:
             previous.state = TIMER_REPLACED
             previous.ended_at = now
@@ -262,13 +294,17 @@ async def arm_timer(
 async def cancel_timer(
     *, user_id: str, agent_id: str, correlation_key: str | None = None, timer_id: str | None = None
 ) -> dict[str, Any] | None:
-    """Cancel the armed timer named by key or id, of *agent_id* for *user_id*; ``None`` when there is none."""
+    """Cancel the armed timer of *agent_id* named by key or id; ``None`` when there is none.
+
+    Read by agent, whatever person armed it: the timer ``arm_timer`` would
+    replace is the one this cancels (#5995). *user_id* is the person acting.
+    """
     from app.core.database import async_session
 
     uid, aid = safe_uuid(user_id), safe_uuid(agent_id)
     if uid is None or aid is None:
         return None
-    clauses = [PlatformTimer.user_id == uid, PlatformTimer.agent_id == aid, PlatformTimer.state == TIMER_ARMED]
+    clauses = [PlatformTimer.agent_id == aid, PlatformTimer.state == TIMER_ARMED]
     if timer_id:
         tid = safe_uuid(timer_id)
         if tid is None:
@@ -300,7 +336,11 @@ async def list_timers(
     key_prefix: str | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """The timers of *user_id* (of one agent, or one run), soonest due first for the armed ones."""
+    """The timers of *agent_id* (or of one run of it), soonest due first for the armed ones.
+
+    With *agent_id*, every timer of that agent whatever person armed it, the
+    scope ``arm_timer`` replaces in (#5995); without, the timers of *user_id*.
+    """
     from app.core.database import async_session
 
     if state not in LIST_STATES:
@@ -308,12 +348,13 @@ async def list_timers(
     uid = safe_uuid(user_id)
     if uid is None:
         return []
-    query = select(PlatformTimer).where(PlatformTimer.user_id == uid)
     if agent_id:
         aid = safe_uuid(agent_id)
         if aid is None:
             return []
-        query = query.where(PlatformTimer.agent_id == aid)
+        query = select(PlatformTimer).where(PlatformTimer.agent_id == aid)
+    else:
+        query = select(PlatformTimer).where(PlatformTimer.user_id == uid)
     if run_id:
         rid = safe_uuid(run_id)
         if rid is None:
@@ -705,6 +746,7 @@ __all__ = [
     "TIMER_DUE_EVENT",
     "TIMER_STATES",
     "TimerError",
+    "TimerExistsError",
     "agent_names",
     "arm_timer",
     "cancel_timer",

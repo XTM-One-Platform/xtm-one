@@ -313,6 +313,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    an open `new`, `analyzing` or `waiting_decision` case whose every signal
    leaves on that recorded inference (a gate held by a person gets the close
    proposed instead), cancelling its pending decision.
+   **An agent's row with no version is a candidate** (#5986): a
+   `new_vulnerability` signal recorded through the signal tool
+   (`recorded_via: tool`) whose evidence names a host but states no version
+   fact (no `running_version`, `installed_version`, `fixes[].running_versions`
+   or read `version_basis`; a `fixed_version` alone says what fixes, not what
+   runs) goes `to_validate` with `version_not_verified` and
+   `reconcile.version_basis: none` unless a reached hop is `version_verified`
+   or a proving verdict holds: KEV never sets `proven` on it. A listener or API
+   row (a scanner, an EDR) keeps today's path. A vulnerability case
+   (`new_vulnerability`) whose criticality comes from an `inferred` primary
+   asset link with nothing proven is capped at P2
+   (`severity_capped_by: inferred_basis_unproven`); exposure paths keep the
+   table and the #4243 cap. The boot repair (version
+   `5986`) closes the open cases built only from such signals, as for #4876.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
    `not applicable` is written with `incomplete: true`, `lookup_attempts` (the

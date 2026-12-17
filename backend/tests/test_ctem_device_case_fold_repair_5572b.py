@@ -304,8 +304,9 @@ async def test_a_split_row_already_written_is_not_written_twice() -> None:
 
 def test_the_marker_is_a_new_version_so_deployments_that_ran_5572_run_again() -> None:
     # 5572c: past 5572 and 5606, so both deployments run the repair again.
-    assert repair.UPGRADE_REPAIR_VERSION == "5572d"
-    assert repair.UPGRADE_MARKER_KEY.endswith("5572d")
+    # #5987 bumped it again so the control cases are reconciled at the next boot.
+    assert repair.UPGRADE_REPAIR_VERSION == "5987"
+    assert repair.UPGRADE_MARKER_KEY.endswith("5987")
     for name in ("signals_repaired", "signals_split", "refolded", "same_fix_folded", "stale_cards"):
         assert name in repair.COUNTS
 
@@ -340,10 +341,12 @@ async def test_repair_vertical_runs_every_step_and_reports_the_counts(monkeypatc
     monkeypatch.setattr(repair, "fold_same_fix", step("same_fix", 1))
     monkeypatch.setattr(repair, "refresh_stale_cards", step("stale", 2))
     monkeypatch.setattr(repair, "note_accepted_devices", step("accepted", 1))
+    monkeypatch.setattr(repair, "reconcile_control_cases", step("controls", 1))
 
     out = await repair.repair_vertical(cast("Any", SimpleNamespace(flush=flush)), "cyber", now=NOW)
 
-    assert order == ["repoint", "signals", "merge", "refold", "same_fix", "stale", "accepted"]
+    assert order == ["repoint", "signals", "merge", "refold", "same_fix", "stale", "accepted", "controls"]
+    assert out["controls_reconciled"] == 1
     assert out["signals_repointed"] == 5
     assert {k: out[k] for k in ("signals_repaired", "signals_split", "merged", "refolded")} == {
         "signals_repaired": 3,

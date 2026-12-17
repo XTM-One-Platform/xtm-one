@@ -13,6 +13,7 @@ deletion by id and by filters, the files purged - is
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -41,7 +42,11 @@ def test_a_medium_is_used_when_any_video_names_it_through_the_asset_index() -> N
     sql = _sql(select(VideoClip.id).where(retention.named_by_a_video(VideoClip, "clip")))
     # Correlated to the row, the key grouped: ``?`` and ``||`` share a precedence in PostgreSQL.
     assert "WHERE EXISTS (SELECT video_projects.id FROM video_projects WHERE" in sql
-    assert "CAST(video_projects.asset_refs AS JSONB) ? (%(param_1)s || CAST(video_clips.id AS TEXT))" in sql
+    # SQLAlchemy 2.1 casts the bound key (``%(param_1)s::VARCHAR``); 2.0 did not.
+    assert re.search(
+        r"CAST\(video_projects\.asset_refs AS JSONB\) \? \(%\(param_1\)s(::VARCHAR)? \|\| CAST\(video_clips\.id AS TEXT\)\)",
+        sql,
+    )
     # Every video: no owner, sharing or visibility clause narrows it.
     assert "user_id" not in sql and "shared" not in sql
 

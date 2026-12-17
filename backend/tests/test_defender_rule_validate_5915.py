@@ -56,7 +56,8 @@ async def test_a_deprecated_category_without_technique_stays_applicable(monkeypa
     answer = await _create(executor, category="SuspiciousActivity", validate=True)
 
     assert answer.startswith("Applicable"), answer
-    assert all(c["method"] == "get" for c in graph.calls)
+    # Reads only: the rules list and the query compile in advanced hunting (#6047).
+    assert all(c["method"] == "get" or c["url"].endswith("/runHuntingQuery") for c in graph.calls)
 
 
 @pytest.mark.asyncio
@@ -98,7 +99,7 @@ async def test_validate_reads_every_page_of_rules(monkeypatch: pytest.MonkeyPatc
     answer = await _create(executor, alert_title="Template injection X", validate=True)
 
     assert "rule 91" in answer
-    assert len(graph.calls) == 2
+    assert len([c for c in graph.calls if c["method"] == "get"]) == 2
 
 
 @pytest.mark.asyncio

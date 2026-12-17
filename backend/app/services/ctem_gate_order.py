@@ -450,6 +450,8 @@ async def _open_detection_gap_cards(
 #: #5530: the key of the one production change decision of a detection rule. Keyed on the rule, never on
 #: the case, so the ``ctem:<x>:<case id>`` read misses it; the cases it serves are its ``payload.changes``.
 PRODUCTION_CHANGE_RULE_PREFIX = "ctem:production-change:rule:"
+#: #6052: the one production change decision of an endpoint prevention control, read the same way.
+PRODUCTION_CHANGE_CONTROL_PREFIX = "ctem:production-change:control:"
 
 
 def rule_change_cases(payload: object) -> set[str]:
@@ -476,10 +478,13 @@ async def _open_rule_change_cards(
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
 
+    prefixes = (PRODUCTION_CHANGE_RULE_PREFIX, PRODUCTION_CHANGE_CONTROL_PREFIX)
+    found: list[dict[str, Any]] = []
     try:
-        found = await work_item_service.list_work_items(
-            user_id=user_id, correlation_key_prefix=PRODUCTION_CHANGE_RULE_PREFIX, open_only=True, limit=200
-        )
+        for prefix in prefixes:
+            found += await work_item_service.list_work_items(
+                user_id=user_id, correlation_key_prefix=prefix, open_only=True, limit=200
+            )
     except Exception:
         logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
         return []
@@ -487,7 +492,7 @@ async def _open_rule_change_cards(
     for item in found:
         payload = item.get("payload")
         key = str(item.get("correlation_key") or "")
-        if not _asks(item, answered) or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
+        if not _asks(item, answered) or not key.startswith(prefixes):
             continue
         if case_id not in rule_change_cases(payload):
             continue
@@ -918,6 +923,112 @@ def unreadable_evidence(events: Iterable[Any]) -> dict[str, Any] | None:
     }
 
 
+#: #5986: the line a ``ctem.mobilize`` card on an unconfirmed exposure starts its context with.
+UNCONFIRMED_LEAD = "Exposure not confirmed"
+
+
+def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
+    """``{score, bar}`` when the case's newest scoping verdict is ``unproven`` and its newest relevance record is
+    below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given.
+    """
+    from app.services.ctem_case_loop import RELEVANCE_KIND, SCOPING_UNPROVEN, relevance_of, scoping_verdict
+    from app.services.ctem_settled_relevance import settled_score
+
+    def _at(row: Any) -> datetime:
+        return _utc(getattr(row, "at", None)) or datetime.min.replace(tzinfo=UTC)
+
+    rows = sorted(events, key=_at)
+    verdicts = [scoping_verdict(getattr(r, "reason", None)) for r in rows if getattr(r, "kind", None) == "note"]
+    verdicts = [v for v in verdicts if v]
+    if not verdicts or verdicts[-1] != SCOPING_UNPROVEN:
+        return None
+    records = [relevance_of(getattr(r, "evidence", None)) for r in rows if getattr(r, "kind", None) == RELEVANCE_KIND]
+    records = [r for r in records if r]
+    if not records:
+        return None
+    below, score, bar = settled_score(records[-1])
+    return {"score": score, "bar": bar} if below else None
+
+
+def unconfirmed_lead(found: Mapping[str, Any]) -> str:
+    """``Exposure not confirmed, relevance X/Y`` for :func:`unconfirmed_exposure`'s answer (#5986). Pure."""
+    return f"{UNCONFIRMED_LEAD}, relevance {found.get('score')}/{found.get('bar')}"
+
+
+def unconfirmed_reader_none_refusal(events: Iterable[Any]) -> str | None:
+    """Why an unreadable fact (``reader: none``) is refused on a below-bar case with unconfirmed exposure (#5986).
+
+    #4877 sends a fact no source reads to the ``ctem.mobilize`` gate; on a case whose scoping is ``unproven`` and
+    below the relevance bar that turns an unknown into a change request. The lightest step comes first. Pure.
+    """
+    found = unconfirmed_exposure(events)
+    if found is None:
+        return None
+    return (
+        f"{unconfirmed_lead(found)}: a fact no connected source reads is not sent to the ctem.mobilize gate on this "
+        "case. Take the lightest step: ask the owning team for the fact (reader person, a read-only request such as "
+        "'report the build'), or settle the case below the bar (watchlist or close not relevant) when no source can "
+        "ever read it. Nothing was written."
+    )
+
+
+_UNCONDITIONAL_CHANGE = re.compile(
+    r"^\s*(?:ask\s+\S+(?:\s+\S+){0,4}\s+to\s+)?(?:install|patch|upgrade|update|apply)\b", re.I
+)
+
+
+def unconfirmed_mobilize_refusal(correlation_key: object, ask: object, events: Iterable[Any]) -> str | None:
+    """Why a ``ctem.mobilize`` card on a below-bar case with unconfirmed exposure is refused (#5986), else ``None``.
+
+    Such a card is a conditional suggestion, never a change request: its context starts with
+    ``Exposure not confirmed, relevance X/Y``, its question says to act only if the read shows the asset affected
+    (``only if``), and it never opens on an install, patch, upgrade or update. Pure.
+    """
+    found = gate_of(correlation_key)
+    if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
+        return None
+    exposure = unconfirmed_exposure(events)
+    if exposure is None:
+        return None
+    lead = unconfirmed_lead(exposure)
+    question = str(ask.get("question") or "")
+    context = str(ask.get("context") or "").strip()
+    if (
+        context.lower().startswith(UNCONFIRMED_LEAD.lower())
+        and "only if" in question.lower()
+        and not _UNCONDITIONAL_CHANGE.search(question)
+    ):
+        return None
+    return (
+        f"the case's exposure is not confirmed (scoping unproven, relevance {exposure['score']}/{exposure['bar']}): "
+        "prefer a read-only evidence request to the owning team or a below-bar settle. A mobilize card on it is a "
+        f"conditional suggestion: the context starts with '{lead}' and why a person is asked, the question reads "
+        "like 'Check the build of the named host, and patch only if it is below the fixed build?', the recommended "
+        "option is the read-only one; nothing was written"
+    )
+
+
+async def refuse_unconfirmed_mobilize(db: Any, correlation_key: object, ask: object) -> None:
+    """``ValueError`` with :func:`unconfirmed_mobilize_refusal`'s reason (#5986). One case events read."""
+    found = gate_of(correlation_key)
+    if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
+        return
+    try:
+        case_id = uuid.UUID(found[1])
+    except ValueError:
+        return
+    from app.services import ctem_cases_store as store
+
+    try:
+        events = (await store.events_of(db, [case_id])).get(case_id, [])
+    except Exception:  # the card is written when the case cannot be read: the check never blocks on a fault
+        logger.info("CTEM case events unavailable for %s", case_id, exc_info=True)
+        return
+    reason = unconfirmed_mobilize_refusal(correlation_key, ask, events)
+    if reason:
+        raise ValueError(reason)
+
+
 def unreadable_reason(read: dict[str, Any]) -> str:
     """The plain line a case holding only unreadable facts shows (#4877). Pure."""
     what = str(read.get("what") or "").strip()[:200]
@@ -1057,27 +1168,6 @@ def refuse_run_pointer(correlation_key: object, ask: object) -> None:
             )
 
 
-def refuse_accept_on_mobilize(correlation_key: object, ask: object) -> None:
-    """``ValueError`` when a ``ctem.mobilize`` card offers an option that accepts the risk (#5892). Pure.
-
-    The mobilize gate applies no accept (``ctem_gate_answer.ACCEPT_GATES``): a card offering one would
-    record an answer the platform never applies. The accept goes on its own card, keyed
-    ``ctem:accept-risk:<case id>``. Any other gate, or a card without such an option, passes.
-    """
-    found = gate_of(correlation_key)
-    if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
-        return
-    from app.services.ctem_gate_answer import accepts_risk
-
-    for option in ask.get("options") or []:
-        if isinstance(option, Mapping) and accepts_risk(option.get("key"), option.get("label")):
-            raise ValueError(
-                f"the mobilize card offers the option {str(option.get('key') or option.get('label'))!r}, which "
-                "accepts the risk, and the mobilize gate applies no accept: remove it and file the accept as its "
-                f"own decision keyed ctem:accept-risk:{found[1]}; nothing was written"
-            )
-
-
 __all__ = [
     "CLOSE_WITHOUT_RETEST",
     "EVIDENCE_HOLD_STATES",
@@ -1101,11 +1191,14 @@ __all__ = [
     "open_gate_item_keys",
     "pending_decisions",
     "prerequisite_keys",
-    "refuse_accept_on_mobilize",
     "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
+    "refuse_unconfirmed_mobilize",
     "rule_change_cases",
+    "unconfirmed_exposure",
+    "unconfirmed_mobilize_refusal",
+    "unconfirmed_reader_none_refusal",
     "waited_item_keys",
     "waited_refusal",
     "waiting_state_refusal",

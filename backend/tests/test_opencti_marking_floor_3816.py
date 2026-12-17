@@ -69,6 +69,14 @@ class _Graph:
             return {"indicatorAdd": {"id": f"rule-{len(self.created)}", "name": variables["input"]["name"]}}, None
         if "SourceConfidence" in query:
             return {}, None
+        if "RulesDerivedFrom" in query:
+            edges = [
+                {"node": {"from": {"id": rule, "entity_type": "Indicator"}, "to": {"id": t}}}
+                for rule, targets in self.links.items()
+                for t in targets
+                if t in variables["toId"]
+            ]
+            return {"stixCoreRelationships": {"edges": edges}}, None
         if "RuleLinks" in query:
             (rule_id,) = variables["fromId"]
             edges = [
@@ -151,12 +159,14 @@ async def test_update_mode_raises_an_existing_clear_rule_to_its_linked_source(mo
     graph = _Graph({"src-strict": [AMBER_STRICT], "rule-a": [CLEAR]}, links={"rule-a": ["src-strict"]})
     handler = _tools(monkeypatch, graph)[TOOL]
     answer = await handler(
-        items=[{"pattern": "title: fixed", "source_indicator_ids": ["rule-a"]}],
+        items=[{"pattern": "title: fixed", "source_indicator_ids": ["src-strict"]}],
         mode="update",
         object_marking=["TLP:CLEAR"],
         link_sources=False,
     )
     assert ("rule-a", "m-amber-strict") in graph.added_markings
+    # #5968: the source itself never receives the rule's markings.
+    assert not [m for m in graph.added_markings if m[0] == "src-strict"]
     assert "marking raised to TLP:AMBER+STRICT (source src-strict)" in answer
 
 

@@ -237,7 +237,13 @@ async def test_repair_vertical_reports_the_counts(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(loop, "merge_open_duplicates", merge)
     monkeypatch.setattr(repair, "note_accepted_devices", accepted)
     monkeypatch.setattr(repair, "repair_signal_cves", signals)
-    for name in ("repoint_orphan_signals", "refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
+    for name in (
+        "repoint_orphan_signals",
+        "refold_rekeyed_survivors",
+        "fold_same_fix",
+        "refresh_stale_cards",
+        "reconcile_control_cases",
+    ):
         monkeypatch.setattr(repair, name, none)
     out = await repair.repair_vertical(cast("Any", SimpleNamespace(flush=flush)), "cyber", now=NOW)
     assert {k: out[k] for k in ("merged", "superseded", "requested", "accepted_kept")} == {
@@ -257,4 +263,4 @@ async def test_a_recorded_version_skips_the_run(monkeypatch: pytest.MonkeyPatch)
     assert await repair.run_upgrade_repair() == dict.fromkeys(repair.COUNTS, 0)
     assert repair.UPGRADE_MARKER_KEY.endswith(f":{repair.UPGRADE_REPAIR_VERSION}")
     # #5606 then #5572c bumped the version so the next boot runs the repair again.
-    assert repair.UPGRADE_REPAIR_VERSION == "5572d"
+    assert repair.UPGRADE_REPAIR_VERSION == "5987"

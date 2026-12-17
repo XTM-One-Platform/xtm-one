@@ -2488,8 +2488,8 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
-            # A mobilize card never offers an accept the gate does not apply (#5892).
-            ctem_gate_order.refuse_accept_on_mobilize(key, structured_ask)
+            # A mobilize card on an unconfirmed, below-bar exposure is a conditional suggestion (#5986).
+            await ctem_gate_order.refuse_unconfirmed_mobilize(db, key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
@@ -2624,6 +2624,13 @@ async def create_work_item(
             run_person_id=getattr(writer, "run_person_id", None),
             run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
         )
+        # A case gate waits for the case's decision route, never a person the agent picked (#6033).
+        routed = await _case_gate_route(db, key, bool(needs_human), recipient, resolved=(waits_for, waits_for_groups))
+        if routed is not None:
+            waits_for, waits_for_groups, routed_line = routed
+            if routed_line:
+                description = f"{routed_line}\n\n{description}" if description else routed_line
+                ask_warnings.append(routed_line)
         # A CTEM decision of a kind already asked of the same person joins one grouped card (#2451).
         grouped = None
         link_report: dict[str, Any] | None = None
@@ -3247,7 +3254,7 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
-                ctem_gate_order.refuse_accept_on_mobilize(item.correlation_key, new_ask)
+                await ctem_gate_order.refuse_unconfirmed_mobilize(db, item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 
@@ -3330,6 +3337,18 @@ async def update_work_item(
                 run_person_id=getattr(writer, "run_person_id", None),
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
             )
+            # A case gate waits for the case's decision route, never a person the agent picked (#6033).
+            routed = await _case_gate_route(
+                db,
+                item.correlation_key,
+                bool(human),
+                recipient,
+                resolved=(item.waits_for_user_id, item.waits_for_group_ids),
+            )
+            if routed is not None:
+                item.waits_for_user_id, item.waits_for_group_ids, routed_line = routed
+                if routed_line:
+                    ask_warnings.append(routed_line)
         previous_status = item.status
         # What the item waited on before this write: a fleet health card about it
         # is superseded when that changes (#3820).
@@ -5901,13 +5920,8 @@ async def requeue_work_item(
 
 
 MAX_ANSWER_TEXT_CHARS = 4000
-#: Stamped on an item answered while no enabled automation of its owner takes it (#3127).
-UNAPPLIED_ANSWER_NOTE = (
-    "ANSWER NOT APPLIED YET: no enabled automation of the owner agent takes this item; "
-    "it is applied once its fleet or its listener is enabled."
-)
-#: The ``answer_warning`` code ``answer_work_item`` returns with such an answer: the card shows it.
-UNAPPLIED_ANSWER_WARNING = "no_enabled_consumer"
+#: Stamped on an item answered while its owner agent cannot run (#3127, #5996): the reason follows.
+UNAPPLIED_ANSWER_NOTE = "ANSWER NOT APPLIED YET: "
 
 
 class WorkItemNotWaitingError(ValueError):
@@ -5979,19 +5993,15 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 
 
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
-    """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
+    """Whether *option* accepts the risk of a CTEM gate decision keyed *correlation_key* (#5174, #5298, #6001). Pure.
 
-    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``);
-    on the dedicated gate every option but a decline, a park or a close is the accept (#5445).
+    Any CTEM gate since #6001 (``ctem_gate_answer.option_accepts``): on the dedicated ``ctem.accept_risk`` gate
+    every option but a decline, a park or a close is the accept (#5445); elsewhere the option names the risk.
     """
     from app.services import ctem_gate_answer
 
     found = ctem_gate_answer.gate_key(correlation_key)
-    return (
-        found is not None
-        and found[0] in ctem_gate_answer.ACCEPT_GATES
-        and ctem_gate_answer.accepts_on_gate(found[0], option.get("key"), option.get("label"))
-    )
+    return found is not None and ctem_gate_answer.option_accepts(found[0], option.get("key"), option.get("label"))
 
 
 def answered_as_person(uid: object, acting_as: str | None) -> bool:
@@ -6007,17 +6017,17 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
-    Both accept gates (the remediation decision and ``ctem.accept_risk``, #5483) accept on the web
-    card and on every channel that records the answer as the person (inbox, chat card, decision link,
-    ``record_decision_answer``), never as an agent; what the channel did not ask (the reason, the
-    review date) is carried by ``ctem_gate_answer.option_acceptance``.
+    Every CTEM gate (#6001; the two accept gates since #5483) accepts on the web card and on every channel
+    that records the answer as the person (inbox, chat card, decision link, ``record_decision_answer``),
+    never as an agent; what the channel did not ask (the reason, the review date) is carried by
+    ``ctem_gate_answer.option_acceptance``.
     """
     from app.services import ctem_gate_answer
 
     if from_card:
         return True
     found = ctem_gate_answer.gate_key(correlation_key)
-    return by_person and found is not None and found[0] in ctem_gate_answer.ACCEPT_GATES
+    return by_person and found is not None
 
 
 def accepts_risk_text(correlation_key: object, text: object) -> bool:
@@ -6135,7 +6145,13 @@ async def answer_work_item(
         )
         accept_reason: str | None = None
         if accepting:
-            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance, proposed_reason
+            from app.services.ctem_gate_answer import (
+                REMEDIATION_GATE,
+                check_acceptance,
+                gate_key,
+                option_acceptance,
+                proposed_reason,
+            )
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
             # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
@@ -6147,7 +6163,9 @@ async def answer_work_item(
                 text=words,
                 accepted_until=accepted_until,
                 now=now,
-                carried=not from_card or chosen is None,
+                # Only the remediation card asks the reason and the date in its panel (#5174): on any other
+                # gate (mobilize included, #6001) what the person did not send is carried.
+                carried=not from_card or chosen is None or accept_gate != REMEDIATION_GATE,
                 # The reason the card proposed, never the option's effect (#5939).
                 proposed=proposed_reason(accept_gate, ask, chosen),
             )
@@ -6449,18 +6467,27 @@ async def answer_work_item(
                     text=words or None,
                 )
             unapplied = False
+            # Why the answer waits (#5996): the owner agent disabled or its account deactivated, by name.
+            waits: tuple[str, str] | None = None
             if item.status == "open":
-                from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
+                from app.services import work_item_answer_consumers as consumers
 
-                # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
-                # The flag is written either way (#5416): an answer a consumer takes reads unapplied false,
-                # so the fleet health finding never mistakes it for one nothing applied.
-                unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                # Nothing enabled takes it (#3127): flagged, then applied by a run of the owner the platform
+                # starts after the commit (#5996), unless the owner cannot run: its reason is stamped and the
+                # answer is applied once it can. The flag is written either way (#5416).
+                unapplied = not await consumers.has_answer_consumer(db, item, previous_status=previous_status)
                 stamped = dict(item.payload or {})
-                stamped["answer"] = {**(stamped.get("answer") or answer), UNAPPLIED_KEY: unapplied}
-                item.payload = stamped
+                stamped_answer = {**(stamped.get("answer") or answer), consumers.UNAPPLIED_KEY: unapplied}
                 if unapplied:
-                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
+                    waits = await consumers.owner_unavailable(db, item)
+                    if uid is not None:
+                        stamped_answer[consumers.BY_USER_KEY] = str(uid)
+                    if waits is not None:
+                        stamped_answer[consumers.UNAPPLIED_REASON_KEY] = waits[0]
+                stamped["answer"] = stamped_answer
+                item.payload = stamped
+                if waits is not None:
+                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE + consumers.unavailable_owner_text(*waits) + ".", now)
                     # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
                     rest = item.description[len(note) :]
                     item.description = f"{note}\n\n{warn}{rest}"
@@ -6478,9 +6505,14 @@ async def answer_work_item(
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
     await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
     await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
+    if unapplied and waits is None:
+        from app.services.work_item_answer_consumers import apply_unapplied_answers
+
+        # No listener or inbox takes it (#5996): the platform starts a run of the owner for it now.
+        await apply_unapplied_answers(item_ids=[wid])
     view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-    if unapplied and view is not None:
-        view = {**view, "answer_warning": UNAPPLIED_ANSWER_WARNING}
+    if waits is not None and view is not None:
+        view = {**view, "answer_warning": waits[0], "answer_warning_agent": waits[1]}
     return view
 
 
@@ -7761,6 +7793,49 @@ async def _resolved_recipient_and_groups(
     return (found.user_id if found.user_id != item_user_id else None), None
 
 
+async def _case_gate_route(
+    db: Any,
+    key: str | None,
+    needs_human: bool,
+    recipient: str | None,
+    *,
+    resolved: tuple[uuid.UUID | None, list[str] | None] = (None, None),
+) -> tuple[uuid.UUID | None, list[str] | None, str | None] | None:
+    """``(waits_for_user_id, waits_for_group_ids, line)`` of a case gate routed to its case (#6033).
+
+    A ``needs_human`` item keyed by a case gate prefix and a case id waits for
+    ``ctem_decision_routing.route_decision`` of that case: the owning team, the
+    owner, then the fallback chain of #5151. A recipient the agent named is not
+    the recipient: when *resolved* (what it resolved to) differs from the route,
+    *line* names the route and keeps the name as context on the card, and the
+    change is logged; *line* is ``None`` when nothing was named or the name is
+    the route. ``None`` for any other item, an unknown case or an empty route:
+    the recipient resolved from the write stands.
+    """
+    if not needs_human or not key:
+        return None
+    from app.services import ctem_decision_routing
+
+    if ctem_decision_routing.gate_case_id(key) is None:
+        return None
+    route = await ctem_decision_routing.gate_route(db, key)
+    if route is None:
+        return None
+    user_id, group_ids = ctem_decision_routing.card_target(route)
+    named = (recipient or "").strip()
+    same = resolved[0] == user_id and list(resolved[1] or []) == list(group_ids or [])
+    if not named or same:
+        return user_id, group_ids, None
+    logger.info(
+        "CTEM case gate %s routed to %s (%s), not to the recipient named %r (#6033)",
+        key,
+        route.recipient,
+        route.via,
+        named,
+    )
+    return user_id, group_ids, ctem_decision_routing.routed_note(route, named)
+
+
 async def _resolved_recipients(
     db: Any,
     *,
@@ -8812,6 +8887,8 @@ async def _complete_case_ask(
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
+    # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
+    ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

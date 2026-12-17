@@ -171,19 +171,19 @@ async def test_the_filing_check_reads_the_reopen_the_answer_makes(no_inbox):
     assert await consumers.has_answer_consumer(db, blocked, status="open")
 
 
-def _session_of(item):
+def _session_of(item: SimpleNamespace) -> type:
     class _Session:
-        async def __aenter__(self):
+        async def __aenter__(self) -> SimpleNamespace:
             return SimpleNamespace(get=AsyncMock(return_value=item))
 
-        async def __aexit__(self, *exc):
+        async def __aexit__(self, *exc: object) -> bool:
             return False
 
     return _Session
 
 
 @pytest.mark.asyncio
-async def test_a_needs_human_item_with_no_consumer_answers_the_warning(monkeypatch):
+async def test_a_needs_human_item_whose_owner_cannot_run_answers_the_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
 
     item = _item("opencrq:risk-budget-desk:other:x", uuid.uuid4(), status="blocked")
@@ -195,10 +195,25 @@ async def test_a_needs_human_item_with_no_consumer_answers_the_warning(monkeypat
         return False
 
     monkeypatch.setattr(consumers, "has_answer_consumer", _none)
+    monkeypatch.setattr(consumers, "owner_unavailable", AsyncMock(return_value=(consumers.OWNER_DISABLED, "Desk")))
     warning = await consumers.answer_consumer_warning(item.id)
-    assert warning and "no enabled automation of the owner agent takes the answer" in warning
+    assert warning and "will not be applied" in warning and "Desk is disabled" in warning
     assert item.correlation_key in warning
     assert seen == {"previous_status": "blocked", "status": "open"}
+
+
+@pytest.mark.asyncio
+async def test_no_listener_and_no_inbox_is_no_warning_the_platform_applies_it_5996(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An enabled owner with no consumer files freely: the platform starts its run for the answer.
+    from app.core import database
+
+    item = _item("opencrq:risk-budget-desk:other:x", uuid.uuid4(), status="blocked")
+    monkeypatch.setattr(database, "async_session", _session_of(item))
+    monkeypatch.setattr(consumers, "has_answer_consumer", AsyncMock(return_value=False))
+    monkeypatch.setattr(consumers, "owner_unavailable", AsyncMock(return_value=None))
+    assert await consumers.answer_consumer_warning(item.id) is None
 
 
 @pytest.mark.asyncio

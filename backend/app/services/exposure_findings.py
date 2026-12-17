@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, true, update
+from sqlalchemy import Text, and_, cast, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.software_names import display_software
@@ -56,6 +56,8 @@ PATH_KINDS: dict[str, str] = {
     "control_decay": "misconfiguration",
     "mitigation_regression": "misconfiguration",
 }
+#: #5951: the longest description a finding keeps (the source's own text, cut whole at this length).
+DESCRIPTION_MAX = 4000
 _MAX = {
     "key": 300,
     "title": 300,
@@ -65,6 +67,7 @@ _MAX = {
     "product": 300,
     "ecosystem": 50,
     "purl": 500,
+    "description": DESCRIPTION_MAX,
 }
 #: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
 CWES_MAX = 10
@@ -337,6 +340,8 @@ class FindingRow:
     software_purl: str = ""
     cwes: tuple[str, ...] = ()
     title: str = ""
+    #: #5951: what the finding is, in the source's words (a rule's or an advisory's description), when it gave one.
+    description: str = ""
     source_link: str = ""
     secret_fingerprint: str = ""
     identity_keys: tuple[str, ...] = ()
@@ -361,6 +366,7 @@ class FindingRow:
             "software_purl": self.software_purl or None,
             "cwes": list(self.cwes) or None,
             "title": self.title or None,
+            "description": self.description or None,
             "source_link": self.source_link or None,
             "secret_fingerprint": self.secret_fingerprint or None,
             "identity_keys": list(self.identity_keys),
@@ -429,6 +435,7 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         software_purl=_text(evidence.get("purl"), _MAX["purl"]),
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
+        description=_text(fields.get("description"), _MAX["description"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
         identity_keys=identity,
@@ -1102,6 +1109,10 @@ class FindingFilter:
     stable_assets_only: bool = False
     seen_since: datetime | None = None
     query: str = ""
+    #: #6017: part of the asset's name, ANDed with ``query`` (an asset and a CVE name one device / CVE pair): the
+    #: asset key, the identity keys the source gave (a weak-quality Defender row keys its asset by a hash and names
+    #: the host there only) or, as a fallback, the title.
+    asset: str = ""
     #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
     #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
     cve_code_flaws_as_vulnerabilities: bool = False
@@ -1141,6 +1152,16 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
         clauses.append(F.asset_quality == "stable")
     if flt.seen_since is not None:
         clauses.append(F.last_seen_at >= flt.seen_since)
+    if flt.asset:
+        asset_like = f"%{flt.asset.lower()[:100]}%"
+        # #6017 (reopened): identity_keys is a JSON list; its text form holds every name the source gave the asset.
+        clauses.append(
+            or_(
+                func.lower(F.asset_key).like(asset_like),
+                func.lower(func.coalesce(cast(F.identity_keys, Text), "")).like(asset_like),
+                func.lower(func.coalesce(F.title, "")).like(asset_like),
+            )
+        )
     if flt.query:
         like = f"%{flt.query.lower()[:100]}%"
         clauses.append(
@@ -1210,6 +1231,8 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
+        # #5951: a row read before the column existed (or a test double) has none.
+        "description": getattr(row, "description", None),
         "source_link": row.source_link,
         "external_id": row.external_id,
         "secret_fingerprint": row.secret_fingerprint,

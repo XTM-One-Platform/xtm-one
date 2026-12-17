@@ -45,7 +45,9 @@ import {
   type CaseWhyFact,
   type CaseWhyNowReason,
   type CaseWhyType,
+  type CasePirMatch,
   caseNothingMatched,
+  casePirMatch,
   caseUndetectedCount,
   caseWhyFacts,
   caseWhyLineFacts,
@@ -68,6 +70,7 @@ const EXPOSURE_VALUE = {
 
 const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
   relevance: "radar",
+  pir: "focus",
   exposure: "shield-check",
   kev: "triangle-alert",
   cvss: "thermometer",
@@ -92,6 +95,7 @@ const WHY_NOW_REASON = {
   relevant: "relevant to us above the bar (why now)",
   relevant_score: "its relevance score reaches the bar, led by {factor} (why now)",
   relevant_pir: "the intelligence requirement {pir} qualifies it on its own (why now)",
+  pir_match: "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)",
   relevant_exploited: "it is exploited in the wild with our exposure proven (why now)",
   primary_assets: "it reaches primary assets (why now)",
   sla_breached: "its SLA is past (why now)",
@@ -115,7 +119,7 @@ function caseWhyNowSentence(
   reasons: readonly CaseWhyNowReason[],
   t: Translate,
   locale: string,
-  facts: { undetected: number; nothingMatched: boolean; factor: string; pir: string },
+  facts: { undetected: number; nothingMatched: boolean; factor: string; pir: string; match: CasePirMatch | null },
 ): string {
   if (reasons.length === 0) {
     if (facts.nothingMatched) return t("Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.");
@@ -125,9 +129,34 @@ function caseWhyNowSentence(
     if (reason === "not_detected") return t(WHY_NOW_REASON[reason], { count: facts.undetected });
     if (reason === "relevant_score") return t(WHY_NOW_REASON[reason], { factor: facts.factor });
     if (reason === "relevant_pir") return facts.pir ? t(WHY_NOW_REASON[reason], { pir: facts.pir }) : t("an intelligence requirement qualifies it on its own (why now)");
+    if (reason === "pir_match") return pirMatchPhrase(facts.match, t, locale);
     return t(WHY_NOW_REASON[reason]);
   });
   return t("Why now: {reasons}.", { reasons: formatList(words, locale) });
+}
+
+/**
+ * The PIR match in words (#6024): the entity, its score, the PIR by name and its bar; each part left out
+ * when the case read does not carry it, never an id. Above or under the bar, said as it is.
+ */
+function pirMatchPhrase(match: CasePirMatch | null, t: Translate, locale: string): string {
+  if (!match) return t("an intelligence requirement qualifies it on its own (why now)");
+  const score = formatCount(locale, match.score);
+  const bar = formatCount(locale, match.bar);
+  const above = match.score >= match.bar;
+  if (match.entity && match.name) {
+    return above
+      ? t(WHY_NOW_REASON.pir_match, { entity: match.entity, score, pir: match.name, bar })
+      : t("{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)", { entity: match.entity, score, pir: match.name, bar });
+  }
+  if (match.name) {
+    return above
+      ? t("it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)", { score, pir: match.name, bar })
+      : t("it scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)", { score, pir: match.name, bar });
+  }
+  return above
+    ? t("it scores {score} in an intelligence requirement, at or above its bar of {bar} (why now)", { score, bar })
+    : t("it scores {score} in an intelligence requirement, under its bar of {bar} (why now)", { score, bar });
 }
 
 function exposureText(value: string, t: Translate): string {
@@ -161,6 +190,11 @@ function factTile(fact: CaseWhyFact, t: Translate, locale: string): { label: str
           fact.extra != null && typeof fact.extra === "number"
             ? t("{score} / {bar}", { score: formatCount(locale, n), bar: formatCount(locale, fact.extra) })
             : formatCount(locale, n),
+      };
+    case "pir":
+      return {
+        label: t("PIR match"),
+        value: typeof fact.extra === "number" ? t("{score} / {bar}", { score: formatCount(locale, n), bar: formatCount(locale, fact.extra) }) : formatCount(locale, n),
       };
     case "exposure":
       return { label: t("Exposure (case fact)"), value: exposureText(String(fact.value), t) };
@@ -211,6 +245,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
     nothingMatched: caseNothingMatched(c),
     factor: relevance?.decisive ? t_i18n(RELEVANCE_FACTOR_LABEL[relevance.decisive]) : "",
     pir: relevance?.pir?.name ?? "",
+    match: casePirMatch(c),
   });
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();

@@ -462,10 +462,10 @@ async def open_cleared(rb: ProfileBrowser, url: str, reset: StorageReset, *, rel
             await rb.goto(url)
     finally:
         with contextlib.suppress(Exception):  # the context may be closing
-            await armed.dispose()
+            await armed.close()
     if reset.session_storage and rb.session_restore is not None:
         with contextlib.suppress(Exception):
-            await rb.session_restore.dispose()
+            await rb.session_restore.close()
         rb.session_restore = None
     said = None
     with contextlib.suppress(Exception):  # navigating on: read as unknown

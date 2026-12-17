@@ -99,18 +99,28 @@ def test_read_only_openaev_tools_are_not_writes():
 
 
 def test_a_manage_tool_its_provider_declares_read_only_is_not_a_write() -> None:
-    """Read-only since OpenAEV #9233 (get and summary only): the definition says so, not its name."""
+    """The definition's read_only declaration exempts a manage tool, not its name."""
+    tool = _make_tool("manage_openaev_finding", read_only=True)
+    assert not is_openaev_write_tool(tool)
+    assert strip_openaev_write_tools([tool]) == [tool]
+    # The name alone stays a write: only the provider's declaration exempts it.
+    assert is_openaev_write_tool("manage_openaev_finding")
+
+
+def test_the_finding_tool_is_a_write_since_its_deletes() -> None:
+    """delete / bulk_delete (xtm-one #6018): stripped from an advisory specialist."""
     from app.integrations.providers.openaev.findings import register
-    from app.tools.base import CallableToolExecutor
+    from app.tools.base import CallableToolExecutor, call_is_read_only
 
     finding = next(
         td for td in register("https://openaev.test", {}, CallableToolExecutor()) if td.name == "manage_openaev_finding"
     )
-    assert finding.read_only
-    assert not is_openaev_write_tool(finding)
-    assert strip_openaev_write_tools([finding]) == [finding]
-    # The name alone stays a write: only the provider's declaration exempts it.
-    assert is_openaev_write_tool("manage_openaev_finding")
+    assert not finding.read_only
+    assert is_openaev_write_tool(finding)
+    assert strip_openaev_write_tools([finding]) == []
+    assert call_is_read_only(finding, {"action": "get", "finding_id": "f1"})
+    assert not call_is_read_only(finding, {"action": "delete", "finding_id": "f1"})
+    assert not call_is_read_only(finding, {"action": "bulk_delete", "finding_ids": ["f1"]})
 
 
 def test_non_openaev_tools_are_not_writes():

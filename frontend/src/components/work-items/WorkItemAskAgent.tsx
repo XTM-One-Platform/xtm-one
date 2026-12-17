@@ -126,12 +126,32 @@ type AskToast = { title: string; description: string; variant: "success" | "warn
 
 /**
  * The toast of a send that left. Do it on a decision answers its recommended
- * option (#4111): named in the title, and never "applies it" when nothing
- * enabled takes the answer yet (#3127, the decision card's own warning).
+ * option (#4111): named in the title, and never "applies it" when the owner
+ * agent cannot run (#3127, #5996: disabled, or its account deactivated, by
+ * name, the decision card's own warning). `unappliedAnswerToast` is that
+ * warning, or null when the platform applies the answer.
  */
+export function unappliedAnswerToast(
+  t_i18n: Translate,
+  item: { answer_warning?: string; answer_warning_agent?: string } | null | undefined,
+): AskToast | null {
+  // Only an owner that cannot run leaves an answer waiting (#5996): any other answer is applied by the platform.
+  const warning = item?.answer_warning;
+  if (warning !== "owner_disabled" && warning !== "owner_deactivated") return null;
+  const agent = item?.answer_warning_agent || t_i18n("the owner agent");
+  return {
+    title: t_i18n("Answer recorded, not applied yet"),
+    description:
+      warning === "owner_deactivated"
+        ? t_i18n("The account that owns {agent} is deactivated. Your answer is applied once it is reactivated or the work item goes to another agent.", { agent })
+        : t_i18n("{agent} is disabled. Your answer is applied once it is enabled or the work item goes to another agent.", { agent }),
+    variant: "warning",
+  };
+}
+
 export function sentToast(
   t_i18n: Translate,
-  sent: { via: string; agent: { name: string }; item?: { answer_warning?: string } | null },
+  sent: { via: string; agent: { name: string }; item?: { answer_warning?: string; answer_warning_agent?: string } | null },
   option: string | null,
 ): AskToast {
   if (sent.via !== "answer") {
@@ -141,13 +161,8 @@ export function sentToast(
       variant: "success",
     };
   }
-  if (sent.item?.answer_warning === "no_enabled_consumer") {
-    return {
-      title: t_i18n("Answer recorded, not applied yet"),
-      description: t_i18n("The automations of this work item's agent are off. Your answer is applied once its fleet is enabled."),
-      variant: "warning",
-    };
-  }
+  const waiting = unappliedAnswerToast(t_i18n, sent.item);
+  if (waiting) return waiting;
   return {
     title: option ? t_i18n("Answered: {option}", { option }) : t_i18n("Answered with the recommended option"),
     description: t_i18n("{agent} now applies it and records the outcome on the work item.", { agent: sent.agent.name }),

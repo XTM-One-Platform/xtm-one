@@ -463,13 +463,20 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
         preconditions=(),
         steps=(),
         shown_priority="",
+        rewrite_with=(),
     ):
         # #5645: the tool passes the priority the case shows, always as a string.
         priorities.append(shown_priority)
         seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
         if steps:
             seen["steps"] = list(steps)
-        return {"connected": False, "reason": ctem_ticketing.NOT_CONNECTED, "settings": ctem_ticketing.SETTINGS_PATH}
+        if rewrite_with:
+            seen["rewrite_with"] = list(rewrite_with)
+        if outcome[0]:
+            return {"connected": True, **outcome[0], "notes": []}
+        return {"connected": True, "action": "created" if create else "pulled", "created": bool(create), "notes": []}
+
+    outcome: list[dict[str, Any]] = [{}]
 
     async def _preconditions(_db, _case_id) -> list[str]:
         return ["check the repository holds no secrets"]
@@ -484,16 +491,16 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
-    approved: list[list[str]] = [[]]
+    approved: list[tuple[list[str], str]] = [([], "")]
 
-    async def _approved_steps(_db, _case_id) -> list[str]:
+    async def _approved_plan(_db: Any, _case_id: Any) -> tuple[list[str], str]:
         return approved[0]
 
     monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
-    monkeypatch.setattr(ctem_ticketing, "approved_steps", _approved_steps)
+    monkeypatch.setattr(ctem_ticketing, "approved_plan", _approved_plan)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
-    assert body["connected"] is False and body["reason"] == ctem_ticketing.NOT_CONNECTED
+    assert body["connected"] is True and "steps_source" not in body
     # #2947: the chosen option's preconditions travel to the ticket the create opens.
     assert seen == {
         "case": env.case.id,
@@ -506,14 +513,39 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
     assert seen["by_person"] is True
-    # #4801: the steps given travel to the ticket a create opens; the approved ones win; a sync passes none.
-    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["1. Upgrade", "Reboot"])
-    assert seen.pop("steps") == ["Upgrade", "Reboot"]
-    approved[0] = ["Apply the approved patch"]
-    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["other"])
-    assert seen.pop("steps") == ["Apply the approved patch"]
+    # #4801, #6005: the steps given travel to the ticket a create opens, the answer naming their source.
+    body = json.loads(
+        await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["1. Upgrade", "Reboot"])
+    )
+    assert seen.pop("steps") == ["Upgrade", "Reboot"] and body["steps_source"] == ctem_ticketing.STEPS_FROM_ARGUMENT
+    # #6005: a flat payload list ties no step to an option: the caller's narrower list wins over it.
+    approved[0] = (["Step 1", "Option B only: change the device policy"], ctem_ticketing.STEPS_FROM_PAYLOAD)
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["Step 1"]))
+    assert seen.pop("steps") == ["Step 1"] and body["steps_source"] == ctem_ticketing.STEPS_FROM_ARGUMENT
+    # With no steps given, the flat list is the plan.
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
+    assert len(seen.pop("steps")) == 2 and body["steps_source"] == ctem_ticketing.STEPS_FROM_PAYLOAD
+    # The answered option's own steps win over the caller's.
+    approved[0] = (["Apply the approved patch"], ctem_ticketing.STEPS_FROM_OPTION)
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["other"]))
+    assert (
+        seen.pop("steps") == ["Apply the approved patch"] and body["steps_source"] == ctem_ticketing.STEPS_FROM_OPTION
+    )
+    # #6005 review: no steps_source when no ticket was written (the existing ticket answered again, a refusal).
+    outcome[0] = {"action": "pulled", "created": False}
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["x"]))
+    assert "steps_source" not in body
+    seen.pop("steps", None)
+    outcome[0] = {"action": "created", "created": True, "refused": "daily cap reached"}
+    body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["x"]))
+    assert "steps_source" not in body
+    seen.pop("steps", None)
+    outcome[0] = {}
+    # A sync with steps asks the open ticket's steps section to be rewritten; it opens nothing.
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), steps=["other"])
-    assert "steps" not in seen
+    assert "steps" not in seen and seen.pop("rewrite_with") == ["other"]
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id))
+    assert "rewrite_with" not in seen
     assert "No case" in await env.call("sync_ctem_case_ticket", case_id=str(uuid.uuid4()))
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("sync_ctem_case_ticket", case_id=str(env.case.id))

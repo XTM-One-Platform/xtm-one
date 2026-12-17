@@ -138,6 +138,7 @@ def issue_finding(
         "external_id": f"{org_id}:{issue_id}",
         "issue_type": _text(attrs.get("type")),
         "title": _text(attrs.get("title")),
+        "description": _text(attrs.get("description")),  # #5951
         "severity": _text(attrs.get("effective_severity_level")).lower(),
         "package": package,
         "version": version,
@@ -184,7 +185,14 @@ def issue_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
     ref = package or title or repository or f"snyk issue {external_id}"
     label = f"{ref} in {repository}" if repository and ref != repository else ref
-    return {"external_id": external_id, "ref": ref, "label": label[:_SUMMARY_CAP], "evidence": evidence}
+    return {
+        "external_id": external_id,
+        "ref": ref,
+        "label": label[:_SUMMARY_CAP],
+        # #5951: the issue's own description, kept on the finding.
+        "description": _text(finding.get("description")),
+        "evidence": evidence,
+    }
 
 
 #: The Snyk open issues of a Snyk read: path 3, lens inside, source ``snyk:sync``.

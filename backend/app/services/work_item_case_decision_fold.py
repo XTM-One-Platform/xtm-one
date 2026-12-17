@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 
 from app.core.utils import format_exception_message
 
@@ -149,6 +149,10 @@ FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
+#: #6052: the one production change decision of an endpoint prevention control; it names no case either.
+CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: The production change decisions that serve the cases their ``payload.changes`` list.
+SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
 ABSORB_CAP = 200
 #: Cards that are their own decision and never fold (#5558): an execution fault holds the case's re-run
@@ -291,7 +295,7 @@ def decision_serves_case(key: object, payload: object, case_id: uuid.UUID) -> bo
         return False
     if case_id_of(key, payload) == case_id:
         return True
-    if not str(key).startswith(RULE_CHANGE_PREFIX) or not isinstance(payload, Mapping):
+    if not str(key).startswith(SHARED_CHANGE_PREFIXES) or not isinstance(payload, Mapping):
         return False
     served = {str(payload.get("ctem_case_id") or "").strip()}
     changes = payload.get("changes")
@@ -517,11 +521,21 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
     }
 
 
-def keep_artefact(decision: Any, entry: Mapping[str, Any]) -> bool:
-    """Record *entry* in *decision*'s :data:`FOLDED_ARTEFACTS_KEY`, once per key; whether it was added."""
+def keep_artefact(decision: Any, entry: Mapping[str, Any], *, replace: bool = False) -> bool:
+    """Record *entry* in *decision*'s :data:`FOLDED_ARTEFACTS_KEY`, once per key; whether it was added.
+
+    *replace*: a key already kept takes *entry* in place (#6051), so a card redrafted while the
+    decision is open leaves its current draft on the decision, never the superseded one.
+    """
     stored = dict(decision.payload or {})
     kept = [a for a in stored.get(FOLDED_ARTEFACTS_KEY) or [] if isinstance(a, Mapping)]
     if any(a.get("key") == entry.get("key") for a in kept):
+        if not replace:
+            return False
+        kept = [dict(entry) if a.get("key") == entry.get("key") else a for a in kept]
+        stored[FOLDED_ARTEFACTS_KEY] = kept
+        decision.payload = stored
+        decision.ask = _with_folded_line(getattr(decision, "ask", None), kept)
         return False
     kept = [*kept, dict(entry)][-FOLDED_KEYS_CAP:]
     stored[FOLDED_ARTEFACTS_KEY] = kept
@@ -579,6 +593,8 @@ def note_folded_card(
     stored = dict(decision.payload or {})
     folded = [k for k in stored.get(FOLDED_KEYS_KEY) or [] if isinstance(k, str)]
     if key in folded:
+        # No second note, but the redrafted card's text and fields replace the superseded ones (#6051).
+        keep_artefact(decision, folded_artefact(key, payload, title, description, ask), replace=True)
         return Fold(decision.id, None, getattr(decision, "title", None), getattr(decision, "status", None))
     note = fold_note(title, description, key)
     contradiction = contradiction_line(payload, stored)
@@ -624,7 +640,8 @@ def covered_by_decision(entry: Mapping[str, Any], decision_payload: object) -> b
     """Whether the decision's own change is the folded artefact's change (#5611). Pure.
 
     Covered: the decision's ``approved_artefact`` is the artefact's own, or one of its ``changes``
-    has the artefact's technique and root cause (a missing root cause on either side matches).
+    has the artefact's technique, or its parent technique (#6051: ``T1016`` covers ``T1016.001``),
+    and root cause (a missing root cause on either side matches).
     Anything else is another change, which the answer to the decision did not decide.
     """
     if not is_drafted_change(entry):
@@ -632,11 +649,11 @@ def covered_by_decision(entry: Mapping[str, Any], decision_payload: object) -> b
     own = decision_payload.get("approved_artefact") if isinstance(decision_payload, Mapping) else None
     if own and entry.get("approved_artefact") and str(own).strip() == str(entry["approved_artefact"]).strip():
         return True
-    technique, cause = _lower(entry.get("technique")), _lower(entry.get("root_cause"))
+    technique, cause = _technique(entry.get("technique")), _lower(entry.get("root_cause"))
     if not technique:
         return False
     for change in _changes(decision_payload):
-        if _lower(change.get("technique")) != technique:
+        if not technique_covers(_technique(change.get("technique")), technique):
             continue
         theirs = _lower(change.get("root_cause"))
         if not cause or not theirs or cause == theirs:
@@ -672,18 +689,30 @@ def _technique(value: object) -> str:
     return normalised_technique(str(value or ""))
 
 
+def technique_covers(applied: str, drafted: str) -> bool:
+    """Whether a change on the *applied* technique covers a draft on the *drafted* one (#6051). Pure.
+
+    Both normalised. The same technique covers; a parent technique covers its sub-techniques
+    (``T1016`` covers ``T1016.001``); a sub-technique never covers its parent or a sibling.
+    """
+    if not applied or not drafted:
+        return False
+    return applied == drafted or drafted.startswith(f"{applied}.")
+
+
 def applied_cover(entry: Mapping[str, Any], applied: Sequence[Applied]) -> Applied | None:
     """The applied change of the case that is the folded *entry*'s own change, else ``None`` (#5741). Pure.
 
-    Same technique (normalised, ``t1059.001 PowerShell`` is ``T1059.001``) and same root cause, a
-    missing root cause on either side matching, as :func:`covered_by_decision` reads a decision's changes.
+    Same technique (normalised, ``t1059.001 PowerShell`` is ``T1059.001``) or its parent technique
+    (#6051), and same root cause, a missing root cause on either side matching, as
+    :func:`covered_by_decision` reads a decision's changes.
     """
     technique = _technique(entry.get("technique"))
     if not technique or not is_drafted_change(entry):
         return None
     cause = _lower(entry.get("root_cause"))
     for change in applied:
-        if change.technique != technique:
+        if not technique_covers(change.technique, technique):
             continue
         if not cause or not change.root_cause or cause == change.root_cause:
             return change
@@ -695,7 +724,55 @@ def applied_overlaps(entry: Mapping[str, Any], applied: Sequence[Applied]) -> li
     technique = _technique(entry.get("technique"))
     if not technique:
         return []
-    return [a for a in applied if a.technique == technique]
+    return [a for a in applied if technique_covers(a.technique, technique)]
+
+
+#: The case event ``update_ctem_case`` writes for a change pushed through an integration (#2061).
+APPLIED_CHANGE_EVENT = "applied_change"
+#: The ``applied_change`` kind of a deployed detection rule, the one that covers a folded rule draft (#6051).
+APPLIED_RULE_KIND = "detection_rule"
+
+
+async def _applied_rules(db: Any, case_id: uuid.UUID) -> list[Applied]:
+    """The detection rules *case_id* recorded with ``update_ctem_case`` ``applied_change`` (#6051), oldest first."""
+    from app.models.ctem_case import CtemCaseEvent
+
+    rows = (
+        (
+            await db.execute(
+                select(CtemCaseEvent)
+                .where(
+                    CtemCaseEvent.case_id == case_id,
+                    CtemCaseEvent.kind == APPLIED_CHANGE_EVENT,
+                    CtemCaseEvent.to_value == APPLIED_RULE_KIND,
+                )
+                .order_by(CtemCaseEvent.at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found: list[Applied] = []
+    for row in rows:
+        found.extend(applied_rule_changes(row.reason, row.from_value, row.at))
+    return found
+
+
+def applied_rule_changes(pushed: object, integration: object = None, at: object = None) -> list[Applied]:
+    """The applied changes one ``applied_change`` detection rule stands for (#6051). Pure.
+
+    One per distinct ATT&CK technique its pushed text names (``T1016`` and ``T1016.001`` both kept),
+    no root cause (it matches any, a rule deployed for the technique is the fix whatever the cause);
+    a pushed text naming no technique covers nothing.
+    """
+    from app.services.ctem_cases_view import normalised_technique
+
+    found = re.findall(r"\bT\d{4}(?:\.\d{3})?\b", str(pushed or ""), re.IGNORECASE)
+    techniques = list(dict.fromkeys(normalised_technique(t) for t in found))
+    via = str(integration or "").strip()
+    when = f" at {at.isoformat() if isinstance(at, datetime) else at}" if at else ""
+    evidence = "detection rule applied on the case" + (f" via {via}" if via else "") + when
+    return [Applied(technique, "", evidence) for technique in techniques]
 
 
 def _applied_answer(payload: object) -> bool:
@@ -706,10 +783,11 @@ def _applied_answer(payload: object) -> bool:
 async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
     """What the case already applied, read before a folded change is asked again (#5741).
 
-    Two records, no new one: the case's detection gaps answered with an applied outcome
-    (``record_ctem_case_detection_gap`` action answer: done, apply, deploy), and the rule production
+    Three records, no new one: the case's detection gaps answered with an applied outcome
+    (``record_ctem_case_detection_gap`` action answer: done, apply, deploy), the rule production
     change decisions (#5530) serving the case that ended done on an apply answer, each change they
-    list for the case. Oldest first.
+    list for the case, and the detection rules the case recorded with ``update_ctem_case``
+    ``applied_change`` (#6051), one per ATT&CK technique their pushed text names. Oldest first.
     """
     from sqlalchemy import String, cast
 
@@ -743,12 +821,13 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
                 + (f" at {answer.get('at')}" if answer.get("at") else ""),
             )
         )
+    found.extend(await _applied_rules(db, case_id))
     rules = (
         (
             await db.execute(
                 select(WorkItem).where(
                     WorkItem.status == "done",
-                    WorkItem.correlation_key.like(f"{RULE_CHANGE_PREFIX}%"),
+                    or_(*(WorkItem.correlation_key.like(f"{p}%") for p in SHARED_CHANGE_PREFIXES)),
                     cast(WorkItem.payload, String).like(f"%{case_id}%"),
                 )
             )
@@ -759,7 +838,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
     for rule in rules:
         if not decision_serves_case(rule.correlation_key, rule.payload, case_id) or not _applied_answer(rule.payload):
             continue
-        name = str(rule.correlation_key)[len(RULE_CHANGE_PREFIX) :]
+        name = str(rule.correlation_key).removeprefix(RULE_CHANGE_PREFIX).removeprefix(CONTROL_CHANGE_PREFIX)
         own = str((rule.payload or {}).get("ctem_case_id") or "").strip()
         for change in _changes(rule.payload):
             served = str(change.get("case_id") or own).strip()
@@ -772,6 +851,171 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
                 )
             )
     return found
+
+
+#: #6043: the answers of a case's Mobilize decision that approve its change.
+MOBILIZE_APPROVING_OPTIONS: frozenset[str] = APPLIED_GAP_OUTCOMES | frozenset(
+    {"approve", "approved", "approve_all", "approve_selected", "yes"}
+)
+
+
+def mobilize_change(payload: object) -> dict[str, Any] | None:
+    """The detection change an answered Mobilize decision approved (#6043), else ``None``. Pure.
+
+    Approved: its ``payload.answer.option`` is one of :data:`MOBILIZE_APPROVING_OPTIONS`. Its
+    techniques are those its ``changes`` and ``technique`` name, else the ids its
+    ``approved_artefact`` carries; its asset scope ``asset_id`` (``None``: tenant-wide). A decision
+    naming no technique approved no detection change this module can match.
+    """
+    from app.services.ctem_cases_view import techniques_in
+
+    if not isinstance(payload, Mapping):
+        return None
+    answer = payload.get("answer")
+    if not isinstance(answer, Mapping) or _lower(answer.get("option")) not in MOBILIZE_APPROVING_OPTIONS:
+        return None
+    named = [payload.get("technique"), *[c.get("technique") for c in _changes(payload)]]
+    techniques = techniques_in(named) or techniques_in(payload.get("approved_artefact"))
+    if not techniques:
+        return None
+    return {
+        "kind": "approved",
+        "techniques": techniques,
+        "asset": str(payload.get("asset_id") or "").strip() or None,
+        "pushed": str(payload.get("approved_artefact") or "")[:300],
+        "at": str(answer.get("at") or "") or None,
+    }
+
+
+async def approved_mobilize_changes(db: Any, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The detection changes a person approved in *case_id*'s Mobilize decision (#6043), oldest first.
+
+    Read before a detection gap of the case files a card: the change approved there may not be
+    deployed yet (the ``applied_change`` event follows its deploy), and a gap recorded in between
+    must not ask for a second rule. A cancelled decision approved nothing. Never raises.
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WorkItem
+    from app.services.ctem_mobilize_premise import MOBILIZE_PREFIXES
+
+    try:
+        rows = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.status != "cancelled",
+                        or_(*[WorkItem.correlation_key == f"{p}{case_id}" for p in MOBILIZE_PREFIXES]),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+    except Exception:
+        logger.info("CTEM case %s: its Mobilize decisions unreadable", case_id, exc_info=True)
+        return []
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        change = mobilize_change(getattr(row, "payload", None))
+        if change is not None:
+            found.append({**change, "decision_item_id": str(row.id)})
+    return found
+
+
+async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: datetime) -> list[Any]:
+    """Settle the open ``no_rule`` gap cards of *case_id* a deployed detection change now covers (#6043).
+
+    A gap recorded seconds before the change's ``applied_change`` filed its card "Deploy the drafted
+    detection rule?": once the change is recorded, each open desk gap card of the case whose
+    technique and asset it covers is cancelled by the platform, naming the change, and the gap is
+    answered ``covered`` on the case, so nobody deploys a second rule for it. A card in hand
+    (answered, held by a run) is left to its run. The caller commits. Returns the closed cards.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services import ctem_cases_view as view_of
+    from app.services.ctem_detection_gap_merge import GAP_PREFIX
+    from app.services.fleet_health_cards import card_in_hand
+
+    rows = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.correlation_key.like(f"{GAP_PREFIX}{case_id}:%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cards = [r for r in rows if not card_in_hand(r) and _lower((r.payload or {}).get("root_cause")) == "no_rule"]
+    if not cards:
+        return []
+    events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id))).scalars().all())
+    changes = view_of.applied_detection_changes_of(events)
+    gaps = {g["key"]: g for g in view_of.detection_gaps_of(events)}
+    closed: list[Any] = []
+    for card in cards:
+        payload = card.payload or {}
+        asset = str(payload.get("asset_id") or "").strip()
+        # A fix card may hold several techniques of one asset (#5659): settled only when each is covered.
+        named = [t for t in [*(payload.get("techniques") or []), payload.get("technique")] if t]
+        techniques = list(dict.fromkeys(view_of.normalised_technique(str(t)) for t in named))
+        per_technique = [view_of.covering_changes(changes, t, asset) for t in techniques]
+        if not techniques or not all(per_technique):
+            continue
+        cover = per_technique[0][-1]
+        words = (
+            f"the {str(cover.get('kind') or 'change').replace('_', ' ')} deployed via {cover.get('integration')} "
+            f"for {', '.join(cover.get('techniques') or [])}"
+            + (f" (ids {', '.join(cover.get('ids') or [])})" if cover.get("ids") else "")
+        )
+        platform_cancel(
+            card,
+            f"Settled (#6043): the case already deployed {words}; no second rule is deployed for this gap. "
+            "Re-test the gap against that change.",
+            now,
+        )
+        for key, gap in gaps.items():
+            ends = [f":{t}:no_rule" for t in techniques]
+            if gap.get("answer") or not any(key.endswith(e) for e in ends):
+                continue
+            if asset and not any(key == f"{asset}{e}" for e in ends):
+                continue
+            db.add(
+                CtemCaseEvent(
+                    case_id=case_id,
+                    actor="system",
+                    kind=view_of.DETECTION_GAP_KIND,
+                    at=now,
+                    from_value=key,
+                    to_value=f"answered:{view_of.COVERED_OUTCOME}",
+                    reason=f"covered by {words}"[:300],
+                )
+            )
+        closed.append(card)
+    return closed
+
+
+async def settle_gaps_after_applied_change(case_id: object, *, now: datetime | None = None) -> int:
+    """Run :func:`settle_gaps_covered_by_applied` in its own session after a change is recorded. Never raises."""
+    from app.core.database import async_session
+
+    cid = _uuid(case_id)
+    if cid is None:
+        return 0
+    try:
+        async with async_session() as db:
+            closed = await settle_gaps_covered_by_applied(db, cid, now=now or datetime.now(UTC))
+            await db.commit()
+        return len(closed)
+    except Exception:
+        logger.warning("CTEM case %s: its gap cards covered by an applied change were not settled", cid, exc_info=True)
+        return 0
 
 
 async def settle_refiled_by_applied(db: Any, case_id: uuid.UUID, *, now: datetime) -> list[Any]:
@@ -905,6 +1149,11 @@ def _refiled_ask(
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
+        from app.services.ctem_detection_gap_merge import corrected_gap_ask
+
+        card = entry.get(ARTEFACT_PAYLOAD_FIELD)
+        # #6054: a no_response card filed with no drafted control is never asked again recommending Done.
+        own = corrected_gap_ask(dict(own), dict(card) if isinstance(card, Mapping) else {}, entry.get("root_cause"))
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
         kept["context"] = f"{lead} {str(own.get('context') or '').strip()}".strip()[:_ASK_CONTEXT_CHARS]
@@ -921,6 +1170,103 @@ def _refiled_ask(
         "recommendation": "done",
     }
     return with_full_context(ask, f"{context}\n\nDrafted text:\n{draft}" if draft else context)
+
+
+async def _refile_as_control_change(
+    db: Any,
+    key: str,
+    payload: dict[str, Any],
+    entry: Mapping[str, Any],
+    card: Any,
+    decision: Any,
+    said: str,
+    now: datetime,
+) -> Any | None:
+    """Re-file a folded ``no_response`` change carrying a prevention control as its production change (#6052).
+
+    The change is the decision ``record_ctem_case_detection_gap`` files for that control
+    (``ctem:production-change:control:...``, the same key, ask and payload): an open decision of the
+    same control is joined (its ``changes`` take this case and gap, one note), else it is created
+    for the folded card's person, never a ``needs_human`` gap card under the original key. ``None``
+    when the change carries no valid prevention control: the caller re-files the card as before.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.builtin_tools.ctem_cases import (
+        control_change_decision,
+        merge_rule_changes,
+        normalize_prevention_change,
+        production_change_control_key,
+    )
+
+    if _lower(payload.get("root_cause") or entry.get("root_cause")) != "no_response":
+        return None
+    prevention, _why = normalize_prevention_change(payload.get("prevention_change"))
+    control_key = production_change_control_key(prevention) if prevention is not None else ""
+    if prevention is None or not control_key:
+        return None
+    case_id = str(payload.get("ctem_case_id") or payload.get("case_id") or "")
+    change: dict[str, Any] = {
+        "case_id": case_id,
+        "gap": str(payload.get("gap") or key),
+        "gap_item_key": key,
+        "asset_id": payload.get("asset_id"),
+        "technique": payload.get("technique") or entry.get("technique"),
+        "root_cause": "no_response",
+        "inject_id": payload.get("inject_id"),
+        "simulation_id": payload.get("simulation_id"),
+        "missing": [str(m) for m in payload.get("missing") or [] if m],
+    }
+    why = (
+        f"Re-filed (#5611, #6052): this endpoint prevention change was folded into decision {decision.id}, which "
+        f"{said}; that answer did not decide it, so it is asked again as its production change."
+    )
+    open_one = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.correlation_key == control_key, WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
+                .order_by(WorkItem.created_at.asc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if open_one is not None:
+        stored = dict(open_one.payload or {})
+        changes, _new = merge_rule_changes(stored.get("changes"), change)
+        open_one.payload = {**stored, "changes": changes}
+        prepend_note(open_one, f"{why} Joined: case {case_id}, gap {change['gap']}.", now)
+        open_one.last_activity_at = now
+        return open_one
+    remediation = str((card.description if card is not None else "") or entry.get("text") or "")
+    title, description, control_payload, ask = control_change_decision(
+        prevention, change, entry.get("case_title") or None, remediation
+    )
+    control_payload[REFILED_FROM_KEY] = str(decision.id)
+    source = card if card is not None else decision
+    new = WorkItem(
+        id=uuid.uuid4(),
+        user_id=source.user_id,
+        is_company_managed=bool(getattr(source, "is_company_managed", False)),
+        workspace_id=getattr(source, "workspace_id", None),
+        owner_agent_id=source.owner_agent_id,
+        created_by_agent_id=getattr(card, "created_by_agent_id", None) if card is not None else None,
+        title=title[:500],
+        description=f"{note_line(why, now)}\n\n{description}".strip(),
+        payload=control_payload,
+        status="blocked",
+        priority=(card.priority if card is not None else None) or decision.priority or "high",
+        correlation_key=control_key,
+        needs_human=True,
+        waits_for_user_id=(card.waits_for_user_id if card is not None else None) or person_of(decision),
+        waits_for_group_ids=getattr(card, "waits_for_group_ids", None) if card is not None else None,
+        ask=ask,
+        blocked_reason=f"Re-filed from decision {decision.id}: the production change of its control (#6052)"[:2000],
+        source="agent",
+        last_activity_at=now,
+    )
+    db.add(new)
+    return new
 
 
 async def _folded_card(db: Any, key: str, decision_id: object) -> Any:
@@ -1030,14 +1376,20 @@ async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> lis
             for k, v in (card.payload.items() if card is not None and isinstance(card.payload, Mapping) else ())
             if k not in _INTERNAL_PAYLOAD_KEYS
         }
+        # The artefact is the current draft (#6051): its fields win over a cancelled card's older ones.
         kept_payload = entry.get(ARTEFACT_PAYLOAD_FIELD)
         for name, value in kept_payload.items() if isinstance(kept_payload, Mapping) else ():
-            if name not in payload and name not in _INTERNAL_PAYLOAD_KEYS:
+            if name not in _INTERNAL_PAYLOAD_KEYS:
                 payload[name] = value
         for name in _ARTEFACT_FIELDS:
-            if name in entry and name not in payload:
+            if name in entry:
                 payload[name] = entry[name]
         payload[REFILED_FROM_KEY] = str(decision.id)
+        control = await _refile_as_control_change(db, key, payload, entry, card, decision, said, now)
+        if control is not None:
+            # #6052: an endpoint prevention control comes back as its production change decision, never a card.
+            refiled.append(control)
+            continue
         note = note_line(
             f"Re-filed (#5611): this drafted change was folded into decision {decision.id}, which {said}; "
             "that answer did not decide it, so it is asked again. Folded is never handled.",
@@ -1828,6 +2180,8 @@ __all__ = [
     "refile_folded_changes",
     "repair_case_decisions",
     "run_upgrade_repair",
+    "settle_gaps_after_applied_change",
+    "settle_gaps_covered_by_applied",
     "settle_refiled_after_answer",
     "settle_refiled_by_applied",
     "unowned_dated_clause",

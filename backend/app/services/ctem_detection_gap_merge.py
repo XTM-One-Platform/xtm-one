@@ -199,6 +199,62 @@ def _lower_first(sentence: str) -> str:
     return sentence[0].lower() + sentence[1:]
 
 
+#: A ``control`` that restates the gap instead of naming a drafted fix (#6054): the gap label
+#: ("Prevention for <behaviour> (Defender rule N detects it)"), or a detection that already fires.
+_RESTATED_GAP = re.compile(r"^\s*(?:prevention|detection|logging|response)\s+for\b|\bdetects?\s+it\b", re.IGNORECASE)
+
+#: The root cause whose card must not recommend "Done" when no control is drafted (#6054).
+_NO_RESPONSE = "no_response"
+
+
+def drafted_control(control: object) -> str:
+    """The control a desk drafted, ``""`` when none or when it restates the gap's own label (#6054). Pure."""
+    text = " ".join(str(control or "").split())
+    return "" if not text or _RESTATED_GAP.search(text) else text
+
+
+def undrafted_no_response(root_cause: object, control: object) -> bool:
+    """Whether a gap is ``no_response`` with no drafted control: Done would confirm nothing (#6054). Pure."""
+    return str(root_cause or "").strip() == _NO_RESPONSE and not drafted_control(control)
+
+
+def gap_recommendation(root_cause: object, control: object, recommendation: object, keys: list[str]) -> str:
+    """The recommended option of a gap card, one of *keys* (#6054). Pure.
+
+    The desk's recommendation when it is an option, else ``done``; a ``no_response`` gap with no
+    drafted control never recommends ``done``: Accept as residual risk when the card offers it
+    (the unmet controls are named), else Declined.
+    """
+    wanted = str(recommendation or "")
+    if undrafted_no_response(root_cause, control) and (wanted == "done" or wanted not in keys):
+        return next((k for k in ("accept_unmet", "declined") if k in keys), keys[0])
+    return wanted if wanted in keys else "done"
+
+
+def corrected_gap_ask(ask: dict[str, Any], payload: dict[str, Any] | None, root_cause: object) -> dict[str, Any]:
+    """A gap card's kept ask, its Done effect and recommendation re-checked by the rule of #6054. Pure.
+
+    A re-filed card (#5611, #5741) asks what it asked; a ``no_response`` card filed with no drafted
+    control (none, or the gap label) has its Done effect rebuilt without that control and never
+    recommends ``done``. Any other ask is returned unchanged.
+    """
+    data = dict(payload or {})
+    if not undrafted_no_response(root_cause or data.get("root_cause"), data.get("control")):
+        return ask
+    options = [o for o in ask.get("options") or [] if isinstance(o, dict)]
+    keys = [str(o.get("key")) for o in options]
+    if not keys:
+        return ask
+    data["control"] = None
+    effect = gap_done_effect(data, data.get("remediation"))
+    fixed = [dict(o, effect=effect) if o.get("key") == "done" and o.get("effect") else o for o in options]
+    return {
+        **ask,
+        "options": fixed,
+        "recommendation": gap_recommendation(_NO_RESPONSE, None, ask.get("recommendation"), keys),
+    }
+
+
 def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") -> str:
     """The "Done" effect of a gap card: what Done confirms, its scope, the techniques re-tested (#5671). Pure.
 
@@ -213,7 +269,8 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
 
     data = payload or {}
     techniques = _technique_list(data.get("techniques") or data.get("technique"))
-    control = " ".join(str(data.get("control") or "").split())
+    # #6054: a control that restates the gap label is no control: Done never confirms it is in place.
+    control = drafted_control(data.get("control"))
     if control and unreadable_reasons(control):
         control = ""
     if control:
@@ -224,10 +281,10 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
         scope = ""
     stored = data.get("controls")
     controls: dict[str, Any] = stored if isinstance(stored, dict) else {}
-    own = " ".join(str(data.get("control") or "").split()).lower()
+    own = drafted_control(data.get("control")).lower()
 
     def _came_with(technique: str) -> str:
-        return " ".join(str(controls.get(technique) or "").split()).lower()
+        return drafted_control(controls.get(technique)).lower()
 
     if own:
         # A technique stored with no control, or another one, is not covered by the card's control.

@@ -631,12 +631,13 @@ Windows binary that imports it; check a local build the same way:
 ./windows/assert-static-vcruntime.ps1 -Binary target/release/xtm-one-runner.exe
 ```
 
-There is no separate runner release: the release pipeline
-(`release.yml` in XTM-One-Platform/release, `runner-build` job, with
-`scripts/release-compile.sh` and `scripts/release-stage.sh`) builds and signs
-the installers, the Tauri updater artifacts, and the bare-binary archives for
-all three OSes on every platform release, and embeds them into the platform
-image.
+There is no separate runner release: the release pipeline (`release.yml` in
+XTM-One-Platform/release) builds the installers, the Tauri updater artifacts,
+and the bare-binary archives for all three OSes on every platform release,
+signs them, and embeds them into the platform image. Its `runner-build` job
+compiles and stages them with `scripts/release-compile.sh` and
+`scripts/release-stage.sh`, with no key; its own signing jobs then sign them
+([Code signing](#code-signing-smartscreen--gatekeeper)).
 Each instance serves its own version-matched build from
 `/api/v1/runners/dist/...` (the XTM One Desktop page renders the download buttons).
 PRs are gated by `.github/workflows/runner-ci.yml` (fmt + clippy + build, GUI
@@ -759,7 +760,7 @@ Two independent signature layers protect the runner:
 | Layer | Signs what | Verified by | CI secrets |
 | --- | --- | --- | --- |
 | Self-update (minisign) | updater artifacts + bare archives | the public key compiled into every runner | `RUNNER_TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`) — required |
-| OS-native (Authenticode / Apple) | the installer + binaries a human downloads | Windows SmartScreen / macOS Gatekeeper | optional, below |
+| OS-native (Authenticode / Apple) | the installer + binaries a human downloads | Windows SmartScreen and Defender / macOS Gatekeeper | optional, below |
 
 The minisign layer authenticates every **self-update** and is always enforced.
 The OS-native layer is what the operating system evaluates on the **first
@@ -779,65 +780,62 @@ Runner.app"` achieves the same from a terminal, and the headless install
 script never triggers Gatekeeper at all — quarantine only taints browser
 downloads.)
 
+Both layers are applied by the release workflow of XTM-One-Platform/release,
+in jobs that run none of the code the build compiled: its README ("Signing")
+has the details. The secrets and variables below live in its `release` environment,
+never in this repository.
+
 #### Windows (Authenticode)
 
-Provision two secrets in the `release` environment of XTM-One-Platform/release
-(never in this repository) and its release workflow signs the runner
-binary, the NSIS installer and the uninstaller during the Tauri build
-(sha256 digest, RFC 3161 timestamp over HTTPS from Sectigo's TSA —
-DigiCert's endpoint is HTTP-only):
+The release signs with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
+(formerly Trusted Signing): a Microsoft-validated identity, a certificate chained
+to a public root, SmartScreen reputation almost at once, and a private key that
+never leaves Azure. It signs the runner binary inside the installer, the NSIS
+plug-ins, the uninstaller, the installer, and the bare `xtm-one-runner.exe` of
+the `.zip` archives, x64 and arm64, with an RFC 3161 time stamp.
 
-- `RUNNER_WINDOWS_SIGNING_CERT` — base64 of a PFX holding a code-signing
-  certificate and its private key
-- `RUNNER_WINDOWS_SIGNING_CERT_PASSWORD` — the PFX password (required)
+It takes **variables, not secrets**: the job signs in to Azure with its GitHub
+OIDC token, which a federated credential of an App Registration trusts for the
+`release` environment only.
 
-Any PFX works, including a **self-signed** certificate:
+- `RUNNER_WINDOWS_SIGNING_CLIENT_ID`, `RUNNER_WINDOWS_SIGNING_TENANT_ID` — the
+  App Registration, which holds the *Artifact Signing Certificate Profile
+  Signer* role on the certificate profile
+- `RUNNER_WINDOWS_SIGNING_ENDPOINT` — the Artifact Signing account's regional
+  endpoint, e.g. `https://weu.codesigning.azure.net/`
+- `RUNNER_WINDOWS_SIGNING_ACCOUNT`, `RUNNER_WINDOWS_SIGNING_PROFILE` — the
+  account and its *Public Trust* certificate profile
 
-```powershell
-$cert = New-SelfSignedCertificate -Type CodeSigningCert `
-  -Subject "CN=Filigran XTM One Runner" `
-  -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(5)
-$pfxPassword = ConvertTo-SecureString "<strong password>" -Force -AsPlainText
-Export-PfxCertificate -Cert $cert -FilePath runner-signing.pfx -Password $pfxPassword
-Export-Certificate -Cert $cert -FilePath runner-signing.cer   # public half, for fleet trust
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("runner-signing.pfx")) |
-  Set-Clipboard   # → RUNNER_WINDOWS_SIGNING_CERT secret value
-```
+All five or none: a partial set fails the release. None: the Windows runner
+ships unsigned, and SmartScreen and the Defender ASR rule *"Block executable
+files from running unless they meet a prevalence, age, or trusted list
+criterion"* gate it as above.
 
-Be clear-eyed about what each certificate type buys:
-
-- **Self-signed** — on machines where you distribute `runner-signing.cer`
-  (Intune / GPO → *Trusted Root Certification Authorities* **and** *Trusted
-  Publishers*), the binary has a verified publisher, WDAC / AppLocker
-  publisher rules work, and tampering is detectable. SmartScreen's
-  "unrecognized app" screen is **reputation-based** (a Microsoft cloud
-  service): a chain that does not end at a Microsoft-trusted CA can never
-  accrue reputation, so public browser downloads keep the warning even where
-  the certificate is locally trusted. Fleet installs pushed by Intune / SCCM
-  skip the dialog entirely — MotW only taints browser downloads.
-- **CA-issued** — the warning disappears for everyone once reputation
-  accrues. [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/)
-  (Microsoft-validated identity, near-immediate reputation, ~$10/month) is
-  the pragmatic choice; classic OV certificates build reputation over weeks,
-  EV almost immediately. Cloud-HSM signing services (Trusted Signing,
-  DigiCert KeyLocker, SSL.com eSigner) plug into the same job via a custom
-  Tauri `signCommand` instead of the PFX secrets.
+A signed runner also lets an enterprise allow it by publisher (WDAC /
+AppLocker publisher rules, Defender certificate indicators) rather than by
+path or hash. A self-signed certificate would give that only on machines that
+trust it, and never SmartScreen reputation: SmartScreen is a Microsoft cloud
+service, and a chain that does not end at a Microsoft-trusted root never
+accrues any.
 
 #### macOS (Developer ID + notarization)
 
-Provision the standard Tauri signing secrets, in the same environment, and the
-macOS leg signs (and, with the last three, notarizes) the bundle:
+Provision these secrets and the release signs (and, with the last three,
+notarizes and staples) the app:
 
 - `RUNNER_APPLE_CERTIFICATE` — base64 of the *Developer ID Application* `.p12`
 - `RUNNER_APPLE_CERTIFICATE_PASSWORD` — its password
 - `RUNNER_APPLE_SIGNING_IDENTITY` — e.g. `Developer ID Application: Filigran (TEAMID)`
   (required whenever the certificate is set)
-- `RUNNER_APPLE_ID` / `RUNNER_APPLE_PASSWORD` (app-specific password) /
-  `RUNNER_APPLE_TEAM_ID` — optional, enables notarization (required for a
+- `RUNNER_APPLE_API_KEY` (the content of the `.p8`) / `RUNNER_APPLE_API_KEY_ID`
+  / `RUNNER_APPLE_API_ISSUER` — an App Store Connect API key (a team key with
+  the *Developer* role); optional, enables notarization (required for a
   warning-free install on current macOS); all three must be provided together
 
 Partial configuration (certificate without identity, or an incomplete
-notarization trio) fails the build up front with the missing secret named.
+notarization key) fails the release up front with the missing secret named.
+The bare binary of the `.tar.gz` archive stays ad-hoc signed: the install
+script downloads it with `curl`, which sets no quarantine.
 
 ### Feature flags
 

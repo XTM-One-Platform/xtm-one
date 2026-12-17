@@ -77,14 +77,20 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # build takes the latest Node 24 security release (nothing bumps an apt pin),
 # and fails below 24.22.1, the first release with the CA bundle that blocks the
 # compromised eMudhra intermediates; 24.18.1 cleared the CVEs.
+# The NodeSource apt source is declared here rather than by running their
+# setup script, and apt checks its packages against the signing key kept in
+# docker/ (fingerprint 6F71F525282841EEDAF851B42F59B5F99B1BE0B4). The pin
+# prefers it over Debian's older nodejs, as the setup script did.
+COPY docker/nodesource-repo.gpg.asc /etc/apt/keyrings/nodesource.asc
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
-    && curl -fsSL https://deb.nodesource.com/setup_24.x -o nodesource_setup.sh \
-    && bash nodesource_setup.sh \
-    && apt-get install -y --no-install-recommends nodejs \
+    && printf 'Types: deb\nURIs: https://deb.nodesource.com/node_24.x\nSuites: nodistro\nComponents: main\nSigned-By: /etc/apt/keyrings/nodesource.asc\n' \
+        > /etc/apt/sources.list.d/nodesource.sources \
+    && printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' \
+        > /etc/apt/preferences.d/nodejs \
+    && apt-get update && apt-get install -y --no-install-recommends nodejs \
     && node_version="$(dpkg-query -W -f='${Version}' nodejs)" \
     && { dpkg --compare-versions "$node_version" ge 24.22.1 \
         || { echo "nodejs $node_version is older than 24.22.1" >&2; exit 1; }; } \
-    && rm -f nodesource_setup.sh \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
@@ -236,6 +242,17 @@ RUN python /tmp/runner-release-key/embed_release_key.py /tmp/runner-release-key/
 # filesystem permissions used during ``COPY backend/ .`` (Windows checkouts
 # typically lose the +x bit).
 RUN chmod +x /app/start-uvicorn.sh
+
+# Run as a non-root user by default, as Kubernetes deployments already do
+# with runAsUser. Group 0, as there: the paths above made for any user stay
+# readable, and the Chromium NSS database stays writable (g+w). Its home holds
+# the npx and uvx caches of stdio MCP servers and, like /root and /, links
+# Chromium's certificate trust settings.
+RUN useradd --uid 1001 --gid 0 --create-home --home-dir /home/xtmone --shell /usr/sbin/nologin xtmone \
+    && mkdir /home/xtmone/.pki \
+    && ln -s /etc/chromium/nssdb /home/xtmone/.pki/nssdb \
+    && chmod -R g=u /home/xtmone
+USER 1001
 
 # Version metadata — injected at build time. Last, so a new version reuses
 # every cached layer above: a RUN after a changed ARG misses the cache.

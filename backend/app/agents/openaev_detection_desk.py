@@ -51,7 +51,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import gate_answered_assignment
+from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
 from app.agents.retest_end_of_run import (
     RETEST_CASE_GATE_RULE,
     RETEST_END_OF_RUN_RULE,
@@ -219,6 +219,18 @@ FAULT_KINDS: tuple[str, ...] = (FAULT_KIND_EXECUTOR, FAULT_KIND_PAYLOAD)
 #: The payload key of a payload fault carrying the drafted change (#5724): payload_id, payload_name,
 #: change (the exact change) and rollback (how to put the payload back).
 PAYLOAD_CHANGE_KEY = "payload_change"
+#: #5945: OpenAEV saves a content change of a local payload as a new payload version with its own
+#: action, and every inject keeps the old one. A payload repair moves the scenario injects to the new
+#: version (``repoint_injects``) and counts as applied only on the tool's verified line.
+PAYLOAD_REPAIR_REPOINT_RULE = (
+    "The payload update is called with repoint_injects=true (manage_openaev_threat_arsenal action update): "
+    "when OpenAEV saves the change as a new payload version, every scenario inject of the old version, "
+    "the case's included, is moved to it and read back. The repair is applied only when the answer is "
+    "'Repoint verified:' and lists the case's failed injects moved, or when the answer keeps the same "
+    "action id (the payload was edited in place, nothing to move). On "
+    "'Repoint NOT verified:', or a case inject not listed moved, the repair is not applied: say so with "
+    "the inject and its outcome, never 'repair applied'."
+)
 #: #5724: an execution fault is classified before it is filed, and a payload fault is repaired by the
 #: loop under its production-change gate, never sent to a person as a repair with no owner.
 EXECUTION_FAULT_KIND_RULE = (
@@ -233,7 +245,8 @@ EXECUTION_FAULT_KIND_RULE = (
     "ctem.production_change; whether it waits follows the fleet's autonomy level and pins. When it does not "
     "wait, have the payload updated now (read back), file no execution-failure item for it, and add a note on "
     "the case's re-run gate naming the payload, the change and the rollback, so the re-run executes the "
-    f"corrected payload. When it waits, the execution-failure item is that decision: its options are "
+    f"corrected payload. {PAYLOAD_REPAIR_REPOINT_RULE} A repair not applied files the execution-failure "
+    f"item instead. When it waits, the execution-failure item is that decision: its options are "
     f"{EXECUTION_FAILURE_REPAIR_PAYLOAD} (the drafted change is applied, then the case re-runs on the corrected "
     f"payload), {EXECUTION_FAILURE_FIXED}, {EXECUTION_FAILURE_ACCEPT} and {EXECUTION_FAILURE_ACCEPT_INJECTOR}, "
     f"recommending {EXECUTION_FAILURE_REPAIR_PAYLOAD}, and its context carries the drafted change word for "
@@ -307,6 +320,23 @@ NO_RESPONSE_CHANGE_RULE = (
     "rule's platform, or no rule id is known: propose the gap without rule_id, and its card is the one a "
     "person answers. The response action proposed is one the platform can apply: checked as below "
     "before the proposal, never a process kill and never a file action on a signed system binary."
+)
+#: #6052: the one production change decision of an endpoint prevention control (the tool's
+#: ``PRODUCTION_CHANGE_CONTROL_PREFIX``): one decision per control, whatever the techniques and cases.
+CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: A no_response gap whose fix is an endpoint prevention control (#6052, 17 Dec 2026): no response action
+#: on the rule applies, so the loop proposes the control itself under ctem.production_change.
+NO_RESPONSE_CONTROL_RULE = (
+    "A no_response gap whose fix is an endpoint prevention control, not a response action on the rule "
+    "that fired (a signed binary, a network tunnel), is a production change on that control when a member "
+    "of the fleet holds its platform: propose it with record_ctem_case_detection_gap with prevention_change "
+    "(kind: indicator for an EDR custom indicator such as a Defender one, network_block for a network "
+    "protection or web block, attack_surface_rule for an ASR rule, firewall_rule; values: the indicator "
+    "values or rule ids; action (Block); scope; expiration; rollback: delete the indicator by id or revert the "
+    "policy). The tool files no gap card: apply_now means you delegate it to the member holding the "
+    "platform at once; else it files or joins the one decision of that control, keyed "
+    f"{CONTROL_CHANGE_PREFIX}, recommending {GAP_APPLY}. Only a control no member can apply stays a "
+    "person's card, recommending accept_unmet unless a person must act."
 )
 
 _TARGETS = ["xtm_one", "dev"]
@@ -643,7 +673,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, the inject, "
             f"asset and technique, the gap's missing controls as missing, decision_key {GAP_KEY_SHAPE}; "
             "for no_response and no_rule also control, the control the fix applies (rule or action and its "
-            "product), and control_scope, the device it applies to or tenant-wide, shown on the card's Done option): "
+            "product), and control_scope, the device it applies to or tenant-wide, shown on the card's Done option; "
+            "a no_response gap with no applicable prevention or response action passes no control, the unmet "
+            "controls as missing and recommendation accept_unmet, never the gap's own label as control): "
             "it lists the gap on the case and files its decision with payload.ctem_case_id; a gap already "
             "open (the answer says deduplicated) gets this simulation as evidence on its one item, never a "
             "second one; an answer recorded accepted_residual (a person accepted every missing control as "
@@ -653,7 +685,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {NO_RESPONSE_CONTROL_RULE} {APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -778,9 +810,17 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + " Answer with the run JSON."
         ),
     },
+    # The CTEM loop's reminder on a gate decision this desk owns (#5969).
+    gate_reminder_assignment(_COMMON, inherit_switch_from="Simulation finished"),
     gate_answered_assignment(
         _COMMON,
-        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX, RULE_CHANGE_PREFIX),
+        prefixes=(
+            LAUNCH_PREFIX,
+            REMEDIATION_PREFIX,
+            EXECUTION_FAILURE_PREFIX,
+            RULE_CHANGE_PREFIX,
+            CONTROL_CHANGE_PREFIX,
+        ),
         inherit_switch_from="Simulation finished",
         description=(
             "A person answered a launch approval, a remediation or an execution failure: launch the "
@@ -797,10 +837,15 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered accept_unmet: "
             "also record action accept with the case id, the asset, the technique, the gap's missing controls, "
-            "by the person and evidence their words; it files no re-test. Answered done: "
+            "by the person and evidence their words; it files no re-test. Answered done on a no_rule or "
+            "matching_defect gap (#6045): first read the new or changed rule back in the EDR through the "
+            f"{RULE_DEPLOYER} (exists, enabled, query matching the approved change) and record the answer "
+            "with rule_id and evidence naming what it read; the tool refuses the answer without them. Rule "
+            "not found or unchanged: record nothing, file no re-test, put the card back to the person "
+            "stating the rule was not found in the EDR. Answered done (and recorded): "
             "create the re-test work item keyed "
             f"{RETEST_PREFIX} followed by the same ids, owned by you (none when one is already open), "
-            "with the payload links of the remediation item. "
+            "with the payload links of the remediation item and the rule_id read back. "
             f"Answered {GAP_DEPLOY} (a gap with no case, #5180): delegate the deploy to the {RULE_DEPLOYER} "
             "(alert-only, read back), note the rule ids and the rollback on the item and create the re-test "
             f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
@@ -814,15 +859,24 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
             f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "
             "case it lists, no re-test; declined: record action answer, outcome declined, on each case. "
+            f"A control change ({CONTROL_CHANGE_PREFIX}, #6052) answered {GAP_APPLY}: delegate the prevention "
+            "control of its payload prevention_change to the member holding its platform, read it back (the "
+            "indicator exists with its action, or the policy is assigned), note its id and rollback on the item, "
+            "then for each entry of its payload changes record the answer on its case (action answer, outcome "
+            f"done) and create its re-test item keyed {RETEST_PREFIX}; not read back: note why, record nothing, "
+            "file no re-test. accept_unmet and declined as for a rule change. "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered {EXECUTION_FAILURE_REPAIR_PAYLOAD} "
             f"(#5724): have the openaev-payload-creator apply exactly the change of the item's {PAYLOAD_CHANGE_KEY} "
-            "to the payload it names, read it back, note the change and its rollback on the item and on the "
-            "case's re-run gate, then complete the item done: the platform gives the re-run gate its card back "
-            "and the re-run executes the corrected payload. An update OpenAEV refuses is noted with the reason "
-            f"and the card is put back to a person (needs_human, the same ask without {EXECUTION_FAILURE_REPAIR_PAYLOAD}, "
-            f"recommending {EXECUTION_FAILURE_ACCEPT}), never a second card. "
+            "to the payload it names (a delegated payload repair, which its persona allows) and hand back the "
+            "update answer word for word (its item decision repair, field update_answer). "
+            f"{PAYLOAD_REPAIR_REPOINT_RULE} Applied: note the change, its rollback and the new action id when "
+            "there is one on the item and on the case's re-run gate, then complete the item done: the platform "
+            "gives the re-run gate its card back and the re-run executes the corrected payload. An update OpenAEV "
+            "refuses, or a repair not applied (#5945), is noted with the reason and each inject's outcome, and "
+            f"the card is put back to a person (needs_human, the same ask without {EXECUTION_FAILURE_REPAIR_PAYLOAD}, "
+            f"recommending {EXECUTION_FAILURE_ACCEPT}), never completed done and never a second card. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered otherwise: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
             "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed to "

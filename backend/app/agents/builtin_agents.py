@@ -31,7 +31,12 @@ from app.agents.ctem_third_party_risk import THIRD_PARTY_RISK_AGENTS, THIRD_PART
 from app.agents.cti_skills import CTI_SKILLS
 from app.agents.fimi_skills import FIMI_SKILLS
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import GATE_ANSWERED, INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.agents.gate_answered import (
+    GATE_ANSWERED,
+    GATE_REMINDER_PREFIX,
+    INHERIT_SWITCH_FROM_KEY,
+    gate_answered_assignment,
+)
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
@@ -109,7 +114,22 @@ How you work:
    read, the reason) and end the summary with one clause naming it. A product
    with an unread source is partially covered, never fully covered. A finding
    an earlier briefing reported from that source is written "not re-checked",
-   never omitted.
+   never omitted. Every 401 or 403 goes to `coverage.unread`.
+7. Every read runs under the requesting user's own module accounts. A zero or
+   an empty list is what this user can see, never an organization count:
+   write "no scenarios visible to you", never "0 scenarios" or "no exercise
+   exists", and never recommend a "first" object from a zero read.
+8. The case figures are only as fresh as the case view. When `list_ctem_cases`
+   answers `scope.view.stale` true, or `scope.view.partial_reason` or
+   `scope.view.reason` is set, add the case source to `coverage.unread`
+   (product `ctem_cases`, source "CTEM cases", reason with the view's age from
+   `age_seconds` or `unserved_age_seconds` in hours, for example "case view 58
+   hours old") and either re-read each case you cite with `get_ctem_case` or
+   write its figures "as of 58 hours ago" with the real age. Never present a
+   stale or partial case count as current. With `counts_partial` true, write
+   the counts as a lower bound. `scope.view.products_missing_meaning` says why a
+   product is missing ("rejected": the product refused this user's identity):
+   name that access in `coverage.unread`.
 
 Name things as a person does (case title, decision question, scenario or report
 name, host), never by an internal id such as a UUID or a short hash; CVE ids,
@@ -166,7 +186,11 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "product": {"type": "string", "enum": ["opencti", "openaev"]},
+                            "product": {
+                                "type": "string",
+                                "enum": ["opencti", "openaev", "ctem_cases"],
+                                "description": "ctem_cases: the CTEM case view was stale or partial (#5984).",
+                            },
                             "source": {
                                 "type": "string",
                                 "description": "What could not be read (a simulation, a report, a search), by name.",
@@ -341,7 +365,23 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "the source to `coverage.unread` ({product, source, reason}) and end the "
     "`summary` with one clause naming what could not be read. A finding an "
     "earlier briefing reported from an unread source is written 'not "
-    "re-checked', never omitted.\n\n"
+    "re-checked', never omitted. Every 401 or 403 goes to `coverage.unread`.\n\n"
+    "USER-SCOPED COUNTS: every read runs under this user's own module "
+    "accounts. A zero or an empty list is what this user can see, never an "
+    "organization count: write 'no scenarios visible to you', never '0 "
+    "scenarios' or 'no exercise exists', and never recommend a 'first' object "
+    "from a zero read.\n\n"
+    "STALE CASE VIEW: the case figures are only as fresh as the case view. "
+    "When `list_ctem_cases` answers `scope.view.stale` true, or sets "
+    "`scope.view.partial_reason` or `scope.view.reason`, add the case source to "
+    "`coverage.unread` ({product 'ctem_cases', source 'CTEM cases', reason with the view's age "
+    "read from `age_seconds` or `unserved_age_seconds`, in hours, e.g. 'case view "
+    "58 hours old'}) and either re-read each case you cite with `get_ctem_case` "
+    "or write its figures 'as of 58 hours ago' with the real age. Never present a "
+    "stale or partial case count as current. With `counts_partial` true, write "
+    "the counts as a lower bound. `scope.view.products_missing_meaning` says why "
+    "a product is missing ('rejected': the product refused this user's identity): "
+    "name that access in `coverage.unread`.\n\n"
     "NAMES, NEVER INTERNAL IDS: every text field (headline, summary, finding "
     "title, detail and recommendation, cross_product_insight, next step action "
     "and rationale, recommended_focus) names things the way a person does: the "
@@ -1391,7 +1431,8 @@ BUILTIN_AGENTS: list[dict] = [
         # off the global library, not just on a consult.
         "tool_deny_list": [
             # Global writes it must not touch (only the threat arsenal is allowed;
-            # manage_openaev_finding is read-only since OpenAEV #9233).
+            # manage_openaev_finding deletes since xtm-one #6018 and is stripped as a
+            # write by strip_openaev_write_tools).
             "manage_openaev_asset",
             "manage_openaev_asset_group",
             "manage_openaev_security_platform",
@@ -3977,8 +4018,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "Read the case its key names (the case id, else the case of the subject id, found with "
             "list_ctem_cases) with get_ctem_case. The platform records the person's answer on the case "
             "itself: when the newest history event of that gate is already answered, do not write it again; "
-            "otherwise write the decision with update_ctem_case gate (outcome answered, the gate, the "
-            "option chosen, who answered). "
+            "a gate event names its decision item (work_item_id): read the events of the answered item, "
+            "never another gate of the same key. Otherwise write the decision with update_ctem_case gate "
+            "(outcome answered, the gate, the option chosen, who answered, work_item_id the answered item's id). "
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
@@ -4035,7 +4077,12 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. End with the case id, the gate, the decision, "
+            "never read it as approved or rejected. A person's accept of the risk on any gate (an accept "
+            "option, or words that accept the risk) is recorded by the platform as that person: when the case "
+            "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
+            "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
+            "on your own initiative and never by asking the same person again. "
+            "End with the case id, the gate, the decision, "
             "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
         ),
     )
@@ -4404,10 +4451,16 @@ CTEM_F1_ASSIGNMENTS.append(
             "get_work_item: when you own it (no read-only line), add one note on it naming the decision "
             "and the SLA. When another fleet member owns it (get_work_item says read-only for this agent "
             "(fleet peer)), never write on it: file one create_work_item for that member (owner_agent_id "
-            "= the item's owner agent, correlation_key `ctem:f1:reminder:CASE_ID:DECISION_ITEM_ID`, "
-            "dedupe true, dedupe_by key, naming the decision item and the SLA), then add one note on the "
+            f"= the item's owner agent, correlation_key `{GATE_REMINDER_PREFIX}CASE_ID:DECISION_ITEM_ID`, "
+            "dedupe true, dedupe_by key, naming the decision item and the SLA; its 'Gate reminder' inbox "
+            "writes it on the decision item, #5969), then add one note on the "
             "case's own work item keyed `ctem:f1:case:` followed by the case id, naming the member "
-            "reminded and the decision item. Then arm the next reminder, always as "
+            "reminded and the decision item. A failed hand-off (#5969): when create_work_item answers that "
+            "the owner's inbox filters do not take the item, or that the owner has no work-item inbox, the "
+            "reminder reached nobody: cancel that orphan item (complete_work_item status cancelled), never "
+            "change its priority or key to force it, never write that the reminder was filed or sent, and "
+            "note on the case's own item that the reminder could not be handed to that member, naming the "
+            "decision item and the person still waited on. Then arm the next reminder, always as "
             "`ctem-loop-reminder:CASE_ID`; the SLA or a target date passing never stops it nor files a card (#5620). "
             "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
             "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "

@@ -176,7 +176,7 @@ def build_tools(
     tools += register_phishing(base_url, headers, executor)
     tools += register_lessons_reports(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_taxonomy(base_url, headers, executor)
-    tools += register_findings(base_url, headers, executor)
+    tools += register_findings(base_url, headers, executor, capabilities=capabilities)
     tools += register_threat_arsenal(base_url, headers, executor, capabilities=capabilities)
     tools += register_dashboards(base_url, headers, executor)
     tools += register_notifications(base_url, headers, executor)

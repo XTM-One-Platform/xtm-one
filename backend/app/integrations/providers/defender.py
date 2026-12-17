@@ -62,6 +62,7 @@ from urllib.parse import quote as _url_encode
 import httpx
 
 from app.core.egress import egress_client
+from app.core.redaction import redact_secrets
 from app.core.utils import format_exception_message
 from app.integrations import entra_token_errors
 from app.integrations.file_content import (
@@ -380,6 +381,9 @@ def _package_contents(data: bytes) -> str:
     return "\n".join(lines)
 
 
+_GRAPH_ERROR_MESSAGE_MAX = 2000
+
+
 def _graph_error_fields(resp: Any) -> tuple[str, str, str]:
     """The Graph ``error.code``, ``error.message`` and request id of a refused call."""
     code = message = ""
@@ -390,7 +394,8 @@ def _graph_error_fields(resp: Any) -> tuple[str, str, str]:
     error = body.get("error") if isinstance(body, dict) else None
     if isinstance(error, dict):
         code = str(error.get("code") or "")[:80]
-        message = " ".join(str(error.get("message") or "").split())[:300]
+        # Whole up to a bound (#6047): a query compile error names the refused construct at its end.
+        message = redact_secrets(" ".join(str(error.get("message") or "").split()))[:_GRAPH_ERROR_MESSAGE_MAX]
         inner = error.get("innerError") or error.get("innererror")
         request_id = str((inner or {}).get("request-id") or "") if isinstance(inner, dict) else ""
     else:
@@ -636,6 +641,57 @@ def _detection_rule_problems(
     return problems
 
 
+# What the near-real-time (period "0") streaming engine refuses, as Microsoft documents it
+# (custom detection rules, "Queries you can run continuously") and as Defender refused it at
+# create (#6047). Advanced hunting compiles these, so only this table catches them before the
+# write. Each entry: (pattern, what it is, the alternative).
+_NRT_REFUSED: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"\bdynamic\s*\(\s*[\[{]", re.IGNORECASE),
+        "a dynamic([...]) or dynamic({{...}}) literal (a let bound to one included)",
+        'inline the values, e.g. FileName in~ ("a.dll", "b.dll"), or use parse_json(\'[...]\')',
+    ),
+    (
+        re.compile(
+            r"\b(format_datetime|format_timespan|datetime_utc_to_local|datetime_local_to_utc)\s*\(", re.IGNORECASE
+        ),
+        "the runtime scalar function {0}()",
+        "compare the datetime itself, or drop the formatting from the query",
+    ),
+    (
+        re.compile(r"\|\s*(join|lookup)\b|\b(union|externaldata)\b", re.IGNORECASE),
+        "{0} (a near-real-time query reads one table, with no join, lookup, union or externaldata)",
+        "keep the query on one table",
+    ),
+    (
+        re.compile(r"(^|\s)//"),
+        "a comment",
+        "remove the comment lines",
+    ),
+)
+
+
+def _nrt_query_problems(query: str) -> list[str]:
+    """Why the near-real-time streaming engine refuses this query (#6047); empty when nothing is found."""
+    problems: list[str] = []
+    text = _strip_kql_strings(query or "")
+    for pattern, what, alternative in _NRT_REFUSED:
+        match = pattern.search(text)
+        if not match:
+            continue
+        found = next((g for g in match.groups() if g and g.strip()), match.group(0).strip())
+        problems.append(
+            f"the query uses {what.format(found.lower())}, which the near-real-time (period 0) streaming engine "
+            f"does not compile: {alternative}, or use a scheduled period such as 1H"
+        )
+    return problems
+
+
+def _strip_kql_strings(query: str) -> str:
+    """The query with its string literal contents blanked, so a pattern never matches inside a string."""
+    return re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', '""', query)
+
+
 # The limits, as both rule tools state them to the model (#5649).
 _RULE_LIMITS = (
     "Defender refuses or cannot act on: more than 3 distinct {{Column}} dynamic properties across "
@@ -648,7 +704,7 @@ _RULE_LIMITS = (
 _VALIDATE_PROPERTY: dict[str, Any] = {
     "type": "boolean",
     "default": False,
-    "description": "Check the Defender limits only, write nothing",
+    "description": "Check limits and compile query, write nothing",
 }
 
 
@@ -942,6 +998,77 @@ def _rule_clash_problems(rules: list[dict[str, Any]], display_name: str, alert_t
             problems.append(
                 f"the alert title {alert_title!r} is already used by rule {rid} ({name or '?'}) (Defender refuses "
                 "a second rule with the same alert title): choose another alert title"
+            )
+    return problems
+
+
+_KQL_LITERAL = re.compile(r""""([^"]*)"|'([^']*)'""")
+_KQL_TABLE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _strip_kql_comment(line: str) -> str:
+    """A KQL line without its ``//`` comment; a ``//`` inside a string literal (a URL) is kept. Pure."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
+def _query_shape(query: Any) -> tuple[str, str, frozenset[str]]:
+    """A KQL query's identity (#6043): its normalised text, its first table and its string literals. Pure.
+
+    Comments, case and spacing do not count; the literals are what the rule targets (a process, a
+    command line, a path).
+    """
+    lines = [_strip_kql_comment(ln) for ln in str(query or "").splitlines()]
+    text = " ".join(" ".join(lines).casefold().split())
+    head = _KQL_TABLE.match(text)
+    table = head.group(1).casefold() if head else ""
+    literals = frozenset(a or b for a, b in _KQL_LITERAL.findall(text) if (a or b).strip())
+    return text, table, literals
+
+
+def _rule_techniques(rule: dict[str, Any]) -> set[str]:
+    template = ((rule or {}).get("detectionAction") or {}).get("alertTemplate") or {}
+    return {str(t).strip().upper() for t in template.get("mitreTechniques") or [] if str(t).strip()}
+
+
+def _rule_duplicate_problems(rules: list[dict[str, Any]], query: str, mitre_techniques: list[str] | None) -> list[str]:
+    """The existing rules a new rule duplicates by content, whatever its title (#6043).
+
+    A duplicate: the same query (normalised), or a shared MITRE technique with the same table and the
+    same targets (the query's string literals). Two rules detecting the same thing on the same tenant
+    double every alert; the existing one is kept.
+    """
+    text, table, literals = _query_shape(query)
+    if not text:
+        return []
+    wanted = {str(t).strip().upper() for t in mitre_techniques or [] if str(t).strip()}
+    problems: list[str] = []
+    for rule in rules:
+        other = ((rule or {}).get("queryCondition") or {}).get("queryText")
+        o_text, o_table, o_literals = _query_shape(other)
+        shared = sorted(wanted & _rule_techniques(rule))
+        same_query = bool(o_text) and o_text == text
+        same_target = bool(shared) and table == o_table and bool(literals) and literals == o_literals
+        if same_query or same_target:
+            rid = (rule or {}).get("id", "?")
+            why = "the same query" if same_query else f"the same technique ({', '.join(shared)}) and targets"
+            problems.append(
+                f"rule {rid} ({(rule or {}).get('displayName') or '?'}) already detects this with {why}: keep it "
+                "and do not deploy a second rule (a duplicate doubles every alert)"
             )
     return problems
 
@@ -2843,6 +2970,42 @@ def build_tools(
             return f"Error: severity must be one of {', '.join(_DETECTION_SEVERITIES)}."
         return None
 
+    async def _compile_query(query: str, period: str) -> tuple[list[str], str]:
+        """Compile a rule's query in advanced hunting before its gate (#6047): (problems, what was checked).
+
+        Defender compiles the query at the write; advanced hunting reports the same syntax and semantic
+        errors (unknown column or function, bad format string). The near-real-time streaming engine is
+        narrower and has no compile endpoint: the documented limits are checked from _NRT_REFUSED.
+        """
+        nrt = (
+            "; for near real time it is checked against the documented streaming limits, the streaming engine "
+            "itself compiles it only at the write"
+            if period == "0"
+            else ""
+        )
+        if not (query or "").strip():
+            return [], f"the query was not compiled (no query text){nrt}"
+        access_token = await _graph_token()
+        if not access_token:
+            return [], f"the query was not compiled: {_auth_error(_GRAPH_SCOPE)}{nrt}"
+        async with egress_client(timeout=60) as client:
+            resp, err = await safe_request(
+                client,
+                "post",
+                f"{_GRAPH_BASE}/security/runHuntingQuery",
+                _PROVIDER,
+                "compile the detection rule query",
+                headers=_headers(access_token),
+                json={"Query": f"{query.rstrip().rstrip(';')}\n| take 0", "Timespan": "PT1H"},
+                expected_statuses={400},
+            )
+        if not err:
+            return [], f"the query compiles in advanced hunting{nrt}"
+        if resp is not None and resp.status_code == 400:
+            code, message, _ = _graph_error_fields(resp)
+            return [f"the query does not compile in advanced hunting: {message or code or err}"], ""
+        return [], f"the query was not compiled ({err}){nrt}"
+
     async def create_defender_detection_rule(
         display_name: str,
         query: str,
@@ -2876,21 +3039,29 @@ def build_tools(
         problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
         problems += _non_tactic_problems(category, list(mitre_techniques or []))
         problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
+        if period == "0":
+            problems += _nrt_query_problems(query)
         if problems:
             return _not_applicable(problems)
         if validate:
             # Defender answers a bare 409 for a name or alert title already used (#5915): the check reads
             # the rules; the real create names the clash from its 409.
             existing_rules, list_err = await _all_detection_rules()
-            clashes = _rule_clash_problems(existing_rules, display_name, alert_title)
+            # #6043: a rule detecting what an existing rule detects (same query, or same technique and
+            # targets) is a duplicate whatever its title: the check before the gate refuses it.
+            clashes = _rule_duplicate_problems(existing_rules, query, mitre_techniques)
+            clashes += _rule_clash_problems(existing_rules, display_name, alert_title)
             if clashes:
                 return _not_applicable(clashes)
+            compile_problems, compiled = await _compile_query(query, period)
+            if compile_problems:
+                return _not_applicable(compile_problems)
             unchecked = (
                 f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
                 if list_err
                 else ""
             )
-            return f"Applicable: Defender accepts this detection rule as given (checked, nothing written).{unchecked}"
+            return f"Applicable: the rule is checked and {compiled} (nothing written).{unchecked}"
         payload: dict[str, Any] = {
             "displayName": display_name,
             "isEnabled": enabled,
@@ -2992,6 +3163,7 @@ def build_tools(
             payload["queryCondition"] = {"queryText": query}
         if period is not None:
             payload["schedule"] = {"period": period}
+        stored: dict[str, Any] | None = None
         # Stored MITRE techniques dropped because Defender refuses them under the category (#5679).
         dropped: list[str] = []
         category_now = ""
@@ -3069,6 +3241,26 @@ def build_tools(
                 payload["detectionAction"] = action
         if not payload:
             return "Error: give at least one field to change."
+        compiled = ""
+        if query is not None or period is not None:
+            # The query is compiled for the schedule it will run on (#6047): read the stored side.
+            if stored is None:
+                current, err = await _detection_request("get", url, f"get custom detection rule {rule_id}", write=False)
+                if err or current is None:
+                    return err or "Error: no response."
+                stored = current.json()
+            rule_query = (
+                query if query is not None else str((stored.get("queryCondition") or {}).get("queryText") or "")
+            )
+            rule_period = period if period is not None else str((stored.get("schedule") or {}).get("period") or "")
+            if rule_period == "0":
+                nrt_problems = _nrt_query_problems(rule_query)
+                if nrt_problems:
+                    return _not_applicable(nrt_problems)
+            if validate:
+                compile_problems, compiled = await _compile_query(rule_query, rule_period)
+                if compile_problems:
+                    return _not_applicable(compile_problems)
         dropped_note = (
             f" The stored MITRE techniques {', '.join(dropped)} are dropped: Defender refuses them under the "
             f"category {category_now}."
@@ -3077,7 +3269,8 @@ def build_tools(
         )
         if validate:
             return (
-                f"Applicable: Defender accepts this change of rule {rule_id} (checked, nothing written).{dropped_note}"
+                f"Applicable: this change of rule {rule_id} is checked"
+                f"{f' and {compiled}' if compiled else ''} (nothing written).{dropped_note}"
             )
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload

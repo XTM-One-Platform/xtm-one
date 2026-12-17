@@ -25,6 +25,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
@@ -794,3 +795,11 @@ class Agent(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+
+
+@event.listens_for(Agent, "after_update")
+def _agent_enabled(_mapper: object, _connection: object, target: Agent) -> None:
+    """An agent enabled: the answers a person gave while it was disabled are applied at the commit (#5996)."""
+    from app.services.work_item_answer_consumers import on_consumer_write
+
+    on_consumer_write(target, inserted=False)

@@ -108,6 +108,8 @@ def finding_signal(node: dict[str, Any]) -> dict[str, Any] | None:
         "external_id": external_id,
         "ref": cve,
         "label": f"{cve} on {name}" if name else cve,
+        # #5951: Wiz's description of the CVE, kept on the finding.
+        "description": _text(node.get("CVEDescription")),
         "evidence": evidence,
     }
 

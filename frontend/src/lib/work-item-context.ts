@@ -381,6 +381,8 @@ export function blockedReason(item: Pick<WorkItem, "result">): string | null {
 function refSatisfied(ref: WorkItemBlockedRef): boolean {
   if (ref.kind === "deployment") return ref.state === "deployed";
   if (ref.kind === "workflow_run") return ref.state === "succeeded";
+  if (ref.kind === "a2a_task") return ref.state === "completed" || ref.state === "ended";
+  if (ref.kind === "tag") return ref.state === "created";
   return ref.state === "merged" || ref.state === "closed";
 }
 
@@ -395,18 +397,47 @@ export function pendingBlockedRefs(item: Pick<WorkItem, "status" | "blocked_on_r
   return (item.blocked_on_refs ?? []).filter((ref) => !refSatisfied(ref));
 }
 
+type BlockedRefShape = Pick<WorkItemBlockedRef, "repo" | "number" | "sha" | "workflow" | "kind" | "pattern" | "task">;
+
+/** A string field of a reference as the server may send it: any other value reads as empty (#5983). */
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The two parts of a reference's label: `head`, the repository (its `name`
+ * alone when `short`), the only part that may truncate; `tail`, the part that
+ * tells references apart and never truncates (`#12`, `@1a2b3c4`, `: release.yml`,
+ * `: *.*.*`, or the first 8 characters of a partner task id). A reference with
+ * no repository (an `a2a_task`, or a malformed one) has an empty `head`, and a
+ * kind this build does not know reads its repository, number, commit or task
+ * as far as it has them: nothing here throws (#5983).
+ */
+export function blockedRefParts(ref: BlockedRefShape, short = false): { head: string; tail: string } {
+  const repo = textOf(ref.repo);
+  const head = short ? repo.split("/").pop() || repo : repo;
+  const named = (text: string) => (head ? `: ${text}` : text);
+  if (ref.kind === "a2a_task") return { head: "", tail: textOf(ref.task).slice(0, 8) };
+  if (ref.kind === "workflow_run") return { head, tail: named(textOf(ref.workflow)) };
+  if (ref.kind === "tag") return { head, tail: named(textOf(ref.pattern)) };
+  if (typeof ref.number === "number") return { head, tail: `#${ref.number}` };
+  const sha = textOf(ref.sha);
+  if (sha) return { head, tail: `@${sha.slice(0, 7)}` };
+  if (!head) return { head, tail: textOf(ref.task).slice(0, 8) };
+  return { head, tail: "" };
+}
+
 /**
  * `owner/name#12` for a pull request, an issue and the deployment of a pull
  * request; `owner/name@1a2b3c4` for the deployment of a commit;
- * `owner/name: release.yml` for a workflow run. The icon and the localised
- * kind of the accessible name carry the kind, so no English word lands in
- * the rendered text.
+ * `owner/name: release.yml` for a workflow run; `owner/name: *.*.*` for a tag;
+ * the short task id for a partner (A2A) task, which has no repository. The
+ * icon and the localised kind of the accessible name carry the kind, so no
+ * English word lands in the rendered text.
  */
-export function blockedRefLabel(ref: Pick<WorkItemBlockedRef, "repo" | "number" | "sha" | "workflow" | "kind">): string {
-  if (ref.kind === "workflow_run") return `${ref.repo}: ${ref.workflow ?? ""}`;
-  if (ref.number != null) return `${ref.repo}#${ref.number}`;
-  if (ref.sha) return `${ref.repo}@${ref.sha.slice(0, 7)}`;
-  return ref.repo;
+export function blockedRefLabel(ref: BlockedRefShape): string {
+  const { head, tail } = blockedRefParts(ref);
+  return `${head}${tail}`;
 }
 
 /**
@@ -419,6 +450,8 @@ const REF_RELEASE_EXPLANATIONS = {
   issue: "An issue releases it once closed.",
   deployment: "A deployment releases it once the change runs in production.",
   workflow_run: "A workflow releases it at its next successful run.",
+  tag: "A tag releases it once a matching tag carries the change.",
+  a2a_task: "A partner task releases it once it ends.",
 } as const satisfies Record<WorkItemBlockedRef["kind"], string>;
 
 /**

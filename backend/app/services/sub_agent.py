@@ -300,6 +300,28 @@ async def resolve_chat_sub_agent_timeout(
 # advisory locks taken elsewhere for unrelated features.
 _SUB_AGENT_CAP_LOCK_NS = 0x53414743  # "SAGC" — Sub-Agent Group Cap
 
+# Namespace of the commission lock (#6023): one background task per commission key.
+_COMMISSION_LOCK_NS = 0x434F4D4D  # "COMM"
+
+#: The task metadata key that stores a task's commission key (#6023).
+COMMISSION_KEY = "commission_key"
+
+#: How long a commission stays taken by a task that did not fail: a second caller
+#: within it joins the first task (its result names the draft and package it made)
+#: instead of commissioning the same work again (#6023).
+COMMISSION_WINDOW = timedelta(hours=24)
+
+#: Task statuses that free a commission: the work was not done, another caller may take it.
+_COMMISSION_FREEING_STATUSES = ("failed", "cancelled", "incomplete")
+
+
+def normalize_commission_key(value: object) -> str:
+    """A commission key as stored: stripped, case-folded, inner spaces collapsed, ``""`` when none."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split()).casefold()[:200]
+
+
 # Fallback-only: when the parent will NOT wake (no conversation / already
 # woken / suppressed), a completion notice may still be posted. Chat
 # completions that resume the parent skip this dump entirely:
@@ -740,6 +762,56 @@ class SubAgentTaskOutcome:
         return self.status == "handed_back"
 
 
+class CommissionTakenError(Exception):
+    """Raised when another task already holds the commission key a spawn names (#6023).
+
+    Carries the holder, so the caller answers with its id instead of commissioning
+    the same work a second time.
+    """
+
+    def __init__(self, commission_key: str, task_id: str, status: str, parent_agent_id: str) -> None:
+        super().__init__(f"commission {commission_key} is taken by background task {task_id} ({status})")
+        self.commission_key = commission_key
+        self.task_id = task_id
+        self.status = status
+        self.parent_agent_id = parent_agent_id
+
+
+async def _commission_holder(
+    db: AsyncSession, *, user_id: str, target_agent_id: str, commission_key: str
+) -> SubAgentTask | None:
+    """The task of *user_id* that holds *commission_key* on *target_agent_id*, else ``None``.
+
+    Takes the commission's transaction-scoped lock first (PostgreSQL), so two spawns
+    naming one key in the same second are serialised: the second reads the first's
+    row once it commits. A task holds its key while it is pending or running, and for
+    :data:`COMMISSION_WINDOW` after it ends unless it failed, was cancelled or stopped
+    incomplete.
+    """
+    dialect = ""
+    with contextlib.suppress(Exception):  # a session double without a bind: no lock
+        dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(CAST(:ns AS integer), hashtext(:scope))"),
+            {"ns": _COMMISSION_LOCK_NS, "scope": f"{user_id}:{target_agent_id}:{commission_key}"},
+        )
+    since = datetime.now(UTC) - COMMISSION_WINDOW
+    query = (
+        select(SubAgentTask)
+        .where(
+            SubAgentTask.user_id == uuid.UUID(user_id),
+            SubAgentTask.target_agent_id == uuid.UUID(target_agent_id),
+            SubAgentTask.metadata_json[COMMISSION_KEY].as_string() == commission_key,
+            SubAgentTask.created_at >= since,
+            SubAgentTask.status.not_in(_COMMISSION_FREEING_STATUSES),
+        )
+        .order_by(SubAgentTask.created_at.asc())
+        .limit(1)
+    )
+    return (await db.execute(query)).scalars().first()
+
+
 class HandoverCycleError(Exception):
     """Raised when creating a sub-agent task would create a delegation cycle.
 
@@ -774,8 +846,15 @@ async def create_sub_agent_task(
     element_scope: dict | None = None,
     cap_scope: str | None = None,
     own_run_trigger: str | None = None,
+    run_payload: dict[str, Any] | None = None,
+    commission_key: str | None = None,
 ) -> SubAgentTask | None:
     """Create a sub-agent task record and schedule its background execution.
+
+    ``commission_key`` names the work (#6023): when another task of the same user
+    on the same target holds it (:func:`_commission_holder`), nothing is created
+    and :class:`CommissionTakenError` names that task. The check and the insert run
+    under one lock, so two callers commissioning the same work converge on one task.
 
     Returns the task immediately (status='pending').  Execution is durable:
     a ``sub_agent`` orchestration execution is created in the same transaction
@@ -837,6 +916,10 @@ async def create_sub_agent_task(
     ``cap_scope`` is the fan-out cap's scope for a run that has neither a
     parent run nor a conversation (an evaluated turn): stored on the
     task and its payload, and counted only when the other two are absent.
+
+    ``run_payload`` adds keys to the child run's ``trigger_payload`` (never
+    over the ones set here): a run started for a work item names it as
+    ``work_item_id``, so the reads of runs in flight for an item see it (#5996).
     """
     # ── Cycle guard (before any DB work) ─────────────────────────────────
     # Extend the chain with the parent FIRST so self-delegation and
@@ -892,6 +975,14 @@ async def create_sub_agent_task(
             if active >= run_limit:
                 return None
 
+        _commission = normalize_commission_key(commission_key)
+        if _commission:
+            holder = await _commission_holder(
+                own_db, user_id=user_id, target_agent_id=str(target_agent_id), commission_key=_commission
+            )
+            if holder is not None:
+                raise CommissionTakenError(_commission, str(holder.id), str(holder.status), str(holder.parent_agent_id))
+
         task = SubAgentTask(
             user_id=uuid.UUID(user_id),
             parent_agent_id=uuid.UUID(parent_agent_id),
@@ -931,6 +1022,7 @@ async def create_sub_agent_task(
                     is_company_managed=child_company_managed,
                     parent_run_id=uuid.UUID(parent_run_id) if parent_run_id else None,
                     trigger_payload={
+                        **(run_payload or {}),
                         "trigger_type": own_run_trigger or "delegation",
                         "parent_agent_id": parent_agent_id,
                         "parent_run_id": parent_run_id,
@@ -960,6 +1052,7 @@ async def create_sub_agent_task(
             "parent_run_id": parent_run_id,
             **({RUN_TRIGGER_TYPE_KEY: own_run_trigger} if own_run_trigger and assignment_run_id else {}),
             **({"cap_scope": cap_scope} if cap_scope else {}),
+            **({COMMISSION_KEY: _commission} if _commission else {}),
             **(extra_metadata or {}),
             **({HEALTH_ALONE_KEY: True} if _health_alone else {}),
         }

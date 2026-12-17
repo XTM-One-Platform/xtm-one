@@ -77,8 +77,8 @@ def test_the_reader_roles_bind_opencrq_read_only():
 def test_every_assignment_is_admin_opt_in_and_off():
     seeded = _assignments()
     assert [a["name"] for a in seeded] == [a["name"] for a in m3.RISK_BUDGET_DESK_ASSIGNMENTS]
-    # Five triggers of the desk plus the "Gate answered" listener (#1388).
-    assert len(seeded) == 6
+    # Five triggers of the desk, the "Gate reminder" inbox (#5969) and the "Gate answered" listener (#1388).
+    assert len(seeded) == 7
     for a in seeded:
         assert a["enabled"] is False and a["admin_opt_in"] is True, a["name"]
         assert (m3.ORCHESTRATOR, a["name"]) in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS

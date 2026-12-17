@@ -80,6 +80,9 @@ class CtemSignal(Base):
         Index("ix_ctem_signals_org_case", "organization_id", "case_id"),
         # #4524 slice 5: the related signals of a subject, read once per decided row (migration u4524sigsubj1).
         Index("ix_ctem_signals_org_subject", "organization_id", "subject_kind", text("lower(subject_ref)")),
+        # #6010 reopen: the lookup retry's selection (``to_validate`` rows, oldest ``updated_at`` first, a LIMIT)
+        # walks this index instead of sorting every to_validate row's decision (migration s6010retryidx1).
+        Index("ix_ctem_signals_state_updated", "state", "updated_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

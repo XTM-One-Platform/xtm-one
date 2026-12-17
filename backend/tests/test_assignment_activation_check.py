@@ -614,7 +614,17 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
             None,
         )
 
+    async def _caller(_db, caller_id):
+        return SimpleNamespace(id=caller_id, email="builder@example.com")
+
+    async def _log_audit(_db, **_kwargs):
+        return None
+
+    import app.services.audit as audit_module
+
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _gate)
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
+    monkeypatch.setattr(audit_module, "log_audit", _log_audit)
     _, executor = builtin_tools_module.build_agent_builder_tool(_SharedSession(), user_id)
 
     refused = await executor.execute_tool(

@@ -169,7 +169,7 @@ FINDING_FIX: dict[str, str] = {
     "past_due": FIX_OWNER,
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
-    "answered_decision_unapplied": FIX_OWNER,
+    "answered_decision_unapplied": FIX_AUTO,
     "answered_decision_queued": FIX_OWNER,
     "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
@@ -206,8 +206,9 @@ FINDING_ADVICE: dict[str, str] = {
         "inbox; cancel it when nobody needs it."
     ),
     "answered_decision_unapplied": (
-        "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
-        "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
+        "Applied by the platform: a run of the owner agent applies each answer (the safe fix). When the "
+        "owner is disabled or its account deactivated, enable it or hand the item to another agent; the "
+        "answer is applied once, then. Never answer it again."
     ),
     "answered_decision_queued": (
         "Nothing to enable: the owner's run or inbox applies the answer once its queue reaches it. If it "
@@ -1034,8 +1035,16 @@ async def _decision_reach_findings(db: AsyncSession, scope: Any, now: datetime) 
     return out
 
 
-#: How long an answered, open, unclaimed decision waits before ``answered_decision_unapplied``.
+#: How long an answered, open, unclaimed decision waits before ``answered_decision_queued``.
 UNAPPLIED_AFTER = timedelta(minutes=15)
+#: How long an answer nothing applied waits before ``answered_decision_unapplied`` (#5996): minutes, not a quarter.
+ANSWER_UNAPPLIED_AFTER = timedelta(minutes=2)
+
+
+def _as_utc(at: datetime) -> datetime:
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+
+
 #: Open items read per fleet for ``not_picked_up``, newest first.
 NOT_PICKED_UP_SCAN = 500
 #: The pickup states that mean nothing will ever take the item by itself.
@@ -1093,8 +1102,9 @@ def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> li
         out.append(
             _finding(
                 "answered_decision_unapplied",
-                f"{len(unapplied)} answered decision(s) open for {minutes} minutes or more that nothing applied: "
-                "their owner has no enabled automation taking them",
+                f"{len(unapplied)} answered decision(s) open for "
+                f"{int(ANSWER_UNAPPLIED_AFTER.total_seconds() // 60)} minutes or more that nothing applied: "
+                "no run of their owner is applying them",
                 unapplied,
             )
         )
@@ -1112,39 +1122,50 @@ def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> li
 
 
 async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
-    """Open, unclaimed answered items idle :data:`UNAPPLIED_AFTER` or more: (unapplied, queued) (#3127, #5416).
+    """Open, unclaimed answered items left idle: (unapplied, queued) (#3127, #5416, #5996).
 
-    Unapplied: the answer was stamped ``unapplied`` (no consumer at answer
-    time, not replayed since), or a consumer was there and none is left now
-    with no run in flight for the item. Queued: a consumer was there at answer
-    time and a run for the item is queued or running, or an enabled inbox of
-    the owner still takes it: the answer waits behind the owner's queue, no
-    automation is missing.
+    Unapplied, idle :data:`ANSWER_UNAPPLIED_AFTER` or more: an answer the
+    platform still owes (``unapplied`` stamped, or a run of the owner started
+    for it that ended without applying it) with no run in flight for the
+    item; or, idle :data:`UNAPPLIED_AFTER`, a consumer was there and none is
+    left now with no run in flight. Queued, idle :data:`UNAPPLIED_AFTER`: a
+    consumer was there at answer time and a run for the item is queued or
+    running, or an enabled inbox of the owner still takes it: the answer
+    waits behind the owner's queue, no automation is missing.
     """
     from app.models.work_item import WorkItem
     from app.services.work_item_answer_consumers import (
         has_answer_consumer,
         items_with_runs_in_flight,
-        unapplied_answer,
+        pending_answer,
         waiting_answer,
     )
 
     rows = (
         await db.execute(
-            select(WorkItem.id, WorkItem.payload)
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
             .where(
                 scope,
                 WorkItem.status == "open",
                 WorkItem.claimed_by_agent_id.is_(None),
                 WorkItem.action_mode.is_(None),
-                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+                WorkItem.last_activity_at < now - ANSWER_UNAPPLIED_AFTER,
             )
             .order_by(WorkItem.created_at.desc())
             .limit(NOT_PICKED_UP_SCAN)
         )
     ).all()
-    unapplied = [wid for wid, payload in rows if unapplied_answer(payload)]
-    waiting = [wid for wid, payload in rows if waiting_answer(payload)]
+    owed = [wid for wid, payload, _at in rows if pending_answer(payload)]
+    if owed:
+        running = await items_with_runs_in_flight(db, owed)
+        owed = [wid for wid in owed if wid not in running]
+    unapplied = owed
+    settled = now - UNAPPLIED_AFTER
+    waiting = [
+        wid
+        for wid, payload, at in rows
+        if waiting_answer(payload) and not pending_answer(payload) and (at is None or _as_utc(at) < settled)
+    ]
     if not waiting:
         return unapplied, []
     in_flight = await items_with_runs_in_flight(db, waiting)
@@ -1527,8 +1548,11 @@ async def _cost_findings(
 async def apply_safe_fixes(report: FleetHealthReport) -> dict[str, int]:
     """Apply the ``auto`` fixes of *report*; ``{kind: rows changed}``.
 
-    Only the release of orphaned claims, through the platform's own sweep scoped
-    to the items' ended runs: it never touches a claim a live run holds.
+    The release of orphaned claims, through the platform's own sweep scoped
+    to the items' ended runs: it never touches a claim a live run holds. And
+    the answers nothing applied (#5996), through
+    ``work_item_answer_consumers.apply_unapplied_answers``: a run of the owner
+    agent per answer, never one while a run for the item is in flight.
     """
     from app.core import database
     from app.models.work_item import WorkItem
@@ -1536,6 +1560,13 @@ async def apply_safe_fixes(report: FleetHealthReport) -> dict[str, int]:
 
     applied: dict[str, int] = {}
     for finding in report.findings:
+        if finding.kind == "answered_decision_unapplied" and finding.evidence:
+            from app.services.work_item_answer_consumers import apply_unapplied_answers
+
+            # The answer is applied by a run of its owner, or replayed to a consumer now there (#5996).
+            done = await apply_unapplied_answers(item_ids=[uuid.UUID(i) for i in finding.evidence])
+            applied["answered_decision_unapplied"] = len(done["replayed"]) + len(done["started"])
+            continue
         if finding.kind != "orphaned_claim" or not finding.evidence:
             continue
         item_ids = [uuid.UUID(i) for i in finding.evidence]

@@ -78,6 +78,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -130,6 +132,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 
@@ -162,6 +166,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 
@@ -190,6 +196,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -233,6 +241,8 @@ jobs:
         working-directory: apps/microsoft-office
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -252,6 +262,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/betterleaks/betterleaks:v1.9.0 dir /repo --redact -v
 
       - name: Stop the merge group at its first red job
@@ -283,6 +295,8 @@ jobs:
       frontend-build: ${{ steps.select.outputs.frontend-build }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Fetch the selection base
         id: base
@@ -370,6 +384,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.unit-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -519,6 +535,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.chromium-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -704,6 +722,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -750,6 +770,8 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.frontend-unit-shards) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -807,6 +829,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -846,7 +870,7 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.integration-shards) }}
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: copilot
           POSTGRES_USER: copilot
@@ -859,7 +883,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: mirror.gcr.io/library/redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -869,6 +893,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # PYTEST_SELECTED_FILES below reads the selection's backend-tests.txt.
       - uses: actions/download-artifact@v8
@@ -879,10 +905,13 @@ jobs:
       - name: Start RustFS (S3 object storage)
         run: |
           # Pulled first, three attempts 10 s then 20 s apart, so a transient
-          # Docker Hub reset on a blob download is retried, not a red job.
+          # reset on a blob download is retried, not a red job. Every CI image
+          # comes through mirror.gcr.io (Google's Docker Hub cache): anonymous
+          # Docker Hub pulls from runners hit its 429 rate limit (deploy run
+          # 49896673096), and a services: container cannot be retried.
           for attempt in 1 2 3; do
-            docker pull --quiet rustfs/rustfs:1.0.7 && break
-            [ "$attempt" -eq 3 ] && { echo "::error::docker pull rustfs/rustfs failed after 3 attempts"; exit 1; }
+            docker pull --quiet mirror.gcr.io/rustfs/rustfs:1.0.7 && break
+            [ "$attempt" -eq 3 ] && { echo "::error::docker pull mirror.gcr.io/rustfs/rustfs failed after 3 attempts"; exit 1; }
             echo "::warning::docker pull failed (attempt $attempt of 3), retrying in $((attempt * 10))s"
             sleep $((attempt * 10))
           done
@@ -892,7 +921,7 @@ jobs:
             -e RUSTFS_SECRET_KEY=copilot_dev_secret \
             -e RUSTFS_OBS_LOG_DIRECTORY= \
             -e RUSTFS_CHECK_UPDATE=false \
-            rustfs/rustfs:1.0.7
+            mirror.gcr.io/rustfs/rustfs:1.0.7
           # A storage that never came up must fail here, not minutes later in
           # whichever test first touches S3.
           ready=0
@@ -987,7 +1016,7 @@ jobs:
       actions: write
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: copilot
           POSTGRES_USER: copilot
@@ -1001,6 +1030,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/backend-venv
 

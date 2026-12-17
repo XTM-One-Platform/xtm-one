@@ -1360,7 +1360,14 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     # The label is composed from the evidence: the scope gate reads no CVE out of it, so the
     # gate's inputs stay those of the package-named signal (#3530).
     evidence[DISPLAY_LABEL] = True
-    return {"external_id": external_id, "ref": ref, "label": label or ref, "evidence": evidence}
+    return {
+        "external_id": external_id,
+        "ref": ref,
+        "label": label or ref,
+        # #5951: the advisory's own description, kept on the finding.
+        "description": _text(advisory.get("description")),
+        "evidence": evidence,
+    }
 
 
 def repository_advisory_id(payload: Mapping[str, Any]) -> str:
@@ -1434,7 +1441,13 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     evidence.update(repository_scope(repository))
     ref = cve or ghsa
     label = _text(advisory.get("summary"))[:300] or ref
-    return {"external_id": external_id, "ref": ref, "label": label, "evidence": evidence}
+    return {
+        "external_id": external_id,
+        "ref": ref,
+        "label": label,
+        "description": _text(advisory.get("description")),  # #5951
+        "evidence": evidence,
+    }
 
 
 def scanning_alert_id(payload: Mapping[str, Any]) -> str:
@@ -1529,7 +1542,15 @@ def _code_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     evidence.update(repository_scope(repository))
     ref = facts["rule_id"] or full_name or f"code scanning alert {external_id}"
     label = facts["rule"] or ref
-    return {"external_id": external_id, "ref": ref, "label": label, "evidence": evidence}
+    # #5951: the rule's long help when the source gives one, else its short description.
+    description = _text(rule.get("full_description") or rule.get("help") or rule.get("description"))
+    return {
+        "external_id": external_id,
+        "ref": ref,
+        "label": label,
+        "description": description,
+        "evidence": evidence,
+    }
 
 
 def _github_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -1643,8 +1664,24 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
         "external_id": external_id or None,
         "ref": ref or f"wiz {part} {external_id}",
         "label": label,
+        "description": wiz_description(body),
         "evidence": evidence,
     }
+
+
+def wiz_description(body: Mapping[str, Any]) -> str:
+    """#5951: what a Wiz issue or finding is, in Wiz's words (pure): its own description, else its rule's (or
+    control's), else a vulnerability's CVE description; ``""`` when the delivery carries none."""
+    rules = [r for r in (body.get("rule"), body.get("sourceRule"), body.get("control")) if isinstance(r, dict)]
+    for value in (
+        body.get("description"),
+        *(r.get("description") for r in rules),
+        body.get("CVEDescription"),
+        body.get("cveDescription"),
+    ):
+        if text := _text(value):
+            return text
+    return ""
 
 
 def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> bool:

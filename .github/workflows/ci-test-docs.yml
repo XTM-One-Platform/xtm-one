@@ -39,6 +39,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           # git-revision-date-localized >= 1.6.0 detects a shallow clone and
           # warns on every page, which `--strict` turns into a failed build.
           # The Pages deploy already fetches the full history for the same

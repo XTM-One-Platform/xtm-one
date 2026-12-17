@@ -14,7 +14,7 @@ import es from "@/i18n/lang/es.json";
 import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseAttentionNow } from "./CaseAttentionNow";
-import { caseWhyNowReasons } from "./case-why";
+import { caseNothingMatched, casePirMatch, caseWhyNowReasons } from "./case-why";
 
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
@@ -223,5 +223,46 @@ describe("why now names the qualifying rule (#5355 point 2)", () => {
   it("keeps the plain reason on a record without a rule", () => {
     expect(caseWhyNowReasons(threat({ ...RELEVANCE, rule: null }), NOW)).toEqual(["relevant"]);
     expect(caseWhyNowReasons(threat(null), NOW)).toEqual(["relevant"]);
+  });
+});
+
+describe("a threat case opened on a PIR match names it (#6024)", () => {
+  const OPENING = { id: "pir--1", name: "Ransomware", score: 75, bar: 75, entity: "Operator X" };
+
+  function unscored(): CtemCaseDetail {
+    return { ...threat(null), scoping: null, opening_pir: OPENING } as CtemCaseDetail;
+  }
+
+  it("names the PIR, the score against the bar and the entity before scoping, never 'not scored'", () => {
+    const c = unscored();
+    expect(caseNothingMatched(c)).toBe(false);
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["pir_match"]);
+    expect(casePirMatch(c)).toEqual({ name: "Ransomware", score: 75, bar: 75, entity: "Operator X" });
+    render(c);
+    const line = screen.getByTestId("ctem-case-attention-why-now").textContent ?? "";
+    expect(line).toContain("Ransomware");
+    expect(line).toContain("Operator X");
+    expect(line).toContain("75");
+    expect(line).not.toContain("not scored");
+    expect(screen.getByTestId("ctem-case-why-tile-pir").textContent).toContain("75 / 75");
+  });
+
+  it("keeps the PIR after scoping, with the relevance record's PIR figures and name", () => {
+    const c = { ...threat(RELEVANCE), opening_pir: { ...OPENING, name: null, score: 70 } } as CtemCaseDetail;
+    expect(casePirMatch(c)).toEqual({ name: "Ransomware", score: 75, bar: 75, entity: "Operator X" });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["pir_match", "relevant_score"]);
+    render(c);
+    expect(screen.getByTestId("ctem-case-why-tile-pir").textContent).toContain("75 / 75");
+    expect(screen.getByTestId("ctem-case-why-tile-relevance")).toBeTruthy();
+  });
+
+  it("says the PIR once when the PIR rule qualified the case", () => {
+    const c = { ...threat({ ...RELEVANCE, rule: "pir_bar", decisive: "pir" }, 46, 50), opening_pir: OPENING } as CtemCaseDetail;
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["pir_match"]);
+  });
+
+  it("has no PIR match on a case whose signals carry no PIR read", () => {
+    expect(casePirMatch(threat(RELEVANCE))).toBeNull();
+    expect(caseNothingMatched({ ...threat(null), scoping: null } as CtemCaseDetail)).toBe(true);
   });
 });

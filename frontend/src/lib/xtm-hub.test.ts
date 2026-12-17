@@ -541,6 +541,15 @@ test("abort ends the handshake and cleans up, leaving the tab for the restart to
   assert.ok(env.clean());
 });
 
+test("abort with closeTab closes the Hub tab once, for a caller that gives up for good", async () => {
+  const { env, outcome, abort } = startHandshake();
+  abort({ closeTab: true });
+  abort({ closeTab: true });
+  assert.deepEqual(await outcome, { outcome: "aborted" });
+  assert.equal(env.tab.closeCalls, 1);
+  assert.ok(env.clean());
+});
+
 test("the handshake settles once: nothing after the first ending changes it or closes twice", async () => {
   const { env, outcome, abort } = startHandshake();
   const staleListener = [...env.listeners][0];
