@@ -22,9 +22,15 @@ from app.services import ctem_cases_view as view_of
 NOW = datetime(2026, 12, 17, 9, 26, tzinfo=UTC)
 
 
-def _signal(pirs: Any, *, label: str = "Operator X", path: str = "relevant_threat", seen: datetime | None = None) -> Any:
+def _signal(
+    pirs: Any, *, label: str = "Operator X", path: str = "relevant_threat", seen: datetime | None = None
+) -> Any:
     return SimpleNamespace(
-        evidence={"pir": pirs}, subject_label=label, subject_ref="threat-actor--1", trigger_path=path, first_seen_at=seen
+        evidence={"pir": pirs},
+        subject_label=label,
+        subject_ref="threat-actor--1",
+        trigger_path=path,
+        first_seen_at=seen,
     )
 
 
@@ -100,7 +106,10 @@ def test_a_split_case_takes_the_moved_signal_path() -> None:
     moved = [_signal([], path="relevant_threat", seen=NOW)]
     assert store._split_trigger_path(moved, [origin]) == "relevant_threat"
     # The earliest moved signal names it.
-    two = [_signal([], path="credential_leak", seen=NOW), _signal([], path="relevant_threat", seen=NOW - timedelta(days=1))]
+    two = [
+        _signal([], path="credential_leak", seen=NOW),
+        _signal([], path="relevant_threat", seen=NOW - timedelta(days=1)),
+    ]
     assert store._split_trigger_path(two, [origin]) == "relevant_threat"
     # No moved signal: the path the origins agree on, else the reader path.
     assert store._split_trigger_path([], [SimpleNamespace(trigger_path="control_decay")]) == "control_decay"
@@ -125,5 +134,7 @@ def test_a_split_keeps_a_future_origin_due_date() -> None:
 
 
 def test_a_split_whose_origin_sla_is_past_takes_its_own_sla() -> None:
-    _sev, _sla, due = store._split_priority([_origin(NOW - timedelta(days=2), NOW - timedelta(days=1))], ["x"], None, NOW)
+    _sev, _sla, due = store._split_priority(
+        [_origin(NOW - timedelta(days=2), NOW - timedelta(days=1))], ["x"], None, NOW
+    )
     assert due == NOW + timedelta(hours=loop.DEFAULT_SLA_HOURS["P3"])

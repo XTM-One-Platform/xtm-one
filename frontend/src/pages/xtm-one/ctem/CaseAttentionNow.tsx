@@ -70,7 +70,7 @@ const EXPOSURE_VALUE = {
 
 const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
   relevance: "radar",
-  pir: "target",
+  pir: "focus",
   exposure: "shield-check",
   kev: "triangle-alert",
   cvss: "thermometer",

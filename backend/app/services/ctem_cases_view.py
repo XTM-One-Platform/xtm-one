@@ -2312,7 +2312,12 @@ def opening_pir_of(signals: Iterable[Any], bars: Mapping[str, int], default_bar:
             if best is not None and score <= best["score"]:
                 continue
             entity = str(getattr(signal, "subject_label", "") or getattr(signal, "subject_ref", "") or "").strip()
-            best = {"id": pir_id, "score": score, "bar": int(bars.get(pir_id, default_bar)), "entity": entity[:300] or None}
+            best = {
+                "id": pir_id,
+                "score": score,
+                "bar": int(bars.get(pir_id, default_bar)),
+                "entity": entity[:300] or None,
+            }
     return best
 
 
@@ -2331,7 +2336,10 @@ async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
 
     try:
         query = select(
-            CtemSignal.evidence["pir"].label("pir"), CtemSignal.subject_label, CtemSignal.subject_ref, CtemSignal.trigger_path
+            CtemSignal.evidence["pir"].label("pir"),
+            CtemSignal.subject_label,
+            CtemSignal.subject_ref,
+            CtemSignal.trigger_path,
         ).where(CtemSignal.case_id == case_id, CtemSignal.trigger_path.in_(_PIR_PATHS))
         rows = list((await db.execute(query)).all())
         signals = [
@@ -2357,7 +2365,10 @@ async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
     if found is None:
         return
     stored = await _stored_pir(db, found["id"])
-    body["opening_pir"] = {**found, "name": (str(getattr(stored, "name", "") or "").strip() or None) if stored else None}
+    body["opening_pir"] = {
+        **found,
+        "name": (str(getattr(stored, "name", "") or "").strip() or None) if stored else None,
+    }
 
 
 async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
