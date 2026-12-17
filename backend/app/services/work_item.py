@@ -2425,6 +2425,10 @@ async def create_work_item(
         from app.services.work_item_ask import refuse_incomplete_person_ask
 
         refuse_incomplete_person_ask(structured_ask)
+    if require_person_ask:
+        refuse_unanswerable_person_todo(
+            needs_human=needs_human, owner_agent_id=owner_uuid, status=status, due_at=due_at, blocked=bool(blockers or refs)
+        )
     if blockers or refs:
         status = "blocked"
     elif needs_human and status == "open":
@@ -7996,6 +8000,32 @@ async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
     return {"count": int(count or 0), "oldest": oldest}
 
 
+#: Why an agent may not park an unowned dated item in a person's queue (#5999).
+UNANSWERABLE_TODO_MESSAGE = (
+    "an item with a due date and no owner agent lands in its person's Waiting for me and bell once due, "
+    "where it asks them nothing they can answer; set needs_human with an ask (a question, the context, "
+    "at least two options and the one you recommend), or name the owner_agent_id that acts on it"
+)
+
+
+def refuse_unanswerable_person_todo(
+    *, needs_human: object, owner_agent_id: object, status: object, due_at: object, blocked: bool = False
+) -> None:
+    """``ValueError`` when an agent's write would park a dated to-do no one can answer in a person's queue (pure).
+
+    The unowned dated branch of :func:`_waits_for_person_clause`: an open item with no
+    owner agent and a due date waits for its person once due, but it is no decision
+    (#5999, the ``sla-brief`` cards). An agent files a decision (``needs_human`` with
+    its ask, refused when incomplete, #776) or gives the item an owner; a person's own
+    to-do, filed from the UI, is never refused.
+    """
+    if needs_human or owner_agent_id or blocked or status not in (None, "open"):
+        return
+    if due_at in (None, ""):
+        return
+    raise ValueError(f"{UNANSWERABLE_TODO_MESSAGE}; nothing was written")
+
+
 async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int, offset: int = 0) -> list[dict]:
     """The items the dashboard notice counts, newest wait first, for the bell.
 
@@ -8007,7 +8037,8 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
     Operations "Waiting for me" view never disagree. Each row is ``{id, title,
     question, deadline, since}``: *question* and *deadline* come from the
     structured ask alone, never from ``blocked_reason``, which agents write for
-    agents (#776); a legacy item without an ask has neither. *deadline* is the
+    agents (#776); a legacy item without an ask has neither. *needs_human* tells a
+    decision from a to-do of the person past its due date, which asks nothing (#5999). *deadline* is the
     ask's, else the item's ``due_at`` (#2453): an item with a due date always
     says when to answer by. An item leaves the list the moment it is answered,
     so its bell entry clears with it.
@@ -8025,7 +8056,7 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
         readable, _ = await _workspace_tiers(db, str(uid))
         rows = (
             await db.execute(
-                select(WorkItem.id, WorkItem.title, WorkItem.ask, since, WorkItem.due_at)
+                select(WorkItem.id, WorkItem.title, WorkItem.ask, since, WorkItem.due_at, WorkItem.needs_human)
                 .where(
                     WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                     _waits_for_person_clause(uid, now),
@@ -8037,7 +8068,9 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
             )
         ).all()
     waiting: list[dict] = []
-    for item_id, title, ask, stamp, due_at in rows:
+    for item_id, title, ask, stamp, due_at, needs_human in rows:
+        # A to-do past its due date asks no decision (#5999): its ask, if any, is not a question to answer.
+        ask = ask if needs_human else None
         question = ask.get("question") if isinstance(ask, dict) else None
         deadline = ask.get("deadline") if isinstance(ask, dict) else None
         if not (isinstance(deadline, str) and deadline) and due_at is not None:
@@ -8049,6 +8082,7 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
                 "question": question if isinstance(question, str) and question else None,
                 "deadline": deadline if isinstance(deadline, str) and deadline else None,
                 "since": stamp.isoformat() if stamp else now.isoformat(),
+                "needs_human": bool(needs_human),
             }
         )
     return waiting

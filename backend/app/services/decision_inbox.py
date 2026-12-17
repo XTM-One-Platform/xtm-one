@@ -64,6 +64,8 @@ class SourceNames:
     flow_id: uuid.UUID | None = None
     #: The drafted artefacts a work item decision shows as artifacts (#5742).
     artifacts: tuple[dict[str, Any], ...] = ()
+    #: The work item's own ask, the source of truth of a work item decision (#5999).
+    item_ask: dict[str, Any] | None = None
 
 
 async def inbox_switch(db: AsyncSession, *, now: float | None = None) -> dict[str, Any]:
@@ -125,15 +127,16 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
             names[("flow_run", run_id)] = SourceNames(origin=flow_name, flow_id=flow_id)
     if ids := by_type.get("work_item"):
         result = await db.execute(
-            select(WorkItem.id, WorkItem.title, Agent.name, WorkItem.payload, WorkItem.description)
+            select(WorkItem.id, WorkItem.title, Agent.name, WorkItem.payload, WorkItem.description, WorkItem.ask)
             .outerjoin(Agent, Agent.id == WorkItem.owner_agent_id)
             .where(WorkItem.id.in_(ids))
         )
-        for item_id, title, agent_name, payload, description in result.all():
+        for item_id, title, agent_name, payload, description, item_ask in result.all():
             names[("work_item", item_id)] = SourceNames(
                 origin=title,
                 agent=agent_name,
                 artifacts=tuple(decision_artifacts(payload, title=title or "", description=description)),
+                item_ask=item_ask if isinstance(item_ask, dict) else None,
             )
     return names
 
@@ -195,11 +198,38 @@ def demo_card_decisions_clause() -> ColumnElement[bool]:
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(demo_cards))
 
 
+def row_ask(row_ask_value: Any, item_ask: dict[str, Any] | None) -> dict[str, Any]:
+    """The ask a work item decision row shows: its own, with the item's options when it lost them (#5999, pure).
+
+    The item is the source of truth of a work item decision: a row whose ask
+    carries no option while the item's ask still lists them (a card re-filed or
+    folded without refreshing its row) shows the item's options, recommendation
+    and text label, so every stored option renders wherever the card opens.
+    """
+    ask = dict(row_ask_value) if isinstance(row_ask_value, dict) else {}
+    if not isinstance(item_ask, dict):
+        return ask
+    item_options = item_ask.get("options")
+    if not (isinstance(item_options, list) and item_options) or ask.get("options"):
+        return ask
+    ask["options"] = item_options
+    for field in ("recommendation", "text_label"):
+        if item_ask.get(field) and not ask.get(field):
+            ask[field] = item_ask[field]
+    if not str(ask.get("question") or "").strip() and item_ask.get("question"):
+        ask["question"] = item_ask["question"]
+    return ask
+
+
 def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> dict[str, Any]:
     """One inbox row: the columns of section 4 and what the card and the link need."""
     from app.services.decision_links import decision_link
 
-    ask = row.ask if isinstance(row.ask, dict) else {}
+    ask = (
+        row_ask(row.ask, names.item_ask)
+        if row.source_type == "work_item"
+        else (row.ask if isinstance(row.ask, dict) else {})
+    )
     return {
         "id": public_id(row.source_type, row.source_id),
         "source_type": row.source_type,

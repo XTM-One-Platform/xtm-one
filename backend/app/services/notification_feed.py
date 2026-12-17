@@ -262,10 +262,27 @@ def present_waiting_work_item(item: dict[str, Any]) -> NotificationItem | None:
     The entry says what the decision card says, nothing else (#776): the ask's
     question as the title (``Decision needed: <title>`` without one) and its
     deadline as the summary. ``blocked_reason`` is never shown here.
+
+    A row that asks no decision (``needs_human`` false: the person's own item,
+    no agent owns it, past its due date) never reads "Decision needed" (#5999):
+    its title says it is past due and it is no awaited answer, so nothing in
+    the bell looks like a card nobody can answer.
     """
     item_id = item.get("id")
     if not _is_uuid(item_id):
         return None
+    if item.get("needs_human") is False:
+        return present_decision(
+            entry_id=f"{WORK_ITEM_WAITING_PREFIX}{item_id}",
+            source="work_item",
+            source_id=item_id,
+            created_at=str(item.get("since") or ""),
+            question=None,
+            fallback_title=f"Past due: {item.get('title') or 'work item'}",
+            by=_str(item, "agent_name"),
+            deadline=None,
+            awaiting_answer=False,
+        )
     return present_decision(
         entry_id=f"{WORK_ITEM_WAITING_PREFIX}{item_id}",
         source="work_item",
