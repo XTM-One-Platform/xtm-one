@@ -304,7 +304,7 @@ def test_the_resolved_ai_state_is_reported_in_telemetry():
 
     assert hasattr(telemetry._state, "ai_enabled")
     registry = inspect.getsource(telemetry)
-    assert '_single( "ai_enabled"' in " ".join(registry.split()), "no countable gauge"
+    assert '_single("ai_enabled"' in "".join(registry.split()), "no countable gauge"
     assert '"ai_enabled": "true" if state.ai_enabled else "false"' in registry, (
         "not available as a label to slice other metrics by"
     )
