@@ -4075,7 +4075,12 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. End with the case id, the gate, the decision, "
+            "never read it as approved or rejected. A person's accept of the risk on any gate (an accept "
+            "option, or words that accept the risk) is recorded by the platform as that person: when the case "
+            "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
+            "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
+            "on your own initiative and never by asking the same person again. "
+            "End with the case id, the gate, the decision, "
             "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
         ),
     )

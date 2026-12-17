@@ -1351,6 +1351,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         expected_state: str = "",
         side_findings: list[dict[str, Any]] | None = None,
         title: str = "",
+        decision_item_id: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1531,6 +1532,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
                 owner_events = case_loop.PendingEvents()
                 side_written: list[dict[str, Any]] = []
+                # #6001: accepted_risk is applied only from a person's answered accept, in that person's name
+                # and words; checked before any write of this call, so a refusal changes nothing.
+                accept_actor, accept_reason, accept_until, accept_owner = agent_id, reason or None, None, None
+                accepting = str(state or "").strip() == "accepted_risk"
+                if accepting:
+                    from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_acceptance
+
+                    person, accept_reason, accept_until, decided = await answered_acceptance(
+                        db, case, decision_item_id, now=datetime.now(UTC)
+                    )
+                    accept_actor = str(person)
+                    accept_owner = None if (case.owner_user_id or getattr(case, "owner_group_id", None)) else person
+                    evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
                 if findings:
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []
@@ -1559,21 +1573,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await store.update_case(
                     db,
                     case,
-                    actor=agent_id,
+                    # An applied accept is written as the person who answered (#6001), the agent named in evidence.
+                    actor=accept_actor,
                     actor_kind="agent",
                     state=state or None,
                     resolution_kind=resolution_kind or None,
-                    owner_user_id=_uuid(owner_user_id),
+                    owner_user_id=_uuid(owner_user_id) or accept_owner,
                     team=team,
                     set_team=team is not None,
                     due_at=due,
-                    reason=reason or None,
+                    reason=accept_reason,
                     evidence=evidence or None,
+                    accepted_until=accept_until,
                     note=note or None,
                     relevance=relevance,
                     exposure_read=exposure_read,
                     events=owner_events,
                     recorded_for=str(scope) if scope else None,
+                    acceptance_answered=accepting,
+                    acting_agent=agent_id,
                 )
                 if title and not await case_title.set_case_title(
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
@@ -4097,15 +4115,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="update_ctem_case",
             description=(
                 "Change a CTEM case; applied_change passes gate ctem.production_change. "
-                "resolved needs evidence, reopen a reason; accepted_risk/dismissed need a person. "
-                "Owner: a person or a team (find_ctem_case_owner), not both. "
-                "reason, evidence: 2000 chars. Busy: retry."
+                "Needs: resolved evidence, reopen a reason, dismissed a person, accepted_risk decision_item_id. "
+                "Owner: a person or a team (find_ctem_case_owner). reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
                     "state": state_enum,
+                    "decision_item_id": {"type": "string"},
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string"},
                     "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset"},
