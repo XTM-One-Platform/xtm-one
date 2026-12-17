@@ -14,6 +14,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services import ctem_validation_scenario as scenario
+from app.services.decision_ask import MAX_EFFECT_CHARS
 
 _COLLECTOR = ["security_system_collector"]
 
@@ -93,6 +95,35 @@ def test_a_recovered_healthcheck_removes_the_sentence() -> None:
     recovered = healthcheck.apply_errors(errored, [])
     assert [o["effect"] for o in recovered["options"]] == [o["effect"] for o in _BOUNDED_ASK["options"]]
     assert healthcheck.HEALTHCHECK_LEAD not in str(recovered.get("context_full") or recovered["context"])
+
+
+def test_the_unscored_lead_keeps_the_closing_sentences_of_a_long_launch_effect() -> None:
+    tail = (
+        "Not tested: T1059.001, T1547.001, T1053.005, T1021.002, T1569.002 (incompatible with the target). "
+        f"{scenario.PARTIAL_RUN}"
+    )
+    body = (
+        "Launch the scenario on the laptop group as it stands now. Each step reports whether Defender blocks it, "
+        "alerts on it or lets it run, and the case keeps the evidence of every step it played."
+    )
+    effect = f"{body} {tail}"
+    assert len(effect) < MAX_EFFECT_CHARS < len(effect) + len(healthcheck.unscored_sentence(_COLLECTOR)) + 1
+    ask = {
+        "question": "Run the scenario?",
+        "context": "One laptop group.",
+        "options": [
+            {"key": "A", "label": "Launch the scenario on one device", "effect": effect, "asset_ids": ["a-1"]},
+            {"key": "B", "label": "Do not run", "effect": "Nothing runs."},
+        ],
+        "recommendation": "A",
+    }
+    out = healthcheck.apply_errors(ask, _COLLECTOR)
+    led = _effect(out, "A")
+    assert len(led) <= MAX_EFFECT_CHARS
+    assert led.startswith(healthcheck.UNSCORED_LEAD)
+    assert led.endswith(tail)
+    assert "Launch the scenario on the laptop group as it stands now." in led
+    assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
 
 def test_without_unscored_leaves_an_untouched_card_as_given() -> None:

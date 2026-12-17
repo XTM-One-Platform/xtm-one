@@ -373,16 +373,19 @@ def without_unscored(ask: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
 
 
 def _mark_unscored(options: list[Any], types: list[str]) -> list[Any]:
-    """*options* with every option that runs led by :func:`unscored_sentence` (pure, idempotent, #6091)."""
-    from app.services.ctem_validation_scenario import _runs
-    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+    """*options* with every option that runs led by :func:`unscored_sentence` (pure, idempotent, #6091).
+
+    The lead never pushes out the platform's closing sentences of an effect (what a launch does not test, the
+    partial-run line): only the agent's own text between them is shortened (:func:`led_effect`).
+    """
+    from app.services.ctem_validation_scenario import _runs, led_effect
 
     lead = unscored_sentence(types)
     out: list[Any] = []
     for option in options:
         if isinstance(option, Mapping) and _runs(option):
             effect = str(option.get("effect") or "").strip()
-            option = {**option, "effect": fit(f"{lead} {effect}".strip(), MAX_EFFECT_CHARS)}
+            option = {**option, "effect": led_effect(lead, effect)}
         out.append(option)
     return out
 

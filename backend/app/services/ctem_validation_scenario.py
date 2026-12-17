@@ -1649,6 +1649,37 @@ def _keeps_guarded(sentence: str) -> bool:
     return sentence in _PATCH_RULES or _keeps_sentence(sentence)
 
 
+def led_effect(lead: str, effect: str) -> str:
+    """*effect* led by a platform *lead* sentence, within the effect cap, its closing sentences kept (pure, #6091).
+
+    The lead comes first and the platform's closing sentences (:func:`_closing_tails`: what a launch does not
+    test, the partial-run line, a patch case rule) last; only the option's own text between them is shortened,
+    at a sentence end first (figures and requests kept first), then on a word boundary. The closing sentence
+    is shortened to its shorter form only when the longer one leaves no room. A text that fits is the lead then
+    the effect, as written.
+    """
+    from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
+
+    effect = effect.strip()
+    whole = f"{lead} {effect}".strip()
+    if len(whole) <= MAX_EFFECT_CHARS:
+        return whole
+    for tail in _closing_tails(effect):
+        body = effect[: len(effect) - len(tail)].strip() if tail else effect
+        if body.endswith(CUT_MARK):
+            ends = [i for i, char in enumerate(body) if char in ".!?"]
+            body = body[: ends[-1] + 1] if ends else ""
+        room = MAX_EFFECT_CHARS - len(lead) - len(tail) - (2 if tail else 1)
+        if room < 0:
+            continue
+        kept = fit_sentences(body, room, _keeps_guarded)
+        if not kept and body and room >= _MIN_GUARDED_BODY:
+            kept = fit(body, room)
+        if kept or not body or tail:
+            return " ".join(part for part in (lead, kept, tail) if part)
+    return fit(whole, MAX_EFFECT_CHARS)
+
+
 def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
     """*effect* led by the unsafe-step warning, within the effect cap, its closing sentence kept (pure, #5104).
 
