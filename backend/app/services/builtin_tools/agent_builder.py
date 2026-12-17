@@ -2794,8 +2794,13 @@ def build_agent_builder_tool(
     *,
     conversation_id: str | None = None,
     run_id: str | None = None,
+    agent_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the agent-builder tools.
+
+    *agent_id* is the agent whose turn or run calls the tools, if any: the
+    audit entry of a create or delete names it (``details.via_agent_id``)
+    beside *run_id*, so an agent created by an agent stays traceable (#6000).
 
     Provides a set of tools that allow an LLM to programmatically create agents
     and assignments within the platform.  This is a meta-tool:
@@ -2878,6 +2883,47 @@ def build_agent_builder_tool(
     """
 
     executor = CallableToolExecutor()
+
+    def _acting_agent_details() -> dict[str, str]:
+        """``via`` and the acting agent and run of an audit entry written through these tools."""
+        details = {"via": "agent"}
+        acting_agent = safe_uuid(agent_id) if agent_id else None
+        if acting_agent is not None:
+            details["via_agent_id"] = str(acting_agent)
+        acting_run = safe_uuid(run_id) if run_id else None
+        if acting_run is not None:
+            details["run_id"] = str(acting_run)
+        return details
+
+    async def _audit_builder_write(
+        _db: AsyncSession,
+        uid: uuid.UUID,
+        *,
+        action: str,
+        entity_type: str,
+        entity: Any,
+        summary: str,
+        details: dict[str, Any],
+    ) -> None:
+        """The audit entry the REST route writes for the same change, as the person the tools act for.
+
+        Flushed in the caller's transaction, so it commits with the change.
+        """
+        from app.services.audit import log_audit
+
+        actor = await _load_caller_user_for_builder(_db, uid)
+        if actor is None:
+            return
+        await log_audit(
+            _db,
+            user=actor,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity.id,
+            entity_name=entity.name,
+            summary=summary,
+            details={**details, **_acting_agent_details()},
+        )
 
     async def _id_arg(value: object, arg_name: str) -> tuple[uuid.UUID | None, str | None]:
         """:func:`_validate_id_arg`, with an id prefix (8+ hexadecimal
@@ -3774,6 +3820,25 @@ def build_agent_builder_tool(
                         _db.add(wf)
                         assignment_count += 1
 
+                # The entry ``POST /agents`` writes, in the same transaction (#6000).
+                await _audit_builder_write(
+                    _db,
+                    uid,
+                    action="create",
+                    entity_type="agent",
+                    entity=agent,
+                    summary=f"Created agent '{agent.name}'",
+                    details={
+                        "template_slug": template_slug or None,
+                        "slug": agent.slug,
+                        "is_company_managed": agent.is_company_managed,
+                        "tags": agent.tags or [],
+                        "knowledge_base_ids": [str(k) for k in (agent.knowledge_base_ids or [])],
+                        "mcp_server_ids": [str(m) for m in (agent.mcp_server_ids or [])],
+                        "custom_tool_ids": [str(c) for c in (agent.custom_tool_ids or [])],
+                        "assignment_count": assignment_count,
+                    },
+                )
                 await _db.commit()
 
                 result_parts = [
@@ -4791,6 +4856,29 @@ def build_agent_builder_tool(
                     _bt_ids = list(getattr(agent, "builtin_tool_ids", None) or [])
                     if "coordination" not in _bt_ids:
                         agent.builtin_tool_ids = [*_bt_ids, "coordination"]
+                # The entry ``POST /assignments`` writes, in the same transaction (#6000);
+                # the id is set here, the audit row naming it before the insert.
+                if wf.id is None:
+                    wf.id = uuid.uuid4()
+                from app.api.v1.assignments import _redact_trigger_config
+
+                await _audit_builder_write(
+                    _db,
+                    uid,
+                    action="create",
+                    entity_type="assignment",
+                    entity=wf,
+                    summary=f"Created assignment '{wf.name}'",
+                    details={
+                        "agent_id": str(wf.agent_id),
+                        "trigger_type": wf.trigger_type,
+                        "trigger_config": _redact_trigger_config(wf.trigger_config),
+                        "enabled": wf.enabled,
+                        "delay": wf.delay,
+                        "ai_label": wf.ai_label,
+                        "human_in_the_loop": wf.human_in_the_loop,
+                    },
+                )
                 await _db.commit()
 
                 # Tri-state HITL: None = inherit from the agent (matches the
@@ -7781,7 +7869,12 @@ def build_agent_builder_tool(
         # the agent loop runs them in parallel.
         try:
             refusal = await agent_deletion.delete_agent(
-                agent_uuid, authorize=_authorize, via="agent", successor_id=successor_uuid
+                agent_uuid,
+                authorize=_authorize,
+                via="agent",
+                successor_id=successor_uuid,
+                # The acting agent and run, as on a create (#6000).
+                audit_details=_acting_agent_details(),
             )
         except Exception:
             # Server-side detail (with stack trace) goes to the logs for triage;
@@ -8827,6 +8920,16 @@ def build_agent_builder_tool(
             from app.services.fleets import record_health_check_deleted
 
             await record_health_check_deleted(_db, assignment, actor=str(uid))
+            # The entry ``DELETE /assignments/{id}`` writes, in the same transaction (#6000).
+            await _audit_builder_write(
+                _db,
+                uid,
+                action="delete",
+                entity_type="assignment",
+                entity=assignment,
+                summary=f"Deleted assignment '{wf_name}'",
+                details={"agent_id": str(assignment.agent_id), "trigger_type": assignment.trigger_type},
+            )
             await _db.delete(assignment)
             try:
                 await _db.commit()

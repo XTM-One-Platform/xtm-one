@@ -7590,6 +7590,8 @@ async def execute_assignment_run(
                     str(effective_user_id) if effective_user_id else "",
                     # The parent of the run ``run_agent_once`` creates.
                     run_id=str(run.id),
+                    # The acting agent its create and delete audit entries name (#6000).
+                    agent_id=str(agent.id),
                 )
                 ab_defs = [d for d in ab_defs if caller_may_run(d.name, is_admin=_acting_is_admin)]
                 composite.add_tools(ab_defs, ab_exec)
