@@ -24824,6 +24824,7 @@
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.",
   "its relevance score reaches the bar, led by {factor} (why now)": "its relevance score reaches the bar, led by {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "the intelligence requirement {pir} qualifies it on its own",
+  "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar}",
   "it is exploited in the wild with our exposure proven (why now)": "it is exploited in the wild with our exposure proven",
   "an intelligence requirement qualifies it on its own (why now)": "an intelligence requirement qualifies it on its own",
   "{label} {value}: see why": "{label} {value}: see why",
@@ -25026,5 +25027,10 @@
   "External reference": "External reference",
   "This work item could not be shown.": "This work item could not be shown.",
   "A tag releases it once a matching tag carries the change.": "A tag releases it once a matching tag carries the change.",
-  "A partner task releases it once it ends.": "A partner task releases it once it ends."
+  "A partner task releases it once it ends.": "A partner task releases it once it ends.",
+  "{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar}",
+  "it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar}",
+  "it scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "it scores {score} in the intelligence requirement {pir}, under its bar of {bar}",
+  "it scores {score} in an intelligence requirement, at or above its bar of {bar} (why now)": "it scores {score} in an intelligence requirement, at or above its bar of {bar}",
+  "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "it scores {score} in an intelligence requirement, under its bar of {bar}"
 }

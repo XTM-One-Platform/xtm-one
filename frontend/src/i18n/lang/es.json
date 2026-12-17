@@ -24824,6 +24824,7 @@
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "El requisito de inteligencia {name} no tiene {fields}: complételo en Configuración para que su puntuación sea fiable.",
   "its relevance score reaches the bar, led by {factor} (why now)": "su puntuación de relevancia alcanza el umbral, impulsada por {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "el requisito de inteligencia {pir} la califica por sí solo",
+  "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "{entity} obtiene {score} en el requisito de inteligencia {pir}, igual o por encima de su umbral de {bar}",
   "it is exploited in the wild with our exposure proven (why now)": "se explota activamente y nuestra exposición está probada",
   "an intelligence requirement qualifies it on its own (why now)": "un requisito de inteligencia la califica por sí solo",
   "{label} {value}: see why": "{label} {value}: ver por qué",
@@ -25026,5 +25027,10 @@
   "External reference": "Referencia externa",
   "This work item could not be shown.": "No se puede mostrar este elemento de trabajo.",
   "A tag releases it once a matching tag carries the change.": "Una etiqueta lo libera en cuanto una etiqueta coincidente incluye el cambio.",
-  "A partner task releases it once it ends.": "Una tarea de socio lo libera en cuanto termina."
+  "A partner task releases it once it ends.": "Una tarea de socio lo libera en cuanto termina.",
+  "{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "{entity} obtiene {score} en el requisito de inteligencia {pir}, por debajo de su umbral de {bar}",
+  "it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "obtiene {score} en el requisito de inteligencia {pir}, igual o por encima de su umbral de {bar}",
+  "it scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "obtiene {score} en el requisito de inteligencia {pir}, por debajo de su umbral de {bar}",
+  "it scores {score} in an intelligence requirement, at or above its bar of {bar} (why now)": "obtiene {score} en un requisito de inteligencia, igual o por encima de su umbral de {bar}",
+  "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "obtiene {score} en un requisito de inteligencia, por debajo de su umbral de {bar}"
 }

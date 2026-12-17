@@ -24824,6 +24824,7 @@
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "インテリジェンス要件{name}に{fields}がありません。スコアを信頼できるよう設定で入力してください。",
   "its relevance score reaches the bar, led by {factor} (why now)": "関連度スコアがしきい値に達しており、主な要因は {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "インテリジェンス要件 {pir} だけで該当する",
+  "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "{entity} はインテリジェンス要件 {pir} でスコア {score} となり、しきい値 {bar} 以上",
   "it is exploited in the wild with our exposure proven (why now)": "実環境で悪用され、当社の露出が確認されている",
   "an intelligence requirement qualifies it on its own (why now)": "インテリジェンス要件だけで該当する",
   "{label} {value}: see why": "{label} {value}: 理由を見る",
@@ -25026,5 +25027,10 @@
   "External reference": "外部参照",
   "This work item could not be shown.": "この作業項目を表示できません。",
   "A tag releases it once a matching tag carries the change.": "一致するタグに変更が含まれると解放されます。",
-  "A partner task releases it once it ends.": "パートナータスクが終了すると解放されます。"
+  "A partner task releases it once it ends.": "パートナータスクが終了すると解放されます。",
+  "{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "{entity} はインテリジェンス要件 {pir} でスコア {score} となり、しきい値 {bar} 未満",
+  "it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "インテリジェンス要件 {pir} でスコア {score} となり、しきい値 {bar} 以上",
+  "it scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "インテリジェンス要件 {pir} でスコア {score} となり、しきい値 {bar} 未満",
+  "it scores {score} in an intelligence requirement, at or above its bar of {bar} (why now)": "インテリジェンス要件でスコア {score} となり、しきい値 {bar} 以上",
+  "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "インテリジェンス要件でスコア {score} となり、しきい値 {bar} 未満"
 }

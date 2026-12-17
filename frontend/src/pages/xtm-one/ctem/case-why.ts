@@ -44,7 +44,30 @@ type WhyCase = Pick<
   | "title"
   | "trigger_path"
 > &
-  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open">>;
+  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open" | "opening_pir">>;
+
+/** The PIR match of a case (#6024): the PIR by name, the entity's PIR score against the PIR's bar, the matched entity. */
+export interface CasePirMatch {
+  name: string | null;
+  score: number;
+  bar: number;
+  entity: string | null;
+}
+
+/**
+ * The PIR match a case was opened on (#6024): only a case whose signals carry a PIR read (`opening_pir`,
+ * served by the case read) has one. Its figures are the relevance record's PIR score and bar once
+ * scored, else the opening read's; its name the decisive PIR's, else the opening one's. Null otherwise.
+ */
+export function casePirMatch(kase: Pick<WhyCase, "scoping" | "opening_pir">): CasePirMatch | null {
+  const opening = kase.opening_pir ?? null;
+  if (!opening || typeof opening.score !== "number" || typeof opening.bar !== "number") return null;
+  const relevance = kase.scoping?.relevance;
+  const name = cleanHeaderText(relevance?.pir?.name ?? opening.name ?? null) || null;
+  const entity = cleanHeaderText(opening.entity) || null;
+  if (relevance?.pir_score != null && relevance.pir_bar != null) return { name, score: relevance.pir_score, bar: relevance.pir_bar, entity };
+  return { name, score: opening.score, bar: opening.bar, entity };
+}
 
 /** The visible open issues of a case: the ones whose facts the viewer reads. */
 function visibleOpenIssues(kase: Pick<WhyCase, "issues">): CtemCaseVisibleIssue[] {
@@ -83,7 +106,7 @@ export function caseWhyType(kase: WhyCase): CaseWhyType {
 
 /** One fact of the header: a part of the why line or a tile, never both. `value` is never empty. */
 export interface CaseWhyFact {
-  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject" | "path";
+  key: "relevance" | "pir" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject" | "path";
   value: string | number;
   /** The second number of a fact (the relevance bar, the CVSS version, the CVEs not named), when there is one. */
   extra?: string | number | null;
@@ -145,6 +168,9 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
     if (name) facts.push({ key: "subject", value: name });
     const scoping = kase.scoping;
     if (scoping?.score != null) facts.push({ key: "relevance", value: scoping.score, extra: scoping.bar });
+    // The PIR match the case was opened on, before and after scoping (#6024): score / bar.
+    const pir = casePirMatch(kase);
+    if (pir) facts.push({ key: "pir", value: pir.score, extra: pir.bar });
     if (scoping) facts.push({ key: "exposure", value: scoping.verdict });
     if (assets != null) facts.push({ key: "assets", value: assets });
     if (primary != null) facts.push({ key: "primary_assets", value: primary });
@@ -206,6 +232,7 @@ export type CaseWhyNowReason =
   | "relevant"
   | "relevant_score"
   | "relevant_pir"
+  | "pir_match"
   | "relevant_exploited"
   | "primary_assets"
   | "sla_breached"
@@ -233,8 +260,13 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   // The rule that qualified the threat (#5355), never the tile's figures again: the PIR, the exploited
   // and exposed floor, or the score with its decisive factor; "relevant" alone on a record without a rule.
   const rule = scoping?.relevance?.rule;
-  if (rule === "pir_bar") reasons.push("relevant_pir");
-  else if (rule === "exploited_exposed") {
+  // #6024: the PIR match names the PIR, the score against its bar and the entity, before and after scoping;
+  // it says what the PIR rule would, so it stands for it.
+  const pir = casePirMatch(kase) != null;
+  if (pir) reasons.push("pir_match");
+  if (rule === "pir_bar") {
+    if (!pir) reasons.push("relevant_pir");
+  } else if (rule === "exploited_exposed") {
     if (!reasons.includes("exploited") || !reasons.includes("exposure_proven")) reasons.push("relevant_exploited");
   } else if (rule === "score_bar" && scoping?.relevance?.decisive) reasons.push("relevant_score");
   else if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
@@ -260,10 +292,12 @@ export function caseUndetectedCount(kase: Pick<WhyCase, "detection_gaps_open">):
 
 /**
  * Whether a case with no why-now reason has nothing matched yet: no asset, no relevance score, no
- * validation. Its why-now then says so in one honest line (scope addition 4) instead of the type's sentence.
+ * validation, no PIR match. Its why-now then says so in one honest line (scope addition 4) instead of the type's sentence.
  */
 export function caseNothingMatched(kase: WhyCase): boolean {
   const restricted = kase.aggregates_restricted === true;
+  // #6024: a case opened on a PIR match has matched: the PIR names why, never "relevance is not scored".
+  if (casePirMatch(kase) != null) return false;
   return !restricted && (kase.asset_count ?? 0) === 0 && kase.scoping?.score == null && (kase.validations ?? []).length === 0;
 }
 

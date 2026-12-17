@@ -1089,6 +1089,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
         await ctem_ticketing.person_ticket_links(db, [rendered])
+        # #6024: the opening PIR match and the decisive PIR named, as the case page reads them.
+        await view_of.with_case_pir(db, rendered, case)
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
         # #5659: the collector misses (product defects) and the detection figure counting direct reads.
