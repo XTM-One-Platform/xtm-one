@@ -1387,9 +1387,21 @@ def register(
             expected: dict[str, bool] = {}
             approved: list[str] | None = None
             if case_ref:
-                from app.services.ctem_copy_simulation import approved_injects, filed_activations, safety_fingerprints
+                from app.services.ctem_copy_simulation import (
+                    approved_injects,
+                    case_gate,
+                    filed_activations,
+                    gate_reference,
+                    safety_fingerprints,
+                    waiting_gate_refusal,
+                )
 
-                # #5431: the validation gate's approved set binds what a case launch runs.
+                # #6044: a newer gate item still waiting for its answer holds the launch; nothing is changed.
+                gate = await case_gate(case_ref, "Validation gate (#6044)")
+                waiting = waiting_gate_refusal(case_ref, gate)
+                if waiting:
+                    return prefix + waiting
+                # #5431: the answered validation gate's approved set binds what a case launch runs.
                 approved = await approved_injects(case_ref)
                 ok, case_note, restore, delays, redisable, expected = await _complete_in_place(
                     scenario_id,
@@ -1420,6 +1432,8 @@ def register(
 
                         outside = [i for i in dict.fromkeys(chosen) if i not in approved]
                         owner = await case_gate_owner(case_ref)
+                        # #6044: the refusal names the gate item it compared against.
+                        case_note += gate_reference(gate)
                         case_note += " " + case_gate_request(case_ref, scenario_id, outside, owner)
                     return prefix + case_note + (f"\n{reset}" if reset else "")
                 prefix += case_note + "\n"

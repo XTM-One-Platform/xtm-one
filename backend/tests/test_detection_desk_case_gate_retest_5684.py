@@ -168,8 +168,20 @@ async def test_case_gate_owner_reads_the_newest_gate(monkeypatch: pytest.MonkeyP
     seen: list[str] = []
 
     class _Result:
-        def scalar_one_or_none(self) -> Any:
-            return "agent-7"
+        def all(self) -> list[Any]:
+            # #6044: the owner of the answered gate item, never of a newer cancelled one.
+            from types import SimpleNamespace
+
+            return [
+                SimpleNamespace(id="g2", status="cancelled", needs_human=False, payload={}, owner_agent_id="agent-9"),
+                SimpleNamespace(
+                    id="g1",
+                    status="done",
+                    needs_human=False,
+                    payload={"answer": {"option": "A"}},
+                    owner_agent_id="agent-7",
+                ),
+            ]
 
     class _Session:
         async def __aenter__(self) -> _Session:
