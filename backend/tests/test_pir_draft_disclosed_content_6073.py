@@ -25,7 +25,7 @@ from app.integrations.providers.opencti.draft_fingerprint import (
     mismatch,
     summarize,
 )
-from app.services.pir_draft_card import card_text
+from app.services.pir_draft_card import answered_card_text, card_text
 from app.tools.base import CallableToolExecutor, ToolCall
 
 GROUPING_A = {"id": "g-a", "entity_type": "Grouping", "representative": {"main": "Hunt package A"}}
@@ -72,6 +72,18 @@ def test_the_answered_card_context_is_read_first() -> None:
     waiting = SimpleNamespace(payload={}, ask={"context": f"{FINGERPRINT_LABEL} 0123456789abcdef"})
     assert disclosed(card_text(answered)) == "abcdef0123456789"
     assert disclosed(card_text(waiting)) == "0123456789abcdef"
+
+
+def test_only_a_card_a_person_answered_is_checked() -> None:
+    """Review of #6082: a waiting card applied by a gate that runs alone is never compared."""
+    answered = SimpleNamespace(
+        payload={"answer": {"answered_by": "p@x", "context": f"{FINGERPRINT_LABEL} abcdef0123456789"}}, ask=None
+    )
+    waiting = SimpleNamespace(payload={}, ask={"context": "Validate this draft? (filed before #6073)"})
+    legacy_answer = SimpleNamespace(payload={"answer": {"answered_by": "p@x"}}, ask={"context": "old card"})
+    assert disclosed(answered_card_text(answered) or "") == "abcdef0123456789"
+    assert answered_card_text(waiting) is None, "no person answered it: the gate applies it alone"
+    assert answered_card_text(legacy_answer) == "old card", "an answered card naming no fingerprint still fails closed"
 
 
 # ---------------------------------------------------------------------------
