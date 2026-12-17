@@ -1066,7 +1066,9 @@ async def render_shared(
         signature = ""
         # The case's own body, built with the inputs of the regular rewrite and of ticket creation
         # (preconditions, approved steps, affected assets): it is stamped, so it is never restored later.
-        draft = await own_draft(db, case, sync, base_url=base_url, provider=provider, now=now)
+        draft = await own_draft(
+            db, case, sync, base_url=base_url, provider=provider, now=now, steps=recorded_plan(ticket)
+        )
         if correlation != draft.correlation:
             lines = [
                 reference_line(correlation) if line.startswith(REFERENCE_PREFIX) else line
@@ -1517,7 +1519,8 @@ def _target_extra(target: str) -> dict[str, str]:
 
 
 #: The keys a person's move or adopt (#5541) writes on a sync record, kept by every later pull and push.
-_PIN_KEYS = ("pinned", "moved_from", "adopted_from", "body_format", "shared_signature")
+#: ``plan_steps`` (#6005) are the steps the ticket was written with, so a body rewrite never swaps in other ones.
+_PIN_KEYS = ("pinned", "moved_from", "adopted_from", "body_format", "shared_signature", "plan_steps")
 
 
 def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
@@ -1753,6 +1756,8 @@ async def ensure_ticket(
             priority=remote.priority,
             # #5688: a ticket this call wrote is in the current format; one found by correlation is rewritten once.
             **({"body_format": BODY_FORMAT} if outcome.created else {}),
+            # #6005: the steps it was written with, read back by every later body rewrite.
+            **({"plan_steps": list(steps)} if outcome.created and steps else {}),
             **_target_extra(target),
         ),
     )
@@ -2026,12 +2031,15 @@ async def own_draft(
     provider: str = "jira",
     now: datetime | None = None,
     with_assets: bool = True,
+    steps: Sequence[str] | None = None,
 ) -> TicketDraft:
     """The body *case* alone carries on its ticket: :func:`draft_of` with its preconditions, approved steps and assets.
 
     The same inputs as ticket creation, used by :func:`rewrite_body_once` and by :func:`render_shared`
     when a ticket rendered shared is left with *case* alone (#5937), so neither drops the "Before
-    applying" line, the steps approved at the Mobilize gate or the affected-assets list.
+    applying" line, the steps approved at the Mobilize gate or the affected-assets list. *steps*
+    (#6005) are the ones the ticket was written with (:func:`recorded_plan`); ``None`` reads the
+    decision's.
     """
     from app.services import ctem_case_versions
 
@@ -2046,9 +2054,82 @@ async def own_draft(
         provider=provider,
         preconditions=await remediation_preconditions(db, case.id),
         assets=assets,
-        steps=await approved_steps(db, case.id),
+        steps=list(steps) if steps is not None else await approved_steps(db, case.id),
         now=now,
     )
+
+
+def recorded_plan(ticket: dict[str, Any] | None) -> list[str] | None:
+    """The steps *ticket* was written with (#6005), ``None`` for a ticket written before they were recorded."""
+    kept = ((ticket or {}).get("sync") or {}).get("plan_steps")
+    return clean_steps(kept) if isinstance(kept, list) else None
+
+
+#: #6005: the note a sync with ``steps`` adds when the ticket's steps section was rewritten.
+STEPS_REWRITTEN = "steps: the ticket's steps section was rewritten"
+
+
+async def rewrite_steps(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    sync: Any,
+    steps: Sequence[str],
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    """Rewrite the steps section of the open managed ticket of *case* with *steps* (#6005). The caller commits.
+
+    Answers whether the body was written and the note that says so, or why it was left unchanged:
+    no open ticket, a ticket written outside the sync or shared with other cases, a provider that
+    cannot rewrite a description, the same steps already, or a refused write. Only the description
+    changes; the sync record then carries the new ``plan_steps``.
+    """
+    ticket = managed_ticket(case)
+    unchanged = "steps: body unchanged, "
+    if ticket is None:
+        return False, unchanged + "the case has no ticket to rewrite"
+    if str(ticket.get("status") or "open") not in ("open", "in_progress"):
+        return False, unchanged + "the ticket is no longer open"
+    record = ticket.get("sync") or {}
+    if record.get("adopted") or record.get("adopted_from"):
+        return False, unchanged + "the ticket was written outside the sync"
+    write = getattr(adapter, "rewrite_body", None)
+    if write is None:
+        return False, unchanged + "this ticketing system's description cannot be rewritten"
+    if record.get("shared_signature") or await linked_cases(db, case, ticket):
+        return False, unchanged + "the ticket is shared with other cases"
+    plan = clean_steps(list(steps))
+    if plan == recorded_plan(ticket):
+        return False, unchanged + "it already lists these steps"
+    now = now or datetime.now(UTC)
+    try:
+        draft = await own_draft(
+            db, case, sync, base_url=base_url, provider=getattr(adapter, "provider", "jira"), now=now, steps=plan
+        )
+        correlation = str(record.get("correlation") or "")
+        if correlation and correlation != draft.correlation:
+            lines = [
+                reference_line(correlation) if line.startswith(REFERENCE_PREFIX) else line
+                for line in draft.description.split("\n")
+            ]
+            draft = replace(draft, correlation=correlation, description="\n".join(lines))
+        await write(str(ticket["key"]), draft)
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s: steps not rewritten: %s", ticket.get("key"), exc)
+        return False, unchanged + f"the ticketing system refused the write: {exc}"
+    case_loop.record_ticket(
+        db,
+        case,
+        integration=str(ticket.get("integration")),
+        key=str(ticket["key"]),
+        url=ticket.get("url"),
+        status=str(ticket.get("status") or "open"),
+        now=now,
+        sync={**record, "plan_steps": plan, "body_format": BODY_FORMAT},
+    )
+    return True, STEPS_REWRITTEN
 
 
 async def rewrite_body_once(
@@ -2091,6 +2172,7 @@ async def rewrite_body_once(
             provider=getattr(adapter, "provider", "jira"),
             now=now,
             with_assets=not (target and asset_lines),
+            steps=recorded_plan(ticket),
         )
         if target:
             draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -3461,6 +3543,7 @@ async def sync_one(
     move_to: str = "",
     adopt_url: str = "",
     shown_priority: str = "",
+    rewrite_with: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -3474,6 +3557,8 @@ async def sync_one(
     brings a ticket written outside the sync onto the case (:func:`adopt_case_ticket`).
     #5645: *shown_priority* is the priority the case shows its reader (the rendered case's
     ``priority``); a ticket opened for a case with no loop severity takes its severity.
+    #6005: *rewrite_with* rewrites the steps section of the open ticket the sync found
+    (:func:`rewrite_steps`); the answer carries ``steps_rewritten`` and a note saying so, or why not.
     """
     from app.services.organization import profile as oc
 
@@ -3591,6 +3676,23 @@ async def sync_one(
             steps=steps if create else (),
             shown_priority=shown_priority,
         )
+    rewritten: bool | None = None
+    if rewrite_with and not outcome.created:
+        if routed:
+            rewritten, note = False, "steps: body unchanged, the case's tickets are routed per target"
+        elif outcome.action not in ("pulled", "pushed") or outcome.error:
+            rewritten, note = False, "steps: body unchanged, the sync reached no open ticket"
+        else:
+            rewritten, note = await rewrite_steps(
+                db,
+                case,
+                adapter,
+                default.sync if default is not None else None,
+                rewrite_with,
+                base_url=base_url,
+                now=now,
+            )
+        outcome.notes.append(note)
     answer: dict[str, Any] = {
         "connected": True,
         "action": outcome.action,
@@ -3607,6 +3709,8 @@ async def sync_one(
     if outcome.description:
         # #4835: the description the create wrote, its affected-assets line included, for the read-back.
         answer["description"] = outcome.description
+    if rewritten is not None:
+        answer["steps_rewritten"] = rewritten
     if outcome.refused:
         answer["refused"] = outcome.refused
     return answer
@@ -4197,29 +4301,81 @@ async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
 
 
 #: The payload key of a Mobilize decision that holds the remediation steps it asks a person to approve (#4801).
+#: With :data:`STEPS_BY_OPTION_PAYLOAD_KEY` beside it, it holds only the steps every option shares (#6005).
 STEPS_PAYLOAD_KEY = "remediation_steps"
+#: The payload key mapping each option key of a Mobilize decision to the steps of that option only (#6005).
+STEPS_BY_OPTION_PAYLOAD_KEY = "remediation_steps_by_option"
+#: Where the steps a ticket is opened with come from (#6005), named in the tool answer as ``steps_source``:
+#: the answered option's own list, the decision's flat list, or the caller's ``steps``.
+STEPS_FROM_OPTION = "option_steps"
+STEPS_FROM_PAYLOAD = "payload"
+STEPS_FROM_ARGUMENT = "argument"
 
 
-def steps_of_decision(payload: Any, ask: Any = None, option: Any = None) -> list[str]:
-    """The approved remediation steps of a Mobilize decision (#4801), else empty. Pure.
-
-    The chosen option's own ``steps`` in the ask win (the plan of the answer a person
-    picked), then the decision payload's ``remediation_steps`` recorded at its filing.
-    """
-    chosen = str(option or "").casefold()
-    if chosen:
-        for entry in (ask or {}).get("options") or [] if isinstance(ask, dict) else []:
+def _option_steps(payload: Any, ask: Any, chosen: str) -> list[str] | None:
+    """The steps of the answered option *chosen* (casefolded), ``None`` when the decision keeps none per option."""
+    by_option = payload.get(STEPS_BY_OPTION_PAYLOAD_KEY) if isinstance(payload, dict) else None
+    if isinstance(by_option, dict):
+        mine = next((v for k, v in by_option.items() if str(k).casefold() == chosen), None) if chosen else None
+        return clean_steps(mine)
+    if chosen and isinstance(ask, dict):
+        for entry in ask.get("options") or []:
             if isinstance(entry, dict) and str(entry.get("key", "")).casefold() == chosen:
                 found = clean_steps(entry.get("steps"))
                 if found:
                     return found
-    return clean_steps((payload or {}).get(STEPS_PAYLOAD_KEY) if isinstance(payload, dict) else None)
+    return None
+
+
+def plan_of_decision(payload: Any, ask: Any = None, option: Any = None) -> tuple[list[str], str]:
+    """The approved remediation steps of a Mobilize decision and their source (#4801, #6005), else ``([], "")``. Pure.
+
+    Per option: with ``remediation_steps_by_option`` in the payload, the flat ``remediation_steps``
+    are the steps every option shares, followed by the answered option's own list
+    (:data:`STEPS_FROM_OPTION`); a decision with no such map keeps the former rule, the chosen
+    option's own ``steps`` in the ask. Otherwise the flat payload list (:data:`STEPS_FROM_PAYLOAD`),
+    which ties no step to an option: the caller's ``steps`` win over it (:func:`pick_plan`).
+    """
+    chosen = str(option or "").casefold()
+    flat = clean_steps(payload.get(STEPS_PAYLOAD_KEY) if isinstance(payload, dict) else None)
+    mine = _option_steps(payload, ask, chosen)
+    keyed = isinstance(payload, dict) and isinstance(payload.get(STEPS_BY_OPTION_PAYLOAD_KEY), dict)
+    if mine:
+        return (flat + mine)[:MAX_STEPS] if keyed else mine, STEPS_FROM_OPTION
+    return (flat, STEPS_FROM_PAYLOAD) if flat else ([], "")
+
+
+def steps_of_decision(payload: Any, ask: Any = None, option: Any = None) -> list[str]:
+    """The approved remediation steps of a Mobilize decision (#4801), else empty: :func:`plan_of_decision`. Pure."""
+    return plan_of_decision(payload, ask, option)[0]
+
+
+def pick_plan(approved: Sequence[str], source: str, given: Sequence[str]) -> tuple[list[str], str]:
+    """The steps a ticket the caller opens carries, and their source (#6005). Pure.
+
+    The answered option's own steps win; otherwise the caller's *given* steps win over the
+    decision's flat list, so a payload step the caller left out is never written as approved;
+    with neither, the flat list.
+    """
+    if source == STEPS_FROM_OPTION and approved:
+        return list(approved), STEPS_FROM_OPTION
+    if given:
+        return list(given), STEPS_FROM_ARGUMENT
+    return (list(approved), STEPS_FROM_PAYLOAD) if approved else ([], "")
 
 
 async def approved_steps(db: AsyncSession, case_id: Any) -> list[str]:
     """The remediation steps a person approved at the ``ctem.mobilize`` decision of *case_id* (#4801).
 
-    Read from the newest answered Mobilize decision (:func:`steps_of_decision`); empty when
+    The steps of :func:`approved_plan`, without their source.
+    """
+    return (await approved_plan(db, case_id))[0]
+
+
+async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]:
+    """The steps approved at the ``ctem.mobilize`` decision of *case_id* and their source (#6005).
+
+    Read from the newest answered Mobilize decision (:func:`plan_of_decision`); ``([], "")`` when
     the gate was not answered by a person or its decision recorded no steps.
     """
     from sqlalchemy import select
@@ -4242,9 +4398,9 @@ async def approved_steps(db: AsyncSession, case_id: Any) -> list[str]:
         )
     ).first()
     if row is None:
-        return []
+        return [], ""
     payload, ask, answer = row
-    return steps_of_decision(payload, ask, (answer or {}).get("option") if isinstance(answer, dict) else None)
+    return plan_of_decision(payload, ask, (answer or {}).get("option") if isinstance(answer, dict) else None)
 
 
 def _raise_retest(
