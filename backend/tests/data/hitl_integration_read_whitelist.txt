@@ -1039,6 +1039,7 @@ intel471:search_intel471_situation_reports
 intel471:search_intel471_spot_reports
 intel471:search_intel471_yara
 intune:intune_compliance_overview
+intune:intune_get_admin_template
 intune:intune_get_app_assignments
 intune:intune_get_app_install_status
 intune:intune_get_compliance_policy
@@ -1046,7 +1047,10 @@ intune:intune_get_compliance_policy_device_statuses
 intune:intune_get_config_profile
 intune:intune_get_device
 intune:intune_get_health_script_device_states
+intune:intune_get_policy_device_status
+intune:intune_get_security_intent
 intune:intune_get_settings_catalog_policy
+intune:intune_list_admin_templates
 intune:intune_list_compliance_policies
 intune:intune_list_config_profiles
 intune:intune_list_detected_app_devices
@@ -1056,6 +1060,7 @@ intune:intune_list_devices
 intune:intune_list_health_scripts
 intune:intune_list_mobile_apps
 intune:intune_list_role_assignments
+intune:intune_list_security_intents
 intune:intune_list_settings_catalog_policies
 jira:count_jira_issues
 jira:find_jira_assignable_users

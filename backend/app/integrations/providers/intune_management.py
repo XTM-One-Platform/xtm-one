@@ -15,7 +15,13 @@ per-device tools of ``intune``:
 - apps: list the mobile apps, assign one to groups, read its assignments and its
   per-device install status (the Intune reports API, which serves every app type);
 - detected apps: a name filter (contains or exact) with paging, and the devices
-  of one detected app with the version each runs.
+  of one detected app with the version each runs;
+- read only: Administrative Templates (``groupPolicyConfigurations``, Graph beta,
+  with their definition and presentation values), template-based endpoint
+  security policies and baselines (``intents``, Graph beta, with their settings),
+  and the per-device deployment status of a settings catalog policy, an
+  Administrative Templates profile (Intune reports API), a configuration profile
+  (``deviceStatuses``) or an intent (``deviceStates``).
 
 Every write is named with a write verb (create, update, assign, run, delete),
 so the read/write classifier withholds it on a read-only binding. Every write
@@ -49,6 +55,7 @@ _BETA = f"{_GRAPH}/beta"
 
 #: Graph permissions the tools need, named in the consent error.
 SCOPE_CONFIGURATION = "DeviceManagementConfiguration.ReadWrite.All"
+SCOPE_CONFIGURATION_READ = "DeviceManagementConfiguration.Read.All"
 SCOPE_SCRIPTS = "DeviceManagementScripts.ReadWrite.All"
 SCOPE_APPS = "DeviceManagementApps.ReadWrite.All"
 SCOPE_APPS_READ = "DeviceManagementApps.Read.All"
@@ -77,6 +84,18 @@ _SETTING_VALUE_CHARS = 500
 #: found for the segment 'deviceStatuses'"), the reports are, for every type.
 _INSTALL_REPORT = f"{_BETA}/deviceManagement/reports/getDeviceInstallStatusReport"
 _APP_OVERVIEW_REPORT = f"{_BETA}/deviceManagement/reports/getAppStatusOverviewReport"
+#: Per-device status of a settings catalog policy or an Administrative Templates
+#: profile: the report the Intune portal reads (``configurationPolicies`` and
+#: ``groupPolicyConfigurations`` serve no device status navigation).
+_POLICY_DEVICES_REPORT = f"{_BETA}/deviceManagement/reports/getConfigurationPolicyDevicesReport"
+#: Read-only Graph collections: Administrative Templates and endpoint security intents.
+_ADMIN_TEMPLATES = f"{_BETA}/deviceManagement/groupPolicyConfigurations"
+_INTENTS = f"{_BETA}/deviceManagement/intents"
+#: Kinds whose per-device status ``intune_get_policy_device_status`` reads.
+_STATUS_KINDS = ("settings_catalog", "admin_template", "config_profile", "intent")
+#: Rows of a device status answer per page.
+_STATUS_PAGE = 100
+_STATUS_PAGE_MAX = 500
 _INSTALL_COLUMNS = (
     "DeviceName",
     "UserPrincipalName",
@@ -531,18 +550,152 @@ def _fmt_overview(rows: list[dict[str, Any]]) -> str:
     return "Summary: " + ", ".join(counts) if counts else ""
 
 
-def _fmt_assignment(a: dict[str, Any]) -> str:
-    target = a.get("target") or {}
+def _target_text(target: dict[str, Any]) -> str:
+    """An assignment target as an agent reads it: all users, all devices or a group."""
     odata = str(target.get("@odata.type", ""))
     name = _TARGET_NAMES.get(odata, odata.rsplit(".", 1)[-1] or "?")
     if target.get("groupId"):
         mode = "exclude" if "exclusion" in odata.lower() else "include"
         name = f"{name} {target['groupId']} ({mode})"
-    line = f"• {name} — intent {a.get('intent') or '?'}"
+    return name
+
+
+def _fmt_assignment(a: dict[str, Any]) -> str:
+    target = a.get("target") or {}
+    line = f"• {_target_text(target)} — intent {a.get('intent') or '?'}"
     if target.get("deviceAndAppManagementAssignmentFilterId"):
         filter_type = target.get("deviceAndAppManagementAssignmentFilterType") or "?"
         line += f", filter {target['deviceAndAppManagementAssignmentFilterId']} ({filter_type})"
     return line
+
+
+def _presentation_text(value: dict[str, Any]) -> str:
+    """One presentation value of an Administrative Templates setting: its label and value.
+
+    Boolean, text and decimal presentations carry ``value``; multi-text and list
+    presentations carry ``values`` (strings, or ``{name, value}`` pairs).
+    """
+    label = str((value.get("presentation") or {}).get("label") or "").strip()
+    held = value.get("values")
+    if isinstance(held, list):
+        parts = [
+            (f"{v.get('name')}={v.get('value')}" if v.get("name") else str(v.get("value", "")))
+            if isinstance(v, dict)
+            else str(v)
+            for v in held
+        ]
+        text = ", ".join(parts)
+    else:
+        text = str(value.get("value", ""))
+    text = clip_text(text, _SETTING_VALUE_CHARS)
+    return f"{label}: {text}" if label else text
+
+
+def _definition_value_lines(item: Any) -> list[str]:
+    """An Administrative Templates setting: name = Enabled / Disabled, then its options."""
+    if not isinstance(item, dict):
+        return []
+    definition = item.get("definition") or {}
+    name = definition.get("displayName") or definition.get("id") or "unnamed setting"
+    where = ", ".join(str(p) for p in (definition.get("classType"), definition.get("categoryPath")) if p)
+    state = "Enabled" if item.get("enabled") else "Disabled"
+    lines = [f"{name} = {state}" + (f" ({where})" if where else "")]
+    if item.get("enabled"):
+        lines.extend(f"  {_presentation_text(v)}" for v in item.get("presentationValues") or [] if isinstance(v, dict))
+    return lines
+
+
+def _intent_setting_lines(item: Any) -> list[str]:
+    """An endpoint security intent setting: ``definitionId = valueJson``."""
+    if not isinstance(item, dict):
+        return []
+    name = item.get("definitionId") or item.get("id") or "unnamed setting"
+    raw = item.get("valueJson")
+    if raw is None:
+        raw = json.dumps(item.get("value"), default=str)
+    return [f"{name} = {clip_text(str(raw), _SETTING_VALUE_CHARS)}"]
+
+
+def _settings_page(
+    head: list[str], blocks: list[list[str]], offset: int, limit: int, setting_filter: str, more_call: str
+) -> str:
+    """*head*, then one page of setting *blocks* (filtered, by count and characters).
+
+    *more_call* is the call that continues, open (no closing parenthesis), with
+    ``{offset}`` to fill; the footer names it with the filter, or says the end is reached.
+    """
+    needle = setting_filter.strip().lower()
+    if needle:
+        blocks = [b for b in blocks if any(needle in line.lower() for line in b)]
+        head = [*head, f"Settings matching '{setting_filter.strip()}': {len(blocks)}"]
+    total = len(blocks)
+    shown: list[str] = []
+    used = 0
+    end = offset
+    for block in blocks[offset : offset + limit]:
+        size = sum(len(line) + 1 for line in block)
+        if shown and used + size > _POLICY_PAGE_CHARS:
+            break
+        shown.extend(block)
+        used += size
+        end += 1
+    if offset >= total:
+        body = [f"No setting at offset {offset} ({total} in all)."]
+    else:
+        body = [f"Settings {offset + 1}-{end} of {total}:", *shown]
+    if end < total:
+        filt = f", setting_filter='{setting_filter.strip()}'" if needle else ""
+        body.append(f"[{total - end} more settings: {more_call.format(offset=end)}{filt})]")
+    elif offset < total:
+        body.append("[End of the settings.]")
+    return "\n".join(head + body)
+
+
+def _fmt_intent(item: dict[str, Any]) -> str:
+    name = item.get("displayName") or "Unnamed"
+    assigned = "assigned" if item.get("isAssigned") else "not assigned"
+    return (
+        f"• {name} (ID: {item.get('id', '?')}) — template {item.get('templateId') or '?'}, {assigned}, "
+        f"modified {item.get('lastModifiedDateTime', '?')}"
+    )
+
+
+#: The word breaks of a camelCase name (``notApplicable`` = ``not Applicable``).
+_CAMEL_WORDS = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _status_counts(summary: Any) -> str:
+    """The ``*Count`` fields of a device status summary, as words (``notApplicableCount`` = not applicable)."""
+    if not isinstance(summary, dict):
+        return ""
+    counts = [
+        f"{_CAMEL_WORDS.sub(' ', k.removesuffix('Count')).lower()} {v}"
+        for k, v in summary.items()
+        if k.endswith("Count") and isinstance(v, int) and not isinstance(v, bool)
+    ]
+    return "Summary: " + ", ".join(counts) if counts else ""
+
+
+def _fmt_device_state(s: dict[str, Any]) -> str:
+    """One device of a profile's ``deviceStatuses`` or an intent's ``deviceStates``."""
+    return (
+        f"• {s.get('deviceDisplayName') or '?'} (ID: {s.get('deviceId') or s.get('id') or '?'}) — "
+        f"{s.get('status') or s.get('state') or '?'}, user {s.get('userPrincipalName') or s.get('userName') or '?'}, "
+        f"last report {s.get('lastReportedDateTime') or '?'}"
+    )
+
+
+def _report_status(r: dict[str, Any]) -> str:
+    return str(r.get("PolicyStatus") or r.get("ReportStatus") or r.get("Status") or "?")
+
+
+def _fmt_policy_device_row(r: dict[str, Any]) -> str:
+    """One row of ``getConfigurationPolicyDevicesReport`` (the ``_loc`` text already applied)."""
+    return (
+        f"• {r.get('DeviceName') or '?'} (ID: {r.get('IntuneDeviceId') or r.get('DeviceId') or '?'}) — "
+        f"{_report_status(r)}, user {r.get('UPN') or r.get('UserPrincipalName') or '?'}, "
+        f"last report {r.get('PspdpuLastModifiedTimeUtc') or r.get('LastModifiedDateTime') or '?'}"
+    )
 
 
 def _with_next(text: str, next_link: str) -> str:
@@ -1067,6 +1220,179 @@ def management_tools(
                     break
         return format_entity_list(states[: max(1, min(top, 500))], _fmt_run_state, noun="device run state")
 
+    # ── Administrative Templates and endpoint security intents (read only) ──
+
+    async def _get(client: AutoRefreshClient, url: str, action: str, **kwargs: Any) -> Any:
+        return await _graph(client, "get", url, action, SCOPE_CONFIGURATION_READ, **kwargs)
+
+    async def _all_pages(client: AutoRefreshClient, url: str, action: str, params: dict[str, Any]) -> list[Any]:
+        """Every item of a collection, at most ``_SCAN_PAGES`` pages."""
+        items: list[Any] = []
+        page_params: dict[str, Any] | None = params
+        for _ in range(_SCAN_PAGES):
+            data = await _get(client, url, action, params=page_params)
+            items.extend(data.get("value", []))
+            url, page_params = data.get("@odata.nextLink", ""), None
+            if not url:
+                break
+        return items
+
+    def _head(kind_name: str, obj: dict[str, Any], object_id: str, extra: str, assignments: list[Any]) -> list[str]:
+        return [
+            f"{kind_name} {obj.get('id', object_id)}: {obj.get('displayName') or 'Unnamed'}",
+            f"{extra}modified {obj.get('lastModifiedDateTime', '?')}",
+            f"Assignments ({len(assignments)}):",
+            *(f"• {_target_text(a.get('target') or {})}" for a in assignments if isinstance(a, dict)),
+        ]
+
+    @_tool
+    async def intune_list_admin_templates(name: str = "", top: int = 50, next_link: str = "") -> str:
+        async with client_factory() as client:
+            items, nxt = await _list_by_name(
+                client,
+                _ADMIN_TEMPLATES,
+                "list Administrative Templates profiles",
+                SCOPE_CONFIGURATION_READ,
+                field="displayName",
+                name=name.strip(),
+                exact=False,
+                top=top,
+                next_link=next_link.strip(),
+            )
+        return _with_next(format_entity_list(items, _fmt_named, noun="Administrative Templates profile"), nxt)
+
+    @_tool
+    async def intune_get_admin_template(
+        template_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+    ) -> str:
+        tid = _check_id(template_id, "template_id")
+        offset = max(0, int(offset))
+        limit = min(max(1, int(limit)), _POLICY_PAGE_MAX)
+        url = f"{_ADMIN_TEMPLATES}/{tid}"
+        async with client_factory() as client:
+            profile = await _get(client, url, "read the Administrative Templates profile")
+            assignments = (
+                await _get(client, f"{url}/assignments", "read the Administrative Templates assignments")
+            ).get("value", [])
+            values = await _all_pages(
+                client,
+                f"{url}/definitionValues",
+                "read the Administrative Templates settings",
+                {"$expand": "definition,presentationValues($expand=presentation)"},
+            )
+        head = _head("Administrative Templates profile", profile, tid, "", assignments)
+        head.append(f"Configured settings: {len(values)}")
+        blocks = [_definition_value_lines(v) for v in values]
+        more = f"intune_get_admin_template(template_id='{tid}', offset={{offset}}"
+        return _settings_page(head, blocks, offset, limit, setting_filter, more)
+
+    @_tool
+    async def intune_list_security_intents(name: str = "", top: int = 50, next_link: str = "") -> str:
+        async with client_factory() as client:
+            items, nxt = await _list_by_name(
+                client,
+                _INTENTS,
+                "list endpoint security policies",
+                SCOPE_CONFIGURATION_READ,
+                field="displayName",
+                name=name.strip(),
+                exact=False,
+                top=top,
+                next_link=next_link.strip(),
+            )
+        return _with_next(format_entity_list(items, _fmt_intent, noun="endpoint security policy"), nxt)
+
+    @_tool
+    async def intune_get_security_intent(
+        intent_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+    ) -> str:
+        iid = _check_id(intent_id, "intent_id")
+        offset = max(0, int(offset))
+        limit = min(max(1, int(limit)), _POLICY_PAGE_MAX)
+        url = f"{_INTENTS}/{iid}"
+        async with client_factory() as client:
+            intent = await _get(client, url, "read the endpoint security policy")
+            assignments = (await _get(client, f"{url}/assignments", "read the endpoint security assignments")).get(
+                "value", []
+            )
+            settings = await _all_pages(client, f"{url}/settings", "read the endpoint security settings", {})
+        head = _head(
+            "Endpoint security policy", intent, iid, f"template {intent.get('templateId') or '?'}, ", assignments
+        )
+        head.append(f"Settings: {len(settings)}")
+        blocks = [_intent_setting_lines(s) for s in settings]
+        more = f"intune_get_security_intent(intent_id='{iid}', offset={{offset}}"
+        return _settings_page(head, blocks, offset, limit, setting_filter, more)
+
+    @_tool
+    async def intune_get_policy_device_status(
+        kind: str, policy_id: str, top: int = _STATUS_PAGE, skip: int = 0, next_link: str = ""
+    ) -> str:
+        if kind not in _STATUS_KINDS:
+            raise _ToolError(f"Error: kind must be one of {', '.join(_STATUS_KINDS)}.")
+        pid = _check_id(policy_id, "policy_id")
+        top = max(1, min(int(top), _STATUS_PAGE_MAX))
+        skip = max(0, int(skip))
+        action = "read the policy device status"
+        async with client_factory() as client:
+            if kind in ("settings_catalog", "admin_template"):
+                report = await _graph(
+                    client,
+                    "post",
+                    _POLICY_DEVICES_REPORT,
+                    action,
+                    SCOPE_CONFIGURATION_READ,
+                    json={
+                        "filter": f"(PolicyId eq '{_odata_quote(pid)}')",
+                        "orderBy": ["DeviceName"],
+                        "top": top,
+                        "skip": skip,
+                    },
+                )
+                rows, total = _report_rows(report)
+                if not rows:
+                    return "No device reports a status for this policy." if skip == 0 else "No more devices."
+                counts: dict[str, int] = {}
+                for r in rows:
+                    counts[_report_status(r)] = counts.get(_report_status(r), 0) + 1
+                shown = f"{skip + 1}-{skip + len(rows)}" + (f" of {total}" if total is not None else "")
+                text = (
+                    f"Statuses on this page: {', '.join(f'{k} {v}' for k, v in counts.items())}\n"
+                    f"Device status (devices {shown}):\n" + "\n".join(_fmt_policy_device_row(r) for r in rows)
+                )
+                if total is not None and skip + len(rows) < total:
+                    text += f"\nMore results: call again with skip={skip + len(rows)}"
+                return text
+            base = (
+                f"{_V1}/deviceManagement/deviceConfigurations/{pid}"
+                if kind == "config_profile"
+                else f"{_INTENTS}/{pid}"
+            )
+            states_url = f"{base}/deviceStatuses" if kind == "config_profile" else f"{base}/deviceStates"
+            summary_url = f"{base}/deviceStatusOverview" if kind == "config_profile" else f"{base}/deviceStateSummary"
+            if next_link.strip():
+                if not _same_collection(next_link.strip(), states_url):
+                    raise _ToolError(
+                        f"Error: next_link must be a page link of {states_url}, as a previous call answered it."
+                    )
+                data = await _get(client, next_link.strip(), action)
+                summary = ""
+            else:
+                data = await _get(client, states_url, action, params={"$top": top})
+                try:
+                    summary = _status_counts(await _get(client, summary_url, "read the policy status summary"))
+                except _ToolError as exc:
+                    # The per-device rows answered: say the summary failed, never hide the rows.
+                    summary = f"Summary unavailable: {str(exc).removeprefix('Error: ')}"
+        states = data.get("value", [])
+        text = (
+            "Device status:\n" + "\n".join(_fmt_device_state(s) for s in states)
+            if states
+            else "No device reports a status for this policy."
+        )
+        text = _with_next(text, data.get("@odata.nextLink", ""))
+        return f"{summary}\n{text}" if summary else text
+
     # ── Apps ─────────────────────────────────────────────────────────────
 
     @_tool
@@ -1429,6 +1755,67 @@ def _definitions() -> list[ToolDefinition]:
             name="intune_get_health_script_device_states",
             description="Read the per-device detection and remediation states of a device health script, optionally for one device.",
             input_schema=_obj({"script_id": s, "device_id": s, "top": _TOP}, ["script_id"]),
+        ),
+        ToolDefinition(
+            name="intune_list_admin_templates",
+            description="List Administrative Templates (ADMX) configuration profiles, optionally by name (contains).",
+            input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
+        ),
+        ToolDefinition(
+            name="intune_get_admin_template",
+            description=(
+                "Get an Administrative Templates profile: assignments, then each configured setting "
+                "(Enabled / Disabled, category, option values), paged."
+            ),
+            input_schema=_obj(
+                {
+                    "template_id": s,
+                    "offset": {"type": "integer", "description": "First setting (default 0)", "default": 0},
+                    "limit": {"type": "integer", "description": "Settings per page (1-200, default 50)", "default": 50},
+                    "setting_filter": {
+                        **s,
+                        "description": "Only settings whose name, category or value contains this text",
+                    },
+                },
+                ["template_id"],
+            ),
+        ),
+        ToolDefinition(
+            name="intune_list_security_intents",
+            description="List template-based endpoint security policies and security baselines (intents), optionally by name.",
+            input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
+        ),
+        ToolDefinition(
+            name="intune_get_security_intent",
+            description="Get an endpoint security policy or baseline (intent): template, assignments, then its settings with values, paged.",
+            input_schema=_obj(
+                {
+                    "intent_id": s,
+                    "offset": {"type": "integer", "description": "First setting (default 0)", "default": 0},
+                    "limit": {"type": "integer", "description": "Settings per page (1-200, default 50)", "default": 50},
+                    "setting_filter": {**s, "description": "Only settings whose id or value contains this text"},
+                },
+                ["intent_id"],
+            ),
+        ),
+        ToolDefinition(
+            name="intune_get_policy_device_status",
+            # Polled: the same call later answers a state that moved on its own.
+            live_state=True,
+            description=(
+                "Read the per-device deployment status (succeeded, error, conflict, not applicable) of a "
+                "settings catalog policy, Administrative Templates profile, configuration profile or intent."
+            ),
+            input_schema=_obj(
+                {
+                    "kind": {"type": "string", "enum": list(_STATUS_KINDS)},
+                    "policy_id": s,
+                    "top": {"type": "integer", "description": "Devices per page (1-500, default 100)", "default": 100},
+                    "skip": {"type": "integer", "description": "Devices to skip (settings_catalog, admin_template)"},
+                    "next_link": _NEXT_LINK,
+                },
+                ["kind", "policy_id"],
+            ),
         ),
         ToolDefinition(
             name="intune_list_mobile_apps",
