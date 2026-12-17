@@ -101,7 +101,7 @@ export default function CostOverTimeChart({
                 <YAxis hide />
                 <Tooltip
                   {...CHART_TOOLTIP_PROPS}
-                  labelFormatter={(label) => formatShortDate(label)}
+                  labelFormatter={(label) => formatShortDate(String(label))}
                   formatter={(value, key) => [formatUsd(Number(value)), String(key)]}
                   cursor={{ stroke: "color-mix(in srgb, var(--text-default-primary) calc(0.2 * 100%), transparent)", strokeWidth: 1 }}
                 />

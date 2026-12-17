@@ -1206,7 +1206,7 @@ function GaugeChart({ block, width, height, animate, locale, growth }: DrawingPr
     { name: "rest", value: Math.max(1 - ratio, 0) },
   ];
   const readingShape = useCallback(
-    (sector: PieSectorShapeProps, index: number) => (
+    (sector: PieSectorShapeProps, index?: string | number) => (
       <path
         className={index === 0 ? "deck-chart-gauge-arc" : undefined}
         d={gaugeArcPath(sector, index === 0 && ratio < 1)}
