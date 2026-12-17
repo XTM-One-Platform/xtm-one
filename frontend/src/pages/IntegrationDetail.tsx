@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import {
+  useIntegrationById,
   useIntegrations,
   useProviderCatalog,
   useDeleteIntegration,
@@ -47,6 +48,7 @@ import { ConfigTab } from "./integration-detail/ConfigTab";
 import { ActivityTab } from "./integration-detail/ActivityTab";
 import { isProviderTabRestricted, visibleProviderTabs } from "./integration-detail/provider-tabs";
 import { useIntegrationOAuth } from "./integration-detail/useIntegrationOAuth";
+import { SignInHandoffCard } from "./integration-detail/SignInHandoffCard";
 
 // Built-in keys plus any provider-contributed sub-page key (see provider-tabs).
 type Tab = "overview" | "config" | "activity" | (string & {});
@@ -105,7 +107,11 @@ export default function IntegrationDetail() {
     );
   }, [searchParams, setSearchParams, toast, t_i18n]);
 
-  const integration = integrations?.find((i) => i.id === id);
+  const listed = integrations?.find((i) => i.id === id);
+  // Not in the list: the designated signer of a sign-in handoff reads its
+  // sign-in view by id (#6106); anyone else gets the not-found state.
+  const { data: signInView, isLoading: signInViewLoading } = useIntegrationById(id, !isLoading && !listed);
+  const integration = listed ?? (signInView?.sign_in_only ? signInView : undefined);
   const catalogEntry = catalog?.find((c) => c.provider === integration?.provider);
   const baseUrl = authConfig?.base_url ?? platformOrigin();
   const a2aDirection = useA2ADirection(integration);
@@ -190,7 +196,7 @@ export default function IntegrationDetail() {
   };
 
   // Loading / not found states
-  if (isLoading) {
+  if (isLoading || (!listed && signInViewLoading)) {
     return <DetailPageSkeleton backTo="/integrations" backLabel="Back to Integrations" tabs={3} actions={1} />;
   }
 
@@ -205,6 +211,26 @@ export default function IntegrationDetail() {
         backTo="/integrations"
         backLabel="Back to Integrations"
       />
+    );
+  }
+
+  if (integration.sign_in_only) {
+    return (
+      <div className="space-y-6">
+        <EntityPageHeader
+          backTo="/integrations"
+          backLabel="Back to Integrations"
+          icon={<ProviderLogo provider={integration.provider} logo={catalogEntry?.logo} className="h-7 w-7" />}
+          tileClassName="bg-elevation-hover"
+          title={integration.name}
+        />
+        <SignInHandoffCard
+          integration={integration}
+          canManage={false}
+          onAuthorize={() => oauth.start(integration.id, { withCode: Boolean(catalogEntry?.device_sign_in) })}
+          authorizing={oauth.pendingId !== null}
+        />
+      </div>
     );
   }
 

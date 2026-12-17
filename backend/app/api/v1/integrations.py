@@ -2429,6 +2429,9 @@ def _sign_in_only_response(integration: Integration, handoff: dict | None) -> In
         name=integration.name,
         can_manage=False,
         can_authorize=True,
+        has_client_id=bool(integration.client_id_enc),
+        created_at=integration.created_at,
+        updated_at=integration.updated_at,
         sign_in_handoff=handoff,
         sign_in_only=True,
     )
@@ -3319,26 +3322,30 @@ async def start_oauth(
     from app.integrations.oauth import build_authorize_url_for_integration
     from app.services.integration_sign_in_handoff import signer_handoff
 
-    # The designated signer of a pending sign-in handoff (#6106) signs the
-    # integration in as its holder; the handoff is their only access to it.
-    handoff = await signer_handoff(db, user.id, integration_id)
-    if handoff is not None:
-        integration = await db.get(Integration, handoff.integration_id)
-        if integration is None:
-            raise HTTPException(status_code=404, detail="Integration not found")
-        if not integration.client_id_enc:
+    async def _handoff_authorize_url() -> dict | None:
+        # The designated signer of a pending sign-in handoff (#6106) signs the
+        # integration in as its holder; read only when the ordinary rules refuse.
+        handoff = await signer_handoff(db, user.id, integration_id)
+        if handoff is None:
+            return None
+        row = await db.get(Integration, handoff.integration_id)
+        if row is None:
+            return None
+        if not row.client_id_enc:
             raise HTTPException(status_code=400, detail="Integration has no OAuth client ID configured")
-        catalog = PROVIDER_CATALOG.get(integration.provider, {})
-        handoff_scopes = (
-            None if integration_owns_oauth_scopes(integration.provider) else catalog.get("scopes", "")
-        )
-        url = await build_authorize_url_for_integration(integration, str(user.id), scopes=handoff_scopes)
-        return {"authorize_url": url}
+        catalog = PROVIDER_CATALOG.get(row.provider, {})
+        scopes = None if integration_owns_oauth_scopes(row.provider) else catalog.get("scopes", "")
+        return {"authorize_url": await build_authorize_url_for_integration(row, str(user.id), scopes=scopes)}
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    try:
+        integration = await get_user_integration(
+            db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
+        )
+    except HTTPException as exc:
+        if exc.status_code == 404 and (handed := await _handoff_authorize_url()) is not None:
+            return handed
+        raise
 
     # On an integration shared without its connected account,
     # everyone but its holder signs in for themselves: the callback stores the
@@ -3358,6 +3365,8 @@ async def start_oauth(
     # moves it to that admin). The same rule the responses serve as
     # ``can_authorize``, so the page never offers an Authorize refused here.
     if not own_account and not can_authorize_integration(user, integration):
+        if (handed := await _handoff_authorize_url()) is not None:
+            return handed
         raise HTTPException(
             status_code=403,
             detail=(

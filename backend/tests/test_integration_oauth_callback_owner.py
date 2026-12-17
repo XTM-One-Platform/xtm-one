@@ -60,6 +60,8 @@ def _authorize(monkeypatch):
     build_url = AsyncMock(return_value="https://provider.example/authorize")
     monkeypatch.setattr("app.integrations.oauth.build_authorize_url_for_integration", build_url)
     monkeypatch.setattr(integrations_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    # No pending sign-in handoff (#6106): the ordinary rule answers.
+    monkeypatch.setattr("app.services.integration_sign_in_handoff.signer_handoff", AsyncMock(return_value=None))
 
     async def _start(integration, user):
         monkeypatch.setattr(

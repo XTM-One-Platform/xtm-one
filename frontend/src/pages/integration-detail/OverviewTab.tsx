@@ -15,6 +15,7 @@ import { StatusCard } from "./StatusCard";
 import { YourAccountCard } from "./YourAccountCard";
 import { ConnectedAccountsCard } from "./ConnectedAccountsCard";
 import { KBsUsingCard } from "./KBsUsingCard";
+import { SignInHandoffCard } from "./SignInHandoffCard";
 import { visibleProviderOverviewCards } from "./provider-tabs";
 import { WhoCanUseItCard } from "./WhoCanUseItCard";
 import type { Integration, ProviderCatalogItem } from "@/types";
@@ -110,6 +111,9 @@ export function OverviewTab({ integration, catalogEntry, onAuthorize, onConnectO
 
       {/* Connection + related entities */}
       <StatusCard integration={integration} catalogEntry={catalogEntry} onAuthorize={onAuthorize} />
+
+      {/* One person signs it in with their own account (#6106). */}
+      <SignInHandoffCard integration={integration} canManage={integration.can_manage === true || isAdmin} />
 
       {/* Each person's own account: theirs to connect, for those who
           act with it; who connected one, for those who manage it. */}

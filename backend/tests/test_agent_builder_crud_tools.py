@@ -273,6 +273,7 @@ _EXPECTED_TOOLS = {
     # integrations
     "list_integration_catalog", "get_integration", "create_integration",
     "update_integration", "delete_integration",
+    "request_integration_sign_in", "cancel_integration_sign_in",
 }
 
 
