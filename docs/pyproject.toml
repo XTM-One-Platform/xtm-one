@@ -16,10 +16,10 @@ dependencies = [
   # Dependabot raises security updates for this project and never proposes
   # MkDocs 2 (see .github/dependabot.yml).
   "mkdocs==1.6.1",
-  "mkdocs-material==9.7.7",
+  "mkdocs-material==9.8.2",
   "mkdocs-git-committers-plugin-2==2.5.0",
-  "mkdocs-git-revision-date-localized-plugin==1.6.0",
-  "mkdocs-glightbox==0.5.2",
+  "mkdocs-git-revision-date-localized-plugin==1.8.0",
+  "mkdocs-glightbox==0.5.3",
   # mike from git for symlink alias_type support (matching the OpenCTI docs
   # setup), pinned to a commit so builds stay reproducible.
   "mike @ git+https://github.com/jimporter/mike@0ea93915916da89ab3f317afdc3465f826ca1ee1",
