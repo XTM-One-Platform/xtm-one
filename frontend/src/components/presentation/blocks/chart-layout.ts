@@ -541,7 +541,7 @@ export function barSlot(
   const offset = band * gapShare;
   const gap = band - 2 * offset - (lanes - 1) * BAR_GAP <= 0 ? 0 : BAR_GAP;
   let original = (band - 2 * offset - (lanes - 1) * gap) / lanes;
-  if (original > 1) original = Math.floor(original);
+  if (original > 1) original = Math.round(original);
   return {
     size: Math.max(0, Math.min(original, maxBarSize)),
     pitch: lanes > 1 ? original + gap : band,
@@ -552,7 +552,7 @@ export function barSlot(
 /**
  * The same room when every bar is given its width (`barSize`) and the room
  * between two bars of a group (`barGap`): Recharts centres the group in its
- * band, its offset cut to a whole pixel, and drops the gap when the group
+ * band, its offset rounded to a whole pixel, and drops the gap when the group
  * would fill the band.
  */
 function fixedBarSlot(band: number, lanes: number, size: number, gap: number): { size: number; pitch: number; first: number } {
@@ -562,7 +562,7 @@ function fixedBarSlot(band: number, lanes: number, size: number, gap: number): {
     sum -= (lanes - 1) * room;
     room = 0;
   }
-  const offset = Math.trunc((band - sum) / 2);
+  const offset = Math.round((band - sum) / 2);
   return { size, pitch: lanes > 1 ? size + room : band, first: offset + size / 2 };
 }
 

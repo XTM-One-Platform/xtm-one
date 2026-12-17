@@ -646,8 +646,9 @@ describe("where the word changes nothing", () => {
 describe("the other shapes of bars", () => {
   test("a lone series wider than its bands alternates its values along the axis", () => {
     const layout = plan({ ...BOOKINGS, value_label_fit: "stagger" }, ONE_THIRD, 420);
-    // Auto turns them on their side: no size of the scale fits them upright.
-    expect(plan(BOOKINGS, ONE_THIRD, 420).values.outer?.rotate).toBe(true);
+    // Auto keeps them upright at 12px: with Recharts 3.11's rounded bar slot,
+    // Chromium measures 4.8px or more between neighbouring labels.
+    expect(plan(BOOKINGS, ONE_THIRD, 420).values.outer?.rotate).toBe(false);
     expect(layout.values).toMatchObject({ outer: { size: 22, rotate: false }, written: 8, reason: null });
     const drawn = draw({ ...BOOKINGS, value_label_fit: "stagger" }, ONE_THIRD, 420);
     expectClearAndUpright(drawn, 22);

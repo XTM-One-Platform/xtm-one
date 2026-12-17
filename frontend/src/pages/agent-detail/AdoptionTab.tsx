@@ -184,7 +184,7 @@ function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
                 <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border-elevation-subtle)" opacity={0.4} />
                 <XAxis dataKey="date" tickFormatter={(value) => formatShortDate(value)} tick={TICK} stroke="var(--border-elevation-subtle)" minTickGap={16} />
                 <YAxis allowDecimals={false} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
-                <Tooltip {...CHART_TOOLTIP_PROPS} labelFormatter={(label) => formatShortDate(label)} />
+                <Tooltip {...CHART_TOOLTIP_PROPS} labelFormatter={(label) => formatShortDate(String(label))} />
                 <Area type="monotone" dataKey="messages" name={messagesLabel} stroke={EVALUATION_CHART_COLORS[0]} fill={EVALUATION_CHART_COLORS[0]} fillOpacity={0.2} />
                 <Area type="monotone" dataKey="active_users" name={usersLabel} stroke={EVALUATION_CHART_COLORS[1]} fill={EVALUATION_CHART_COLORS[1]} fillOpacity={0.3} />
               </AreaChart>
