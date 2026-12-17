@@ -90,9 +90,20 @@ if TYPE_CHECKING:
 
 
 #: The update_agent arguments create_agent has no use for: the agent to edit,
-#: and how a binding field merges with the agent's current set.
+#: how a binding field merges with the agent's current set, and the owner
+#: transfer (a new agent is owned by its creator; a transfer is an update).
 UPDATE_AGENT_ONLY_FIELDS = frozenset(
-    {"agent_id", "binding_mode", "mode", "field", "edits", "section", "content"}
+    {
+        "agent_id",
+        "binding_mode",
+        "mode",
+        "field",
+        "edits",
+        "section",
+        "content",
+        "owner",
+        "keep_former_owner_access",
+    }
 )
 
 #: The text fields ``update_agent`` edits partially (mode edit, append,
@@ -2121,6 +2132,9 @@ _CATALOG_ACCESS_PROPERTIES: dict[str, Any] = {
     "binding_mode": {"type": "string", "enum": ["replace", "add", "remove"]},
 }
 
+#: The former owner keeps a manage grant after an owner change (#6097).
+_KEEP_FORMER_OWNER_SCHEMA: dict[str, Any] = {"type": "boolean", "description": "With owner"}
+
 _CATALOG_ACCESS_DESCRIPTION = (
     " Owner change: administrator only; sharing as update_agent."
 )
@@ -2163,8 +2177,16 @@ async def _apply_catalog_access(
     shared_group_ids: object,
     shared_group_permissions: object,
     binding_mode: object,
+    keep_former_owner_access: object = None,
+    after_owner_change: Any = None,
 ) -> tuple[list[str], list[str], str | None]:
-    """Owner transfer and sharing of a skill or a prompt: ``(updated, lines, refusal)``.
+    """Owner transfer and sharing of an ownable entity: ``(updated, lines, refusal)``.
+
+    Skills, prompts, integrations and knowledge bases (#6097). With
+    *keep_former_owner_access* true the former owner keeps a manage (``config``)
+    grant (``keep_former_owner_access``, the agent transfer's rule);
+    *after_owner_change(former_owner_id)* runs the entity's own bookkeeping
+    (an integration's token owner) once the owner moved.
 
     The writes are the REST routes' own: ``apply_owner_transfer`` (admin only,
     the ``transfer_ownership`` audit entry), ``apply_user_share_fields`` and
@@ -2197,6 +2219,9 @@ async def _apply_catalog_access(
         return updated, lines, None
     if group_err:
         return updated, lines, group_err
+    keep_former, keep_err, _keep_given = _parse_bool_arg(keep_former_owner_access, "keep_former_owner_access")
+    if keep_err:
+        return updated, lines, keep_err
     op = (binding_mode or "").strip().lower() if isinstance(binding_mode, str) else ""
     op = op or "replace"
     if op not in ("replace", "add", "remove"):
@@ -2223,6 +2248,7 @@ async def _apply_catalog_access(
         if str(entity.user_id or "") == target.id:
             lines.append(f"Owner unchanged: {target.label} already owns it.")
         else:
+            former_owner_id = entity.user_id
             try:
                 changed = await apply_owner_transfer(
                     _db,
@@ -2235,8 +2261,17 @@ async def _apply_catalog_access(
             except HTTPException as exc:
                 return updated, lines, f"Cannot change the owner of {noun} **{entity.name}**: {exc.detail}"
             if changed:
+                if keep_former:
+                    # Only on request: the update routes leave the grants as they are.
+                    from app.api.v1.helpers import keep_former_owner_access as _keep_former_owner_access
+
+                    await _keep_former_owner_access(_db, entity, former_owner_id, keep=True)
+                if after_owner_change is not None:
+                    await after_owner_change(former_owner_id)
                 updated.append("owner")
                 lines.append(f"Owner is now {target.label}.")
+                if keep_former and former_owner_id:
+                    lines.append("The former owner keeps manage access.")
 
     # 2. The people.
     if users_given or tier_given:
@@ -5907,6 +5942,8 @@ def build_agent_builder_tool(
         edits: list[dict[str, object]] | None = None,
         section: str = "",
         content: str = "",
+        owner: object = None,
+        keep_former_owner_access: object = None,
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
@@ -7359,6 +7396,57 @@ def build_agent_builder_tool(
                     )
                 agent.catalog_include_personal_tools = _cipt_val
                 updated.append("catalog_include_personal_tools")
+
+            # Owner transfer: POST /agents/{id}/transfer's own writer (#6097),
+            # the agent's owner or an administrator, assignments following,
+            # handovers judged again. Before the people, who are judged against
+            # the new owner. The grant baseline moves with it: the transfer's
+            # own grant write (the former owner kept) is not a grantee's edit.
+            if _arg_provided(owner):
+                from fastapi import HTTPException
+
+                from app.api.v1.agents import transfer_agent_owner
+                from app.services.share_principals import resolve_principals
+
+                _keep_former, _keep_err, _ = _parse_bool_arg(keep_former_owner_access, "keep_former_owner_access")
+                if _keep_err:
+                    return _keep_err
+                if not isinstance(owner, str):
+                    return "owner is one email address or user id."
+                _owner_actor = await _load_caller_user_for_builder(_db, uid)
+                from app.api.v1.helpers import may_transfer_owner
+
+                # Refused before the lookup: a caller who may not transfer never
+                # learns whether an address has an account.
+                if _owner_actor is None or not may_transfer_owner(_owner_actor, agent, allow_owner=True):
+                    return (
+                        f"Only the owner or an administrator can transfer agent **{agent.name}**. Nothing was changed."
+                    )
+                _owner_resolved = await resolve_principals(_db, [owner.strip()])
+                _owner_refusal = _owner_resolved.refusal(granting=True)
+                if _owner_refusal or not _owner_resolved.users:
+                    return f"Cannot transfer agent **{agent.name}**: {_owner_refusal}"
+                _new_owner = _owner_resolved.users[0]
+                try:
+                    _moved = await transfer_agent_owner(
+                        _db,
+                        actor=_owner_actor,
+                        agent=agent,
+                        new_owner_id=_new_owner.id,
+                        keep_access=bool(_keep_former),
+                    )
+                except HTTPException as exc:
+                    await _db.rollback()
+                    return f"Cannot transfer agent **{agent.name}**: {exc.detail}"
+                if _moved:
+                    updated.append("owner")
+                    share_grants_before = share_grants_snapshot(agent)
+                    text_read_back = (
+                        f"{text_read_back}\nOwner is now {_new_owner.label}"
+                        + ("; the former owner keeps config access." if _keep_former else ".")
+                    ).strip()
+                elif not updated:
+                    return f"Nothing changed on agent **{agent.name}**: {_new_owner.label} already owns it."
 
             # Per-user sharing: the people ``users`` names, by email or
             # user id, resolved to EXISTING accounts (``share_principals``, the reading
@@ -12294,6 +12382,13 @@ def build_agent_builder_tool(
         description: str = "",
         tags: str = "",
         is_company_managed: str = "",
+        owner: object = None,
+        keep_former_owner_access: object = None,
+        users: object = None,
+        users_permission: str = "",
+        shared_group_ids: object = None,
+        shared_group_permissions: object = None,
+        binding_mode: str = "",
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.knowledge_base import KnowledgeBase
@@ -12374,8 +12469,32 @@ def build_agent_builder_tool(
                         return str(exc.detail)
                     updated.append("company-managed")
 
+            # Owner and sharing, after the company-managed toggle as on
+            # PUT /knowledge-bases/{id}: the REST writers, admin-only owner (#6097).
+            caller = await _load_caller_user_for_builder(_db, uid) if _arg_provided(owner) else None
+            access_updated, access_lines, access_err = await _apply_catalog_access(
+                _db,
+                kb,
+                noun="knowledge base",
+                entity_type="knowledge_base",
+                caller=caller,
+                owner=owner,
+                users=users,
+                users_permission=users_permission,
+                shared_group_ids=shared_group_ids,
+                shared_group_permissions=shared_group_permissions,
+                binding_mode=binding_mode,
+                keep_former_owner_access=keep_former_owner_access,
+            )
+            if access_err:
+                await _db.rollback()
+                return access_err
+            updated.extend(access_updated)
             if not updated:
+                if access_lines:
+                    return f"Nothing changed on knowledge base **{kb.name}**: " + " ".join(access_lines)
                 return "No fields to update. Provide at least one field."
+            read_back = await _catalog_access_lines(_db, kb) if access_updated else []
             try:
                 await _db.commit()
             except Exception:
@@ -12388,7 +12507,9 @@ def build_agent_builder_tool(
                     f"Failed to update knowledge base `{knowledge_base_id}`. "
                     "Please try again."
                 )
-            return f"Knowledge base **{kb.name}** updated: {', '.join(updated)}."
+            access_note = (" " + " ".join(access_lines)) if access_lines else ""
+            read_note = ("\n" + "\n".join(read_back)) if read_back else ""
+            return f"Knowledge base **{kb.name}** updated: {', '.join(updated)}.{access_note}{read_note}"
 
     async def _delete_knowledge_base(knowledge_base_id: str) -> str:
         from sqlalchemy import delete as sa_delete
@@ -13415,6 +13536,11 @@ def build_agent_builder_tool(
         credential_mode: object = None,
         a2a_direction: str = "",
         is_company_managed: object = None,
+        owner: object = None,
+        keep_former_owner_access: object = None,
+        users: object = None,
+        users_permission: str = "",
+        binding_mode: str = "",
         file_context: FileContext | None = None,
         **unknown_fields: object,
     ) -> str:
@@ -13780,6 +13906,40 @@ def build_agent_builder_tool(
                     return share_err
                 updated.append("sharing")
 
+            # The owner and the people, PUT /integrations/{id}'s writers
+            # (#6097): the owner change is an administrator's, the stored OAuth
+            # token recorded as the former owner's, a per-user one dropped.
+            async def _integration_owner_moved(former_owner_id: Any) -> None:
+                from app.services.integration_credentials import (
+                    drop_previous_owner_token,
+                    record_token_owner_on_transfer,
+                )
+
+                record_token_owner_on_transfer(integ, former_owner_id)
+                if is_per_user(integ):
+                    drop_previous_owner_token(integ)
+
+            access_caller = await _load_caller_user_for_builder(_db, uid) if _arg_provided(owner) else None
+            access_updated, access_lines, access_err = await _apply_catalog_access(
+                _db,
+                integ,
+                noun="integration",
+                entity_type="integration",
+                caller=access_caller,
+                owner=owner,
+                users=users,
+                users_permission=users_permission,
+                shared_group_ids=None,
+                shared_group_permissions=None,
+                binding_mode=binding_mode,
+                keep_former_owner_access=keep_former_owner_access,
+                after_owner_change=_integration_owner_moved,
+            )
+            if access_err:
+                await _db.rollback()
+                return f"Integration not updated - {access_err}"
+            updated.extend(access_updated)
+
             # Company-managed status: the REST update's write, through the
             # same helper (grants cleared going company-managed, agents of
             # other owners unbound going private).
@@ -13801,6 +13961,8 @@ def build_agent_builder_tool(
             if not updated:
                 if wanted_slug:
                     return f"Integration **{integ.name}** already uses the tool suffix `__{wanted_slug}`."
+                if access_lines:
+                    return f"Nothing changed on integration **{integ.name}**: " + " ".join(access_lines)
                 return "No fields to update. Provide at least one field."
             # The REST update's rule with the tool's implicit consent
             # (decision 15c keeps it for the tools, the REST routes need an
@@ -13820,7 +13982,7 @@ def build_agent_builder_tool(
                     _db,
                     integ,
                     share_credentials=share_choice,
-                    sharing_changed=bool({"auth_type", "sharing", "company-managed"} & set(updated)),
+                    sharing_changed=bool({"auth_type", "sharing", "users", "company-managed"} & set(updated)),
                     may_consent=may_consent_to_share(
                         integ, uid, is_admin=bool(getattr(_caller, "is_admin", False))
                     ),
@@ -13829,8 +13991,7 @@ def build_agent_builder_tool(
                 await _db.rollback()
                 return f"Integration not updated - {exc}"
             if is_per_user(integ) and (
-                "sharing" in updated
-                or "company-managed" in updated
+                bool({"sharing", "users", "company-managed"} & set(updated))
                 or mode_before != getattr(integ, "credential_mode", None)
             ):
                 await _db.flush()
@@ -13894,6 +14055,10 @@ def build_agent_builder_tool(
             from app.services.tool_surface_timing import integration_change_line
 
             note += integration_change_line(updated)
+            if access_lines:
+                note += "\n  • " + " ".join(access_lines)
+            if {"owner", "users", "sharing"} & set(updated):
+                note += "\n" + "\n".join(await _catalog_access_lines(_db, integ))
             # Never echo credentials — only report which fields changed.
             changed = ", ".join(updated) or "nothing (the connected-account choice was already so)"
             return f"Integration **{integ.name}** updated: {changed}.{note}"
@@ -15541,34 +15706,20 @@ def build_agent_builder_tool(
                         "type": ["array", "string"],
                         "items": {"type": "string"},
                         "description": (
-                            "Share the agent with individual people, by email "
-                            "address or platform user id (a list, or "
-                            "comma-separated) - for people outside any group. "
-                            "Follows binding_mode: 'replace' (default) makes them "
-                            "the agent's per-user audience, 'add' gives them access "
-                            "(or changes the access of someone already shared "
-                            "with), 'remove' takes their access away at once. "
-                            "'none'/'clear' removes every per-user share. Only "
-                            "existing accounts: an address no account matches is "
-                            "refused by name and nobody is invited. A person the "
-                            "agent is shared with uses, in their chats, only the "
-                            "integrations they may use themselves, as a group "
-                            "member does. A company-managed agent is already open "
-                            "to everyone and is not shared this way. The result "
-                            "and get_agent name who has access."
+                            "People to share with, emails or user ids (list or "
+                            "comma-separated), per binding_mode; 'none'/'clear' "
+                            "removes every per-user share. An unknown account is "
+                            "refused by name. Not on a company-managed agent."
                         ),
                         "default": "",
                     },
                     "users_permission": {
                         "type": "string",
-                        "description": (
-                            "The access given to the people in users: 'read_only' "
-                            "(default - see and chat with the agent), 'config' "
-                            "(also edit it) or 'config_with_chats' (also read its "
-                            "chats). Ignored with binding_mode 'remove'."
-                        ),
+                        "description": "read_only (default), config, config_with_chats",
                         "default": "",
                     },
+                    "owner": {"type": "string", "description": "New owner, email or user id: the owner or an admin"},
+                    "keep_former_owner_access": _KEEP_FORMER_OWNER_SCHEMA,
                     "config": {
                         "type": "string",
                         "description": (
@@ -16386,8 +16537,8 @@ def build_agent_builder_tool(
             name="update_integration",
             description=(
                 "Update an integration (name, description, tool suffix, tags, "
-                "credentials, auth type, OAuth endpoint fields, group sharing, "
-                "company-managed); unknown fields are refused. Switching auth_type to/from "
+                "credentials, auth type, OAuth endpoint fields, group and per-user sharing, "
+                "owner, company-managed); unknown fields are refused. Switching auth_type to/from "
                 "'platform_managed' resets credentials and connection status. "
                 "Group members can use it or also manage it; an agent shared "
                 "with a group only uses the integrations each member may use."
@@ -16455,6 +16606,11 @@ def build_agent_builder_tool(
                     "credential_mode": _CREDENTIAL_MODE_SCHEMA,
                     "a2a_direction": _A2A_DIRECTION_SCHEMA,
                     "is_company_managed": {"type": "boolean", "description": "Admin only"},
+                    "owner": _CATALOG_ACCESS_PROPERTIES["owner"],
+                    "keep_former_owner_access": _KEEP_FORMER_OWNER_SCHEMA,
+                    "users": _CATALOG_ACCESS_PROPERTIES["users"],
+                    "users_permission": _CATALOG_ACCESS_PROPERTIES["users_permission"],
+                    "binding_mode": _CATALOG_ACCESS_PROPERTIES["binding_mode"],
                 },
                 "required": ["integration_id"],
             },
@@ -17204,10 +17360,11 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="update_knowledge_base",
             description=(
-                "Update a knowledge base's name, description, tags, or "
+                "Update a knowledge base's name, description, tags, owner, sharing or "
                 "company-managed (platform-wide visibility) status. Provide only "
                 "the fields to change. Creator or admin only; changing the "
                 "company-managed status is admin only."
+                + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
                 "type": "object",
@@ -17230,6 +17387,8 @@ def build_agent_builder_tool(
                         ),
                         "default": "",
                     },
+                    **_CATALOG_ACCESS_PROPERTIES,
+                    "keep_former_owner_access": _KEEP_FORMER_OWNER_SCHEMA,
                 },
                 "required": ["knowledge_base_id"],
             },
