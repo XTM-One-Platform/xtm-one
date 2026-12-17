@@ -2906,6 +2906,30 @@ for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
         _ctem_agent.setdefault("guardrails", CTEM_SEED_GUARDRAILS)
 
+#: The agents the CTEM loop delegates to whatever their tags (#6078): the loop root's handovers,
+#: the role leads and the single-product desks they lead. Some are not tagged ``ctem``, so the
+#: loop above misses them.
+CTEM_LOOP_DESK_AGENT_SLUGS: frozenset[str] = frozenset(
+    {
+        *CTEM_LOOP_ROLE_LEADS,
+        *(
+            s
+            for a in CTEM_FLEET_AGENTS
+            if a["slug"] == "ctem-threat-response-orchestrator"
+            for s in a["handover_agent_slugs"]
+        ),
+        *(a["slug"] for a in (*PIR_DESK_AGENTS, *DETECTION_DESK_AGENTS, *RISK_BUDGET_DESK_AGENTS)),
+    }
+)
+
+for _ctem_agent in BUILTIN_AGENTS:
+    if _ctem_agent.get("slug") in CTEM_LOOP_DESK_AGENT_SLUGS:
+        _own = (_ctem_agent.get("guardrails") or "").rstrip()
+        if CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.strip() not in _own:
+            _ctem_agent["guardrails"] = (
+                _own + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE if _own else CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.lstrip()
+            )
+
 #: The three CTEM tiles (#5222), in the order the builder lists them.
 CTEM_FLEET_TILES: tuple[str, ...] = ("signals", "inventory", "ctem")
 

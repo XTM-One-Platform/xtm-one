@@ -132,15 +132,23 @@ async def test_tool_answers_size_on_success_and_records_a_friction_on_the_cap(mo
     _, executor = build_learned_lesson_tool(agent_id=str(agent.id), user_id=None, run_id="r1")
     record = executor._handlers["record_learned_lesson"]
 
-    refused = await record(title="New topic", text="n" * 300)
-    assert refused.startswith("Refused: the skill would pass 12000 characters: it holds 11900 of 12000")
-    assert "'Big topic' " in refused and refused.endswith("Nothing was written.")
-    assert noted and noted[0][0] == "tool_error" and noted[0][1] == "record_learned_lesson"
-
-    written = json.loads(await record(title="Big topic", text="short", mode="revise"))
+    # Frozen, nothing is written and nothing is consolidated.
+    skill.tags = [learned.FROZEN_TAG]
+    assert (await record(title="New topic", text="n" * 300)).startswith("Refused: an administrator froze")
+    skill.tags = []
+    # Unfrozen, the harness makes room first (#6078), so the lesson is written and nothing is noted.
+    written = json.loads(await record(title="New topic", text="n" * 300))
     assert written["changed"] is True and written["max_chars"] == 12000
     assert written["size"] == len(skill.content) and written["near_cap"] is False
-    assert len(noted) == 1
+    assert written["consolidated"]["from_size"] == 11900
+    assert noted == []
+
+    # A body nothing can shrink (one short line per section): the refusal and its friction stay.
+    skill.content = "".join(f"\n## T{i}\n" + "r" * 200 + "\n" for i in range(56)).lstrip()
+    refused = await record(title="Other", text="o" * 600)
+    assert refused.startswith("Refused: the skill would pass 12000 characters")
+    assert refused.endswith("Nothing was written.")
+    assert noted and noted[0][0] == "tool_error" and noted[0][1] == "record_learned_lesson"
 
 
 def test_name_tags_and_freeze():

@@ -71,6 +71,12 @@ SCOPES = ("agent", "organization")
 _CAP_SECTIONS_LISTED = 10
 #: Largest sections a cap refusal quotes whole, so the agent merges them without another read (#5437).
 _CAP_SECTIONS_QUOTED = 2
+#: Share of the cap a harness consolidation brings an agent's skill under (#6078).
+CONSOLIDATION_TARGET_RATIO = 0.8
+#: A single-line section is cut in half only while its line is longer than twice this.
+_CONSOLIDATION_MIN_LINE = 120
+#: A line that reads as a run diary (a date or a run id first), dropped before any lesson line (#6078).
+_DIARY_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:\d{4}-\d{2}-\d{2}\b|\(?run [0-9a-f]{8})", re.I)
 
 _EMPTY_BODY = (
     "Lessons this agent learned while working for this organization. "
@@ -113,8 +119,20 @@ class LessonCapError(LessonError):
             f"{LEARNED_SKILL_MAX_CHARS}, this lesson needs {needed} more, {self.room} are free. "
             f"Sections, largest first (characters): {listed or 'none'}.{quoted} "
             "Make room: merge or shorten sections with mode revise, drop obsolete ones with mode remove, "
-            "then retry once with the same lesson"
+            "then retry once with the same lesson" + _next_step(sections)
         )
+
+
+def _next_step(sections: list[tuple[str, int]]) -> str:
+    """The exact call that makes room first: a shorter revise of the largest section (#6078)."""
+    if not sections:
+        return ""
+    title, chars = sections[0]
+    return (
+        f". Next step: call record_learned_lesson with title {title!r} and mode 'revise', its text being "
+        f"that section merged and shortened well under {chars} characters, then the same lesson "
+        "again; a retry with only a shorter lesson is refused until a revise or remove has made room"
+    )
 
 
 def agent_tag(agent_id: Any) -> str:
@@ -216,6 +234,83 @@ def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append
             size=len(current), needed=len(updated) - len(current), sections=section_sizes(current), body=current
         )
     return updated
+
+
+def consolidation_target() -> int:
+    """The size a harness consolidation brings an agent's skill under: 80 % of the cap (#6078)."""
+    return int(LEARNED_SKILL_MAX_CHARS * CONSOLIDATION_TARGET_RATIO)
+
+
+def _split_sections(body: str) -> tuple[str, list[list[Any]]]:
+    """The text before the first section and ``[title, lines]`` of every section, blank lines left out."""
+    spans = _section_spans(body)
+    head = body[: spans[0][1]] if spans else body
+    sections: list[list[Any]] = []
+    for title, start, end in spans:
+        lines = body[start:end].rstrip("\n").split("\n")[1:]
+        sections.append([title, [line for line in lines if line.strip()]])
+    return head, sections
+
+
+def _join_sections(head: str, sections: list[list[Any]]) -> str:
+    out = head.rstrip()
+    for title, lines in sections:
+        out += f"\n\n## {title}\n" + "\n".join(lines)
+    return out + "\n"
+
+
+def _section_chars(section: list[Any]) -> int:
+    return len(section[0]) + sum(len(line) + 1 for line in section[1])
+
+
+def _shrink_once(sections: list[list[Any]], protect: str) -> bool:
+    """One step that makes the body shorter, or False when nothing more can go.
+
+    Largest section first: a run-diary line, then its oldest line while it keeps one, then
+    its single line cut in half when long. The section *protect* (the one being written) is
+    never touched, and no section is ever dropped whole.
+    """
+    candidates = sorted(
+        (s for s in sections if s[0].lower() != protect.lower() and s[1]), key=lambda s: -_section_chars(s)
+    )
+    for section in candidates:
+        lines = section[1]
+        diary = next((i for i, line in enumerate(lines) if _DIARY_LINE.match(line)), None)
+        if diary is not None and len(lines) > 1:
+            lines.pop(diary)
+            return True
+    for section in candidates:
+        lines = section[1]
+        if len(lines) > 1:
+            lines.pop(0)
+            return True
+        if len(lines[0]) > 2 * _CONSOLIDATION_MIN_LINE:
+            lines[0] = lines[0][: len(lines[0]) // 2].rstrip() + " ..."
+            return True
+    return False
+
+
+def consolidate_body(body: str | None, *, target: int, protect: str = "") -> str:
+    """*body* shrunk under *target* characters, deterministically, or as far as it goes (#6078).
+
+    Duplicate lines of a section go first, then run-diary lines, then the oldest lines of the
+    largest sections (a section appended to keeps its newest lesson), then a long single line
+    cut in half. Pure: the caller versions the result, so the skill rollback restores it.
+    """
+    head, sections = _split_sections(body or "")
+    for section in sections:
+        seen: set[str] = set()
+        kept: list[str] = []
+        for line in section[1]:
+            key = " ".join(line.split()).lower()
+            if key not in seen:
+                seen.add(key)
+                kept.append(line)
+        section[1] = kept
+    text = _join_sections(head, sections)
+    while len(text) >= target and _shrink_once(sections, protect):
+        text = _join_sections(head, sections)
+    return text
 
 
 async def find_learned_skill(db: AsyncSession, agent_id: Any) -> Any:
@@ -402,13 +497,42 @@ async def record_lesson(
     if is_frozen(skill):
         raise LessonError("an administrator froze this learned skill: nothing is written")
     head = _clean_title(title)
-    updated = apply_lesson(skill.content, head, text, mode=mode)
+    suffix = f" (run {run_id})" if run_id else ""
+    consolidated: dict[str, Any] | None = None
+    try:
+        updated = apply_lesson(skill.content, head, text, mode=mode)
+    except LessonCapError as exc:
+        # The harness makes room instead of leaving it to the model at the end of a run (#6078).
+        # The organization's operator decisions are people's words: never consolidated.
+        if scope == "organization":
+            raise
+        before = skill.content or ""
+        room = consolidate_body(before, target=consolidation_target() - exc.needed, protect=head)
+        if len(room) >= len(before):
+            raise
+        # Raises again when the pass freed too little: nothing is written then.
+        updated = apply_lesson(room, head, text, mode=mode)
+        skill.content = room
+        await create_skill_version(
+            db, skill, author_id=author_id, commit_message=f"consolidated by the harness for {head!r}{suffix}"
+        )
+        consolidated = {"from_size": len(before), "to_size": len(room)}
     if updated == skill.content:
         return {"skill_id": str(skill.id), "changed": False, **size_report(updated)}
     skill.content = updated
-    message = f"{mode} {head!r}" + (f" (run {run_id})" if run_id else "")
+    message = f"{mode} {head!r}{suffix}"
     version = await create_skill_version(db, skill, author_id=author_id, commit_message=message)
-    return {
+    if scope == "agent" and consolidated is None and size_report(updated)["near_cap"]:
+        # A write that leaves the skill near the cap is consolidated now, so the next lesson has room.
+        room = consolidate_body(updated, target=consolidation_target(), protect=head)
+        if len(room) < len(updated):
+            skill.content = room
+            version = await create_skill_version(
+                db, skill, author_id=author_id, commit_message=f"consolidated by the harness after {head!r}{suffix}"
+            )
+            consolidated = {"from_size": len(updated), "to_size": len(room)}
+            updated = room
+    outcome: dict[str, Any] = {
         "skill_id": str(skill.id),
         "skill": skill.name,
         "changed": True,
@@ -418,3 +542,6 @@ async def record_lesson(
         "scope": scope,
         **size_report(updated),
     }
+    if consolidated is not None:
+        outcome["consolidated"] = consolidated
+    return outcome
