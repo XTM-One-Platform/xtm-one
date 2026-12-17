@@ -572,8 +572,7 @@ class _UserRow(_Rows):
 
 
 def test_a_uuid_caller_is_bound_and_its_preference_loads_without_error(audiences, instances, caplog):
-    # Reply suggestions pass a UUID object, not its string: the lookup must
-    # accept it, bind the caller, and log no preference error.
+    # A UUID caller is bound, and its preference lookup logs no error.
     from app.llm.identity import resolve_llm_caller
 
     db = _Session(_Rows([_cfg()]), _UserRow())

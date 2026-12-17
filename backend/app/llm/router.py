@@ -1959,7 +1959,6 @@ async def get_llm_for_user(
     # agree with the rest of the resolution logic.
     if not provider_override:
         provider_override = None
-    # A UUID object is accepted too: ``uuid.UUID(...)`` below takes only text.
     if isinstance(user_id, uuid.UUID):
         user_id = str(user_id)
 
