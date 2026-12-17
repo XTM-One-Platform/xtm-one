@@ -90,9 +90,20 @@ if TYPE_CHECKING:
 
 
 #: The update_agent arguments create_agent has no use for: the agent to edit,
-#: and how a binding field merges with the agent's current set.
+#: how a binding field merges with the agent's current set, and the owner
+#: transfer (a new agent is owned by its creator; a transfer is an update).
 UPDATE_AGENT_ONLY_FIELDS = frozenset(
-    {"agent_id", "binding_mode", "mode", "field", "edits", "section", "content"}
+    {
+        "agent_id",
+        "binding_mode",
+        "mode",
+        "field",
+        "edits",
+        "section",
+        "content",
+        "owner",
+        "keep_former_owner_access",
+    }
 )
 
 #: The text fields ``update_agent`` edits partially (mode edit, append,
