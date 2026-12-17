@@ -224,7 +224,7 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
 COMMISSION_KEY_PROPERTY: dict[str, str] = {
     "type": "string",
     "description": (
-        "Optional key naming the work, e.g. 'hunt:<threat id>' or 'hunt:<threat id>:case:<case id>'. "
+        "Optional key naming the work, e.g. 'hunt:THREAT_ID' or 'hunt:THREAT_ID:case:CASE_ID'. "
         "When a task of yours or another agent already holds it on the same target agent (running, "
         "or finished within 24 hours without failing), nothing is spawned and that task's id is "
         "answered: read it with get_task_result instead of commissioning the same work twice."
