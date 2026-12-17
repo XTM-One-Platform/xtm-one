@@ -24824,6 +24824,7 @@
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "Le besoin de renseignement {name} n'a pas de {fields} : complétez-le dans les Paramètres pour que son score soit fiable.",
   "its relevance score reaches the bar, led by {factor} (why now)": "son score de pertinence atteint le seuil, porté par le facteur {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "le besoin de renseignement {pir} la qualifie à lui seul",
+  "{entity} scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "{entity} obtient {score} dans le besoin de renseignement {pir}, au niveau ou au-dessus de son seuil de {bar}",
   "it is exploited in the wild with our exposure proven (why now)": "elle est exploitée activement et notre exposition est prouvée",
   "an intelligence requirement qualifies it on its own (why now)": "un besoin de renseignement la qualifie à lui seul",
   "{label} {value}: see why": "{label} {value} : voir pourquoi",
@@ -25026,5 +25027,10 @@
   "External reference": "Référence externe",
   "This work item could not be shown.": "Cet élément de travail ne peut pas être affiché.",
   "A tag releases it once a matching tag carries the change.": "Une étiquette le libère dès qu'une étiquette correspondante porte la modification.",
-  "A partner task releases it once it ends.": "Une tâche partenaire le libère dès qu'elle se termine."
+  "A partner task releases it once it ends.": "Une tâche partenaire le libère dès qu'elle se termine.",
+  "{entity} scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "{entity} obtient {score} dans le besoin de renseignement {pir}, sous son seuil de {bar}",
+  "it scores {score} in the intelligence requirement {pir}, at or above its bar of {bar} (why now)": "elle obtient {score} dans le besoin de renseignement {pir}, au niveau ou au-dessus de son seuil de {bar}",
+  "it scores {score} in the intelligence requirement {pir}, under its bar of {bar} (why now)": "elle obtient {score} dans le besoin de renseignement {pir}, sous son seuil de {bar}",
+  "it scores {score} in an intelligence requirement, at or above its bar of {bar} (why now)": "elle obtient {score} dans un besoin de renseignement, au niveau ou au-dessus de son seuil de {bar}",
+  "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "elle obtient {score} dans un besoin de renseignement, sous son seuil de {bar}"
 }
