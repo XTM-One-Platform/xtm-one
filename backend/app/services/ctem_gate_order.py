@@ -450,6 +450,8 @@ async def _open_detection_gap_cards(
 #: #5530: the key of the one production change decision of a detection rule. Keyed on the rule, never on
 #: the case, so the ``ctem:<x>:<case id>`` read misses it; the cases it serves are its ``payload.changes``.
 PRODUCTION_CHANGE_RULE_PREFIX = "ctem:production-change:rule:"
+#: #6052: the one production change decision of an endpoint prevention control, read the same way.
+PRODUCTION_CHANGE_CONTROL_PREFIX = "ctem:production-change:control:"
 
 
 def rule_change_cases(payload: object) -> set[str]:
@@ -476,10 +478,13 @@ async def _open_rule_change_cards(
     from app.services import work_item as work_item_service
     from app.services.ctem_decision_retarget import decision_version
 
+    prefixes = (PRODUCTION_CHANGE_RULE_PREFIX, PRODUCTION_CHANGE_CONTROL_PREFIX)
+    found: list[dict[str, Any]] = []
     try:
-        found = await work_item_service.list_work_items(
-            user_id=user_id, correlation_key_prefix=PRODUCTION_CHANGE_RULE_PREFIX, open_only=True, limit=200
-        )
+        for prefix in prefixes:
+            found += await work_item_service.list_work_items(
+                user_id=user_id, correlation_key_prefix=prefix, open_only=True, limit=200
+            )
     except Exception:
         logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
         return []
@@ -487,7 +492,7 @@ async def _open_rule_change_cards(
     for item in found:
         payload = item.get("payload")
         key = str(item.get("correlation_key") or "")
-        if not _asks(item, answered) or not key.startswith(PRODUCTION_CHANGE_RULE_PREFIX):
+        if not _asks(item, answered) or not key.startswith(prefixes):
             continue
         if case_id not in rule_change_cases(payload):
             continue

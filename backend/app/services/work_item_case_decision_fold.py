@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 
 from app.core.utils import format_exception_message
 
@@ -149,6 +149,10 @@ FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
+#: #6052: the one production change decision of an endpoint prevention control; it names no case either.
+CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: The production change decisions that serve the cases their ``payload.changes`` list.
+SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
 ABSORB_CAP = 200
 #: Cards that are their own decision and never fold (#5558): an execution fault holds the case's re-run
@@ -291,7 +295,7 @@ def decision_serves_case(key: object, payload: object, case_id: uuid.UUID) -> bo
         return False
     if case_id_of(key, payload) == case_id:
         return True
-    if not str(key).startswith(RULE_CHANGE_PREFIX) or not isinstance(payload, Mapping):
+    if not str(key).startswith(SHARED_CHANGE_PREFIXES) or not isinstance(payload, Mapping):
         return False
     served = {str(payload.get("ctem_case_id") or "").strip()}
     changes = payload.get("changes")
@@ -823,7 +827,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
             await db.execute(
                 select(WorkItem).where(
                     WorkItem.status == "done",
-                    WorkItem.correlation_key.like(f"{RULE_CHANGE_PREFIX}%"),
+                    or_(*(WorkItem.correlation_key.like(f"{p}%") for p in SHARED_CHANGE_PREFIXES)),
                     cast(WorkItem.payload, String).like(f"%{case_id}%"),
                 )
             )
@@ -834,7 +838,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
     for rule in rules:
         if not decision_serves_case(rule.correlation_key, rule.payload, case_id) or not _applied_answer(rule.payload):
             continue
-        name = str(rule.correlation_key)[len(RULE_CHANGE_PREFIX) :]
+        name = str(rule.correlation_key).removeprefix(RULE_CHANGE_PREFIX).removeprefix(CONTROL_CHANGE_PREFIX)
         own = str((rule.payload or {}).get("ctem_case_id") or "").strip()
         for change in _changes(rule.payload):
             served = str(change.get("case_id") or own).strip()
@@ -1168,6 +1172,103 @@ def _refiled_ask(
     return with_full_context(ask, f"{context}\n\nDrafted text:\n{draft}" if draft else context)
 
 
+async def _refile_as_control_change(
+    db: Any,
+    key: str,
+    payload: dict[str, Any],
+    entry: Mapping[str, Any],
+    card: Any,
+    decision: Any,
+    said: str,
+    now: datetime,
+) -> Any | None:
+    """Re-file a folded ``no_response`` change carrying a prevention control as its production change (#6052).
+
+    The change is the decision ``record_ctem_case_detection_gap`` files for that control
+    (``ctem:production-change:control:...``, the same key, ask and payload): an open decision of the
+    same control is joined (its ``changes`` take this case and gap, one note), else it is created
+    for the folded card's person, never a ``needs_human`` gap card under the original key. ``None``
+    when the change carries no valid prevention control: the caller re-files the card as before.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.builtin_tools.ctem_cases import (
+        control_change_decision,
+        merge_rule_changes,
+        normalize_prevention_change,
+        production_change_control_key,
+    )
+
+    if _lower(payload.get("root_cause") or entry.get("root_cause")) != "no_response":
+        return None
+    prevention, _why = normalize_prevention_change(payload.get("prevention_change"))
+    control_key = production_change_control_key(prevention) if prevention is not None else ""
+    if prevention is None or not control_key:
+        return None
+    case_id = str(payload.get("ctem_case_id") or payload.get("case_id") or "")
+    change: dict[str, Any] = {
+        "case_id": case_id,
+        "gap": str(payload.get("gap") or key),
+        "gap_item_key": key,
+        "asset_id": payload.get("asset_id"),
+        "technique": payload.get("technique") or entry.get("technique"),
+        "root_cause": "no_response",
+        "inject_id": payload.get("inject_id"),
+        "simulation_id": payload.get("simulation_id"),
+        "missing": [str(m) for m in payload.get("missing") or [] if m],
+    }
+    why = (
+        f"Re-filed (#5611, #6052): this endpoint prevention change was folded into decision {decision.id}, which "
+        f"{said}; that answer did not decide it, so it is asked again as its production change."
+    )
+    open_one = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.correlation_key == control_key, WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
+                .order_by(WorkItem.created_at.asc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if open_one is not None:
+        stored = dict(open_one.payload or {})
+        changes, _new = merge_rule_changes(stored.get("changes"), change)
+        open_one.payload = {**stored, "changes": changes}
+        prepend_note(open_one, f"{why} Joined: case {case_id}, gap {change['gap']}.", now)
+        open_one.last_activity_at = now
+        return open_one
+    remediation = str((card.description if card is not None else "") or entry.get("text") or "")
+    title, description, control_payload, ask = control_change_decision(
+        prevention, change, entry.get("case_title") or None, remediation
+    )
+    control_payload[REFILED_FROM_KEY] = str(decision.id)
+    source = card if card is not None else decision
+    new = WorkItem(
+        id=uuid.uuid4(),
+        user_id=source.user_id,
+        is_company_managed=bool(getattr(source, "is_company_managed", False)),
+        workspace_id=getattr(source, "workspace_id", None),
+        owner_agent_id=source.owner_agent_id,
+        created_by_agent_id=getattr(card, "created_by_agent_id", None) if card is not None else None,
+        title=title[:500],
+        description=f"{note_line(why, now)}\n\n{description}".strip(),
+        payload=control_payload,
+        status="blocked",
+        priority=(card.priority if card is not None else None) or decision.priority or "high",
+        correlation_key=control_key,
+        needs_human=True,
+        waits_for_user_id=(card.waits_for_user_id if card is not None else None) or person_of(decision),
+        waits_for_group_ids=getattr(card, "waits_for_group_ids", None) if card is not None else None,
+        ask=ask,
+        blocked_reason=f"Re-filed from decision {decision.id}: the production change of its control (#6052)"[:2000],
+        source="agent",
+        last_activity_at=now,
+    )
+    db.add(new)
+    return new
+
+
 async def _folded_card(db: Any, key: str, decision_id: object) -> Any:
     """The card the platform cancelled when it folded *key* into the decision, else ``None``."""
     from app.models.work_item import WorkItem
@@ -1284,6 +1385,11 @@ async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> lis
             if name in entry:
                 payload[name] = entry[name]
         payload[REFILED_FROM_KEY] = str(decision.id)
+        control = await _refile_as_control_change(db, key, payload, entry, card, decision, said, now)
+        if control is not None:
+            # #6052: an endpoint prevention control comes back as its production change decision, never a card.
+            refiled.append(control)
+            continue
         note = note_line(
             f"Re-filed (#5611): this drafted change was folded into decision {decision.id}, which {said}; "
             "that answer did not decide it, so it is asked again. Folded is never handled.",

@@ -194,7 +194,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: answered accept in that person's name; total 514,024 on 17 Dec 2026).
 #: Raised to 514_450 for ``rerun_lost_run`` in the health_orchestrator group (#6042: an agent re-runs a
 #: lost run, administrators or the manager of its assignment; total 514,353 on 17 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 514_450
+#: Raised to 514_700 for ``prevention_change`` on ``record_ctem_case_detection_gap`` (#6052: a no_response
+#: gap fixed by an endpoint prevention control is one production change; total 514,598 on 17 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 514_700
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
