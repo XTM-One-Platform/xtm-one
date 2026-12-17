@@ -1834,6 +1834,115 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     return list(gaps.values())
 
 
+#: #6043: the answer of a detection gap the case already covers by a deployed or approved change
+#: (``to`` ``answered:covered``): no card, the gap re-tested against that change.
+COVERED_OUTCOME = "covered"
+#: #6043: the applied change kinds that cover a detection gap of their technique.
+DETECTION_CHANGE_KINDS: frozenset[str] = frozenset({"detection_rule", "configuration", "control_restored"})
+
+
+def techniques_in(text: object) -> list[str]:
+    """The ATT&CK technique ids written in *text* (a list or a string), upper-cased, in order, once each (#6043). Pure."""
+    values = text if isinstance(text, list | tuple) else [text]
+    found: list[str] = []
+    for value in values:
+        for match in _TECHNIQUE_ID.finditer(str(value or "")):
+            tid = match.group(0).upper()
+            if tid not in found:
+                found.append(tid)
+    return found[:50]
+
+
+def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
+    """The detection changes the case deployed (#6043), oldest first, each with its techniques and asset scope.
+
+    An ``applied_change`` of a kind in :data:`DETECTION_CHANGE_KINDS`: its techniques are those its
+    evidence names (written since #6043), else the ids its ``pushed`` text carries; its asset the
+    scope it was recorded with, ``None`` when it named none (tenant-wide). A change naming no
+    technique covers nothing. Pure.
+    """
+    out: list[dict[str, Any]] = []
+    rows = [e for e in events if e.kind == "applied_change" and (e.to_value or "") in DETECTION_CHANGE_KINDS]
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        try:
+            detail = json.loads(row.evidence or "{}")
+        except ValueError:
+            detail = {}
+        if not isinstance(detail, dict):
+            detail = {}
+        techniques = techniques_in(detail.get("techniques")) or techniques_in(row.reason)
+        if not techniques:
+            continue
+        out.append(
+            {
+                "event_id": str(row.id) if getattr(row, "id", None) else None,
+                "kind": row.to_value,
+                "integration": row.from_value,
+                "ids": [str(i) for i in detail.get("ids") or []][:20],
+                "techniques": techniques,
+                "asset": str(detail.get("asset") or "").strip() or None,
+                "pushed": str(row.reason or "")[:300],
+                "at": row.at.isoformat() if row.at else None,
+            }
+        )
+    return out
+
+
+def covering_changes(changes: list[dict[str, Any]], technique: object, asset: object = "") -> list[dict[str, Any]]:
+    """The deployed changes of *changes* on *technique* whose scope takes in *asset* (#6043). Pure.
+
+    Same technique (normalised; a sub-technique change covers that sub-technique only, a parent
+    change covers its sub-techniques) and an asset scope that is tenant-wide or the asset itself.
+    """
+    wanted = normalised_technique(str(technique or ""))
+    if not _TECHNIQUE_ID.fullmatch(wanted):
+        return []
+    host = str(asset or "").strip().lower()
+    found: list[dict[str, Any]] = []
+    for change in changes:
+        same = any(t == wanted or wanted.startswith(f"{t}.") for t in change.get("techniques") or [])
+        scope = str(change.get("asset") or "").strip().lower()
+        if same and (not scope or not host or scope == host):
+            found.append(change)
+    return found
+
+
+def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The groups of two or more deployed changes on one technique and asset scope (#6043), oldest first. Pure.
+
+    A validation gate built after them names the overlap: the newer change of a group is the
+    duplicate to remove under ``ctem.production_change``, never new coverage to validate.
+    """
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for change in changes:
+        scope = str(change.get("asset") or "").strip().lower()
+        for technique in change.get("techniques") or []:
+            groups.setdefault((technique, scope), [])
+            if change not in groups[(technique, scope)]:
+                groups[(technique, scope)].append(change)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def overlap_sentence(events: list[CtemCaseEvent]) -> str:
+    """The sentence a validation gate of the case carries when two deployed detection changes overlap (#6043). Pure.
+
+    ``""`` when none do. It names the technique and scope and says the newer change is the
+    duplicate to remove under ``ctem.production_change`` with its rollback, never coverage to validate.
+    """
+    groups = overlapping_changes(applied_detection_changes_of(events))
+    if not groups:
+        return ""
+    parts = []
+    for group in groups[:3]:
+        shared = sorted(set.intersection(*(set(c.get("techniques") or []) for c in group)))
+        scope = group[0].get("asset") or "tenant-wide"
+        parts.append(f"{len(group)} deployed detection changes on {', '.join(shared)} ({scope})")
+    return (
+        f"Overlap: {'; '.join(parts)}. The newer one duplicates the first: remove it through a production "
+        "change with its rollback; it is not new coverage to validate."
+    )
+
+
 #: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
 #: artifact by this name, so the panel highlights it as the chat does. Unknown languages are text.
 _RULE_EXTENSIONS: dict[str, str] = {

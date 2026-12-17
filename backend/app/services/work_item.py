@@ -8979,6 +8979,8 @@ async def _complete_case_ask(
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
+    # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
+    ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

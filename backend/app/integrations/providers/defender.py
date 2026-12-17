@@ -949,6 +949,57 @@ def _rule_clash_problems(rules: list[dict[str, Any]], display_name: str, alert_t
     return problems
 
 
+_KQL_LITERAL = re.compile(r""""([^"]*)"|'([^']*)'""")
+_KQL_TABLE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _query_shape(query: Any) -> tuple[str, str, frozenset[str]]:
+    """A KQL query's identity (#6043): its normalised text, its first table and its string literals. Pure.
+
+    Comments, case and spacing do not count; the literals are what the rule targets (a process, a
+    command line, a path).
+    """
+    lines = [ln.split("//", 1)[0] for ln in str(query or "").splitlines()]
+    text = " ".join(" ".join(lines).casefold().split())
+    head = _KQL_TABLE.match(text)
+    table = head.group(1).casefold() if head else ""
+    literals = frozenset(a or b for a, b in _KQL_LITERAL.findall(text) if (a or b).strip())
+    return text, table, literals
+
+
+def _rule_techniques(rule: dict[str, Any]) -> set[str]:
+    template = ((rule or {}).get("detectionAction") or {}).get("alertTemplate") or {}
+    return {str(t).strip().upper() for t in template.get("mitreTechniques") or [] if str(t).strip()}
+
+
+def _rule_duplicate_problems(rules: list[dict[str, Any]], query: str, mitre_techniques: list[str] | None) -> list[str]:
+    """The existing rules a new rule duplicates by content, whatever its title (#6043).
+
+    A duplicate: the same query (normalised), or a shared MITRE technique with the same table and the
+    same targets (the query's string literals). Two rules detecting the same thing on the same tenant
+    double every alert; the existing one is kept.
+    """
+    text, table, literals = _query_shape(query)
+    if not text:
+        return []
+    wanted = {str(t).strip().upper() for t in mitre_techniques or [] if str(t).strip()}
+    problems: list[str] = []
+    for rule in rules:
+        other = ((rule or {}).get("queryCondition") or {}).get("queryText")
+        o_text, o_table, o_literals = _query_shape(other)
+        shared = sorted(wanted & _rule_techniques(rule))
+        same_query = bool(o_text) and o_text == text
+        same_target = bool(shared) and table == o_table and bool(literals) and literals == o_literals
+        if same_query or same_target:
+            rid = (rule or {}).get("id", "?")
+            why = "the same query" if same_query else f"the same technique ({', '.join(shared)}) and targets"
+            problems.append(
+                f"rule {rid} ({(rule or {}).get('displayName') or '?'}) already detects this with {why}: keep it "
+                "and do not deploy a second rule (a duplicate doubles every alert)"
+            )
+    return problems
+
+
 def _misplaced_problems(category: str, outside: list[tuple[str, str]]) -> list[str]:
     return [
         f"MITRE technique {tid} belongs to {fits}, not to the category {category} "
@@ -2910,7 +2961,10 @@ def build_tools(
             # Defender answers a bare 409 for a name or alert title already used (#5915): the check reads
             # the rules; the real create names the clash from its 409.
             existing_rules, list_err = await _all_detection_rules()
-            clashes = _rule_clash_problems(existing_rules, display_name, alert_title)
+            # #6043: a rule detecting what an existing rule detects (same query, or same technique and
+            # targets) is a duplicate whatever its title: the check before the gate refuses it.
+            clashes = _rule_duplicate_problems(existing_rules, query, mitre_techniques)
+            clashes += _rule_clash_problems(existing_rules, display_name, alert_title)
             if clashes:
                 return _not_applicable(clashes)
             unchecked = (

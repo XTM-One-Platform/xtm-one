@@ -774,6 +774,171 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
     return found
 
 
+#: #6043: the answers of a case's Mobilize decision that approve its change.
+MOBILIZE_APPROVING_OPTIONS: frozenset[str] = APPLIED_GAP_OUTCOMES | frozenset(
+    {"approve", "approved", "approve_all", "approve_selected", "yes"}
+)
+
+
+def mobilize_change(payload: object) -> dict[str, Any] | None:
+    """The detection change an answered Mobilize decision approved (#6043), else ``None``. Pure.
+
+    Approved: its ``payload.answer.option`` is one of :data:`MOBILIZE_APPROVING_OPTIONS`. Its
+    techniques are those its ``changes`` and ``technique`` name, else the ids its
+    ``approved_artefact`` carries; its asset scope ``asset_id`` (``None``: tenant-wide). A decision
+    naming no technique approved no detection change this module can match.
+    """
+    from app.services.ctem_cases_view import techniques_in
+
+    if not isinstance(payload, Mapping):
+        return None
+    answer = payload.get("answer")
+    if not isinstance(answer, Mapping) or _lower(answer.get("option")) not in MOBILIZE_APPROVING_OPTIONS:
+        return None
+    named = [payload.get("technique"), *[c.get("technique") for c in _changes(payload)]]
+    techniques = techniques_in(named) or techniques_in(payload.get("approved_artefact"))
+    if not techniques:
+        return None
+    return {
+        "kind": "approved",
+        "techniques": techniques,
+        "asset": str(payload.get("asset_id") or "").strip() or None,
+        "pushed": str(payload.get("approved_artefact") or "")[:300],
+        "at": str(answer.get("at") or "") or None,
+    }
+
+
+async def approved_mobilize_changes(db: Any, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The detection changes a person approved in *case_id*'s Mobilize decision (#6043), oldest first.
+
+    Read before a detection gap of the case files a card: the change approved there may not be
+    deployed yet (the ``applied_change`` event follows its deploy), and a gap recorded in between
+    must not ask for a second rule. A cancelled decision approved nothing. Never raises.
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WorkItem
+    from app.services.ctem_mobilize_premise import MOBILIZE_PREFIXES
+
+    try:
+        rows = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.status != "cancelled",
+                        or_(*[WorkItem.correlation_key == f"{p}{case_id}" for p in MOBILIZE_PREFIXES]),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+    except Exception:
+        logger.info("CTEM case %s: its Mobilize decisions unreadable", case_id, exc_info=True)
+        return []
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        change = mobilize_change(getattr(row, "payload", None))
+        if change is not None:
+            found.append({**change, "decision_item_id": str(row.id)})
+    return found
+
+
+async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: datetime) -> list[Any]:
+    """Settle the open ``no_rule`` gap cards of *case_id* a deployed detection change now covers (#6043).
+
+    A gap recorded seconds before the change's ``applied_change`` filed its card "Deploy the drafted
+    detection rule?": once the change is recorded, each open desk gap card of the case whose
+    technique and asset it covers is cancelled by the platform, naming the change, and the gap is
+    answered ``covered`` on the case, so nobody deploys a second rule for it. A card in hand
+    (answered, held by a run) is left to its run. The caller commits. Returns the closed cards.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services import ctem_cases_view as view_of
+    from app.services.ctem_detection_gap_merge import GAP_PREFIX
+    from app.services.fleet_health_cards import card_in_hand
+
+    rows = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.correlation_key.like(f"{GAP_PREFIX}{case_id}:%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cards = [r for r in rows if not card_in_hand(r) and _lower((r.payload or {}).get("root_cause")) == "no_rule"]
+    if not cards:
+        return []
+    events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id))).scalars().all())
+    changes = view_of.applied_detection_changes_of(events)
+    gaps = {g["key"]: g for g in view_of.detection_gaps_of(events)}
+    closed: list[Any] = []
+    for card in cards:
+        payload = card.payload or {}
+        asset = str(payload.get("asset_id") or "").strip()
+        # A fix card may hold several techniques of one asset (#5659): settled only when each is covered.
+        named = [t for t in [*(payload.get("techniques") or []), payload.get("technique")] if t]
+        techniques = list(dict.fromkeys(view_of.normalised_technique(str(t)) for t in named))
+        per_technique = [view_of.covering_changes(changes, t, asset) for t in techniques]
+        if not techniques or not all(per_technique):
+            continue
+        cover = per_technique[0][-1]
+        words = (
+            f"the {str(cover.get('kind') or 'change').replace('_', ' ')} deployed via {cover.get('integration')} "
+            f"for {', '.join(cover.get('techniques') or [])}"
+            + (f" (ids {', '.join(cover.get('ids') or [])})" if cover.get("ids") else "")
+        )
+        platform_cancel(
+            card,
+            f"Settled (#6043): the case already deployed {words}; no second rule is deployed for this gap. "
+            "Re-test the gap against that change.",
+            now,
+        )
+        for key, gap in gaps.items():
+            ends = [f":{t}:no_rule" for t in techniques]
+            if gap.get("answer") or not any(key.endswith(e) for e in ends):
+                continue
+            if asset and not any(key == f"{asset}{e}" for e in ends):
+                continue
+            db.add(
+                CtemCaseEvent(
+                    case_id=case_id,
+                    actor="system",
+                    kind=view_of.DETECTION_GAP_KIND,
+                    at=now,
+                    from_value=key,
+                    to_value=f"answered:{view_of.COVERED_OUTCOME}",
+                    reason=f"covered by {words}"[:300],
+                )
+            )
+        closed.append(card)
+    return closed
+
+
+async def settle_gaps_after_applied_change(case_id: object, *, now: datetime | None = None) -> int:
+    """Run :func:`settle_gaps_covered_by_applied` in its own session after a change is recorded. Never raises."""
+    from app.core.database import async_session
+
+    cid = _uuid(case_id)
+    if cid is None:
+        return 0
+    try:
+        async with async_session() as db:
+            closed = await settle_gaps_covered_by_applied(db, cid, now=now or datetime.now(UTC))
+            await db.commit()
+        return len(closed)
+    except Exception:
+        logger.warning("CTEM case %s: its gap cards covered by an applied change were not settled", cid, exc_info=True)
+        return 0
+
+
 async def settle_refiled_by_applied(db: Any, case_id: uuid.UUID, *, now: datetime) -> list[Any]:
     """Close the open re-filed cards of *case_id* whose change the case has now applied (#5741). The caller commits.
 
@@ -1828,6 +1993,8 @@ __all__ = [
     "refile_folded_changes",
     "repair_case_decisions",
     "run_upgrade_repair",
+    "settle_gaps_after_applied_change",
+    "settle_gaps_covered_by_applied",
     "settle_refiled_after_answer",
     "settle_refiled_by_applied",
     "unowned_dated_clause",
