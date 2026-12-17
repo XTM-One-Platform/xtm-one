@@ -172,4 +172,5 @@ async def test_the_gate_passes_the_case_checks(monkeypatch: pytest.MonkeyPatch) 
         "version_check_failed": True,
         "atomic": False,
         "scoped": False,
+        "approved": 0,
     }
