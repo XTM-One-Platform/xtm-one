@@ -52,6 +52,47 @@ def test_an_applied_change_covers_the_same_technique_and_cause() -> None:
     assert fold.applied_cover({"key": "k", "text": "SLA"}, applied) is None
 
 
+def test_a_parent_technique_covers_its_sub_techniques_6051() -> None:
+    assert fold.technique_covers("T1016", "T1016.001")
+    assert fold.technique_covers("T1016.001", "T1016.001")
+    assert not fold.technique_covers("T1016.001", "T1016")
+    assert not fold.technique_covers("T1016.001", "T1016.002")
+    assert not fold.technique_covers("T101", "T1016")
+    assert not fold.technique_covers("", "T1016")
+    applied = [fold.Applied("T1016", "", "detection rule applied on the case")]
+    entry = {"key": "k", "technique": "T1016.001", "root_cause": "no_rule", "rule_draft": "x"}
+    assert fold.applied_cover(entry, applied) == applied[0]
+    assert fold.applied_cover({**entry, "technique": "T1057"}, applied) is None
+    # A decision whose approved change names the parent decides the folded sub-technique draft.
+    assert fold.covered_by_decision(entry, {"changes": [{"technique": "T1016 System Network Configuration"}]})
+    assert not fold.covered_by_decision(entry, {"changes": [{"technique": "T1016.002"}]})
+
+
+def test_an_applied_detection_rule_names_the_techniques_of_its_pushed_text_6051() -> None:
+    found = fold.applied_rule_changes("title: Net config discovery\ntags: [attack.t1016, T1016.001, T1016]", "Defender")
+    assert [a.technique for a in found] == ["T1016", "T1016.001"]
+    assert all(a.root_cause == "" and "via Defender" in a.evidence for a in found)
+    assert fold.applied_rule_changes("a rule naming no technique") == []
+
+
+def test_a_redrafted_folded_card_replaces_its_superseded_draft_6051() -> None:
+    from types import SimpleNamespace
+
+    decision = SimpleNamespace(id=uuid.uuid4(), title="D", status="blocked", payload={}, ask=None, description="")
+    first = {"technique": "T1016.001", "root_cause": "no_rule", "severity": "medium"}
+    fold.note_folded_card(decision, key="k", payload=first, title="Gap", description="level: medium", now=NOW)
+    noted = decision.description
+    fold.note_folded_card(
+        decision, key="k", payload={**first, "severity": "low"}, title="Gap", description="level: low", now=NOW
+    )
+    kept = decision.payload[fold.FOLDED_ARTEFACTS_KEY]
+    assert len(kept) == 1
+    assert kept[0]["text"] == "level: low"
+    assert kept[0][fold.ARTEFACT_PAYLOAD_FIELD]["severity"] == "low"
+    # One note only: the redraft is not a second fold.
+    assert decision.description == noted
+
+
 def test_the_folded_artefact_keeps_the_cards_ask_and_payload() -> None:
     ask = {
         "question": "Deploy the drafted rule?",
@@ -380,6 +421,67 @@ async def test_a_refiled_card_closes_when_the_case_applies_its_change_later(monk
         assert key in await _open_cards(sessions)
         # The desk records the apply after the decision ended.
         await _gap_applied(sessions, world, "T1021.002", "no_rule")
+        assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 1
+        assert key not in await _open_cards(sessions)
+
+
+async def _rule_applied(sessions: Any, world: dict[str, Any], pushed: str) -> None:
+    """The loop deployed a rule and recorded it with update_ctem_case applied_change (#6051): no gap answer."""
+    async with sessions() as session:
+        session.add(
+            CtemCaseEvent(
+                case_id=world["case"],
+                actor="loop",
+                kind="applied_change",
+                at=NOW + timedelta(minutes=2),
+                from_value="Microsoft Defender",
+                to_value="detection_rule",
+                reason=pushed,
+                evidence=json.dumps({"ids": ["rule-1"], "rollback": "delete rule-1"}),
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.integration
+async def test_a_folded_draft_the_case_recorded_as_applied_change_is_not_asked_again_6051(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:f1:case-mobilize:{world['case']}")
+        await _gap_card(world, "T1016.001", "no_rule")
+        await _gap_card(world, "T1057", "no_rule")
+        # The approved rule names the parent technique; the loop applied it, no gap answer.
+        await _rule_applied(sessions, world, "title: Network configuration discovery\ntags: attack.T1016\nlevel: low")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+
+        cards = await _open_cards(sessions)
+        assert _gap_key(world["asset"], "T1016.001", "no_rule") not in cards
+        # Another technique is still asked again.
+        assert _gap_key(world["asset"], "T1057", "no_rule") in cards
+        notes = await _case_notes(sessions, world)
+        assert "already applied on the case" in notes and "detection rule applied on the case" in notes
+
+
+@pytest.mark.integration
+async def test_a_refiled_card_closes_when_an_applied_change_covers_it_6051(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:remediation:{world['case']}")
+        await _gap_card(world, "T1016.001", "no_rule")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
+        key = _gap_key(world["asset"], "T1016.001", "no_rule")
+        assert key in await _open_cards(sessions)
+        await _rule_applied(sessions, world, "tags: attack.T1016")
         assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 1
         assert key not in await _open_cards(sessions)
 
