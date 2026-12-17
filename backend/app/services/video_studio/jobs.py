@@ -47,6 +47,7 @@ from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.config import settings
 from app.core.database import async_session
@@ -1130,6 +1131,10 @@ async def mark(kind: str, job_id: object, **changes: Any) -> None:
 
     A write of the progress or the stage is the worker's heartbeat: it stamps
     ``progress_at`` too unless *changes* set it.
+
+    A row deleted between the read and the flush (its video deleted while it
+    renders) is gone: the write is dropped, never a ``StaleDataError`` that
+    fails the render on a job nobody reads any more (#6077).
     """
     if ("progress" in changes or "stage" in changes) and "progress_at" not in changes:
         changes["progress_at"] = datetime.now(UTC)
@@ -1139,7 +1144,10 @@ async def mark(kind: str, job_id: object, **changes: Any) -> None:
             return
         for key, value in changes.items():
             setattr(row, key, value)
-        await db.commit()
+        try:
+            await db.commit()
+        except StaleDataError:
+            await db.rollback()
 
 
 async def mark_if_open(kind: str, job_id: object, **changes: Any) -> bool:

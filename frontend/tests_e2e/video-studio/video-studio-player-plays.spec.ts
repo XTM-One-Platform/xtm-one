@@ -52,11 +52,9 @@ const SCENE_START_PAUSE_MS = 400;
 
 let projectId = '';
 
-// Quarantined from the merge queue again (#6040, after #3988 / #5901): the one scene-start pause of the separate
-// narration and bed compositor lasted 494, 511 and 814 ms against SCENE_START_PAUSE_MS on a loaded runner and ejected a
-// backend-only entry (merge_group run 50047774556, #6038). The nightly and main runs keep measuring it with the same
-// PLAYER-METRICS; the quarantine is lifted once the player-side start fix of #3507 keeps the pause under the tolerance.
-test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #6040');
+// Back in the merge queue (#6077, after the quarantine of #6040): the compositor pre-rolls the next scene's take,
+// muted and slowed, before its boundary, so its decoder runs when the clock reaches it and the scene-start pause stays
+// under SCENE_START_PAUSE_MS. The queue measures it on the exact commit main moves to.
 
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
@@ -187,7 +185,11 @@ async function serveSources(page: Page, sound: Sound): Promise<Line[]> {
   return lines;
 }
 
-/** Every value written to a media element's playbackRate, in the editor and in the compositor frame. */
+/**
+ * Every value written to a media element's playbackRate, in the editor and in the compositor frame, while the element
+ * is seen or heard. The next scene's take pre-rolls muted in a hidden layer (#6077): its rate is neither seen nor heard,
+ * so it is not a pull of the transport speed (#3507) and is left out.
+ */
 async function recordRates(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
@@ -199,7 +201,13 @@ async function recordRates(page: Page): Promise<void> {
         return get.call(this);
       },
       set(value: number) {
+        const element = this as HTMLMediaElement;
+        const unseen = element.muted && typeof element.checkVisibility === 'function' && !element.checkVisibility();
         try {
+          if (unseen) {
+            set.call(this, value);
+            return;
+          }
           const top = window.top as unknown as { __e2eRates?: number[] };
           (top.__e2eRates ??= []).push(value);
         } catch {
