@@ -216,13 +216,21 @@ def labels(words: list[Word]) -> list[list[Word]]:
         height = sorted(w.height for w in line)[len(line) // 2]
         run = [line[0]]
         for word in line[1:]:
-            if word.left - run[-1].right > LABEL_GAP * height:
+            if word.left - run[-1].right > LABEL_GAP * height or _stray(word, run[-1]):
                 out.append(run)
                 run = [word]
             else:
                 run.append(word)
         out.append(run)
     return out
+
+
+def _stray(word: Word, before: Word) -> bool:
+    """Whether one of two neighbours is a symbol-only glyph over twice the other's height (a graphic OCR read as
+    text): it does not join a label, or its box would swallow the label's surroundings."""
+    return any(
+        not any(c.isalnum() for c in a.text) and a.height > 2 * b.height for a, b in ((word, before), (before, word))
+    )
 
 
 def _normalised(text: str) -> str:
