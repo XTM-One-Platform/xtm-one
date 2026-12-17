@@ -158,7 +158,7 @@ describe("useXtmHubConnect", () => {
     expect(hook.result.current.waiting).toBe(false);
   });
 
-  it("is silent when cancelled from the card, and leaves the Hub tab open for a restart", async () => {
+  it("is silent when cancelled from the card, and closes the Hub tab so a late confirmation there cannot register", async () => {
     const { tab, hook } = setup();
     act(() => hook.result.current.connect());
 
@@ -167,7 +167,7 @@ describe("useXtmHubConnect", () => {
     await flush();
     expect(screen.queryByText("XTM Hub registration failed")).toBeNull();
     expect(registerMutate).not.toHaveBeenCalled();
-    expect(tab?.close).not.toHaveBeenCalled();
+    expect(tab?.close).toHaveBeenCalledTimes(1);
   });
 
   it("tells a tab seen closed on two polls in a row, in words that do not blame the user", async () => {
@@ -218,6 +218,7 @@ describe("useXtmHubConnect", () => {
 
     hook.unmount();
     expect(remove.mock.calls.filter(([type]) => type === "message")).toHaveLength(1);
+    expect(tab?.close).toHaveBeenCalledTimes(1);
     post(tab, { action: "register", token: TOKEN, state });
     await flush();
     expect(registerMutate).not.toHaveBeenCalled();
@@ -239,6 +240,8 @@ describe("useXtmHubConnect", () => {
     expect(remove.mock.calls.filter(([type]) => type === "message")).toHaveLength(1);
     expect(hook.result.current.waiting).toBe(true);
     expect(screen.queryByText("XTM Hub registration failed")).toBeNull();
+    // A restart is not a give-up: the named tab stays open for the next open to reuse.
+    expect(first.close).not.toHaveBeenCalled();
 
     post(first, { action: "register", token: TOKEN, state: stateOf(open, 0) });
     expect(registerMutate).not.toHaveBeenCalled();

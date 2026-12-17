@@ -16,8 +16,10 @@
  * for an unregister answer.
  *
  * One handshake at a time: a new `connect()` aborts the running one first,
- * every handshake opening the same named tab. Leaving the page aborts it,
- * which removes its listener and timers. Disconnect is not here: it runs the
+ * every handshake opening the same named tab (left open, the restart reuses
+ * it). Our Cancel and leaving the page abort it for good: they remove its
+ * listener and timers and close the Hub tab, so a confirmation left open there
+ * cannot register a platform that never gets its token. Disconnect is not here: it runs the
  * legacy popup (`useXtmHubLegacyFlow`) until it goes through the Hub too
  * (#4431).
  */
@@ -124,15 +126,15 @@ export function useXtmHubConnect({
     const handshake = handshakeRef.current;
     handshakeRef.current = null;
     setWaiting(false);
-    handshake?.abort();
+    handshake?.abort({ closeTab: true });
   };
 
-  // Leaving the page ends the handshake: its listener and timers go with it.
+  // Leaving the page ends the handshake: its listener and timers go with it, and the Hub tab is closed.
   useEffect(
     () => () => {
       const handshake = handshakeRef.current;
       handshakeRef.current = null;
-      handshake?.abort();
+      handshake?.abort({ closeTab: true });
     },
     [],
   );

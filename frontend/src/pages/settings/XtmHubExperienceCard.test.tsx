@@ -415,7 +415,7 @@ describe("XtmHubExperienceCard Connect runs the Hub tab handshake", () => {
     expect(String(open.mock.calls[0][0])).toMatch(/^https:\/\/default-hub\.example\.com\/redirect\/register-xtmone\?/);
   });
 
-  it("can stop waiting for the Hub tab", async () => {
+  it("can stop waiting for the Hub tab, which closes it", async () => {
     const { tab } = openTab();
     renderCard(base);
     fireEvent.click(button("Connect to XTM Hub")!);
@@ -425,7 +425,7 @@ describe("XtmHubExperienceCard Connect runs the Hub tab handshake", () => {
     expect(button("Connect to XTM Hub")).toBeEnabled();
     await act(async () => {});
     expect(screen.queryByText("XTM Hub registration failed")).toBeNull();
-    expect(tab.close).not.toHaveBeenCalled();
+    expect(tab.close).toHaveBeenCalledTimes(1);
   });
 
   it("locks Connect while the token is being registered", () => {

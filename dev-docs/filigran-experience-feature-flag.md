@@ -127,7 +127,9 @@ and the flag also decides where the links to it lead.
   (which can also be an SSO page severing the opener), a Hub that did not answer
   within ten minutes and an answer that is not a register one are each told in a
   toast, and no token is sent for the last; a cancel on the Hub, the Cancel
-  button and leaving the page are silent. One handshake runs at a time, and the
+  button and leaving the page are silent, and the last two also close the Hub
+  tab (a confirmation left open there would register a platform that never gets
+  its token); a restart leaves it open and reuses it. One handshake runs at a time, and the
   buttons are locked while one waits or the token is being registered.
   **Disconnect** still opens the legacy popup.
 - **Unreachable Hub**: Connect and Disconnect stay visible but are disabled,
