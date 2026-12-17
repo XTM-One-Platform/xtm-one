@@ -15708,8 +15708,8 @@ def build_agent_builder_tool(
                         "description": (
                             "People to share with, emails or user ids (list or "
                             "comma-separated), per binding_mode; 'none'/'clear' "
-                            "removes every per-user share. Existing accounts only. "
-                            "Not on a company-managed agent."
+                            "removes every per-user share. An unknown account is "
+                            "refused by name. Not on a company-managed agent."
                         ),
                         "default": "",
                     },
