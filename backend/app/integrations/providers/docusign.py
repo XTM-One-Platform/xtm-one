@@ -83,6 +83,9 @@ _TAB_KEYS = {
 _ENVELOPE_STATUSES = frozenset(
     {"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"}
 )
+# listStatusChanges user_filter: whose envelopes the listing covers. Without it DocuSign returns
+# the envelopes the caller sent or receives; shared_with_me adds those other users shared with them.
+_ENVELOPE_USER_FILTERS = frozenset({"all", "owned_by_me", "sent_by_me", "shared_with_me"})
 
 
 # ---------------------------------------------------------------------------
@@ -1125,6 +1128,7 @@ def build_tools(
         status: str = "",
         search_text: str = "",
         count: int = 20,
+        user_filter: str = "",
     ) -> str:
         """List envelopes changed since from_date (default: the last 30 days), newest first."""
         params: dict[str, Any] = {
@@ -1144,6 +1148,11 @@ def build_tools(
             params["status"] = wanted
         if (search_text or "").strip():
             params["search_text"] = search_text.strip()[:200]
+        scope = (user_filter or "").strip().lower()
+        if scope:
+            if scope not in _ENVELOPE_USER_FILTERS:
+                return f"Error: user_filter must be one of {', '.join(sorted(_ENVELOPE_USER_FILTERS))}."
+            params["user_filter"] = scope
         data, err = await _call("get", "envelopes", "list envelopes", params=params, read=True)
         if err:
             return err
@@ -1472,7 +1481,9 @@ def build_tools(
             description=(
                 "List DocuSign envelopes changed since from_date (ISO 8601; default the last 30 days), newest "
                 "first, optionally until to_date, with a status filter (sent, delivered, completed, declined, "
-                "voided, created) and a search text over subjects and recipients."
+                "voided, created) and a search text over subjects and recipients. user_filter widens or narrows "
+                "whose envelopes are listed: shared_with_me for the envelopes other users shared with you "
+                "(Shared Access), all, owned_by_me or sent_by_me; default: the ones you sent or receive."
             ),
             input_schema={
                 "type": "object",
@@ -1482,6 +1493,11 @@ def build_tools(
                     "status": {"type": "string"},
                     "search_text": {"type": "string"},
                     "count": {"type": "integer", "default": 20, "maximum": 100},
+                    "user_filter": {
+                        "type": "string",
+                        "enum": sorted(_ENVELOPE_USER_FILTERS),
+                        "description": "shared_with_me: envelopes other users shared with you.",
+                    },
                 },
             },
             source=_SOURCE,

@@ -644,6 +644,21 @@ async def test_listing_filters_by_status_and_date_newest_first():
         "NDA",
         "desc",
     )
+    assert "user_filter" not in params
+
+
+@pytest.mark.asyncio
+async def test_listing_reaches_the_envelopes_shared_with_the_user() -> None:
+    executor = _executor()
+    with fake_api(_api) as sent:
+        result = await call(executor, "list_docusign_envelopes", status="completed", user_filter="Shared_With_Me")
+        bad = await call(executor, "list_docusign_envelopes", user_filter="everyone")
+    assert "Envelope env-1 - NDA - status: completed" in result.content
+    assert bad.content == "Error: user_filter must be one of all, owned_by_me, sent_by_me, shared_with_me."
+    listings = [r for r in sent if r.url.path.endswith("/envelopes")]
+    assert len(listings) == 1
+    assert listings[0].url.params["user_filter"] == "shared_with_me"
+    assert listings[0].url.params["status"] == "completed"
 
 
 @pytest.mark.asyncio
