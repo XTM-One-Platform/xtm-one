@@ -3,8 +3,11 @@
 """#6101: a scoped validation gate (a step re-test, a build step) keeps the agent's card on a partial scenario.
 
 Pinned without a database and without OpenAEV:
-- a build-only gate keeps the agent's question, exactly its options and its recommendation: no stock launch,
-  manual validation or cleanup, the partial line in the context only;
+- a build gate (``validation_scope: build``) keeps the agent's question, exactly its options and its
+  recommendation: no stock launch, manual validation or cleanup, the partial line in the context only;
+- the scope is never inferred from option wording: a whole-scenario card whose options build payloads keeps
+  the stock run-as-is option (#5322);
+- a scoped option that runs injects keeps the unsafe-step and re-enable confirmations (#5091, #6026);
 - a single-inject re-test (``approved_inject_ids``) and a ``planned_steps`` re-test keep question and options;
 - ``validation_scope`` ``steps`` / ``build`` mark a gate scoped; ``atomic`` keeps its own path (#4913);
 - a whole-scenario gate with no scope field is unchanged (#4817, #5322);
@@ -65,7 +68,7 @@ class _Db:
         self.added.append(row)
 
 
-def _found() -> dict[str, Any]:
+def _found(**extra: Any) -> dict[str, Any]:
     db = _Db()
     scenario_mod.record_scenario(
         cast(Any, db),
@@ -77,6 +80,7 @@ def _found() -> dict[str, Any]:
             "techniques_total": 14,
             "techniques_playable": 9,
             "missing_techniques": ["T1003", "T1021.001"],
+            **extra,
         },
         actor="agent",
     )
@@ -96,8 +100,11 @@ def _full(out: dict[str, Any]) -> str:
     return str(out.get("context_full") or out.get("context") or "")
 
 
-def test_a_build_only_gate_keeps_the_agent_question_options_and_recommendation() -> None:
-    out = _complete(_BUILD_ASK, None)
+_BUILD = {"validation_scope": "build"}
+
+
+def test_a_build_gate_keeps_the_agent_question_options_and_recommendation() -> None:
+    out = _complete(_BUILD_ASK, _BUILD)
     assert out["question"] == _BUILD_ASK["question"]
     assert out["options"] == _BUILD_ASK["options"]
     assert out["recommendation"] == "A"
@@ -105,7 +112,7 @@ def test_a_build_only_gate_keeps_the_agent_question_options_and_recommendation()
     assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
     assert "Five techniques were never tested" in _full(out)
     assert [link["url"] for link in out["links"]] == [_URL]
-    assert _complete(out, None) == out
+    assert _complete(out, _BUILD) == out
 
 
 @pytest.mark.parametrize(
@@ -142,12 +149,38 @@ def test_the_scope_marker_is_read_from_the_payload() -> None:
     assert not scenario_mod.is_scoped_gate(None)
 
 
-def test_a_card_with_a_run_option_is_not_build_only() -> None:
-    assert scenario_mod.builds_only(_BUILD_ASK)
-    assert not scenario_mod.builds_only(_LAUNCH_ASK)
-    assert not scenario_mod.builds_only(_RETEST_ASK)
-    mixed = {**_BUILD_ASK, "options": [*_BUILD_ASK["options"], {"key": "D", "label": "Launch now", "effect": "Runs."}]}
-    assert not scenario_mod.builds_only(mixed)
+def test_the_scope_is_never_inferred_from_option_wording() -> None:
+    # Review of #6105: a whole-scenario card whose agent options build payloads stays a whole-scenario card.
+    ask = {
+        "question": "Complete the scenario?",
+        "context": "Two techniques have no payload.",
+        "options": [
+            {"key": "A", "label": "Build the missing payloads", "effect": "Adds two payloads; nothing runs."},
+            {"key": "B", "label": "Prepare the steps", "effect": "Drafts the steps."},
+        ],
+        "recommendation": "A",
+    }
+    assert not scenario_mod.keeps_agent_card(ask, None)
+    assert not scenario_mod.keeps_agent_card(_BUILD_ASK, None)
+    out = _complete(ask, None)
+    assert out == scenario_mod.complete_ask(ask, _found(), None, "APT-X")
+    assert out["question"] == scenario_mod.PARTIAL_QUESTION
+    assert any(o["label"].startswith("Play the ") for o in out["options"])
+
+
+def test_a_scoped_run_option_keeps_the_unsafe_step_confirmation() -> None:
+    # Review of #6105: a step re-test runs scenario injects, so the #5091 guard stays on its run option.
+    found = _found(unsafe_steps=[{"step": "Dump LSASS", "reason": "touches the production host"}])
+    assert scenario_mod.runnable_unsafe_steps(found)
+    payload = {"retest_ids": ["r-1"]}
+    out = scenario_mod.complete_ask(_RETEST_ASK, found, None, "APT-X", scoped=True)
+    run, wait = out["options"]
+    assert run["confirm"] is True and run["effect"].startswith("Confirm: ") and "Dump LSASS" in run["effect"]
+    assert wait == _RETEST_ASK["options"][1]
+    assert [o["key"] for o in out["options"]] == ["A", "B"] and out["recommendation"] == "A"
+    assert out["question"] == _RETEST_ASK["question"]
+    again = scenario_mod.complete_ask(out, found, None, "APT-X", scoped=scenario_mod.keeps_agent_card(out, payload))
+    assert again == out
 
 
 def test_a_whole_scenario_gate_is_unchanged() -> None:
@@ -177,7 +210,7 @@ async def test_a_scoped_gate_gets_no_overlap_lead(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(store, "events_of", _events_of)
     monkeypatch.setattr(view, "overlap_sentence", lambda _events: "Overlap: two changes on T1003.")
     key = f"ctem:validation:{uuid.uuid4()}"
-    for ask, payload in ((_BUILD_ASK, None), (_RETEST_ASK, {"approved_inject_ids": ["i1"]})):
+    for ask, payload in ((_BUILD_ASK, _BUILD), (_RETEST_ASK, {"approved_inject_ids": ["i1"]})):
         out = await scenario_mod.with_overlap_lead(None, key, ask, payload=payload)  # type: ignore[arg-type]
         assert out == ask
     assert calls == []

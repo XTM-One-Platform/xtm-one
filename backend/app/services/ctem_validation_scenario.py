@@ -31,9 +31,10 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   (``validation_scope: "atomic"``, set by the loop) launches no scenario: it keeps the agent's
   question, context, options and recommendation, and only gains the links (#4913). A scoped gate (#6101:
   ``validation_scope`` ``steps`` or ``build``, a non-empty ``planned_steps``, ``retest_ids`` or
-  ``approved_inject_ids`` on its payload, or a card whose options only build or prepare steps) keeps the
-  agent's question, options and recommendation too: it gains the links and the partial or not-playable line
-  in its context, never a stock launch, manual validation, cleanup or case-wide overlap lead.
+  ``approved_inject_ids`` on its payload; never inferred from option wording) keeps the agent's question,
+  options and recommendation too: it gains the links and the partial or not-playable line in its context,
+  never a stock launch, manual validation, cleanup or case-wide overlap lead; an option of it that runs
+  injects keeps the unsafe-step and re-enable confirmations (#5091, #6026).
 """
 
 from __future__ import annotations
@@ -2045,35 +2046,14 @@ def is_scoped_gate(payload: object) -> bool:
     return approved_inject_ids(payload) is not None
 
 
-#: An option that builds or prepares steps, read from its key and label (#6101).
-_PREPARES = re.compile(r"\b(?:build|builds|prepare|prepares|draft|drafts)\b", re.I)
-
-
-def builds_only(ask: Mapping[str, Any] | None) -> bool:
-    """Whether the agent's card builds or prepares steps and no option of it runs the scenario (pure, #6101).
-
-    The platform's own stock options never count, so a card an earlier pass completed is read as the agent
-    wrote it. Such a card launches nothing: a launch stays a separate decision, so no stock launch or
-    cleanup is ever added to it.
-    """
-    if not ask:
-        return False
-    stock_labels = {o["label"] for o in NOT_PLAYABLE_OPTIONS}
-    given = [
-        o
-        for o in (ask.get("options") or [])
-        if isinstance(o, Mapping) and str(o.get("label") or "") not in stock_labels and not _is_stock_launch(o)
-    ]
-    if not given or any(_runs(o) for o in given):
-        return False
-    return any(
-        _intent(o) == "complete" or _PREPARES.search(f"{_words(o.get('key'))} {_words(o.get('label'))}") for o in given
-    )
-
-
 def keeps_agent_card(ask: Mapping[str, Any] | None, payload: object) -> bool:
-    """Whether a validation gate is scoped (#6101): marked on its *payload*, or a build-only card (pure)."""
-    return is_scoped_gate(payload) or builds_only(ask)
+    """Whether a validation gate keeps the agent's card (#6101): only a scope its *payload* declares (pure).
+
+    Never inferred from the wording of *ask*: a whole-scenario card whose options read "Build the missing
+    payloads" keeps the stock run-as-is option (#5322) and the patch-case handling (:func:`is_scoped_gate`).
+    """
+    del ask
+    return is_scoped_gate(payload)
 
 
 def approved_inject_ids(payload: object) -> list[str] | None:
@@ -2490,13 +2470,19 @@ def _scoped_card(
     checks_ran: int = 0,
     package: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """*out* of a scoped gate with the scenario line first in its context, nothing else changed (pure, #6101).
+    """*out* of a scoped gate with the scenario line first in its context (pure, #6101).
 
-    A step re-test or a build step is no whole-threat decision: the agent's question, options and
-    recommendation stay as written; the partial or not-playable line says what the scenario misses.
+    A step re-test or a build step is no whole-threat decision: the agent's question, options, keys and
+    recommendation stay as written; the partial or not-playable line says what the scenario misses. An
+    option that runs injects of the scenario keeps the unsafe-step and re-enable confirmations
+    (:func:`_guard_unsafe`, #5091, #6026): a step re-test or an approved-inject launch runs scenario injects.
     """
     from app.services.decision_ask import full_context, lead_full_context
 
+    if found is not None and isinstance(out.get("options"), list):
+        out["options"] = [
+            _guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]
+        ]
     if found is not None and is_partial(found):
         head, lead = partial_line(found), PARTIAL_LEAD
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
