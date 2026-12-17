@@ -62,7 +62,7 @@ dependencies = [
   "qrcode==8.2",
 
   # Scheduling
-  "croniter==6.2.2",
+  "croniter==6.2.4",
 
   # Document processing + web crawling
   "tiktoken==0.13.0",
