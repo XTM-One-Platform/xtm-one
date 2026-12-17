@@ -74,7 +74,7 @@ async def delete_agent(
     request: Request | None = None,
     via: str | None = None,
     successor_id: uuid.UUID | None = None,
-    audit_details: dict | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Delete agent *agent_id* and everything it owns.
 
@@ -184,7 +184,7 @@ async def _delete_runs_in_batches(
     *,
     request: Request | None,
     via: str | None,
-    audit_details: dict | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Delete the agent's runs a committed batch at a time; a refusal stops it and is returned.
 
@@ -231,7 +231,7 @@ async def _audit_run_purge(
     actor: User,
     request: Request | None,
     via: str | None,
-    audit_details: dict | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> None:
     agent = await db.get(Agent, agent_id)
     if agent is None:
@@ -261,7 +261,7 @@ async def _delete_agent_rows(
     request: Request | None,
     via: str | None,
     successor_id: uuid.UUID | None = None,
-    audit_details: dict | None = None,
+    audit_details: dict[str, str] | None = None,
 ) -> str | None:
     """Every row an agent deletion removes or settles, in *db*'s transaction.
 

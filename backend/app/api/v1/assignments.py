@@ -150,7 +150,7 @@ from app.services.assignment_pause import (
     resume_assignment,
     switch_off_reason,
 )
-from app.services.audit import log_audit
+from app.services.audit import log_audit, redact_trigger_config
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
@@ -171,9 +171,7 @@ def _isoformat_or_none(value: object) -> str | None:
 
 def _redact_trigger_config(trigger_config: dict | None) -> dict | None:
     """Return a copy of ``trigger_config`` safe for audit log details."""
-    if not trigger_config or "webhook_secret" not in trigger_config:
-        return trigger_config
-    return {**trigger_config, "webhook_secret": "***"}
+    return redact_trigger_config(trigger_config)
 
 
 def _visible_trigger_config(

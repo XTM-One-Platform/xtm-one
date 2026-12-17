@@ -2913,6 +2913,8 @@ async def test_delete_assignment_commit_failure_returns_friendly_error(monkeypat
             id=assignment_id,
             name="Doomed",
             user_id=uid,
+            agent_id=uuid.uuid4(),
+            trigger_type="manual",
         )
     }
 
@@ -4296,7 +4298,9 @@ async def test_delete_assignment_refuses_while_a_run_is_in_flight(monkeypatch):
     assignment_id = uuid.uuid4()
     created_sessions: list[_DedicatedAssignmentSession] = []
     assignments = {
-        assignment_id: SimpleNamespace(id=assignment_id, name="Inbox", user_id=None)
+        assignment_id: SimpleNamespace(
+            id=assignment_id, name="Inbox", user_id=None, agent_id=uuid.uuid4(), trigger_type="manual"
+        )
     }
     live_runs = [uuid.uuid4() for _ in range(7)]
     asked: list[uuid.UUID] = []
@@ -4348,7 +4352,9 @@ async def test_delete_assignment_runs_when_no_run_is_in_flight(monkeypatch):
     assignment_id = uuid.uuid4()
     created_sessions: list[_DedicatedAssignmentSession] = []
     assignments = {
-        assignment_id: SimpleNamespace(id=assignment_id, name="Done", user_id=None)
+        assignment_id: SimpleNamespace(
+            id=assignment_id, name="Done", user_id=None, agent_id=uuid.uuid4(), trigger_type="manual"
+        )
     }
 
     async def _none(_db, _aid):
@@ -4443,7 +4449,9 @@ async def test_delete_assignment_after_run_deletes_now_when_nothing_runs(monkeyp
     assignment_id = uuid.uuid4()
     created_sessions: list[_DedicatedAssignmentSession] = []
     assignments = {
-        assignment_id: SimpleNamespace(id=assignment_id, name="Done", user_id=None)
+        assignment_id: SimpleNamespace(
+            id=assignment_id, name="Done", user_id=None, agent_id=uuid.uuid4(), trigger_type="manual"
+        )
     }
 
     async def _none(_db, _aid):

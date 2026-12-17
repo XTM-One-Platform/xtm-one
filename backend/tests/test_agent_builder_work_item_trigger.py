@@ -99,15 +99,31 @@ class _CreateSession:
         self.commits += 1
 
 
-def _create_executor(monkeypatch, added: list, agent: SimpleNamespace):
+def _create_executor(monkeypatch, added: list, agent: SimpleNamespace, audit: list | None = None):
+    import app.services.audit as audit_module
+
     monkeypatch.setattr(database, "async_session", lambda: _CreateSession(added))
 
     async def _gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return agent, None
 
+    async def _caller(_db, uid):
+        return SimpleNamespace(id=uid, email="builder@example.com")
+
+    async def _log_audit(_db, **kwargs):
+        if audit is not None:
+            audit.append(kwargs)
+
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _gate)
-    _, executor = builtin_tools_module.build_agent_builder_tool(_SharedSession(), str(uuid.uuid4()))
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
+    monkeypatch.setattr(audit_module, "log_audit", _log_audit)
+    _, executor = builtin_tools_module.build_agent_builder_tool(
+        _SharedSession(), str(uuid.uuid4()), agent_id=str(_ACTING_AGENT)
+    )
     return executor
+
+
+_ACTING_AGENT = uuid.UUID("6000aaaa-0000-4000-8000-000000000001")
 
 
 async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
@@ -120,7 +136,8 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
         builtin_tool_ids=["web"],
     )
     added: list = []
-    executor = _create_executor(monkeypatch, added, agent)
+    audit: list = []
+    executor = _create_executor(monkeypatch, added, agent, audit)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -137,6 +154,11 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
     )
 
     (row,) = added
+    # One audit entry, as ``POST /assignments`` writes, naming the acting agent (#6000).
+    (entry,) = audit
+    assert (entry["action"], entry["entity_type"], entry["entity_id"]) == ("create", "assignment", row.id)
+    assert entry["details"]["trigger_type"] == "work_item"
+    assert entry["details"]["via_agent_id"] == str(_ACTING_AGENT)
     assert row.trigger_type == "work_item"
     assert row.trigger_config == {"correlation_prefix": "dev:"}
     assert "Trigger: work_item" in result.content

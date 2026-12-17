@@ -4860,7 +4860,7 @@ def build_agent_builder_tool(
                 # the id is set here, the audit row naming it before the insert.
                 if wf.id is None:
                     wf.id = uuid.uuid4()
-                from app.api.v1.assignments import _redact_trigger_config
+                from app.services.audit import redact_trigger_config
 
                 await _audit_builder_write(
                     _db,
@@ -4872,7 +4872,7 @@ def build_agent_builder_tool(
                     details={
                         "agent_id": str(wf.agent_id),
                         "trigger_type": wf.trigger_type,
-                        "trigger_config": _redact_trigger_config(wf.trigger_config),
+                        "trigger_config": redact_trigger_config(wf.trigger_config),
                         "enabled": wf.enabled,
                         "delay": wf.delay,
                         "ai_label": wf.ai_label,
