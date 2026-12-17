@@ -278,7 +278,7 @@ describe("useXtmHubDisconnect", () => {
     expect(client.getQueryData(["xtm-hub", "registration"])).toEqual(forgotten);
   });
 
-  it("is silent when cancelled from the card, never deletes, and leaves the Hub tab open for a restart", async () => {
+  it("is silent when cancelled from the card, never deletes, and closes the Hub tab so a late confirmation there cannot unregister", async () => {
     const { tab, hook } = setup();
     act(() => hook.result.current.disconnect());
 
@@ -288,7 +288,7 @@ describe("useXtmHubDisconnect", () => {
     expect(screen.queryByText("XTM Hub disconnection failed")).toBeNull();
     expect(screen.queryByText(CANCELLED)).toBeNull();
     expect(net.delete).not.toHaveBeenCalled();
-    expect(tab?.close).not.toHaveBeenCalled();
+    expect(tab?.close).toHaveBeenCalledTimes(1);
   });
 
   it("aborts on unmount: no listener left, no delete for a late answer, no message", async () => {

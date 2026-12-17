@@ -605,7 +605,7 @@ describe("XtmHubExperienceCard Disconnect runs the Hub tab handshake behind a co
     expect(screen.queryByText("XTM Hub disconnection failed")).toBeNull();
     expect(screen.queryByText("XTM Hub disconnection cancelled. This platform is still connected.")).toBeNull();
     expect(forgetMutate).not.toHaveBeenCalled();
-    expect(tab.close).not.toHaveBeenCalled();
+    expect(tab.close).toHaveBeenCalledTimes(1);
   });
 
   it("a cancel on the Hub tells it is still connected, forgets nothing and leaves Disconnect to retry", async () => {
