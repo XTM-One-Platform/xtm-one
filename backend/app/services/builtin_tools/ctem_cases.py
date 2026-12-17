@@ -99,6 +99,8 @@ _GAP_ROOT_CAUSES: tuple[str, ...] = (
 )
 #: The causes that say the detection itself is missing (#5025): never on a gap whose detection fired.
 _DETECTION_ABSENT_CAUSES: tuple[str, ...] = ("no_rule", "no_log", "broken_collector")
+#: The causes a detection rule fixes (#6045): a Done is recorded only with the rule read back in the EDR.
+_RULE_READ_BACK_CAUSES: tuple[str, ...] = ("no_rule", "matching_defect")
 #: The option of a gap card that accepts its missing controls as residual risk (#5025).
 GAP_ACCEPT_UNMET = "accept_unmet"
 #: #5530: a no_response gap whose detection rule a member holds is one production change on that
@@ -3017,6 +3019,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             f"No detection gap of inject {inject} on asset {asset} is recorded on case {case.id}: "
                             "pass the technique and root_cause it was proposed with. Nothing was written."
                         )
+                    answered_gap = next((g for g in known if str(g.get("key") or "") == gap_key), {})
+                    unverified = _rule_not_read_back(answered_gap, str(outcome), rule_id, evidence)
+                    if unverified:
+                        return unverified
+                    read_back = (
+                        {"rule_id": str(rule_id).strip()[:200], "rule_read_back": str(evidence).strip()[:2000]}
+                        if str(rule_id or "").strip()
+                        else None
+                    )
                     db.add(
                         CtemCaseEventRow(
                             case_id=case.id,
@@ -3026,6 +3037,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             from_value=gap_key,
                             to_value=f"answered:{str(outcome).strip()[:40]}",
                             reason=(str(by or "").strip()[:300] or None),
+                            evidence=json.dumps(read_back, ensure_ascii=False) if read_back else None,
                         )
                     )
                     await db.commit()
@@ -3442,6 +3454,32 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if legacy in by_key:
             return legacy, _already_answered(by_key[legacy], outcome)
         return "", ""
+
+    def _rule_not_read_back(gap: dict[str, Any], outcome: str, rule_id: str, evidence: str) -> str:
+        """Why a Done on a rule gap is refused until the rule is read back in the EDR (#6045), empty if not.
+
+        A ``no_rule`` or ``matching_defect`` gap is fixed by a new or changed detection rule: a person's
+        Done is only their word, so the answer is recorded (and the re-test filed) once the desk read the
+        rule back from the security platform and names it (``rule_id``) with what it read (``evidence``:
+        exists, enabled, query matching the approved change). Else nothing is written and the gap stays
+        open: a re-test would run against no rule, or against the old rule it replaces.
+        """
+        from app.services.work_item_case_decision_fold import APPLIED_GAP_OUTCOMES
+
+        if str(gap.get("root_cause") or "") not in _RULE_READ_BACK_CAUSES:
+            return ""
+        if str(outcome or "").strip().lower() not in APPLIED_GAP_OUTCOMES:
+            return ""
+        if str(rule_id or "").strip() and str(evidence or "").strip():
+            return ""
+        return (
+            f"Detection gap {gap.get('key')} ({gap.get('root_cause')}) is fixed by a detection rule: read the new "
+            "or changed rule back in the EDR first (list or get its custom detection rules) and answer again "
+            "with rule_id (the rule read back) and evidence (exists, enabled, query matching the approved "
+            "change). Nothing was written: the gap stays open and no re-test is filed. Rule not found or "
+            "unchanged: put the card back to the person stating the rule was not found in the EDR, or file "
+            "its production change."
+        )
 
     def _answer_state(gap: dict[str, Any]) -> str:
         answer = gap.get("answer") or {}
