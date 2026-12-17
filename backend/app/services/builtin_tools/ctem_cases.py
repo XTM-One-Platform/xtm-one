@@ -4283,7 +4283,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         in-place ask update a waiting gate allows); a technique that came with another control is named
         as one "Done" does not cover.
         """
-        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect
+        from app.services.ctem_detection_gap_merge import corrected_gap_ask, gap_card_title, gap_done_effect
 
         technique = str(detail.get("technique") or "").strip()
         if not technique or technique in before:
@@ -4299,7 +4299,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if ask and filed.get("needs_human") and str(filed.get("status") or "") not in ("done", "cancelled"):
             effect = gap_done_effect(payload, payload.get("remediation"))
             options = [dict(o, effect=effect) if o.get("key") == "done" else o for o in ask.get("options") or []]
-            out["ask"] = {**ask, "options": options}
+            # #6099: an undrafted no_response card keeps no Done that confirms a fix is made.
+            out["ask"] = corrected_gap_ask({**ask, "options": options}, payload, payload.get("root_cause"))
         return out
 
     def _gap_controls(missing: Any) -> tuple[list[str], list[str]]:
@@ -4617,7 +4618,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
 
         from app.services.company_managed_writes import agent_writer
-        from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect, gap_recommendation
+        from app.services.ctem_detection_gap_merge import (
+            corrected_gap_ask,
+            gap_card_title,
+            gap_done_effect,
+            gap_recommendation,
+        )
         from app.services.work_item import create_work_item
 
         technique = detail.get("technique")
@@ -4664,17 +4670,20 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         keys = [o["key"] for o in options]
         # #6054: a no_response gap with no drafted control never recommends Done.
         wanted = gap_recommendation(root_cause, detail.get("control"), recommendation, keys)
-        # #5531: whole sentences on the card, the whole readable remediation under "Full context".
-        ask = gap_ask(
-            case.title,
-            f"{related_line} {remediation or ''}".strip(),
+        # #6099: a directly filed no_response card with no drafted control offers no Done either,
+        # the same rule as the re-filed card (corrected_gap_ask).
+        card_ask = corrected_gap_ask(
             {
                 "question": fix,
                 "options": options,
                 # #6043: a fix already on the technique is never doubled on the card's recommendation.
                 "recommendation": "declined" if related and wanted == "done" else wanted,
             },
+            {"root_cause": root_cause, "control": detail.get("control")},
+            root_cause,
         )
+        # #5531: whole sentences on the card, the whole readable remediation under "Full context".
+        ask = gap_ask(case.title, f"{related_line} {remediation or ''}".strip(), card_ask)
         body = [f"CTEM case {case.id}.", f"Root cause: {root_cause}.", related_line, str(remediation or "").strip()]
         if detail.get("rule_draft"):
             body.append(f"Drafted rule ({detail.get('rule_language') or 'rule'}):\n{detail['rule_draft']}")
