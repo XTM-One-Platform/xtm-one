@@ -763,6 +763,7 @@ ce:
   - backend/app/enterprise
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
+  - backend/app/integrations/providers/carta  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
   - backend/app/integrations/providers/learnworlds  # a connector
   - backend/app/integrations/providers/ashby  # a connector
