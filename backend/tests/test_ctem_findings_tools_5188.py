@@ -136,9 +136,16 @@ def _matching(flt: Any) -> set[str]:
 
     engine = create_engine("sqlite://")
     cast(Table, F.__table__).create(engine)
-    rows = [("a1", "host-a", "CVE-X"), ("a2", "host-a", "CVE-Y"), ("b1", "host-b", "CVE-X")]
+    rows = [
+        ("a1", "host-a", "CVE-X", []),
+        ("a2", "host-a", "CVE-Y", []),
+        ("b1", "host-b", "CVE-X", []),
+        # #6017 (reopened): a weak-quality Defender row keys its asset by a hash; the host is in identity_keys only.
+        ("c1", "9f86d081884c7d659a2feaa0c55ad015", "CVE-X", ["lapt-fili-0021", "10.0.0.21"]),
+        ("c2", "9f86d081884c7d659a2feaa0c55ad015", "CVE-Z", ["lapt-fili-0021"]),
+    ]
     with Session(engine) as db:
-        for title, asset, cve in rows:
+        for title, asset, cve, identity in rows:
             db.add(
                 F(
                     organization_id=ORG,
@@ -147,6 +154,7 @@ def _matching(flt: Any) -> set[str]:
                     finding_key=cve,
                     kind="vulnerability",
                     title=title,
+                    identity_keys=identity,
                 )
             )
         db.commit()
@@ -159,4 +167,17 @@ def test_asset_and_query_combine_with_and() -> None:
     flt = exposure_findings.FindingFilter
     assert _matching(flt(asset="host-a", query="CVE-X")) == {"a1"}
     assert _matching(flt(asset="HOST-A")) == {"a1", "a2"}
-    assert _matching(flt(query="cve-x")) == {"a1", "b1"}
+    assert _matching(flt(query="cve-x")) == {"a1", "b1", "c1"}
+
+
+def test_asset_matches_a_hashed_asset_key_by_its_identity_keys() -> None:
+    """#6017 reopened: the host name in identity_keys finds the rows of a hashed asset key, ANDed with query."""
+    flt = exposure_findings.FindingFilter
+    assert _matching(flt(asset="LAPT-FILI-0021")) == {"c1", "c2"}
+    assert _matching(flt(asset="lapt-fili-0021", query="CVE-X")) == {"c1"}
+    assert _matching(flt(asset="lapt-fili-0021", query="CVE-Y")) == set()
+
+
+def test_asset_falls_back_to_the_title() -> None:
+    """#6017 reopened: a title naming the host matches when neither key does."""
+    assert _matching(exposure_findings.FindingFilter(asset="b1")) == {"b1"}

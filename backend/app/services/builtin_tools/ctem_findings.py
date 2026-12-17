@@ -104,7 +104,8 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
         except ValueError:
             return "cursor must be the next_cursor a previous list_exposure_findings answered."
         states = _list(state) or ("open",)
-        # #6017: ``asset`` narrows on the asset key and ``query`` on the finding key, asset key or title, ANDed.
+        # #6017: ``asset`` narrows on the asset key, identity keys or title and ``query`` on the finding key, asset
+        # key or title, ANDed.
         flt = findings.FindingFilter(
             providers=_list(source),
             integration_ids=_list(integration_id),
@@ -177,7 +178,10 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
                     "kind": _strings(FINDING_KINDS),
                     "state": _strings(FINDING_STATES),
                     "severity": _strings(),
-                    "asset": {"type": "string", "description": "Part of the asset key; ANDed with query."},
+                    "asset": {
+                        "type": "string",
+                        "description": "Part of the asset key, identity keys or title; ANDed with query.",
+                    },
                     "query": {
                         "type": "string",
                         "description": "Part of the finding key, asset key or title; ANDed with asset.",

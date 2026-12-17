@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, true, update
+from sqlalchemy import Text, and_, cast, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.software_names import display_software
@@ -1111,7 +1111,9 @@ class FindingFilter:
     stable_assets_only: bool = False
     seen_since: datetime | None = None
     query: str = ""
-    #: #6017: part of the asset key, ANDed with ``query`` (an asset and a CVE name one device / CVE pair).
+    #: #6017: part of the asset's name, ANDed with ``query`` (an asset and a CVE name one device / CVE pair): the
+    #: asset key, the identity keys the source gave (a weak-quality Defender row keys its asset by a hash and names
+    #: the host there only) or, as a fallback, the title.
     asset: str = ""
     #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
     #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
@@ -1153,7 +1155,15 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     if flt.seen_since is not None:
         clauses.append(F.last_seen_at >= flt.seen_since)
     if flt.asset:
-        clauses.append(func.lower(F.asset_key).like(f"%{flt.asset.lower()[:100]}%"))
+        asset_like = f"%{flt.asset.lower()[:100]}%"
+        # #6017 (reopened): identity_keys is a JSON list; its text form holds every name the source gave the asset.
+        clauses.append(
+            or_(
+                func.lower(F.asset_key).like(asset_like),
+                func.lower(func.coalesce(cast(F.identity_keys, Text), "")).like(asset_like),
+                func.lower(func.coalesce(F.title, "")).like(asset_like),
+            )
+        )
     if flt.query:
         like = f"%{flt.query.lower()[:100]}%"
         clauses.append(
