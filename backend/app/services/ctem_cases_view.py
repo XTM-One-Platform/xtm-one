@@ -1829,6 +1829,8 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             "evidence": detail.get("evidence"),
             "rule_draft": detail.get("rule_draft") or before.get("rule_draft"),
             "rule_language": detail.get("rule_language") or before.get("rule_language"),
+            # #6052: the endpoint prevention control a no_response gap is fixed by, its Done read back.
+            "prevention_change": detail.get("prevention_change") or before.get("prevention_change"),
             "decision_item_id": detail.get("item_id") or before.get("decision_item_id"),
             "proposed_at": before.get("proposed_at") or at,
             "sightings": sightings,

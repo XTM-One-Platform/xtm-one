@@ -182,6 +182,86 @@ def merge_rule_changes(stored: object, change: dict[str, Any]) -> tuple[list[dic
     return [*kept, change][-_RULE_CHANGES_CAP:], True
 
 
+#: #6052: a no_response gap whose fix is an endpoint prevention control (not a response action on the
+#: rule that fired) is one production change on that control: the key of its one decision.
+PRODUCTION_CHANGE_CONTROL_PREFIX = "ctem:production-change:control:"
+#: The endpoint prevention controls the loop proposes itself under ctem.production_change (#6052), vendor
+#: neutral: the member holding the security platform maps each to its own object (an EDR custom indicator,
+#: a web or network block, an attack surface rule, a host firewall rule). The card reads the kind's words.
+PREVENTION_CONTROL_KINDS: tuple[str, ...] = ("indicator", "network_block", "attack_surface_rule", "firewall_rule")
+#: Most values one prevention change lists (domains, URLs, IPs, hashes, rule ids).
+_CONTROL_VALUES_CAP = 50
+
+
+def normalize_prevention_change(value: object) -> tuple[dict[str, Any] | None, str]:
+    """The structured prevention change of a no_response gap (#6052), or why it is refused. Pure.
+
+    ``kind`` is one of :data:`PREVENTION_CONTROL_KINDS`; ``values`` the indicator values or the rule
+    ids (at least one); ``action`` (default Block), ``scope``, ``expiration`` and ``rollback`` are
+    kept as written. Nothing given answers ``(None, "")``.
+    """
+    if value in (None, "", {}):
+        return None, ""
+    if not isinstance(value, dict):
+        return None, "prevention_change is an object {kind, values, action, scope, expiration, rollback}."
+    kind = str(value.get("kind") or "").strip().lower()
+    if kind not in PREVENTION_CONTROL_KINDS:
+        return None, f"prevention_change.kind is one of {', '.join(PREVENTION_CONTROL_KINDS)}."
+    raw = value.get("values")
+    listed = raw if isinstance(raw, list) else [raw]
+    values: list[str] = []
+    for item in listed:
+        text = " ".join(str(item or "").split())[:300]
+        if text and text not in values:
+            values.append(text)
+    if not values:
+        return None, "prevention_change.values lists the indicator values or rule ids it applies (one at least)."
+    change: dict[str, Any] = {"kind": kind, "values": values[:_CONTROL_VALUES_CAP]}
+    change["action"] = " ".join(str(value.get("action") or "Block").split())[:60]
+    for name, cap in (("scope", 200), ("expiration", 60), ("rollback", 300)):
+        text = " ".join(str(value.get(name) or "").split())[:cap]
+        if text:
+            change[name] = text
+    return change, ""
+
+
+def production_change_control_key(change: object) -> str:
+    """The decision key of one prevention change (#6052): its kind and a digest of its values, action and scope. Pure.
+
+    Two gaps, of any technique or case, needing the same control on the same values join one decision;
+    ``""`` for a change :func:`normalize_prevention_change` refuses.
+    """
+    import hashlib
+
+    found, _why = normalize_prevention_change(change)
+    if found is None:
+        return ""
+    basis = "|".join(
+        [
+            ",".join(sorted(v.lower() for v in found["values"])),
+            found["action"].lower(),
+            str(found.get("scope") or "").lower(),
+        ]
+    )
+    digest = hashlib.sha256(basis.encode()).hexdigest()[:16]
+    return f"{PRODUCTION_CHANGE_CONTROL_PREFIX}{found['kind'].replace('_', '-')}:{digest}"
+
+
+def control_change_texts(change: dict[str, Any], case_title: object) -> tuple[str, str]:
+    """(question, title) of the production change decision of one prevention control (#6052). Pure."""
+    from app.services.decision_ask import fit
+
+    what = str(change.get("kind") or "prevention control").replace("_", " ")
+    values = [v for v in (_words(v, 80) for v in change.get("values") or []) if v]
+    shown = ", ".join(values[:3]) + (f" and {len(values) - 3} more" if len(values) > 3 else "")
+    action = _words(change.get("action"), 40) or "Block"
+    on = f" on {shown}" if shown else ""
+    where = f" for case {case}" if (case := _words(case_title, 120)) and not shown else ""
+    question = fit(f"Apply the {what} ({action}){on}{where}?", 500)
+    title = fit(f"Production change: {what} ({action}){on}{where}", _DECISION_TITLE_CHARS)
+    return question, title
+
+
 #: Every case state, read from the model so a new state reaches the counts and the enum (#857).
 _STATES: tuple[str, ...] = CASE_STATES
 #: The ``signal_type`` values of ``list_ctem_cases`` (#4208): the REST list's, a trigger path or
@@ -650,6 +730,72 @@ def gap_ask(title: object, remediation: object, base: dict[str, Any]) -> dict[st
 
     context, full = _gap_ask_texts(title, remediation)
     return with_full_context({**base, "context": context}, full)
+
+
+def control_change_decision(
+    prevention: dict[str, Any], change: dict[str, Any], case_title: object, remediation: object
+) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    """(title, description, payload, ask) of the decision of one prevention control (#6052). Pure.
+
+    Shared by the tool (:func:`_file_control_change`) and the re-file of a folded change (#5611), so a
+    folded endpoint-control change comes back as this decision, never as a person's gap card.
+    """
+    rollback = prevention.get("rollback") or "remove the indicator or revert the policy"
+    options = [
+        {
+            "key": GAP_APPLY,
+            "label": "Apply the change",
+            "effect": (
+                "The prevention control is applied through its security platform, read back (it exists with its "
+                f"action and assignment), its rollback ({rollback}) noted, then the gap is re-tested."
+            )[:_MAX_EFFECT_CHARS],
+        }
+    ]
+    controls = [str(c) for c in change.get("missing") or []]
+    if controls:
+        options.append(
+            {
+                "key": GAP_ACCEPT_UNMET,
+                "label": "Accept as residual risk",
+                "effect": f"Accept the missing {' and '.join(controls)} as residual risk; recorded on the case, "
+                "no re-test.",
+            }
+        )
+    options.append(
+        {"key": "declined", "label": "Declined", "effect": "The control is not applied; the gap stays open."}
+    )
+    question, title = control_change_texts(prevention, case_title)
+    ask = {
+        "question": question,
+        "context": gap_ask_context(
+            case_title,
+            "Production change on one endpoint prevention control: the detection fired and no response "
+            "action on its rule applies. " + str(remediation or ""),
+        ),
+        "options": options,
+        "recommendation": GAP_APPLY,
+    }
+    payload: dict[str, Any] = {
+        "gate": PRODUCTION_CHANGE_GATE,
+        "prevention_change": prevention,
+        "root_cause": "no_response",
+        "ctem_case_id": change.get("case_id"),
+        "simulation_id": change.get("simulation_id"),
+        "asset_id": change.get("asset_id"),
+        "technique": change.get("technique"),
+        "inject_id": change.get("inject_id"),
+        "changes": [change],
+    }
+    body = [
+        f"Production change on an endpoint prevention control: {prevention['kind']}, action "
+        f"{prevention['action']}, values {', '.join(prevention['values'])}"
+        + (f", scope {prevention['scope']}" if prevention.get("scope") else "")
+        + (f", expiration {prevention['expiration']}" if prevention.get("expiration") else "")
+        + f". Rollback: {rollback}.",
+        f"CTEM case {change.get('case_id')}, gap {change.get('gap')}.",
+        str(remediation or "").strip(),
+    ]
+    return title, "\n\n".join(b for b in body if b), payload, ask
 
 
 #: What a case read answers on a failure that is not a pool timeout.
@@ -2921,6 +3067,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         response_action: str = "",
         control: str = "",
         control_scope: str = "",
+        prevention_change: dict[str, Any] | None = None,
     ) -> str:
         """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer.
 
@@ -2931,6 +3078,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk); a later ``propose`` whose every missing control is accepted files no decision item.
         #5530: a ``no_response`` gap naming the existing detection rule and the response action to
         add is a production change on that rule (:func:`_propose_rule_change`), never a person's fix.
+        #6052: a ``no_response`` gap with ``prevention_change`` (an endpoint prevention control: an EDR
+        indicator, a network block, an attack surface rule, a firewall block) is a production change on that
+        control (:func:`_propose_control_change`), one decision per control, never a person's fix.
         #5659: a ``matching_defect`` or ``broken_collector`` gap is the collector's miss, never a person's
         card: with ``evidence`` naming the alert the desk read from the security platform directly (and
         ``collector N/M``, the collector's score of the simulation) the inject is recorded detected with that
@@ -2949,6 +3099,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         controls, bad = _gap_controls(missing)
         if bad:
             return f"missing holds controls among {', '.join(view_of.GAP_CONTROLS)}; not {', '.join(bad)}."
+        prevention, refused_prevention = normalize_prevention_change(prevention_change)
+        if refused_prevention and action == "propose":
+            return f"{refused_prevention} Nothing was written."
+        if prevention is not None and action == "propose" and root_cause != "no_response":
+            return "prevention_change is the fix of a no_response gap only (the detection fired). Nothing was written."
         if action == "accept":
             return await _accept_controls(case_id, asset, str(technique or "").strip(), controls, evidence, by, until)
         if not inject or not asset:
@@ -3153,6 +3308,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if root_cause == "no_response" and rule and response:
                     item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
                     return await _propose_rule_change(db, case, gap_key, item_key, remediation, detail, rule, response)
+                if root_cause == "no_response" and prevention is not None:
+                    item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
+                    return await _propose_control_change(db, case, gap_key, item_key, remediation, detail, prevention)
                 # #3333: the case event is written first, then the decision item, then the commit,
                 # so a decision item never exists that its case does not record.
                 event = CtemCaseEventRow(
@@ -3428,6 +3586,155 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         item["joined"] = new
         return item
 
+    async def _propose_control_change(
+        db: AsyncSession,
+        case: Any,
+        gap_key: str,
+        item_key: str,
+        remediation: str,
+        detail: dict[str, Any],
+        prevention: dict[str, Any],
+    ) -> str:
+        """A ``no_response`` gap as one production change on an endpoint prevention control (#6052).
+
+        The detection fired and no response action on its rule applies; the fix is a prevention control
+        (an EDR indicator, a network block, an attack surface rule, a firewall block). It goes through the gate
+        ``ctem.production_change`` of the fleet that owns the case, as a rule change does (#5530): when the
+        gate does not wait nothing is filed and the answer says to apply it now; when it waits, one decision
+        per control (:func:`production_change_control_key`) lists every case and technique needing it.
+        """
+        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
+        from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_cases_view as view_of
+
+        control_key = production_change_control_key(prevention)
+        detail = {**detail, "prevention_change": prevention, "production_change_key": control_key}
+        change: dict[str, Any] = {
+            "case_id": str(case.id),
+            "case_title": str(case.title or "")[:200],
+            "gap": gap_key,
+            "gap_item_key": item_key,
+            "asset_id": detail.get("asset_id"),
+            "technique": detail.get("technique"),
+            "root_cause": "no_response",
+            "inject_id": detail.get("inject_id"),
+            "simulation_id": detail.get("simulation_id"),
+            "missing": list(detail.get("missing") or []),
+        }
+        event = CtemCaseEventRow(
+            case_id=case.id,
+            actor=agent_id,
+            kind=view_of.DETECTION_GAP_KIND,
+            at=datetime.now(UTC),
+            from_value=gap_key,
+            to_value="no_response",
+            reason=str(remediation or "").strip()[:1000] or None,
+            evidence=json.dumps(detail, ensure_ascii=False),
+        )
+        db.add(event)
+        await db.flush()
+        waits, by, _level = await _gate_state(db, case, PRODUCTION_CHANGE_GATE)
+        answer: dict[str, Any] = {
+            "case_id": str(case.id),
+            "gap": gap_key,
+            "decision_key": item_key,
+            "recorded": "detection_gap",
+            "gate": PRODUCTION_CHANGE_GATE,
+            "production_change_key": control_key,
+            "prevention_change": prevention,
+        }
+        if not waits:
+            case_loop.record_gate(
+                db,
+                case,
+                key=PRODUCTION_CHANGE_GATE,
+                outcome="passed_automatically",
+                by=by,
+                option=GAP_APPLY,
+                actor=agent_id,
+            )
+            await db.commit()
+            answer.update(
+                decision_item_id=None,
+                apply_now=True,
+                note="The gate does not wait: apply the prevention control now through the member holding its "
+                "platform, read it back (the indicator or policy exists, with its action and assignment), note "
+                "the rollback on the case and create the re-test item. No person card.",
+            )
+            return _dump(answer)
+        try:
+            filed = await _file_control_change(control_key, prevention, change, case, remediation)
+        except ValueError as exc:
+            logger.info("CTEM case detection gap: prevention change decision refused: %s", exc)
+            return (
+                f"Error: the prevention control's production change decision was refused ({exc}). Nothing was "
+                "changed; the same arguments fail again: fix them first."
+            )
+        item_id = str(filed.get("id") or "")
+        detail["item_id"] = item_id or None
+        event.evidence = json.dumps(detail, ensure_ascii=False)
+        await db.commit()
+        answer["decision_item_id"] = item_id
+        if filed.get("deduplicated"):
+            answer["deduplicated"] = True
+            answer["joined"] = bool(filed.get("joined"))
+        return _dump(answer)
+
+    async def _file_control_change(
+        control_key: str, prevention: dict[str, Any], change: dict[str, Any], case: Any, remediation: str
+    ) -> dict[str, Any]:
+        """The one ``ctem.production_change`` decision of a prevention control, created or joined (#6052).
+
+        ``ValueError`` when the item is refused as written. A control that already waits on its change
+        gets this gap reconciled into the decision's ``changes`` and a note, never a second card.
+        """
+        from app.services.company_managed_writes import agent_writer
+        from app.services.work_item import create_work_item, update_work_item
+
+        writer = agent_writer(is_company_managed=False, agent_id=agent_id)
+        decision_title, description, payload, ask = control_change_decision(prevention, change, case.title, remediation)
+        item = dict(
+            await create_work_item(
+                user_id=str(scope),
+                title=decision_title,
+                description=description,
+                owner_agent_id=agent_id,
+                created_by_agent_id=agent_id,
+                priority="high",
+                correlation_key=control_key,
+                payload=payload,
+                needs_human=True,
+                ask=ask,
+                dedupe=True,
+                dedupe_by="key",
+                writer=writer,
+            )
+            or {}
+        )
+        if not item.get("deduplicated"):
+            return item
+        stored = dict(item.get("payload") or {})
+        changes, new = merge_rule_changes(stored.get("changes"), change)
+        try:
+            await update_work_item(
+                str(item["id"]),
+                user_id=str(scope),
+                payload={**stored, "changes": changes},
+                note=f"{'Joined' if new else 'Seen again'}: case {change['case_id']}, gap {change['gap']}, "
+                f"simulation {change.get('simulation_id') or 'unknown'}.",
+                stamp_note=True,
+                writer=writer,
+            )
+        except Exception:
+            logger.warning("CTEM control change: decision %s not reconciled", item.get("id"), exc_info=True)
+        else:
+            if new:
+                from app.services.work_item_case_decision_fold import absorb_joined_case
+
+                await absorb_joined_case(item.get("id"), change.get("case_id"))
+        item["joined"] = new
+        return item
+
     def _incoherent_cause(root_cause: str, controls: list[str]) -> str:
         """Why the root cause contradicts the missing controls (#5025), empty when it does not.
 
@@ -3501,12 +3808,21 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.services.work_item_case_decision_fold import APPLIED_GAP_OUTCOMES
 
-        if str(gap.get("root_cause") or "") not in _RULE_READ_BACK_CAUSES:
+        control = gap.get("prevention_change") if isinstance(gap.get("prevention_change"), dict) else None
+        if str(gap.get("root_cause") or "") not in _RULE_READ_BACK_CAUSES and control is None:
             return ""
         if str(outcome or "").strip().lower() not in APPLIED_GAP_OUTCOMES:
             return ""
         if str(rule_id or "").strip() and str(evidence or "").strip():
             return ""
+        if control is not None:
+            # #6052: the prevention control is read back on its security platform before the re-test.
+            return (
+                f"Detection gap {gap.get('key')} (no_response) is fixed by a prevention control "
+                f"({control.get('kind')}): read it back on its security platform first and answer again with "
+                "rule_id (the indicator or policy id read back) and evidence (it exists with its action and "
+                "assignment). Nothing was written: the gap stays open and no re-test is filed."
+            )
         return (
             f"Detection gap {gap.get('key')} ({gap.get('root_cause')}) is fixed by a detection rule: read the new "
             "or changed rule back in the EDR first (list or get its custom detection rules) and answer again "
@@ -4672,7 +4988,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="record_ctem_case_detection_gap",
             description=(
                 "Case gap: propose, answer (done/declined/deferred), accept unmet; "
-                "no_response+rule_id: one change per rule."
+                "no_response+rule_id or +prevention_change: one change per rule or control."
             ),
             input_schema={
                 "type": "object",
@@ -4699,6 +5015,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "response_action": {"type": "string"},
                     "control": {"type": "string"},
                     "control_scope": {"type": "string"},
+                    "prevention_change": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": list(PREVENTION_CONTROL_KINDS)},
+                            "values": {"type": "array"},
+                        },
+                    },
                 },
                 "required": ["asset_id"],
             },
