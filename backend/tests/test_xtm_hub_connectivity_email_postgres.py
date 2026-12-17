@@ -212,6 +212,31 @@ async def test_a_day_without_a_successful_check_sends_one_email_to_the_administr
             assert await db.scalar(select(func.count()).select_from(Activity)) == 0
 
 
+@pytest.mark.parametrize("state", ["under_a_day", "already_claimed"])
+@pytest.mark.asyncio
+async def test_a_check_that_is_not_due_does_not_load_the_recipients(monkeypatch, mailbox, state):
+    async with _database() as sessions:
+        await _connected_for_hours(sessions, monkeypatch, hours=1 if state == "under_a_day" else 25)
+        _lost(monkeypatch)
+        if state == "already_claimed":
+            await registration.heartbeat()
+            assert len(mailbox.sent) == 1
+        loaded = []
+        real = connectivity.admin_recipients
+
+        async def counting(db):
+            loaded.append(1)
+            return await real(db)
+
+        monkeypatch.setattr(connectivity, "admin_recipients", counting)
+
+        await registration.heartbeat()
+        await _page_load_check(sessions)
+
+        assert loaded == []
+        assert len(mailbox.sent) == (1 if state == "already_claimed" else 0)
+
+
 @pytest.mark.asyncio
 async def test_the_heartbeat_and_the_page_load_check_at_once_send_once(monkeypatch, mailbox):
     async with _database() as sessions:

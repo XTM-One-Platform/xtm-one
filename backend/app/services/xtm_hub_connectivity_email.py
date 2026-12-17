@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape as html_escape
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -71,39 +71,40 @@ def email_wanted() -> bool:
     return settings.is_xtm_one and settings.xtm_hub_connectivity_email_enabled and is_email_configured()
 
 
-async def admin_recipients(db: AsyncSession) -> list[str]:
-    """The addresses the email goes to: the active administrators with an address.
+def _administrators() -> list:
+    """The conditions that make a user someone the email goes to: an active administrator with an address.
 
     The bootstrap admin (``ADMIN_EMAIL``) is the operator's service identity,
     not a person reading mail, and is always left out, as the model catalog
-    announcements do.
+    announcements do. One expression for ``admin_recipients()`` and ``claim()``,
+    so the people emailed and the people whose existence allows a claim cannot drift.
     """
-    rows = await db.execute(
-        select(User.email)
-        .where(
-            User.role == "admin",
-            User.is_active.is_(True),
-            User.email.contains("@"),
-            func.lower(User.email) != settings.admin_email.strip().lower(),
-        )
-        .order_by(User.created_at, User.id)
-    )
+    return [
+        User.role == "admin",
+        User.is_active.is_(True),
+        User.email.contains("@"),
+        func.lower(User.email) != settings.admin_email.strip().lower(),
+    ]
+
+
+async def admin_recipients(db: AsyncSession) -> list[str]:
+    """The addresses the email goes to (see ``_administrators()``)."""
+    rows = await db.execute(select(User.email).where(*_administrators()).order_by(User.created_at, User.id))
     return list(dict.fromkeys(email.strip() for email in rows.scalars() if email.strip()))
 
 
 async def claim(db: AsyncSession, generation: int, now: datetime) -> Notice | None:
     """Claim the notification of the registration at *generation*: ``None`` when it is not due or already claimed.
 
-    Due: the flag is armed and the last successful check (the registration
-    itself when there was none) is at least ``OUTAGE_DELAY`` old. One conditional
-    ``UPDATE ... RETURNING`` clears the flag, so of any number of concurrent
-    checks exactly one matches. The caller commits before it delivers. Nothing is
-    claimed when nobody could be emailed (no administrator address): the flag
-    stays armed.
+    Due: the flag is armed, the last successful check (the registration itself
+    when there was none) is at least ``OUTAGE_DELAY`` old, and there is an
+    administrator to email. One conditional ``UPDATE ... RETURNING`` clears the
+    flag, so of any number of concurrent checks exactly one matches. The
+    recipients are loaded only after a match: a check that is not due (flag
+    already cleared, outage under a day) costs the one ``UPDATE``. With no
+    administrator address nothing matches and the flag stays armed. The caller
+    commits before it delivers.
     """
-    recipients = await admin_recipients(db)
-    if not recipients:
-        return None
     last_success = func.coalesce(XtmHubRegistration.last_check_at, XtmHubRegistration.registered_at)
     row = (
         await db.execute(
@@ -113,12 +114,22 @@ async def claim(db: AsyncSession, generation: int, now: datetime) -> Notice | No
                 XtmHubRegistration.generation == generation,
                 XtmHubRegistration.xtm_hub_should_send_connectivity_email.is_(True),
                 last_success <= now - OUTAGE_DELAY,
+                exists().where(*_administrators()),
             )
             .values(xtm_hub_should_send_connectivity_email=False)
             .returning(last_success.label("last_success"), XtmHubRegistration.hub_url)
         )
     ).first()
     if row is None:
+        return None
+    recipients = await admin_recipients(db)
+    if not recipients:
+        # The last administrator went between the claim and the read: give the claim back.
+        await db.execute(
+            update(XtmHubRegistration)
+            .where(XtmHubRegistration.generation == generation)
+            .values(xtm_hub_should_send_connectivity_email=True)
+        )
         return None
     return Notice(generation, row.last_success, row.hub_url, tuple(recipients))
 
