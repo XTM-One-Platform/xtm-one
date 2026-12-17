@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -215,7 +216,8 @@ async def test_requeued_runs_are_left_out_before_the_read_limit() -> None:
     compiled = db.statements[0].compile(dialect=pg)
     where, _, tail = str(compiled).partition("ORDER BY")
     key_param = next(name for name, value in compiled.params.items() if value == lost_runs.REQUEUED_AS_KEY)
-    assert f"{key_param})s) IS NULL" in where or f"{key_param}) IS NULL" in where
+    # SQLAlchemy 2.1 renders the bound key as ``%(name)s::TEXT``; 2.0 had no cast.
+    assert re.search(rf"{key_param}\)s(::\w+)?\) IS NULL", where) or f"{key_param}) IS NULL" in where
     assert "LIMIT" in tail
 
 
