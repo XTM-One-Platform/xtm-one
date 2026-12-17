@@ -162,7 +162,9 @@ def _filed_ask() -> dict[str, Any]:
 def test_a_kept_ask_is_corrected_and_a_real_one_is_kept() -> None:
     payload = {"techniques": ["T1033"], "control": GAP_LABEL, "remediation": REMEDIATION}
     fixed = corrected_gap_ask(_filed_ask(), payload, "no_response")
-    assert fixed["recommendation"] == "accept_unmet" and "is in place" not in _done(fixed)
+    # #6099: no fix is drafted, so the kept ask offers no Done at all.
+    assert fixed["recommendation"] == "accept_unmet"
+    assert [o["key"] for o in fixed["options"]] == ["accept_unmet", "declined"]
     real = {**payload, "control": REAL_CONTROL}
     assert corrected_gap_ask(_filed_ask(), real, "no_response") == _filed_ask()
     assert corrected_gap_ask(_filed_ask(), payload, "no_rule") == _filed_ask()
@@ -189,4 +191,4 @@ def test_two_refiled_siblings_of_one_fix_both_get_the_corrected_recommendation()
         asks.append(fold._refiled_ask(entry, decision, "answered [A]"))
     for ask in asks:
         assert ask["recommendation"] == "accept_unmet"
-        assert "is in place" not in _done(ask)
+        assert all(o["key"] != "done" for o in ask["options"])

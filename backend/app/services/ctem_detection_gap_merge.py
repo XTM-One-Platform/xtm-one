@@ -235,8 +235,10 @@ def corrected_gap_ask(ask: dict[str, Any], payload: dict[str, Any] | None, root_
     """A gap card's kept ask, its Done effect and recommendation re-checked by the rule of #6054. Pure.
 
     A re-filed card (#5611, #5741) asks what it asked; a ``no_response`` card filed with no drafted
-    control (none, or the gap label) has its Done effect rebuilt without that control and never
-    recommends ``done``. Any other ask is returned unchanged.
+    control (none, or the gap label) never recommends ``done`` and offers no Done (#6099): no fix is
+    drafted, so no option may confirm one is made. When dropping Done would leave fewer than two
+    options, Done stays with an effect that says no response action is drafted. Any other ask is
+    returned unchanged.
     """
     data = dict(payload or {})
     if not undrafted_no_response(root_cause or data.get("root_cause"), data.get("control")):
@@ -245,14 +247,24 @@ def corrected_gap_ask(ask: dict[str, Any], payload: dict[str, Any] | None, root_
     keys = [str(o.get("key")) for o in options]
     if not keys:
         return ask
-    data["control"] = None
-    effect = gap_done_effect(data, data.get("remediation"))
-    fixed = [dict(o, effect=effect) if o.get("key") == "done" and o.get("effect") else o for o in options]
+    others = [o for o in options if o.get("key") != "done"]
+    if len(others) >= 2:
+        fixed = others
+    else:
+        fixed = [dict(o, effect=UNDRAFTED_DONE_EFFECT) if o.get("key") == "done" else o for o in options]
+    kept = [str(o.get("key")) for o in fixed]
     return {
         **ask,
         "options": fixed,
-        "recommendation": gap_recommendation(_NO_RESPONSE, None, ask.get("recommendation"), keys),
+        "recommendation": gap_recommendation(_NO_RESPONSE, None, ask.get("recommendation"), kept),
     }
+
+
+#: The Done effect of an undrafted ``no_response`` card that must keep Done to stay answerable (#6099).
+UNDRAFTED_DONE_EFFECT = (
+    "No response action is drafted for this gap: Done records it as handled outside the desk; "
+    "the desk then re-tests the gap."
+)
 
 
 def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") -> str:
