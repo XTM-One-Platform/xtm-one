@@ -146,7 +146,8 @@ async def test_b_refusal_then_revise_then_same_lesson_disposes_the_friction(monk
     agent, _, recorded, disposed = _patch(monkeypatch, skill)
     record = _tool(agent)
     refused = await record(title="Lesson", text="n" * 600)
-    assert refused.startswith("Refused: the skill would pass") and "Next step: record_learned_lesson(" in refused
+    assert refused.startswith("Refused: the skill would pass")
+    assert "Next step: call record_learned_lesson with title" in refused
     assert len(recorded) == 1
     again = await record(title="Lesson", text="n" * 300)
     assert again.startswith("Refused: consolidate first.") and "## Lesson" not in skill.content

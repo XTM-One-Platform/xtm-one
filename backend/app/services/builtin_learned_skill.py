@@ -129,9 +129,9 @@ def _next_step(sections: list[tuple[str, int]]) -> str:
         return ""
     title, chars = sections[0]
     return (
-        f". Next step: record_learned_lesson(title={title!r}, mode='revise', text=<that section merged "
-        f"and shortened well under {chars} characters>), then the same lesson again; a retry with only a "
-        "shorter lesson is refused until a revise or remove has made room"
+        f". Next step: call record_learned_lesson with title {title!r} and mode 'revise', its text being "
+        f"that section merged and shortened well under {chars} characters, then the same lesson "
+        "again; a retry with only a shorter lesson is refused until a revise or remove has made room"
     )
 
 
