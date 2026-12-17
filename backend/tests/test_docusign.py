@@ -648,17 +648,85 @@ async def test_listing_filters_by_status_and_date_newest_first():
 
 
 @pytest.mark.asyncio
-async def test_listing_reaches_the_envelopes_shared_with_the_user() -> None:
+async def test_user_filter_takes_the_documented_values_only() -> None:
     executor = _executor()
     with fake_api(_api) as sent:
-        result = await call(executor, "list_docusign_envelopes", status="completed", user_filter="Shared_With_Me")
-        bad = await call(executor, "list_docusign_envelopes", user_filter="everyone")
+        result = await call(executor, "list_docusign_envelopes", status="completed", user_filter="Sender")
+        old = await call(executor, "list_docusign_envelopes", user_filter="shared_with_me")
     assert "Envelope env-1 - NDA - status: completed" in result.content
-    assert bad.content == "Error: user_filter must be one of all, owned_by_me, sent_by_me, shared_with_me."
+    assert old.content == "Error: user_filter must be one of recipient, recipient_only, sender."
     listings = [r for r in sent if r.url.path.endswith("/envelopes")]
     assert len(listings) == 1
-    assert listings[0].url.params["user_filter"] == "shared_with_me"
+    assert listings[0].url.params["user_filter"] == "sender"
     assert listings[0].url.params["status"] == "completed"
+
+
+_COLLEAGUE = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def _api_with_users(request: httpx.Request) -> httpx.Response:
+    if str(request.url).split("?")[0] == f"{_BASE}/users":
+        email = request.url.params.get("email")
+        users = [{"userId": _COLLEAGUE, "email": email}] if email == "lea@example.com" else []
+        return httpx.Response(200, json={"users": users})
+    return _api(request)
+
+
+@pytest.mark.asyncio
+async def test_sent_by_a_user_id_lists_that_users_envelopes() -> None:
+    with fake_api(_api) as sent:
+        result = await call(_executor(), "list_docusign_envelopes", sent_by=_COLLEAGUE)
+    assert "Envelope env-1" in result.content
+    listing = next(r for r in sent if r.url.path.endswith("/envelopes"))
+    assert listing.url.params["user_id"] == _COLLEAGUE
+    assert "user_filter" not in listing.url.params
+
+
+@pytest.mark.asyncio
+async def test_sent_by_an_email_resolves_the_account_user() -> None:
+    executor = _executor()
+    with fake_api(_api_with_users) as sent:
+        result = await call(executor, "list_docusign_envelopes", sent_by="lea@example.com")
+        unknown = await call(executor, "list_docusign_envelopes", sent_by="nobody@example.com")
+        bad = await call(executor, "list_docusign_envelopes", sent_by="Lea")
+    assert "Envelope env-1" in result.content
+    assert unknown.content == "Error: no user of this DocuSign account has the email nobody@example.com."
+    assert bad.content == "Error: sent_by must be an account user id (GUID) or an email."
+    lookup = next(r for r in sent if r.url.path.endswith("/users"))
+    assert lookup.url.params["email"] == "lea@example.com"
+    listings = [r for r in sent if r.url.path.endswith("/envelopes")]
+    assert len(listings) == 1
+    assert listings[0].url.params["user_id"] == _COLLEAGUE
+
+
+@pytest.mark.asyncio
+async def test_folder_ids_scope_the_listing() -> None:
+    executor = _executor()
+    with fake_api(_api) as sent:
+        await call(executor, "list_docusign_envelopes", folder_ids=" sentitems , inbox ")
+        bad = await call(executor, "list_docusign_envelopes", folder_ids="a/b")
+    assert bad.content == "Error: folder_ids must be folder ids separated by commas."
+    listings = [r for r in sent if r.url.path.endswith("/envelopes")]
+    assert len(listings) == 1
+    assert listings[0].url.params["folder_ids"] == "sentitems,inbox"
+
+
+@pytest.mark.asyncio
+async def test_a_docusign_refusal_keeps_its_error_text() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if str(request.url).split("?")[0] == f"{_BASE}/envelopes":
+            return httpx.Response(
+                400,
+                json={
+                    "errorCode": "INVALID_REQUEST_PARAMETER",
+                    "message": "Invalid value for query string parameter 'user_id'",
+                },
+            )
+        return _api(request)
+
+    with fake_api(refuse):
+        result = await call(_executor(), "list_docusign_envelopes", sent_by=_COLLEAGUE)
+    assert "Invalid value for query string parameter 'user_id'" in result.content
 
 
 @pytest.mark.asyncio
