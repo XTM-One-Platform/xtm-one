@@ -211,7 +211,9 @@ def test_the_fact_kinds_are_written_by_the_loop() -> None:
         "issue_reopened",
         "retargeted",
         "merge",  # a fold brings members (#5636)
+        "applied_change",  # the outcome of an approved step (#6037)
     }
+    assert loop.RISK_FACT_KIND == "risk"  # a risk at a new scenario or stage (#6037)
     assert stall.REMEDIATION_KEY_PREFIX == "ctem:remediation:"
 
 

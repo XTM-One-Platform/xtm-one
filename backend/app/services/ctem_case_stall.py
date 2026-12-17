@@ -17,8 +17,9 @@ Rules here, no model call, run by the scheduled case sweep
   like any idle case, the backstop of ``ctem_case.retargeted`` (#3882).
 - A case waits on a person too when that person cancelled its remediation
   decision (``ctem:remediation:CASE_ID``) and nothing about the case changed
-  since (no validation result, signal, member, retarget or reopen, #4312): the
-  cancel holds, so the loop is not re-run to file it again.
+  since (no validation result, signal, member, retarget, fold, applied change,
+  risk record at a new scenario or stage, or reopen, #4312, #6037): the cancel
+  holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed and due on or before the case's ``sla_due_at``
   (any due time on a case with no SLA). A reminder due after the SLA defers the
@@ -488,10 +489,24 @@ def _unworked_since(case_id_text: ColumnElement[str], cutoff: datetime) -> Colum
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_loop import FACT_EVENT_KINDS
+    from app.services.ctem_case_loop import FACT_EVENT_KINDS, RISK_FACT_KIND
     from app.services.ctem_decision_executor import FLAG_KEY
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
+    # #6037: a risk record is a fact change at a scenario and stage the case had no earlier record for,
+    # the rule of ``ctem_case_loop.last_fact_change``.
+    earlier = aliased(CtemCaseEvent)
+    priced_before = (
+        exists()
+        .where(
+            earlier.case_id == CtemCaseEvent.case_id,
+            earlier.kind == RISK_FACT_KIND,
+            earlier.from_value == CtemCaseEvent.from_value,
+            earlier.to_value == CtemCaseEvent.to_value,
+            earlier.at < CtemCaseEvent.at,
+        )
+        .correlate(CtemCaseEvent)
+    )
     # Two levels deep: the case row and the decision row come from the enclosing queries.
     fact_since = (
         exists()
@@ -500,6 +515,7 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             CtemCaseEvent.at >= WorkItem.completed_at,
             or_(
                 CtemCaseEvent.kind.in_(FACT_EVENT_KINDS),
+                and_(CtemCaseEvent.kind == RISK_FACT_KIND, ~priced_before),
                 and_(
                     CtemCaseEvent.kind == "state",
                     CtemCaseEvent.from_value.in_(CLOSED_STATES),

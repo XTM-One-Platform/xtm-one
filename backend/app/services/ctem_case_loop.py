@@ -5299,8 +5299,10 @@ def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) 
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
 #: member reopened, a fix target moved, another case merged in (#5636: a fold brings its members, and
-#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one). A
-#: person's cancel or answer of a decision holds until one of them, or a reopen.
+#: ``merge_cases`` keeps the moved events' own times, so its ``merge`` event is the only new one), a
+#: change applied through a bound integration (#6037: the outcome of the step a person approved). A
+#: person's cancel or answer of a decision holds until one of them, a new risk record
+#: (:data:`RISK_FACT_KIND`), or a reopen.
 FACT_EVENT_KINDS: tuple[str, ...] = (
     "validation",
     "signal",
@@ -5308,15 +5310,30 @@ FACT_EVENT_KINDS: tuple[str, ...] = (
     "issue_reopened",
     "retargeted",
     "merge",
+    "applied_change",
 )
+#: A risk record is a fact change only at a scenario and stage the case had no record for (#6037): the
+#: scenario a preparatory answer asked to create and price, or the plan's or re-test's new stage. The same
+#: scenario recorded again at the same stage moves nothing, so a re-record never lifts a hold (#4312).
+RISK_FACT_KIND = "risk"
+
+
+def _event_order(event: CtemCaseEvent) -> datetime:
+    return rules.as_utc(event.at) or datetime.min.replace(tzinfo=UTC)
 
 
 def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
-    """When the case's facts last changed (#4312): its newest fact event or reopen, else None."""
+    """When the case's facts last changed (#4312): its newest fact event, new risk record or reopen, else None."""
     newest: datetime | None = None
-    for event in events:
+    priced: set[tuple[str | None, str | None]] = set()
+    for event in sorted(events, key=_event_order):
         reopen = event.kind == "state" and event.from_value in CLOSED_STATES and event.to_value in OPEN_STATES
-        if event.kind in FACT_EVENT_KINDS or reopen:
+        fact = event.kind in FACT_EVENT_KINDS or reopen
+        if event.kind == RISK_FACT_KIND:
+            pair = (event.from_value, event.to_value)
+            fact = pair not in priced
+            priced.add(pair)
+        if fact:
             at = rules.as_utc(event.at)
             if at is not None and (newest is None or at > newest):
                 newest = at
@@ -5330,7 +5347,8 @@ async def held_decision(
 
     ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
     again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
-    signal or member, another case merged in (#5636), or a reopen.
+    signal or member, another case merged in (#5636), a change applied or a risk recorded at a new
+    scenario or stage (#6037: the outcome of a preparatory or approved step), or a reopen.
 
     A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
