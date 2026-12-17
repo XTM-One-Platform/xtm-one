@@ -185,7 +185,11 @@ async function serveSources(page: Page, sound: Sound): Promise<Line[]> {
   return lines;
 }
 
-/** Every value written to a media element's playbackRate, in the editor and in the compositor frame. */
+/**
+ * Every value written to a media element's playbackRate, in the editor and in the compositor frame, while the element
+ * is seen or heard. The next scene's take pre-rolls muted in a hidden layer (#6077): its rate is neither seen nor heard,
+ * so it is not a pull of the transport speed (#3507) and is left out.
+ */
 async function recordRates(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
@@ -197,7 +201,13 @@ async function recordRates(page: Page): Promise<void> {
         return get.call(this);
       },
       set(value: number) {
+        const element = this as HTMLMediaElement;
+        const unseen = element.muted && typeof element.checkVisibility === 'function' && !element.checkVisibility();
         try {
+          if (unseen) {
+            set.call(this, value);
+            return;
+          }
           const top = window.top as unknown as { __e2eRates?: number[] };
           (top.__e2eRates ??= []).push(value);
         } catch {
