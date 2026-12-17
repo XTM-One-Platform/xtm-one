@@ -29,7 +29,11 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   intent the agent did not cover, within the card's option cap (#2683, #2749,
   the #2461 rule). A gate whose work item payload marks it a re-test of one existing atomic test
   (``validation_scope: "atomic"``, set by the loop) launches no scenario: it keeps the agent's
-  question, context, options and recommendation, and only gains the links (#4913).
+  question, context, options and recommendation, and only gains the links (#4913). A scoped gate (#6101:
+  ``validation_scope`` ``steps`` or ``build``, a non-empty ``planned_steps``, ``retest_ids`` or
+  ``approved_inject_ids`` on its payload, or a card whose options only build or prepare steps) keeps the
+  agent's question, options and recommendation too: it gains the links and the partial or not-playable line
+  in its context, never a stock launch, manual validation, cleanup or case-wide overlap lead.
 """
 
 from __future__ import annotations
@@ -53,6 +57,12 @@ SCENARIO_PROVIDER = "openaev"
 #: no scenario runs, so the scenario's playability never rewrites its card. Set by the loop, never read from wording.
 ATOMIC_SCOPE_KEY = "validation_scope"
 ATOMIC_SCOPE = "atomic"
+#: The values of that key declaring a scoped gate (#6101): ``steps`` re-tests named steps or injects, ``build``
+#: only builds or prepares steps. Its card keeps the agent's question, options and recommendation, gains the
+#: links and the partial or not-playable line in its context, never a stock launch, cleanup or overlap lead.
+SCOPED_SCOPES = frozenset({"steps", "build"})
+#: The payload lists that scope a gate to named steps or re-tests when non-empty (#6101).
+_SCOPING_LISTS = ("planned_steps", "retest_ids")
 #: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
 #: runs only those, enabling the approved ones built disabled for safety for that launch, and refuses any other.
 APPROVED_INJECTS_KEY = "approved_inject_ids"
@@ -2017,6 +2027,55 @@ def is_atomic_gate(payload: object) -> bool:
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
 
 
+def is_scoped_gate(payload: object) -> bool:
+    """Whether a gate's work item *payload* scopes it to named steps, re-tests or a build (pure, #6101).
+
+    A declared :data:`SCOPED_SCOPES` value, a non-empty ``planned_steps`` or ``retest_ids`` list, or a
+    non-empty ``approved_inject_ids`` (:func:`approved_inject_ids`). An atomic gate is not scoped here: it
+    keeps its own path (:func:`is_atomic_gate`, #4913).
+    """
+    if not isinstance(payload, Mapping):
+        return False
+    if str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() in SCOPED_SCOPES:
+        return True
+    for key in _SCOPING_LISTS:
+        value = payload.get(key)
+        if isinstance(value, list | tuple) and any(v for v in value if v not in (None, "")):
+            return True
+    return approved_inject_ids(payload) is not None
+
+
+#: An option that builds or prepares steps, read from its key and label (#6101).
+_PREPARES = re.compile(r"\b(?:build|builds|prepare|prepares|draft|drafts)\b", re.I)
+
+
+def builds_only(ask: Mapping[str, Any] | None) -> bool:
+    """Whether the agent's card builds or prepares steps and no option of it runs the scenario (pure, #6101).
+
+    The platform's own stock options never count, so a card an earlier pass completed is read as the agent
+    wrote it. Such a card launches nothing: a launch stays a separate decision, so no stock launch or
+    cleanup is ever added to it.
+    """
+    if not ask:
+        return False
+    stock_labels = {o["label"] for o in NOT_PLAYABLE_OPTIONS}
+    given = [
+        o
+        for o in (ask.get("options") or [])
+        if isinstance(o, Mapping) and str(o.get("label") or "") not in stock_labels and not _is_stock_launch(o)
+    ]
+    if not given or any(_runs(o) for o in given):
+        return False
+    return any(
+        _intent(o) == "complete" or _PREPARES.search(f"{_words(o.get('key'))} {_words(o.get('label'))}") for o in given
+    )
+
+
+def keeps_agent_card(ask: Mapping[str, Any] | None, payload: object) -> bool:
+    """Whether a validation gate is scoped (#6101): marked on its *payload*, or a build-only card (pure)."""
+    return is_scoped_gate(payload) or builds_only(ask)
+
+
 def approved_inject_ids(payload: object) -> list[str] | None:
     """The inject ids a validation gate's *payload* approved, in order, else ``None`` (pure, #5431).
 
@@ -2351,6 +2410,7 @@ def complete_ask(
     checks_ran: int = 0,
     version_check_failed: bool = False,
     atomic: bool = False,
+    scoped: bool = False,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
@@ -2359,6 +2419,8 @@ def complete_ask(
     the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
     when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
     the case (:func:`case_checks`, #4590). An *atomic* gate (:func:`is_atomic_gate`) gains the links only (#4913).
+    A *scoped* gate (:func:`keeps_agent_card`, #6101) keeps the agent's question, options and recommendation:
+    it gains the links and the partial or not-playable line in its context, never a stock option.
     """
     from app.services.decision_ask import full_context, lead_full_context
 
@@ -2381,6 +2443,8 @@ def complete_ask(
     if atomic:
         # #4913: a re-test of one atomic test runs no scenario; the agent's card describes the decision.
         return out
+    if scoped:
+        return _scoped_card(out, found, threat, checks_ran=checks_ran, package=package)
     if found is not None and is_partial(found):
         # #4817: at least one inject plays: the launch of the playable part is always kept, the card says
         # what will not be tested, and the completion is offered only while it can still add a payload.
@@ -2418,17 +2482,49 @@ def complete_ask(
     return out
 
 
+def _scoped_card(
+    out: dict[str, Any],
+    found: Mapping[str, Any] | None,
+    threat: str | None,
+    *,
+    checks_ran: int = 0,
+    package: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """*out* of a scoped gate with the scenario line first in its context, nothing else changed (pure, #6101).
+
+    A step re-test or a build step is no whole-threat decision: the agent's question, options and
+    recommendation stay as written; the partial or not-playable line says what the scenario misses.
+    """
+    from app.services.decision_ask import full_context, lead_full_context
+
+    if found is not None and is_partial(found):
+        head, lead = partial_line(found), PARTIAL_LEAD
+    elif found and found.get("techniques_total") is not None and not found.get("playable"):
+        named_package = bool(package and package.get("name") and package.get("name") == threat)
+        head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
+        lead = NOT_PLAYABLE_LEAD
+    else:
+        return out
+    rest = full_context(out)
+    if has_lead(rest, lead):
+        return out
+    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+
+
 #: The lead of a validation card whose case deployed two overlapping detection changes (#6043).
 OVERLAP_LEAD = "Overlap:"
 
 
-async def with_overlap_lead(db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None) -> Any:
+async def with_overlap_lead(
+    db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None, *, payload: object = None
+) -> Any:
     """*ask* of a validation gate led by the case's overlapping detection changes (#6043), else as given.
 
     Two deployed changes on one technique and scope are a duplicate to remove, never new coverage:
-    the card says so first, so nobody plans the newer one as a test of its own. Never raises.
+    the card says so first, so nobody plans the newer one as a test of its own. A scoped gate
+    (:func:`keeps_agent_card`, #6101) decides on named steps only and gets no case-wide lead. Never raises.
     """
-    if not ask:
+    if not ask or keeps_agent_card(ask, payload):
         return ask
     from app.services import ctem_control_measurement as measurement
 
@@ -2498,7 +2594,9 @@ async def complete_gate_ask(
     if found is None and package is None:
         return ask
     atomic = is_atomic_gate(payload)
-    if found is None and not atomic and package and package.get("coverage_id"):
+    # #6101: a step re-test or a build-only gate keeps the agent's card; only the links and the line are added.
+    scoped = not atomic and keeps_agent_card(ask, payload)
+    if found is None and not atomic and not scoped and package and package.get("coverage_id"):
         # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
         from app.services import ctem_coverage_watchdog as watchdog
 
@@ -2516,6 +2614,7 @@ async def complete_gate_ask(
         checks_ran=checks_ran,
         version_check_failed=version_check_failed,
         atomic=atomic,
+        scoped=scoped,
     )
     if atomic or not found or not found.get("scenario_id"):
         return out
