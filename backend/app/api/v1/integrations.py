@@ -126,6 +126,7 @@ from app.api.v1.schemas.integration import (
     ProviderTool,
     SetupGuide,
     SetupGuidePermission,
+    SignInHandoffRequest,
     UpdateIntegrationRequest,
     UserCredentialStatus,
     safe_link_url,
@@ -2352,11 +2353,28 @@ async def get_integration(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get a single integration (must be own, group-shared, company-managed, or admin)."""
+    """Get a single integration (must be own, group-shared, company-managed, or admin).
+
+    The designated signer of a pending sign-in handoff (#6106) who cannot see
+    it otherwise gets its sign-in view only: name, provider, status and the
+    handoff, ``can_authorize`` true and nothing else.
+    """
+    from app.services.integration_sign_in_handoff import describe as describe_handoff
+    from app.services.integration_sign_in_handoff import signer_handoff
+
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    try:
+        integration = await get_user_integration(
+            db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
+        )
+    except HTTPException as exc:
+        handoff = await signer_handoff(db, user.id, integration_id) if exc.status_code == 404 else None
+        if handoff is None:
+            raise
+        row = await db.get(Integration, handoff.integration_id)
+        if row is None:
+            raise
+        return _sign_in_only_response(row, await describe_handoff(db, row.id, user.id))
     owner_name = None
     if integration.user_id:
         owner_row = await db.execute(
@@ -2391,8 +2409,92 @@ async def get_integration(
         refusal = describe_refusal(await get_settings(db, integration.id))
         if refusal is not None:
             response.a2a_credential = {"last_refused_token_request": refusal}
+    if response.can_manage or user.is_admin:
+        response.sign_in_handoff = await describe_handoff(db, integration.id, user.id)
     await attach_vault_failures([response], Integration.__tablename__)
     return response
+
+
+def _sign_in_only_response(integration: Integration, handoff: dict | None) -> IntegrationResponse:
+    """What the designated signer of a sign-in handoff sees of an integration (#6106).
+
+    The name, provider, auth type and status, and Connect (``can_authorize``):
+    no configuration, scopes, sharing, owner, tools or bindings.
+    """
+    return IntegrationResponse(
+        id=str(integration.id),
+        provider=integration.provider,
+        auth_type=integration.auth_type,
+        status=integration.status,
+        name=integration.name,
+        can_manage=False,
+        can_authorize=True,
+        sign_in_handoff=handoff,
+        sign_in_only=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sign-in handoff (#6106)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/{integration_id}/sign-in-handoff")
+async def request_sign_in_handoff(
+    integration_id: str,
+    body: SignInHandoffRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Hand the integration's sign-in to one person: its owner or an administrator.
+
+    The person gets a sign-in-only access (Connect, nothing else) and a
+    notification; their successful sign-in removes it. A pending request is
+    replaced.
+    """
+    from app.services.integration_sign_in_handoff import HandoffRefusedError, request_handoff
+    from app.services.integration_sign_in_handoff import describe as describe_handoff
+    from app.services.share_principals import resolve_principals
+
+    integration = await get_user_integration(
+        db, user.id, integration_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin, lock=True
+    )
+    resolved = await resolve_principals(db, [body.user])
+    if resolved.unknown_users or not resolved.users:
+        raise HTTPException(status_code=404, detail="No account on this platform matches that person.")
+    signer = await db.get(User, uuid.UUID(resolved.users[0].id))
+    try:
+        await request_handoff(
+            db,
+            integration=integration,
+            actor=user,
+            signer=signer,
+            message=body.message,
+            expires_in_days=body.expires_in_days,
+        )
+    except HandoffRefusedError as exc:
+        raise HTTPException(status_code=403 if "owner" in str(exc) else 400, detail=str(exc)) from exc
+    await db.commit()
+    return {"sign_in_handoff": await describe_handoff(db, integration.id, user.id)}
+
+
+@router.delete("/{integration_id}/sign-in-handoff", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_sign_in_handoff(
+    integration_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Withdraw the integration's pending sign-in handoff: its owner or an administrator."""
+    from app.services.integration_sign_in_handoff import HandoffRefusedError, cancel_handoff
+
+    integration = await get_user_integration(
+        db, user.id, integration_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin, lock=True
+    )
+    try:
+        await cancel_handoff(db, integration=integration, actor=user)
+    except HandoffRefusedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -3215,6 +3317,23 @@ async def start_oauth(
     denied or failed consent leaves the drift visible.
     """
     from app.integrations.oauth import build_authorize_url_for_integration
+    from app.services.integration_sign_in_handoff import signer_handoff
+
+    # The designated signer of a pending sign-in handoff (#6106) signs the
+    # integration in as its holder; the handoff is their only access to it.
+    handoff = await signer_handoff(db, user.id, integration_id)
+    if handoff is not None:
+        integration = await db.get(Integration, handoff.integration_id)
+        if integration is None:
+            raise HTTPException(status_code=404, detail="Integration not found")
+        if not integration.client_id_enc:
+            raise HTTPException(status_code=400, detail="Integration has no OAuth client ID configured")
+        catalog = PROVIDER_CATALOG.get(integration.provider, {})
+        handoff_scopes = (
+            None if integration_owns_oauth_scopes(integration.provider) else catalog.get("scopes", "")
+        )
+        url = await build_authorize_url_for_integration(integration, str(user.id), scopes=handoff_scopes)
+        return {"authorize_url": url}
 
     user_group_ids = await get_user_group_ids(db, user.id)
     integration = await get_user_integration(
