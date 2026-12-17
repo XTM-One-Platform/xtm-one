@@ -213,21 +213,12 @@ async def test_runs_in_flight_are_read_by_the_item_id_of_their_payload_5416() ->
 def test_the_replay_is_scheduled_once_per_agent_for_consumer_triggers_only():
     session = SimpleNamespace(info={})
     db = SimpleNamespace(sync_session=session)
-    listened: list[str] = []
-    from sqlalchemy import event
-
-    original = event.listen
-    try:
-        event.listen = lambda target, name, fn: listened.append(name)  # type: ignore[assignment]
-        agent = uuid.uuid4()
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="schedule", agent_id=agent))
-        assert session.info == {}
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="platform_event", agent_id=agent))
-        consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="work_item", agent_id=agent))
-    finally:
-        event.listen = original  # type: ignore[assignment]
+    agent = uuid.uuid4()
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="schedule", agent_id=agent))
+    assert session.info == {}
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="platform_event", agent_id=agent))
+    consumers.schedule_replay_after_commit(db, SimpleNamespace(trigger_type="work_item", agent_id=agent))
     assert session.info[consumers._SESSION_KEY] == {agent}
-    assert listened == ["after_commit", "after_rollback"]
 
 
 # ── the fleet health finding ──────────────────────────────────────────────

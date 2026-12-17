@@ -9,6 +9,7 @@ the fleet health finding fires within minutes and its safe fix applies it.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -294,20 +295,79 @@ async def test_a_consumer_now_there_replays_the_answer_once_and_a_second_call_fi
 
 def test_the_session_replay_is_scheduled_once_per_agent() -> None:
     session = SimpleNamespace(info={})
-    from sqlalchemy import event
+    agent = uuid.uuid4()
+    consumers._replay_at_commit(session, agent)
+    consumers._replay_at_commit(session, agent)
+    assert session.info[consumers._SESSION_KEY] == {agent}
 
-    listened: list[str] = []
 
-    def _listen(_target: object, name: str, _fn: object) -> None:
-        listened.append(name)
+def _real_session() -> Any:
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(event, "listen", _listen)
+    session = Session(create_engine("sqlite://"))
+    session.execute(text("SELECT 1"))
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_real_commit_starts_the_replay_once_and_leaves_the_listeners_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A marked session commits without touching the listener deque it dispatches (merge queue of #5998)."""
+    from sqlalchemy import event, text
+    from sqlalchemy.orm import Session
+
+    replayed: list[uuid.UUID] = []
+
+    async def _replay(agent_id: uuid.UUID) -> None:
+        replayed.append(agent_id)
+
+    monkeypatch.setattr(consumers, "replay_unapplied_answers", _replay)
+    monkeypatch.setattr(consumers, "REPLAY_AT_COMMIT_ACTIVE", True)
+    seen: list[str] = []
+
+    def _later(_sess: object) -> None:
+        seen.append("later")
+
+    event.listen(Session, "after_commit", _later)
+    try:
+        session = _real_session()
         agent = uuid.uuid4()
         consumers._replay_at_commit(session, agent)
         consumers._replay_at_commit(session, agent)
-    assert session.info[consumers._SESSION_KEY] == {agent}
-    assert listened == ["after_commit", "after_rollback"]
+        session.commit()
+        await asyncio.sleep(0)
+        assert replayed == [agent] and consumers._SESSION_KEY not in session.info
+        assert seen == ["later"]
+        session.execute(text("SELECT 1"))
+        session.commit()
+        await asyncio.sleep(0)
+        assert replayed == [agent] and seen == ["later", "later"]
+        session.close()
+    finally:
+        event.remove(Session, "after_commit", _later)
+    assert event.contains(Session, "after_commit", consumers._replay_marked_agents)
+    assert event.contains(Session, "after_rollback", consumers._forget_marked_agents)
+
+
+@pytest.mark.asyncio
+async def test_a_rolled_back_session_replays_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    replayed: list[uuid.UUID] = []
+
+    async def _replay(agent_id: uuid.UUID) -> None:
+        replayed.append(agent_id)
+
+    monkeypatch.setattr(consumers, "replay_unapplied_answers", _replay)
+    monkeypatch.setattr(consumers, "REPLAY_AT_COMMIT_ACTIVE", True)
+    session = _real_session()
+    consumers._replay_at_commit(session, uuid.uuid4())
+    session.rollback()
+    assert consumers._SESSION_KEY not in session.info
+    session.commit()
+    await asyncio.sleep(0)
+    assert replayed == []
+    session.close()
 
 
 # ── the run payload names the item ────────────────────────────────────────

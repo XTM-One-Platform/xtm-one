@@ -339,6 +339,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import ctem_copy_simulation
 
     monkeypatch.setattr(ctem_copy_simulation, "CASE_GUARD_ACTIVE", False)
+    # The answer replay a committed consumer write starts (#5996) reads the platform's engine:
+    # off unless the test of the replay turns it on.
+    from app.services import work_item_answer_consumers
+
+    monkeypatch.setattr(work_item_answer_consumers, "REPLAY_AT_COMMIT_ACTIVE", False)
     yield
 
 

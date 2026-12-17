@@ -537,6 +537,10 @@ async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:
 
 _replay_tasks: set[asyncio.Task] = set()
 
+# The replay a commit starts (#5996) runs on the platform's engine; the test suite turns it off
+# (tests/conftest.py) unless the test of the replay turns it on, as for the other background paths.
+REPLAY_AT_COMMIT_ACTIVE = True
+
 
 def schedule_replay_after_commit(db: Any, assignment: Any) -> None:
     """Replay the unapplied answers of *assignment*'s agent once the caller's commit lands.
@@ -603,43 +607,57 @@ def on_consumer_write(target: Any, *, inserted: bool) -> None:
 
 
 def _replay_at_commit(session: Any, agent_id: uuid.UUID) -> None:
-    """Apply *agent_id*'s pending answers once *session*'s root transaction commits (one per agent)."""
-    from sqlalchemy import event
+    """Apply *agent_id*'s pending answers once *session*'s root transaction commits (one per agent).
 
+    Only marks the session: the two permanent ``Session`` listeners below read
+    the mark. Nothing is listened or removed per session, so no listener deque
+    is ever changed while SQLAlchemy dispatches it.
+    """
     pending: set[uuid.UUID] | None = session.info.get(_SESSION_KEY)
     if pending is None:
         pending = set()
         session.info[_SESSION_KEY] = pending
-
-        def _after_commit(sess: Any) -> None:
-            try:
-                if sess.in_nested_transaction():
-                    return
-                agents = list(sess.info.pop(_SESSION_KEY, None) or ())
-                event.remove(sess, "after_commit", _after_commit)
-                event.remove(sess, "after_rollback", _after_rollback)
-                try:
-                    loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    logger.debug("Answer replay committed outside an event loop: left to the health sweep")
-                    return
-                for aid in agents:
-                    task = loop.create_task(replay_unapplied_answers(aid))
-                    _replay_tasks.add(task)
-                    task.add_done_callback(_replay_tasks.discard)
-            except Exception:  # pragma: no cover - never fail a commit
-                logger.debug("Unapplied answer replay not scheduled", exc_info=True)
-
-        def _after_rollback(sess: Any) -> None:
-            try:
-                if sess.in_nested_transaction():
-                    return
-                sess.info.pop(_SESSION_KEY, None)
-                event.remove(sess, "after_commit", _after_commit)
-                event.remove(sess, "after_rollback", _after_rollback)
-            except Exception:  # pragma: no cover
-                logger.debug("Unapplied answer replay not cleared", exc_info=True)
-
-        event.listen(session, "after_commit", _after_commit)
-        event.listen(session, "after_rollback", _after_rollback)
     pending.add(agent_id)
+
+
+def _replay_marked_agents(sess: Any) -> None:
+    """``after_commit`` of every session: start the replays its writes scheduled. Never raises."""
+    try:
+        if _SESSION_KEY not in sess.info or sess.in_nested_transaction():
+            return
+        agents = list(sess.info.pop(_SESSION_KEY, None) or ())
+        if not agents or not REPLAY_AT_COMMIT_ACTIVE:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.debug("Answer replay committed outside an event loop: left to the health sweep")
+            return
+        for aid in agents:
+            task = loop.create_task(replay_unapplied_answers(aid))
+            _replay_tasks.add(task)
+            task.add_done_callback(_replay_tasks.discard)
+    except Exception:  # pragma: no cover - never fail a commit
+        logger.debug("Unapplied answer replay not scheduled", exc_info=True)
+
+
+def _forget_marked_agents(sess: Any) -> None:
+    """``after_rollback`` of every session: a rolled back write replays nothing. Never raises."""
+    try:
+        if _SESSION_KEY in sess.info and not sess.in_nested_transaction():
+            sess.info.pop(_SESSION_KEY, None)
+    except Exception:  # pragma: no cover
+        logger.debug("Unapplied answer replay not cleared", exc_info=True)
+
+
+def _listen_once_per_process() -> None:
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    if not event.contains(Session, "after_commit", _replay_marked_agents):
+        event.listen(Session, "after_commit", _replay_marked_agents)
+    if not event.contains(Session, "after_rollback", _forget_marked_agents):
+        event.listen(Session, "after_rollback", _forget_marked_agents)
+
+
+_listen_once_per_process()
