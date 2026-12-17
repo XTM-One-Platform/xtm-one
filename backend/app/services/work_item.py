@@ -6234,6 +6234,9 @@ async def answer_work_item(
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
+        # What the card showed when the person answered: a draft validation applies only that (#6073).
+        if ask.get("context"):
+            answer["context"] = ask["context"]
         # The options the person chose from: a re-park with the same ask is told apart from a new question (#5673).
         option_keys = _ask_option_keys(ask)
         if option_keys:
