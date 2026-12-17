@@ -90,6 +90,7 @@ from app.llm.provider_access import (
     ProviderNotUsableError,
     ProviderRouting,
     bind_acting_user,
+    canonical_id,
     ensure_not_excluded,
     is_restricted,
     models_pinned,
@@ -1960,7 +1961,7 @@ async def get_llm_for_user(
     if not provider_override:
         provider_override = None
     if isinstance(user_id, uuid.UUID):
-        user_id = str(user_id)
+        user_id = canonical_id(user_id)
 
     # The AI work of this context is for *user_id*: the calls made later on it
     # with no user of their own (compaction, memory, embeddings) resolve for
