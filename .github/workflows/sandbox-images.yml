@@ -59,6 +59,7 @@ jobs:
       - uses: actions/checkout@v6
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - id: changed
@@ -89,6 +90,8 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - id: set-matrix
         # Excludes any entry marked ci_skip (currently sandbox-python-data —
@@ -106,6 +109,8 @@ jobs:
         include: ${{ fromJson(needs.sandbox-image-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # No layer cache: a tag's layers run to a gigabyte, the six tags filled
       # most of the repository's 10 GB cache quota and evicted the E2E image's
@@ -381,6 +386,8 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Build image
         working-directory: backend/sandbox
@@ -467,6 +474,8 @@ jobs:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # No layer cache: the image is the backend's or the frontend's whole
       # lock, and the run must test what a fresh build produces.
@@ -624,6 +633,8 @@ jobs:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Build image
         # Built cold: a mirror error gets two more attempts, as the images' builds above.
@@ -738,6 +749,8 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Assert every FROM line is digest-pinned
         working-directory: backend/sandbox
