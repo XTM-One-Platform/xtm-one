@@ -2221,7 +2221,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a case merged in, a
-                    # reopen). A fold that brings members is a fact change (#5636): the re-file it asks passes.
+                    # reopen). A fold that brings members is a fact change (#5636): the re-file it asks passes;
+                    # so is the outcome of a preparatory or approved step: a change applied, or a risk recorded
+                    # at a new scenario or stage (#6037).
                     held = await case_loop.held_decision(
                         db,
                         case,
@@ -2232,7 +2234,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         return (
                             f"Refused: the remediation decision of case {case.id} was {held[0]} on "
                             f"{held[1].isoformat()} and nothing about the case changed since (no new validation "
-                            "result, signal or member, no case merged in, no reopen): a person's cancel or answer "
+                            "result, signal or member, no case merged in, no change applied, no risk recorded at a "
+                            "new scenario or stage, no reopen): a person's cancel or answer "
                             "holds. Write a note on the case instead; file it again only once its facts change. "
                             "Nothing was changed."
                         )
