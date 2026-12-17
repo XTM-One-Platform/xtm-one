@@ -3585,6 +3585,7 @@
   "Last purge result:": "Last purge result:",
   "Last refreshed {time}": "Last refreshed {time}",
   "Last run {time}": "Last run {time}",
+  "Last successful check": "Last successful check",
   "Last successful run: {time}.": "Last successful run: {time}.",
   "Last sync: {time}": "Last sync: {time}",
   "Last synced {timeAgo}": "Last synced {timeAgo}",

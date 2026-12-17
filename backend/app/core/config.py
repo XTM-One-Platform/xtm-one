@@ -444,6 +444,15 @@ class Settings(BaseSettings):
     # called: the Hub then reads unreachable.
     xtm_hub_api_url: str = ""
 
+    # The connectivity-loss email (XTM One mode only): when the registration has
+    # had no successful check for 24 hours, the administrators get one email, in
+    # BCC, when SMTP is configured, like OpenCTI's
+    # ``xtm:xtmhub_connectivity_email_enabled``. Opt-out: a deployment that loses
+    # its Hub registration on purpose (a demo instance reset daily) sets it to
+    # false. It disables the email only: the hourly check, the stored status and
+    # the one-shot flag are unaffected. Copilot mode never reads it.
+    xtm_hub_connectivity_email_enabled: bool = True
+
     # --- Telemetry tags ---
     # Optional comma-separated freeform tags (e.g. "saas,eu-west") attached to
     # the anonymous usage telemetry as the ``filigran.telemetry.tags`` OTLP

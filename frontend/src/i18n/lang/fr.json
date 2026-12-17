@@ -3581,6 +3581,7 @@
   "Last purge result:": "Résultat de la dernière purge :",
   "Last refreshed {time}": "Dernière actualisation {time}",
   "Last run {time}": "Dernière exécution {time}",
+  "Last successful check": "Dernière vérification réussie",
   "Last successful run: {time}.": "Dernière exécution réussie : {time}.",
   "Last sync: {time}": "Dernière synchronisation : {time}",
   "Last synced {timeAgo}": "Dernière synchronisation {timeAgo}",
