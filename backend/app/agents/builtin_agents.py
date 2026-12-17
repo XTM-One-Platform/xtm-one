@@ -3391,6 +3391,10 @@ CTEM_RETEST_HEALTHCHECK_RULE = (
     "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
     "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
     "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
+    "While the security system collector check is in ERROR and OpenAEV scoring gives the verdict, never "
+    "write that a run will be scored or shows whether the EDR blocks or alerts: offer and recommend an "
+    "option that checks or repairs the collector first, and set verdict_source only when the verdict is "
+    "truly read elsewhere. "
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
