@@ -151,6 +151,8 @@ _ASK_CONTEXT_CHARS = 800
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: #6052: the one production change decision of an endpoint prevention control; it names no case either.
 CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: #6100: the kind of a rule change entry filed for a defect found on that rule (``ctem_cases.RULE_DEFECT``).
+RULE_DEFECT_KIND = "rule_defect"
 #: The production change decisions that serve the cases their ``payload.changes`` list.
 SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
@@ -623,7 +625,12 @@ def decides_card(decision_payload: object, card_payload: object) -> bool:
     drafting a change on another technique stays its own card. A card naming no technique, or a
     decision naming none (the case's remediation or validation decision), folds as before (#5558);
     its drafted change is re-filed when the decision ends without deciding it.
+    A rule's production change filed for a defect found on that rule (#6100, every change of kind
+    ``rule_defect``) decides the rule alone: no card of the case folds into it.
     """
+    changes = _changes(decision_payload)
+    if changes and all(_lower(c.get("kind")) == RULE_DEFECT_KIND for c in changes):
+        return False
     technique = _lower(card_payload.get("technique")) if isinstance(card_payload, Mapping) else ""
     if not technique:
         return True
