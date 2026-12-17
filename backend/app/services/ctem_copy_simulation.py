@@ -148,6 +148,14 @@ async def filed_activations(case_id: str) -> dict[str, bool] | None:
     return filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
 
 
+async def safety_fingerprints(case_id: str) -> dict[str, dict[str, Any]] | None:
+    """#6026: the payload each inject disabled for safety carried when the newest validation gate of *case_id*
+    was filed, ``{inject id: {contract, content, reason}}``. Never raises."""
+    from app.services.ctem_validation_scenario import safety_fingerprints_of
+
+    return safety_fingerprints_of(await _newest_gate_payload(case_id, "Safety fingerprints (#6026)"))
+
+
 async def approved_injects(case_id: str) -> list[str] | None:
     """#5431: the inject ids the newest validation gate of *case_id* approved, else ``None``. Never raises.
 
