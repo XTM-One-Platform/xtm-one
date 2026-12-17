@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "5966"
+UPGRADE_REPAIR_VERSION = "5967"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -564,7 +564,9 @@ async def apply_answer(
         .all()
     )
     wrote = False
-    if unpaired_waited(events, gate) is not None:
+    # #5966: an accept a person applies is always on the gate's history, a card filed without a waited event
+    # included, so the case's trace (and the #5939 reason repair) names who accepted and with which option.
+    if unpaired_waited(events, gate) is not None or (accepting and accepted_until is not None):
         # The answer pairs the wait (#4655): waiting_on stops naming a gate nobody owes.
         try:
             case_loop.record_gate(
@@ -668,18 +670,22 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     handed_back = 0
     reasons_corrected = 0
     cases_seen = 0
-    case_ids = [
-        row
-        for row in (
-            await db.execute(
-                select(CtemCaseEvent.case_id)
-                .where(CtemCaseEvent.kind == "gate", CtemCaseEvent.to_value == "waited")
-                .distinct()
+    # #5966: an accepted case is read even when no gate of it ever waited (an accept card filed with no waited
+    # event), so its reason can be corrected (:func:`_correct_accepted_reason`). One read, ids deduplicated.
+    case_ids = list(
+        dict.fromkeys(
+            row
+            for row in (
+                await db.execute(
+                    select(CtemCaseEvent.case_id)
+                    .where(CtemCaseEvent.kind == "gate", CtemCaseEvent.to_value == "waited")
+                    .union(select(CtemCase.id).where(CtemCase.state == "accepted_risk"))
+                )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    ]
+    )
     for start in range(0, len(case_ids), CASE_READ_BATCH):
         chunk = case_ids[start : start + CASE_READ_BATCH]
         cases = {c.id: c for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(chunk)))).scalars()}
@@ -695,9 +701,13 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
         by_case: dict[uuid.UUID, list[Any]] = {}
         for row in rows:
             by_case.setdefault(row.case_id, []).append(row)
-        for cid, events in by_case.items():
+        for cid in chunk:
             case = cases.get(cid)
+            events = by_case.get(cid, [])
             if case is None or getattr(case, "demo", False):
+                continue
+            if not events and case.state != "accepted_risk":
+                # #5966: only an accepted case is read without gate events, for its reason alone.
                 continue
             cases_seen += 1
             for event in events:
@@ -1017,11 +1027,15 @@ async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: lis
         for e in gate_events
         if getattr(e, "from_value", None) == ACCEPT_RISK_GATE and getattr(e, "to_value", None) == _ANSWERED
     ]
-    if not answers:
-        return False
-    newest = max(answers, key=lambda e: _utc(getattr(e, "at", None)))
-    option = str(getattr(newest, "evidence", None) or "")
-    if not option or _person_id(getattr(newest, "reason", None)) is None:
+    if answers:
+        newest = max(answers, key=lambda e: _utc(getattr(e, "at", None)))
+        option = str(getattr(newest, "evidence", None) or "")
+        person = getattr(newest, "reason", None)
+    else:
+        # #5966: an accept card answered with no waited event left no answered gate event: the answered
+        # decision of the accept gate names the option and the person instead.
+        option, person = await _answered_accept_decision(db, str(case.id))
+    if not option or _person_id(person) is None:
         return False
     ask, chosen = _card_option(await _decision_asks(db, waited_item_keys(ACCEPT_RISK_GATE, str(case.id))), option)
     if chosen is None:
@@ -1041,6 +1055,36 @@ async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: lis
         )
     )
     return True
+
+
+async def _answered_accept_decision(db: AsyncSession, case_id: str) -> tuple[str, str]:
+    """#5966: the option and the person of the newest answered :data:`ACCEPT_RISK_GATE` decision of the case.
+
+    Read from the ``decisions`` row of the gate's items (``Decision.answer`` option, ``Decision.answered_by``);
+    ``("", "")`` when no decision of the gate was answered.
+    """
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+    from app.services.ctem_gate_order import waited_item_keys
+
+    keys = list(waited_item_keys(ACCEPT_RISK_GATE, case_id) or ())
+    if not keys:
+        return "", ""
+    rows = (
+        await db.execute(
+            select(Decision.answer, Decision.answered_by)
+            .select_from(Decision)
+            .join(WorkItem, and_(Decision.source_type == "work_item", Decision.source_id == WorkItem.id))
+            .where(WorkItem.correlation_key.in_(keys), Decision.status == _ANSWERED)
+            .order_by(Decision.answered_at.desc().nulls_last(), Decision.created_at.desc())
+            .limit(1)
+        )
+    ).all()
+    if not rows:
+        return "", ""
+    answer, by = rows[0]
+    option = str((answer or {}).get("option") or "") if isinstance(answer, dict) else ""
+    return option, str(by) if by else ""
 
 
 async def _end_withdrawn(db: AsyncSession, case: Any, waited: Any, *, now: datetime) -> bool:
