@@ -1612,6 +1612,9 @@ async def _prepare_rows(
     # #5988: the lookup retry (*row_seconds*) takes the threat and fix reads of the head rows its window can
     # prepare (:func:`prefetch_row_bound`), never of its whole chunk: the resolves of 25 rows queued on the
     # CPU lane outlived the window, the prefetch answered nothing, and the decisions waited behind them.
+    # #6010 reopen: the bound counts the resolves only (the reads of the head run concurrently, overlapped), so
+    # the rows a 4-6 s read would have left to the one-by-one loop below are read together here; the loop stays
+    # sequential because it shares the pass's session (#1953), and reads the head's answers from the cache.
     head = rows if row_seconds is None else rows[: prefetch_row_bound(len(rows), deadline)]
     if stats is not None and row_seconds is not None:
         stats["rows_bulk"] = round(stats.get("rows_bulk", 0.0) + len(head), 3)
@@ -1707,6 +1710,9 @@ def prefetch_row_bound(rows: int, deadline: float | None) -> int:
     :data:`BULK_READ_SHARE` of the seconds left, times the :data:`CPU_LANE_SIZE` resolves run at once, over
     the measured cost per row (:data:`PREFETCH_ROW_SECONDS` before any measure, and never below it); at least
     one row, so the rows behind the bound are still prepared one by one within their row limit.
+
+    #6010 reopen: the cost per row is the resolves' (CPU) seconds only (:func:`_measure_prefetch` takes the
+    concurrent read seconds off), so a 4-5 s read of one row no longer bounds the prefetch to that one row.
     """
     if deadline is None or rows <= 0:
         return max(0, rows)
@@ -1716,7 +1722,7 @@ def prefetch_row_bound(rows: int, deadline: float | None) -> int:
     return max(1, min(rows, int(window * CPU_LANE_SIZE / cost)))
 
 
-def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
+def _measure_prefetch(rows: int, seconds: float, *, cut: bool, io_seconds: float = 0.0) -> None:
     """#5988: fold one bounded bulk prefetch of *rows* rows that took *seconds* into the cost per row.
 
     A prefetch its deadline *cut* doubles the cost known (its own figure says nothing of the rows not reached);
@@ -1731,14 +1737,21 @@ def _measure_prefetch(rows: int, seconds: float, *, cut: bool) -> None:
     ratcheted at 1 row. A cut of a 1-row prefetch says nothing of the cost per row (the bound never goes under
     one row): it keeps the cost known instead of doubling it, so an answered prefetch brings it back down
     toward :data:`PREFETCH_ROW_SECONDS`.
+
+    #6010 reopen: *io_seconds* are the seconds the prefetch waited on its OpenCTI reads (concurrent, one round per
+    kind, the credential lookup included): they are taken off instead of the fixed round trip, so a 4-6 s read
+    is never charged to the rows as CPU. A prefetch cut while most of its seconds went to its reads says nothing
+    of the resolves either: it keeps the cost known.
     """
     if rows <= 0:
         return
     known = _prefetch_row_cost[0] or PREFETCH_ROW_SECONDS
     lanes = min(CPU_LANE_SIZE, rows)
-    own = max(0.0, seconds - PREFETCH_ROUND_TRIP_SECONDS) * lanes / rows
+    io_seconds = max(0.0, io_seconds)
+    own = max(0.0, seconds - max(PREFETCH_ROUND_TRIP_SECONDS, io_seconds)) * lanes / rows
     if cut:
-        measured = known if rows == 1 else max(known * 2, own)
+        read_bound = io_seconds * 2 >= seconds
+        measured = known if rows == 1 or read_bound else max(known * 2, own)
     else:
         measured = own if _prefetch_row_cost[0] is None else (max(PREFETCH_ROW_SECONDS, own) + known) / 2
     _prefetch_row_cost[0] = min(60.0, max(PREFETCH_ROW_SECONDS, measured))
@@ -1828,8 +1841,9 @@ async def _prefetch_cves_bulk(
             bound = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
             if backoff:
                 # #6010: the lookup retry's bulk read is capped in seconds too, so a read that times out never
-                # takes half of a window the selection already shortened.
-                bound = min(bound, time.monotonic() + BULK_READ_SECONDS_MAX)
+                # takes half of a window the selection already shortened; #6010 reopen: the cap follows the
+                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor.
+                bound = min(bound, time.monotonic() + bulk_read_cap())
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
@@ -1863,14 +1877,45 @@ async def _prefetch_cves_bulk(
         logger.warning("CTEM scope gate: bulk CVE prefetch not taken", exc_info=True)
         return 0
     finally:
-        _add("bulk_elapsed", time.monotonic() - started)
+        elapsed = time.monotonic() - started
+        _add("bulk_elapsed", elapsed)
         if backoff and read:
             timed_out = stats.get("bulk_timeouts", 0.0) > timeouts
-            _note_bulk_read(timed_out=timed_out and stats.get("bulk_cves_answered", 0.0) <= answered)
+            got = stats.get("bulk_cves_answered", 0.0) > answered
+            _note_bulk_read(timed_out=timed_out and not got)
+            if got and not timed_out:
+                _note_bulk_answered(elapsed)
+            stats["bulk_cap"] = round(bulk_read_cap(), 3)
 
 
-#: #6010: the most seconds the lookup retry's bulk CVE read takes (it answered in 0.8-3.3 s on a production platform).
-BULK_READ_SECONDS_MAX = 3.0
+#: #6010 reopen: the fewest seconds the lookup retry's bulk CVE read is given: answered reads took 3.0-4.5 s on a
+#: production platform, and a 3 s cap timed every one of them out with 0 of 25 CVEs answered.
+BULK_READ_SECONDS_FLOOR = 5.0
+#: #6010 reopen: the most seconds it is given, whatever the answered reads measured.
+BULK_READ_SECONDS_CEIL = 8.0
+#: #6010 reopen: the margin over the slowest recent answered read the cap keeps.
+BULK_READ_MARGIN = 1.5
+#: #6010 reopen: the seconds the last answered bulk CVE reads of this process took (newest last, a few kept).
+_bulk_read_answered: list[float] = []
+BULK_READ_ANSWERED_KEPT = 5
+
+
+def bulk_read_cap() -> float:
+    """#6010 reopen: the seconds the lookup retry's bulk CVE read may take.
+
+    :data:`BULK_READ_MARGIN` times the slowest of the last answered reads of this process, never under
+    :data:`BULK_READ_SECONDS_FLOOR` and never over :data:`BULK_READ_SECONDS_CEIL`.
+    """
+    slowest = max(_bulk_read_answered, default=0.0)
+    return min(BULK_READ_SECONDS_CEIL, max(BULK_READ_SECONDS_FLOOR, slowest * BULK_READ_MARGIN))
+
+
+def _note_bulk_answered(seconds: float) -> None:
+    """#6010 reopen: keep the seconds one answered bulk CVE read took, for :func:`bulk_read_cap`."""
+    _bulk_read_answered.append(max(0.0, float(seconds)))
+    del _bulk_read_answered[:-BULK_READ_ANSWERED_KEPT]
+
+
 #: #6010: the most lookup retry runs in a row a timing-out bulk CVE read is skipped for before it is tried again.
 BULK_SKIP_RUNS_MAX = 4
 #: #6010: the bulk CVE read's timeouts in a row in this process, the runs still to skip before the next try,
@@ -1938,17 +1983,28 @@ async def _prefetch_rows_bulk(
 
     stats = {} if stats is None else stats
     started = time.monotonic()
+    io = [0.0]
 
     def _window() -> float | None:
         if deadline is None:
             return None
+        if measure:
+            # #6010 reopen: the lookup retry's head rows are bounded to what the window prepares
+            # (:func:`prefetch_row_bound`): their concurrent reads may take the window, a half cut a 4-6 s read.
+            return deadline
         return time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
 
     async def _read(wanted: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]]) -> dict[tuple[Any, ...], Any]:
         found: dict[tuple[Any, ...], Any] = {}
-        with ctem_cve_software.read_deadline(_window()):
-            for reader, reads in wanted.items():
-                found.update(await ctem_cve_software.reads_with_access(db, reader, reads, release=release, stats=stats))
+        reading = time.monotonic()
+        try:
+            with ctem_cve_software.read_deadline(_window()):
+                for reader, reads in wanted.items():
+                    found.update(
+                        await ctem_cve_software.reads_with_access(db, reader, reads, release=release, stats=stats)
+                    )
+        finally:
+            io[0] += time.monotonic() - reading
         return found
 
     try:
@@ -2015,11 +2071,11 @@ async def _prefetch_rows_bulk(
                 seeded += _seed_read(db, key, found, failed)
         stats["row_keys_seeded"] = round(stats.get("row_keys_seeded", 0.0) + seeded, 3)
         if measure:
-            _measure_prefetch(len(rows), time.monotonic() - started, cut=False)
+            _measure_prefetch(len(rows), time.monotonic() - started, cut=False, io_seconds=io[0])
         return seeded
     except ReadDeadlinePassedError:
         if measure:
-            _measure_prefetch(len(rows), time.monotonic() - started, cut=True)
+            _measure_prefetch(len(rows), time.monotonic() - started, cut=True, io_seconds=io[0])
         stats["row_bulk_cut"] = round(stats.get("row_bulk_cut", 0.0) + 1, 3)
         return 0
     except Exception:
@@ -2027,6 +2083,7 @@ async def _prefetch_rows_bulk(
         return 0
     finally:
         stats["row_elapsed"] = round(stats.get("row_elapsed", 0.0) + time.monotonic() - started, 3)
+        stats["row_io"] = round(stats.get("row_io", 0.0) + io[0], 3)
 
 
 def _threat_read(module: Any, threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:

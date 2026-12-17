@@ -402,6 +402,7 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     store._prefetch_row_cost[0] = None
     store._lookup_retry_reached[0] = None
     store._bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
+    store._bulk_read_answered.clear()
 
 
 @pytest.fixture(autouse=True)
