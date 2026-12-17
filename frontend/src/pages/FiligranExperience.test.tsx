@@ -5,8 +5,7 @@
 
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -160,7 +159,7 @@ describe("FiligranExperience", () => {
   });
 
   it("shows an existing registration as Connected, and opens the Hub it was made with", () => {
-  hub.registration = {
+    hub.registration = {
       ...hub.registration,
       status: "registered",
       hub_url: "https://hub.registered.example.com",

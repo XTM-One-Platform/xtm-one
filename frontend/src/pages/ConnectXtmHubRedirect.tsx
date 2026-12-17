@@ -59,9 +59,12 @@ function ContactAdministratorDialog() {
 
 /** `children` is the home page the non-administrator's dialog is drawn over. */
 export default function ConnectXtmHubRedirect({ children }: { children: React.ReactNode }) {
-  const { isAdmin, isLoading } = useAuth();
+  const { user, isAdmin, isLoading } = useAuth();
   const trial = isTrialLicense(useXTMLicense());
   if (isLoading) return <PageSkeleton />;
+  // `isAdmin` is false until `/me` succeeded: with no profile (a failed `/me`) the role is unknown, so no one is told
+  // to contact an administrator, an administrator included. The home page, with no dialog and no spinner.
+  if (!user) return <Navigate to="/" replace />;
   const target = xtmHubDeepLinkTarget({ isAdmin, trial });
   if (target.action === "land") return <Navigate to={target.path} replace />;
   if (target.action === "home") return <Navigate to="/" replace />;

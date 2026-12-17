@@ -233,8 +233,10 @@ How it is built:
   so the browser lets the Hub tab open (a user gesture), and the register
   handshake above runs. It is locked, with the reachability reason shown in the
   dialog, while the backend or the browser cannot reach the Hub, and for a stored
-  address the registration rule refuses. The dialog opens in those cases too: a
-  silent miss would hide why Connect does not work.
+  address the registration rule refuses (the dialog then says so and points to
+  `Forget locally` on `Settings > Platform`). The dialog opens in those cases too: a
+  silent miss would hide why Connect does not work. With no profile (a failed `/me`)
+  the role is unknown: `ConnectXtmHubRedirect` goes home with no dialog.
 
 Tests: `pages/ConnectXtmHubRedirect.test.tsx` (every row above, the route's
 guards read from `App.tsx`), `pages/ConnectXtmHubRedirect.return-path.test.tsx`

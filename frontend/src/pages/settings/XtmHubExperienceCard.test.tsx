@@ -785,6 +785,7 @@ describe("XtmHubExperienceCard Authorize dialog, landing from the Hub's Connect 
 
     const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
     expect(confirm).toBeDisabled();
+    expect(within(dialog()).getByText("Connecting is unavailable until the XTM Hub can be reached.")).toBeInTheDocument();
     expect(within(dialog()).getByText("XTM One cannot reach the XTM Hub.")).toBeInTheDocument();
     fireEvent.click(confirm);
     expect(open).not.toHaveBeenCalled();
@@ -812,7 +813,17 @@ describe("XtmHubExperienceCard Authorize dialog, landing from the Hub's Connect 
 
     const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
     expect(confirm).toBeDisabled();
+    // The reason is shown, and where to remove the registration.
+    expect(within(dialog()).getByText("The XTM Hub address on record cannot be used for a connection.")).toBeInTheDocument();
+    expect(
+      within(dialog()).getByText("Use Forget locally on Settings > Parameters to remove the registration, then connect again."),
+    ).toBeInTheDocument();
     fireEvent.click(confirm);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("shows no address reason when the address is fine", () => {
+    renderCard({ ...base, hub_url: STORED }, landing());
+    expect(within(dialog()).queryByText("The XTM Hub address on record cannot be used for a connection.")).toBeNull();
   });
 });

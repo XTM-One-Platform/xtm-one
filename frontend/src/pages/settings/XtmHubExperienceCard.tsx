@@ -238,8 +238,17 @@ export function XtmHubExperienceCard({
         {reasons.length > 0 && (
           <Alert
             severity="warning"
-            title={t_i18n("Connect and Disconnect are unavailable until the XTM Hub can be reached.")}
+            title={t_i18n("Connecting is unavailable until the XTM Hub can be reached.")}
             description={reasonText}
+          />
+        )}
+        {hubOrigin === null && (
+          <Alert
+            severity="warning"
+            title={t_i18n("The XTM Hub address on record cannot be used for a connection.")}
+            description={t_i18n(
+              "Use Forget locally on Settings > Parameters to remove the registration, then connect again.",
+            )}
           />
         )}
       </ConfirmDialog>

@@ -21,10 +21,10 @@ vi.mock("@/hooks/useFeatureFlag", () => ({
   useFeatureFlagResolved: (name: string) => ({ enabled: name === "FILIGRAN_EXPERIENCE" && flag.on, isResolved: true, isError: false }),
 }));
 
-const who = vi.hoisted(() => ({ isAdmin: true, isLoading: false }));
+const who = vi.hoisted(() => ({ isAdmin: true, isLoading: false, hasUser: true }));
 vi.mock("@/hooks/useAuth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useAuth")>()),
-  useAuth: () => ({ isAdmin: who.isAdmin, isLoading: who.isLoading }),
+  useAuth: () => ({ user: who.hasUser ? { id: "u1" } : undefined, isAdmin: who.isAdmin, isLoading: who.isLoading }),
 }));
 
 const platform = vi.hoisted(() => ({
@@ -77,6 +77,7 @@ beforeEach(() => {
   flag.on = true;
   who.isAdmin = true;
   who.isLoading = false;
+  who.hasUser = true;
   platform.mode = "xtm_one";
   platform.license = null;
 });
@@ -130,6 +131,16 @@ describe("an administrator", () => {
     expect(where()).toBe(DEEP_LINK);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("filigran experience page")).toBeNull();
+  });
+});
+
+describe("a visitor whose profile failed to load", () => {
+  it("is not told to contact an administrator (the role is unknown, isAdmin reads false): home, no dialog", () => {
+    who.isAdmin = false;
+    who.hasUser = false;
+    draw(DEEP_LINK);
+    expect(where()).toBe("/");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
