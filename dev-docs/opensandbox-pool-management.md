@@ -125,7 +125,7 @@ The Python side shipped (see "Implemented" note above) — zero `opensandbox-ser
 
 ## Option 2 — Client-side pooling (`opensandbox` SDK's `SandboxPoolAsync`)
 
-The installed SDK (`opensandbox==0.1.12`) also ships a client-managed pool: `SandboxPoolAsync`/`SandboxPool`, with `acquire()`, a background reconciler that keeps `max_idle` warm sandboxes topped up (via ordinary `Sandbox.create()` calls done ahead of time, then `connect()`-ed to on `acquire()`), health checks, and graceful drain/shutdown.
+The installed SDK (`opensandbox==0.1.16`) also ships a client-managed pool: `SandboxPoolAsync`/`SandboxPool`, with `acquire()`, a background reconciler that keeps `max_idle` warm sandboxes topped up (via ordinary `Sandbox.create()` calls done ahead of time, then `connect()`-ed to on `acquire()`), health checks, and graceful drain/shutdown.
 
 ### Code impact
 

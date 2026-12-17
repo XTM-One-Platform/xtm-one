@@ -210,7 +210,7 @@ _UNIT_PX = {
     "pc": RENDER_DPI / 6,
 }
 #: What one filter primitive costs resvg, in milliseconds per megapixel of its
-#: region (measured on resvg-py 0.3.2); morphology, turbulence and convolution
+#: region (measured on resvg-py 0.3.2, not yet re-measured on 0.5.0); morphology, turbulence and convolution
 #: are costed by their window, octaves and kernel in ``_primitive_cost``.
 _FILTER_COST = {
     "feblend": 120,
