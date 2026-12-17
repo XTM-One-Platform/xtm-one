@@ -805,6 +805,12 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   scenario?: CtemCaseScenario | null;
   /** Null before scoping wrote a verdict; absent on an older API. */
   scoping?: CtemCaseScoping | null;
+  /**
+   * #6024: the PIR match the case's signals were opened on (backend ctem_cases_view.with_opening_pir): the PIR,
+   * its name when stored, the score at delivery, the PIR's bar and the matched entity. Null when no signal
+   * carries a PIR read; absent on an older API.
+   */
+  opening_pir?: { id: string; name: string | null; score: number; bar: number; entity: string | null } | null;
   /** What was read for that verdict (#5355): null before scoping wrote a verdict. */
   exposure_read?: CtemCaseExposureRead | null;
   ticketing?: CtemTicketingTarget;

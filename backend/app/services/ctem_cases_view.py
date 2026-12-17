@@ -32,7 +32,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -2254,15 +2254,116 @@ async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
     scoping = body.get("scoping")
     relevance = scoping.get("relevance") if isinstance(scoping, dict) else None
     pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
-    if not pir_id:
+    if not pir_id or not isinstance(relevance, dict):
         return
-    from sqlalchemy import select
-
-    from app.models.organization_pir import OrganizationPir
-
-    row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
+    row = await _stored_pir(db, str(pir_id))
     if row is not None:
         relevance["pir"] = pir_quality(row)
+        return
+    # #6024: no stored row names it: the name the opening signal's PIR read carries, never null silently.
+    opening = body.get("opening_pir")
+    if isinstance(opening, dict) and opening.get("name") and _pir_key(opening.get("id")) == _pir_key(pir_id):
+        relevance["pir"] = {"id": str(pir_id), "name": str(opening["name"]), "missing": []}
+
+
+def _pir_key(value: object) -> str:
+    """#6024: a PIR id in one form: the OpenCTI internal id, ``pir--<uuid>`` read as ``<uuid>``. Pure."""
+    text_value = str(value or "").strip().lower()
+    return text_value.removeprefix("pir--")
+
+
+async def _stored_pir(db: Any, pir_id: str) -> Any:
+    """#6024: the stored PIR *pir_id* names, matched on the OpenCTI id in either form; ``None`` when none."""
+    from app.models.organization_pir import OrganizationPir
+
+    key = _pir_key(pir_id)
+    if not key:
+        return None
+    forms = list(dict.fromkeys([pir_id, key, f"pir--{key}"]))
+    query = select(OrganizationPir).where(OrganizationPir.pir_id.in_(forms)).limit(1)
+    try:
+        return (await db.execute(query)).scalars().first()
+    except Exception:
+        logger.info("CTEM cases: the stored PIR was not read", exc_info=True)
+        return None
+
+
+#: The trigger paths whose signal evidence carries a PIR read (``ctem_signal_listeners``, CTEM-05).
+_PIR_PATHS = ("relevant_threat", "new_vulnerability")
+
+
+def opening_pir_of(signals: Iterable[Any], bars: Mapping[str, int], default_bar: int) -> dict[str, Any] | None:
+    """#6024: the PIR match a case was opened on, from its signals' evidence. Pure.
+
+    ``{id, score, bar, entity}`` of the highest PIR score at delivery among *signals* (each a row with
+    ``evidence``, ``subject_label``, ``subject_ref``), its bar the PIR's own minimum in *bars* (the
+    Intelligence policy), else *default_bar*; ``None`` when no signal carries a PIR read.
+    """
+    best: dict[str, Any] | None = None
+    for signal in signals:
+        evidence = getattr(signal, "evidence", None)
+        pirs = evidence.get("pir") if isinstance(evidence, dict) else None
+        for pir in pirs if isinstance(pirs, list) else []:
+            if not isinstance(pir, Mapping):
+                continue
+            pir_id, score = str(pir.get("pir_id") or "").strip(), pir.get("score_at_delivery")
+            if not pir_id or not isinstance(score, int | float) or isinstance(score, bool):
+                continue
+            if best is not None and score <= best["score"]:
+                continue
+            entity = str(getattr(signal, "subject_label", "") or getattr(signal, "subject_ref", "") or "").strip()
+            best = {"id": pir_id, "score": score, "bar": int(bars.get(pir_id, default_bar)), "entity": entity[:300] or None}
+    return best
+
+
+async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
+    """#6024: serve ``opening_pir`` on a case read: the PIR match its signals were opened on, named.
+
+    ``{id, name, score, bar, entity}`` (:func:`opening_pir_of`, the name from the stored PIR, ``None``
+    when not stored), else ``None``. The case header names the PIR and its score against the bar before
+    any scoping verdict. A read path: nothing is written; an unreadable store serves ``None``.
+    """
+    body["opening_pir"] = None
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return
+    from app.services.ctem_trigger_rules import threshold_for
+
+    try:
+        query = select(
+            CtemSignal.evidence["pir"].label("pir"), CtemSignal.subject_label, CtemSignal.subject_ref, CtemSignal.trigger_path
+        ).where(CtemSignal.case_id == case_id, CtemSignal.trigger_path.in_(_PIR_PATHS))
+        rows = list((await db.execute(query)).all())
+        signals = [
+            SimpleNamespace(evidence={"pir": r.pir}, subject_label=r.subject_label, subject_ref=r.subject_ref)
+            for r in rows
+            if isinstance(r.pir, list) and r.pir
+        ]
+    except Exception:
+        logger.info("CTEM cases: the opening PIR was not read", exc_info=True)
+        return
+    if not signals:
+        return
+    profile = None
+    try:
+        from app.services.organization import profile as org_context
+
+        _row, profile = await org_context.current_profile(db, getattr(case, "organization_id", None))
+    except Exception:
+        logger.info("CTEM cases: the organization profile was not read for the opening PIR", exc_info=True)
+    kind = "threat" if any(r.trigger_path == "relevant_threat" for r in rows) else "vulnerability"
+    bars = getattr(profile, "pir_min_scores", None) or {}
+    found = opening_pir_of(signals, bars, threshold_for(getattr(profile, "prioritization_policy", None), kind))
+    if found is None:
+        return
+    stored = await _stored_pir(db, found["id"])
+    body["opening_pir"] = {**found, "name": (str(getattr(stored, "name", "") or "").strip() or None) if stored else None}
+
+
+async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
+    """#6024: the PIR facts of every case read path (the API and ``get_ctem_case``): opening, then decisive."""
+    await with_opening_pir(db, body, case)
+    await with_scoping_pir(db, body)
 
 
 def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:

@@ -1377,8 +1377,9 @@ async def get_ctem_case(
     body["detection_rules"] = view_of.detection_rules_of(gaps)
     # The techniques a simulated attack ran undetected, still unanswered: a why-now reason of the header (#5284).
     body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
-    # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355).
-    await view_of.with_scoping_pir(db, body)
+    # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355), and the PIR
+    # match its signals were opened on (#6024): the header names it before any scoping verdict.
+    await view_of.with_case_pir(db, body, case)
     # #5740: every open decision card of the case keyed outside ``ctem:<x>:<case id>`` (an execution fault, a PIR
     # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
     # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
