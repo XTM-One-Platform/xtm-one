@@ -1343,11 +1343,19 @@ then the existing AI assessment and facts grid unchanged.
   step on the case reads `owner_cannot_decide: true` ("Owner can't decide" chip on the case page) and its
   `decision_route` (`{via, recipient}`). A person who set the owner pins it (`owner_pinned`, an `owner` event by a
   person): the sweep never re-routes it, and its cards follow it. An owner change (by a person in
-  `ctem_cases_store`, or by the sweep in `route_open_cases`) calls `move_pending_cards`: each open
-  `ctem:remediation:<case>` card is re-addressed to the new route unless it moved less than `DAMPING` (30 minutes)
-  ago (payload `decision_routed_at`), with a note on the card. The card's open `decisions` row follows it
+  `ctem_cases_store`, or by the sweep in `route_open_cases`) calls `move_pending_cards`: each open case gate
+  (`ctem_decision_routing.CASE_GATE_PREFIXES` then the case id, #6033) is re-addressed to the new route unless it
+  moved less than `DAMPING` (30 minutes) ago (payload `decision_routed_at`), with a note on the card. The card's open `decisions` row follows it
   (`work_item_group_reroute.sync_open_decision`, in its own savepoint): the "Waiting for you" inbox reads that row, and
-  the flush hook never re-addresses it for an item that keeps `needs_human`.
+  the flush hook never re-addresses it for an item that keeps `needs_human`. Every case gate an agent files
+  (`ctem:production-change:`, `ctem:accept-risk:`, `ctem:close-without-retest:`, `ctem:review:`, `ctem:validation:`,
+  `ctem:scoping-not-relevant:` and the loops' own gates, followed by a case id) follows the route too (#6033):
+  `create_work_item` and `update_work_item` take the recipient from `ctem_decision_routing.gate_route`, whatever
+  person the agent named; a named person that differs from the route is kept as context on the card ("Named by the
+  agent: X"), logged, and the tool answer carries the line. An unknown case or an empty route keeps the recipient the
+  write resolved. The boot repair `ctem_case_gate_route_repair` (once per version, in `ctem_upgrade_repairs`) moves the
+  open gates filed before the fix that wait for one person while the case's route is a group; an answered card is
+  never read.
 - **Team owner (#2577)**: a group owner reference (since #5148; an owner text naming a platform group before it)
   with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member
