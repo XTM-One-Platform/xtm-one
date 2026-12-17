@@ -801,10 +801,22 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     (``ctem_gate_answer.apply_answer``) and the "Gate answered" run writes it again
     with a name or its own id. The newest event of the gate already ``answered``
     (no ``waited`` after it) with the same option, or with no option (a free-text
-    answer the run maps to one), is that decision; another option is a new answer.
+    answer the run maps to one), is that decision; another option is a new answer. A write naming its
+    decision item (``work_item_id``, #6055) is never matched against the answer of another gate of the
+    same key answered with the same option (re-tests, a refiled gate).
     """
     key = str(gate.get("key") or "").strip()
-    newest = next((e for e in reversed(events) if e.kind == "gate" and e.from_value == key), None)
+    item_id = str(gate.get("work_item_id") or "").strip()
+    newest = next(
+        (
+            e
+            for e in reversed(events)
+            if e.kind == "gate"
+            and e.from_value == key
+            and not (item_id and getattr(e, "work_item_id", None) not in (None, "", item_id) and e.to_value != "waited")
+        ),
+        None,
+    )
     if newest is None:
         return False
     outcome = str(gate.get("outcome") or "")
@@ -1623,6 +1635,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         actor=agent_id,
                         package=case_loop.gate_package_ref(before, gate, current_package),
                         history=before,
+                        work_item_id=str(gate.get("work_item_id") or "") or None,
                     )
                 gated = False
                 if applied_change is not None or treatment_plan is not None:
@@ -4339,6 +4352,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
                             "by": {"type": "string"},
                             "option": {"type": "string"},
+                            "work_item_id": {"type": "string"},
                         },
                         "required": ["key", "outcome"],
                     },

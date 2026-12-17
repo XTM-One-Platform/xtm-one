@@ -1687,6 +1687,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     if package:
         # The threat package a review gate was filed, passed or answered for, to an OpenCTI reader (#4177).
         named = {"package": package if view.opencti else None}
+    if row.kind == "gate" and getattr(row, "work_item_id", None):
+        # The decision item a gate waited or was answered on (#6055): several gates of one key told apart.
+        named["work_item_id"] = row.work_item_id
     if row.kind == "threat_package":
         # ``from`` holds the coverage id, never a previous value (#2429): named alongside.
         named = {
