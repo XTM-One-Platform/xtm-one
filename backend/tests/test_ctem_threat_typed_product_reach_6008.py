@@ -74,7 +74,7 @@ def _decide(dedupe: str = f"listener:{THREAT}", *, versioned: bool = False) -> g
 def test_the_reproduction_names_a_typed_product_and_no_verified_hop() -> None:
     decision = _decide()
     reconcile = decision.record["reconcile"]
-    assert any(not gate.is_family_word(p) for p in reconcile["products"])
+    assert any(not pa.is_family_word(p) for p in reconcile["products"])
     hops = reconcile["primary_assets"]
     assert hops and not any(h.get("version_verified") for h in hops)
 
