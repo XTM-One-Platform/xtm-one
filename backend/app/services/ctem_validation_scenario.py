@@ -2391,6 +2391,7 @@ def complete_ask(
     version_check_failed: bool = False,
     atomic: bool = False,
     scoped: bool = False,
+    approved: int = 0,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
@@ -2400,7 +2401,8 @@ def complete_ask(
     when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
     the case (:func:`case_checks`, #4590). An *atomic* gate (:func:`is_atomic_gate`) gains the links only (#4913).
     A *scoped* gate (:func:`keeps_agent_card`, #6101) keeps the agent's question, options and recommendation:
-    it gains the links and the partial or not-playable line in its context, never a stock option.
+    it gains the links and the partial or not-playable line in its context, never a stock option; *approved*
+    is how many injects its payload approved (:func:`approved_inject_ids`, #6110).
     """
     from app.services.decision_ask import full_context, lead_full_context
 
@@ -2424,7 +2426,7 @@ def complete_ask(
         # #4913: a re-test of one atomic test runs no scenario; the agent's card describes the decision.
         return out
     if scoped:
-        return _scoped_card(out, found, threat, checks_ran=checks_ran, package=package)
+        return _scoped_card(out, found, threat, checks_ran=checks_ran, package=package, approved=approved)
     if found is not None and is_partial(found):
         # #4817: at least one inject plays: the launch of the playable part is always kept, the card says
         # what will not be tested, and the completion is offered only while it can still add a payload.
@@ -2469,8 +2471,12 @@ def _scoped_card(
     *,
     checks_ran: int = 0,
     package: Mapping[str, Any] | None = None,
+    approved: int = 0,
 ) -> dict[str, Any]:
     """*out* of a scoped gate with the scenario line first in its context (pure, #6101).
+
+    #6110: a launch of *approved* injects leads with :func:`scoped_partial_line`, and an agent count of untested
+    techniques that differs from the scenario record is followed by the record's count.
 
     A step re-test or a build step is no whole-threat decision: the agent's question, options, keys and
     recommendation stay as written; the partial or not-playable line says what the scenario misses. An
@@ -2484,7 +2490,10 @@ def _scoped_card(
             _guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]
         ]
     if found is not None and is_partial(found):
-        head, lead = partial_line(found), PARTIAL_LEAD
+        head = scoped_partial_line(found, approved) if approved else partial_line(found)
+        lead = PARTIAL_LEAD
+        # #6110: an agent count of untested techniques that differs from the scenario record names it.
+        out = _reconciled_counts(out, untested(found)["count"])
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
@@ -2495,6 +2504,86 @@ def _scoped_card(
     if has_lead(rest, lead):
         return out
     return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+
+
+#: #6110: the number words an agent writes a technique count with, up to twenty.
+_NUMBER_WORDS: dict[str, int] = {
+    word: value
+    for value, word in enumerate(
+        re.findall(
+            r"\w+",
+            "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+            "sixteen seventeen eighteen nineteen twenty",
+        )
+    )
+}
+#: #6110: a count (digits or a number word), at most four words, then "untested" or "not (be) tested". The
+#: words between are letters only, so a count already followed by :data:`_COUNT_NOTE` never matches again.
+_UNTESTED_COUNT = re.compile(
+    r"\b(\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")\b(?=(?:[ \t]+[A-Za-z][A-Za-z'&-]*){0,4}?[ \t]+"
+    r"(?:untested|not[ \t]+(?:be[ \t]+)?tested)\b)",
+    re.I,
+)
+#: #6110: what follows an agent count the scenario record does not carry, with the record's count.
+_COUNT_NOTE = " (scenario record: {count} untested by any launch)"
+
+
+def reconciled_count_text(text: str, platform: int) -> str:
+    """*text* with each count of untested techniques that differs from *platform* followed by it (pure, #6110).
+
+    A count is digits or a number word up to twenty, followed within four words by "untested" or "not (be)
+    tested". The agent's words are kept; the scenario record's count is written next to a count that does not
+    match it, never silently replaced. A count equal to *platform*, or already noted, is unchanged.
+    """
+
+    def _note(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        value = int(raw) if raw.isdigit() else _NUMBER_WORDS[raw.lower()]
+        return raw if value == platform else raw + _COUNT_NOTE.format(count=platform)
+
+    return _UNTESTED_COUNT.sub(_note, str(text or ""))
+
+
+def _reconciled_counts(out: dict[str, Any], platform: int) -> dict[str, Any]:
+    """*out* with the agent counts of untested techniques reconciled in its effects and context (pure, #6110)."""
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_EFFECT_CHARS, fit
+
+    if isinstance(out.get("options"), list):
+        options: list[Any] = []
+        for option in out["options"]:
+            if isinstance(option, Mapping) and isinstance(option.get("effect"), str):
+                effect = reconciled_count_text(option["effect"], platform)
+                if effect != option["effect"]:
+                    option = {**option, "effect": fit(effect, MAX_EFFECT_CHARS)}
+            options.append(option)
+        out["options"] = options
+    for field in ("context", FULL_CONTEXT_FIELD):
+        if isinstance(out.get(field), str):
+            out[field] = reconciled_count_text(out[field], platform)
+    return out
+
+
+def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
+    """The first line of a launch of *approved* injects of a scenario playable in part (pure, #6110).
+
+    The scenario record holds no technique per inject: the line names the approved steps the launch plays and
+    says plainly that the technique figures after them are the whole scenario's, never the launch's.
+    """
+    playable = found.get("techniques_playable") or 0
+    total = found.get("techniques_total") or 0
+    gap = untested(found)
+    noun = "step" if approved == 1 else "steps"
+    line = (
+        f"{PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
+        f"{playable} of {total} techniques are playable"
+    )
+    if gap["count"]:
+        line += f"; {gap['count']} will not be tested by any launch: {gap['text']}"
+    return f"{line}. {SCOPED_PARTIAL_RUN}"
+
+
+#: #6110: the closing sentence of :func:`scoped_partial_line`.
+SCOPED_PARTIAL_RUN = "This run validates the approved steps only, never the whole threat."
 
 
 #: The lead of a validation card whose case deployed two overlapping detection changes (#6043).
@@ -2601,6 +2690,7 @@ async def complete_gate_ask(
         version_check_failed=version_check_failed,
         atomic=atomic,
         scoped=scoped,
+        approved=len(approved_inject_ids(payload) or []) if scoped else 0,
     )
     if atomic or not found or not found.get("scenario_id"):
         return out
