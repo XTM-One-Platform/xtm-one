@@ -1096,7 +1096,8 @@ downgrade deletes the shared rows and restores the columns.
 |---|---|---|
 | any -> in progress | an owner | user, agent |
 | any -> resolved | evidence: every member closed at source (system) or a reason with a reference (ticket, change, validation run) | system, user; an agent only with a reference |
-| any -> accepted risk | owner, reason, expiry date (max from the policy of #11543, default 90 days) | user only |
+| any -> accepted risk | owner, reason, expiry date (max from the policy of #11543, default 90 days) | user; an agent or the platform only applying a gate decision of the case a person answered with an accept (#6001), written as that person with the person's words, the decision named in the history |
+| accepted risk -> accepted risk | a person's answered accept that changes the reason or the expiry date (#6001, #5966); `state_since` kept | user; an agent applying that answered decision |
 | accepted risk -> needs attention | expiry passed (system) or a user | system, user |
 | resolved -> needs attention | member issues open again (system) or a user | system, user |
 

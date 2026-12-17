@@ -2534,8 +2534,6 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
-            # A mobilize card never offers an accept the gate does not apply (#5892).
-            ctem_gate_order.refuse_accept_on_mobilize(key, structured_ask)
             # A mobilize card on an unconfirmed, below-bar exposure is a conditional suggestion (#5986).
             await ctem_gate_order.refuse_unconfirmed_mobilize(db, key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
@@ -3300,7 +3298,6 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
-                ctem_gate_order.refuse_accept_on_mobilize(item.correlation_key, new_ask)
                 await ctem_gate_order.refuse_unconfirmed_mobilize(db, item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
@@ -6038,19 +6035,15 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 
 
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
-    """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
+    """Whether *option* accepts the risk of a CTEM gate decision keyed *correlation_key* (#5174, #5298, #6001). Pure.
 
-    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``);
-    on the dedicated gate every option but a decline, a park or a close is the accept (#5445).
+    Any CTEM gate since #6001 (``ctem_gate_answer.option_accepts``): on the dedicated ``ctem.accept_risk`` gate
+    every option but a decline, a park or a close is the accept (#5445); elsewhere the option names the risk.
     """
     from app.services import ctem_gate_answer
 
     found = ctem_gate_answer.gate_key(correlation_key)
-    return (
-        found is not None
-        and found[0] in ctem_gate_answer.ACCEPT_GATES
-        and ctem_gate_answer.accepts_on_gate(found[0], option.get("key"), option.get("label"))
-    )
+    return found is not None and ctem_gate_answer.option_accepts(found[0], option.get("key"), option.get("label"))
 
 
 def answered_as_person(uid: object, acting_as: str | None) -> bool:
@@ -6066,17 +6059,17 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
-    Both accept gates (the remediation decision and ``ctem.accept_risk``, #5483) accept on the web
-    card and on every channel that records the answer as the person (inbox, chat card, decision link,
-    ``record_decision_answer``), never as an agent; what the channel did not ask (the reason, the
-    review date) is carried by ``ctem_gate_answer.option_acceptance``.
+    Every CTEM gate (#6001; the two accept gates since #5483) accepts on the web card and on every channel
+    that records the answer as the person (inbox, chat card, decision link, ``record_decision_answer``),
+    never as an agent; what the channel did not ask (the reason, the review date) is carried by
+    ``ctem_gate_answer.option_acceptance``.
     """
     from app.services import ctem_gate_answer
 
     if from_card:
         return True
     found = ctem_gate_answer.gate_key(correlation_key)
-    return by_person and found is not None and found[0] in ctem_gate_answer.ACCEPT_GATES
+    return by_person and found is not None
 
 
 def accepts_risk_text(correlation_key: object, text: object) -> bool:
@@ -6194,7 +6187,13 @@ async def answer_work_item(
         )
         accept_reason: str | None = None
         if accepting:
-            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance, proposed_reason
+            from app.services.ctem_gate_answer import (
+                REMEDIATION_GATE,
+                check_acceptance,
+                gate_key,
+                option_acceptance,
+                proposed_reason,
+            )
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
             # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
@@ -6206,7 +6205,9 @@ async def answer_work_item(
                 text=words,
                 accepted_until=accepted_until,
                 now=now,
-                carried=not from_card or chosen is None,
+                # Only the remediation card asks the reason and the date in its panel (#5174): on any other
+                # gate (mobilize included, #6001) what the person did not send is carried.
+                carried=not from_card or chosen is None or accept_gate != REMEDIATION_GATE,
                 # The reason the card proposed, never the option's effect (#5939).
                 proposed=proposed_reason(accept_gate, ask, chosen),
             )

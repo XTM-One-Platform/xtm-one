@@ -132,7 +132,8 @@ async def test_an_accept_option_on_mobilize_hands_the_case_back_never_accepts(op
     assert case.accepted_until is None and case.accepted_reason is None
     [moved] = [r for r in db.added if r.kind == "state"]
     assert (moved.from_value, moved.to_value) == ("waiting_decision", "analyzing")
-    assert "no accept applies on this gate" in moved.reason
+    # Not recorded as the person's own accept (no from_card): nothing accepted, the run decides (#6001).
+    assert "nothing accepted" in moved.reason
     assert [r.to_value for r in db.added if r.kind == "gate"] == ["answered"]
 
 
@@ -261,27 +262,8 @@ def test_the_repair_version_is_bumped_for_5892() -> None:
     assert answer.UPGRADE_MARKER_KEY.startswith("ctem:gate-answer-repair:")
 
 
-# 6. A mobilize card offering an accept is refused at filing --------------------------------------------------
+# 6. A mobilize card may offer an accept since #6001: the person's answer is applied as that person -------------
 
 
-def _ask(*options: dict[str, str]) -> dict[str, Any]:
-    return {"question": "Mobilize the patch?", "context": "x", "options": list(options)}
-
-
-def test_a_mobilize_card_with_an_accept_option_is_refused() -> None:
-    case_id = str(uuid.uuid4())
-    for option in ({"key": "accept_risk", "label": "Accept"}, {"key": "keep", "label": "Accept the risk for now"}):
-        with pytest.raises(ValueError, match=f"ctem:accept-risk:{case_id}"):
-            ctem_gate_order.refuse_accept_on_mobilize(
-                f"ctem:f2:mobilize:{case_id}", _ask({"key": "approve", "label": "Approve"}, option)
-            )
-
-
-def test_other_cards_and_plain_mobilize_cards_pass() -> None:
-    case_id = str(uuid.uuid4())
-    accept = {"key": "accept_risk", "label": "Accept the risk"}
-    ctem_gate_order.refuse_accept_on_mobilize(f"ctem:f2:mobilize:{case_id}", _ask({"key": "approve", "label": "Go"}))
-    ctem_gate_order.refuse_accept_on_mobilize(f"ctem:remediation:{case_id}", _ask(accept))
-    ctem_gate_order.refuse_accept_on_mobilize(f"ctem:accept-risk:{case_id}", _ask(accept))
-    ctem_gate_order.refuse_accept_on_mobilize("dev:x", _ask(accept))
-    ctem_gate_order.refuse_accept_on_mobilize(f"ctem:f1:case-mobilize:{case_id}", None)
+def test_a_mobilize_card_with_an_accept_option_is_no_longer_refused() -> None:
+    assert not hasattr(ctem_gate_order, "refuse_accept_on_mobilize")

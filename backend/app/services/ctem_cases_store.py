@@ -730,6 +730,8 @@ async def update_case(
     now: datetime | None = None,
     events: PendingEvents | None = None,
     recorded_for: str | None = None,
+    acceptance_answered: bool = False,
+    acting_agent: str | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -752,6 +754,12 @@ async def update_case(
 
     *recorded_for* (#5723) is the person an agent acts for: the side findings the close guard records
     become signals recorded for that person, the agent (*actor*) kept in ``recorded_by_agent_id``.
+
+    *acceptance_answered* (#6001): the caller checked that a person answered a gate decision of this case
+    with an accept; ``accepted_risk`` is then set (or, on a case already accepted, its reason and review
+    date edited, one ``state`` event, ``state_since`` kept) as that decision says, by an agent too. The
+    *actor* is then the person whose decision is applied; *acting_agent* names the agent that applies it
+    (the side findings it records keep that agent, never the person, as ``recorded_by_agent_id``).
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -825,6 +833,7 @@ async def update_case(
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
+            acceptance_answered=acceptance_answered,
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
             from app.services import ctem_case_side_findings as side
@@ -839,7 +848,7 @@ async def update_case(
                 now=now,
                 pending=outcomes,
                 recorded_by=recorded_for,
-                agent_id=actor if actor_kind == "agent" and recorded_for else None,
+                agent_id=(acting_agent or actor) if actor_kind == "agent" and recorded_for else None,
             )
             if failed:
                 raise rules.CaseRuleError(side.held_close_message(failed))
@@ -930,8 +939,10 @@ async def update_case(
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
             db.add(_event(case.id, actor, "note", reason=ended[:2000], at=now))
+        if case.state != state:
+            # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
+            case.state_since = now
         case.state = state
-        case.state_since = now
         if resolution_kind is not None:
             case.resolution_kind = resolution_kind
         elif state == "resolved":

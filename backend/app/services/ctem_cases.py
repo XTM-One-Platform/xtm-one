@@ -43,6 +43,8 @@ from app.services.ctem_fixed_version import compare_versions, fold_by_platform, 
 SYSTEM_ACTOR = "system"
 #: Accepted risk lasts at most this long without a policy saying otherwise.
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
+#: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
+ONLY_A_PERSON_ACCEPTS = "only a person accepts risk"
 #: Evidence recorded when every member issue closed at source.
 CLOSED_AT_SOURCE = "every member issue closed at source"
 #: The evidence of an upgrade case the asset inventory shows fixed on every asset (#1252).
@@ -773,6 +775,7 @@ def check_transition(
     close_without_retest_answered: bool = False,
     dismissal_answered: bool = False,
     trigger_path: str | None = None,
+    acceptance_answered: bool = False,
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
 
@@ -796,10 +799,15 @@ def check_transition(
     A ``resolved`` close with ``resolution_kind`` ``not_relevant`` is a scoping verdict, not a fix claim
     (#4466): the validation-plan guard does not apply to it (evidence is still required); the plan ends
     with the close (:func:`ends_validation_plan`).
+    ``accepted_risk`` is a person's decision (#6001): a person's own move, or an agent applying a gate
+    decision of the case a person answered with an accept (*acceptance_answered*), never an agent on its
+    own initiative. The same answered accept edits the reason and the review date of a case already in
+    ``accepted_risk`` (``accepted_risk`` to ``accepted_risk``, #5966); any other move to the current state
+    is refused.
     """
     if target not in CASE_STATES:
         raise CaseRuleError(f"unknown state {target!r}")
-    if target == current:
+    if target == current and not (target == "accepted_risk" and acceptance_answered):
         raise CaseRuleError(f"the case is already {target}")
     if resolution_kind is not None and resolution_kind not in RESOLUTION_KINDS:
         raise CaseRuleError(f"unknown resolution kind {resolution_kind!r}")
@@ -840,8 +848,8 @@ def check_transition(
     if target == "mitigated_watching" and not proven and not decided:
         raise CaseRuleError("mitigated, watching needs a passing validation reference of the mitigation")
     if target == "accepted_risk":
-        if actor_kind != "user":
-            raise CaseRuleError("only a person accepts risk")
+        if actor_kind != "user" and not acceptance_answered:
+            raise CaseRuleError(ONLY_A_PERSON_ACCEPTS)
         if owner_user_id is None:
             raise CaseRuleError("accepting risk needs an owner")
         if not reason:
