@@ -154,3 +154,32 @@ async def test_the_revision_copies_the_profile_rows_and_writes_them_back() -> No
         profiles = dict(await _rows(db.engine, "SELECT organization_id, profile FROM organization_profiles"))
         assert profiles[org.id] == _profile()
         assert profiles[empty.id] == {"name": "Empty"}
+
+
+async def test_a_profile_whose_author_is_gone_copies_with_no_author() -> None:
+    """The profile's ``author_user_id`` had no foreign key before the revision (``p5187orgprof01``): an author
+    deleted since leaves an id ``users`` lacks, which the settings tables' key refuses (#6214)."""
+    async with scratch_database("s5251author", tables=ALL_TABLES, extensions=("vector",)) as db:
+        async with db.sessions() as session:
+            org = Organization(id=uuid.uuid4(), name="Acme", role="primary")
+            session.add(org)
+            await session.flush()
+            session.add(OrganizationProfileRecord(organization_id=org.id, profile=_profile()))
+            await session.commit()
+        gone = uuid.uuid4()
+        async with db.engine.begin() as conn:
+            for table in (revision._ENTRIES, *revision.DOMAIN_FIELDS):
+                await conn.execute(text(f"DROP TABLE {table}"))
+            # The column as the previous release left it: no key to ``users``.
+            await conn.execute(
+                text(
+                    "ALTER TABLE organization_profiles DROP CONSTRAINT IF EXISTS organization_profiles_author_user_id_fkey"
+                )
+            )
+            await conn.execute(text("UPDATE organization_profiles SET author_user_id = :a"), {"a": gone})
+
+        await _run_revision(db.engine, revision.upgrade)
+
+        for table in revision.DOMAIN_FIELDS:
+            sql = f"SELECT author_user_id FROM {table} WHERE organization_id = :o"  # noqa: S608 - the revision's own table names
+            assert await _rows(db.engine, sql, o=org.id) == [(None,)], table
