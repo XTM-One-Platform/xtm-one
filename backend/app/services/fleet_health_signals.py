@@ -113,6 +113,7 @@ out of ``findings`` and of ``healthy`` and listed under ``dismissed``.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -1091,7 +1092,7 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
         if pickup_state(item, inboxes.get(row[0], []), now) in STRANDED_PICKUP_STATES
     ]
     listeners = await _work_item_listeners(db, {row[1] for row in stranded if row[1]})
-    return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners)]
+    return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners, status="open")]
 
 
 def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> list[FleetFinding]:
@@ -1223,13 +1224,23 @@ async def _asked_unclaimed(db: AsyncSession, scope: Any, now: datetime) -> list[
     return [wid for wid, payload, last in rows if ask_left_unclaimed(payload, last_activity_at=last, now=now)]
 
 
-async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
-    """Per owner, the ``correlation_key`` match values of its enabled ``platform_event``
-    assignments that hear ``work_item.*`` events on a filtered key.
+#: The key of a CTEM case loop's own item (``ctem:f1:case:<case id>``): the loop is run by its
+#: ``ctem_case.*`` listener ("Case opened or reopened"), which never names the item's key.
+_CASE_LOOP_ITEM_KEY = re.compile(r"^ctem:f\d+:case:")
+#: Stand-in for an owner that hears ``ctem_case.*`` events in :func:`_work_item_listeners`.
+_CASE_EVENTS = "ctem_case.*"
+#: The filter keys judged against the item's current status (#6208).
+_STATUS_FILTER_KEYS = ("status", "previous_status")
 
-    Such an assignment works the items its key filter names (a seeded CTEM loop's
-    ``ctem:f1:case:`` item is moved by its "Gate answered" listener), so an open item
-    it hears is not stranded though no work-item inbox takes it.
+
+async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """Per owner, the filters of its enabled ``platform_event`` assignments that hear
+    ``work_item.*`` events on a filtered ``correlation_key``, plus :data:`_CASE_EVENTS`
+    when one hears ``ctem_case.*`` events.
+
+    Such an assignment works the items its filter can match (#1680), so an open item
+    it hears is not stranded though no work-item inbox takes it; a CTEM case loop's
+    own item is worked by the loop's ``ctem_case.*`` listener.
     """
     from app.models.assignment import Assignment
     from app.services.integration_event_filters import trigger_filter
@@ -1238,7 +1249,7 @@ async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict
         return {}
     rows = (
         await db.execute(
-            select(Assignment.agent_id, Assignment.trigger_config).where(
+            select(Assignment.trigger_type, Assignment.agent_id, Assignment.trigger_config).where(
                 Assignment.agent_id.in_(list(owners)),
                 Assignment.enabled.is_(True),
                 Assignment.trigger_type == "platform_event",
@@ -1246,28 +1257,60 @@ async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict
         )
     ).all()
     out: dict[uuid.UUID, list[Any]] = {}
-    for agent_id, config in rows:
+    for trigger, agent_id, config in rows:
+        if _hears_case_events(trigger, config):
+            out.setdefault(agent_id, []).append(_CASE_EVENTS)
         event = (config or {}).get("event") if isinstance(config, dict) else None
         events = [event] if isinstance(event, str) else list(event or [])
         if not any(isinstance(e, str) and e.startswith("work_item.") for e in events):
             continue
-        key_match = trigger_filter(config).get("correlation_key")
-        if key_match is not None:
-            out.setdefault(agent_id, []).append(key_match)
+        conditions = trigger_filter(config)
+        if conditions.get("correlation_key") is not None:
+            out.setdefault(agent_id, []).append(conditions)
     return out
 
 
-def _heard_by_listener(owner: uuid.UUID | None, key: str | None, listeners: dict[uuid.UUID, list[Any]]) -> bool:
-    """Whether an event listener of *owner* filters on a key that *key* matches.
+def _listener_can_hear(conditions: Any, key: str, status: str | None) -> bool:
+    """Whether a listener filter can match an item keyed *key* in its current *status* (#6208).
 
-    An item with no owner or no key is never heard: it stays stranded.
+    The key must match, and a ``status`` or ``previous_status`` the filter names must match
+    the item's current status: a listener for a blocked item answered (``previous_status``
+    blocked) never hears an item that is open and has no blocker.
     """
     from app.services.integration_event_filters import field_matches
 
-    if owner is None or not key:
+    if not isinstance(conditions, dict):
         return False
     item = {"correlation_key": key}
-    return any(field_matches(item, "correlation_key", match) for match in listeners.get(owner, []))
+    if not field_matches(item, "correlation_key", conditions.get("correlation_key")):
+        return False
+    for name in _STATUS_FILTER_KEYS:
+        if name in conditions and not field_matches({name: status}, name, conditions[name]):
+            return False
+    return True
+
+
+def _heard_by_listener(
+    owner: uuid.UUID | None,
+    key: str | None,
+    listeners: dict[uuid.UUID, list[Any]],
+    *,
+    status: str | None = "open",
+) -> bool:
+    """Whether an event listener of *owner* can hear the item keyed *key* in its current *status*.
+
+    An item with no owner or no key is never heard: it stays stranded.
+    """
+    if owner is None or not key:
+        return False
+    for conditions in listeners.get(owner, []):
+        if conditions == _CASE_EVENTS:
+            if _CASE_LOOP_ITEM_KEY.match(key):
+                return True
+            continue
+        if _listener_can_hear(conditions, key, status):
+            return True
+    return False
 
 
 async def _wait_graph_findings(

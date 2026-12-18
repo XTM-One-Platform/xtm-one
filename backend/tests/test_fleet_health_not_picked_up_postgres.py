@@ -139,9 +139,11 @@ async def test_an_open_item_no_inbox_takes_is_reported_and_a_taken_one_is_not() 
 
 
 async def test_an_item_its_owner_hears_through_a_work_item_listener_is_not_stranded() -> None:
-    """A seeded CTEM loop keeps one open ``ctem:f1:case:`` item per case, moved by its
-    "Gate answered" ``platform_event`` assignment: not stranded. A key that listener
-    does not hear, a disabled listener and an item with no owner stay stranded."""
+    """A seeded CTEM loop keeps one open ``ctem:f1:case:`` item per case, run by its
+    ``ctem_case.*`` listener: not stranded. An open item whose only listener needs a
+    blocked item answered (``previous_status`` blocked, #6208: a risk desk funding
+    recommendation filed open), a key no listener hears, a disabled listener and an
+    item with no owner stay stranded."""
     from app.services.fleet_health_signals import _work_item_findings
 
     async with _database() as sessions:
@@ -168,6 +170,37 @@ async def test_an_item_its_owner_hears_through_a_work_item_listener_is_not_stran
                         enabled=enabled,
                     )
                 )
+            db.add(
+                Assignment(
+                    id=uuid.uuid4(),
+                    agent_id=agents["silent"].id,
+                    user_id=user.id,
+                    name="Case opened or reopened",
+                    trigger_type="platform_event",
+                    trigger_config={"event": ["ctem_case.opened", "ctem_case.reopened"], "scope": "own"},
+                    prompt="Run the loop.",
+                    enabled=True,
+                )
+            )
+            db.add(
+                Assignment(
+                    id=uuid.uuid4(),
+                    agent_id=agents["desk"].id,
+                    user_id=user.id,
+                    name="Gate answered",
+                    trigger_type="platform_event",
+                    trigger_config={
+                        **listener,
+                        "filter": {
+                            "previous_status": "blocked",
+                            "status": "open",
+                            "correlation_key": {"starts_with": ["opencrq:risk-budget-desk:"]},
+                        },
+                    },
+                    prompt="Apply the answer.",
+                    enabled=True,
+                )
+            )
 
             def _row(owner: Agent | None, key: str) -> WorkItem:
                 return WorkItem(
@@ -190,6 +223,7 @@ async def test_an_item_its_owner_hears_through_a_work_item_listener_is_not_stran
                 "unheard": _row(agents["silent"], "silent:retest:1"),
                 "disabled": _row(agents["silent"], "retest:9"),
                 "unowned": _row(None, "ctem:f1:case:2"),
+                "recommendation": _row(agents["desk"], "opencrq:risk-budget-desk:recommendation:x"),
             }
             db.add_all(rows.values())
             await db.commit()
@@ -199,7 +233,7 @@ async def test_an_item_its_owner_hears_through_a_work_item_listener_is_not_stran
             )
         (finding,) = [f for f in findings if f.kind == "not_picked_up"]
         reported = {str(e) for e in finding.all_evidence}
-        assert reported == {str(rows[k].id) for k in ("unheard", "disabled", "unowned")}
+        assert reported == {str(rows[k].id) for k in ("unheard", "disabled", "unowned", "recommendation")}
 
 
 async def test_a_fleet_whose_items_all_reach_an_inbox_has_no_such_finding() -> None:
