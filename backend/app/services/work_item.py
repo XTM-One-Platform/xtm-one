@@ -2446,10 +2446,11 @@ async def create_work_item(
         # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
         # so its accept options say how many injects each removes from the case's re-run (#5646).
         payload = await resolve_failed_injects_at_create(db, key, payload, reader)
-        # A validation gate targets its case's own assets only (#5760): an outside host is refused.
+        # A validation gate targets its case's own assets only (#5760): an outside host is refused, the case's
+        # assets read as get_ctem_case serves them to the reader (#6172).
         from app.services.ctem_validation_targets import refuse_targets_outside_case
 
-        await refuse_targets_outside_case(db, key, payload, structured_ask)
+        await refuse_targets_outside_case(db, key, payload, structured_ask, reader)
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
         from app.services.ctem_execution_failure_link import fault_card_at_create
 
