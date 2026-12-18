@@ -1116,7 +1116,7 @@ _PARITY_CASES: dict[str, Callable[[], str]] = {
             LICENSE_OID_CREATOR: b"Filigran",
             LICENSE_OID_DAILY_QUOTA: b"500",
             LICENSE_OID_OPENCTI_IDS: json.dumps(["opencti-1", "opencti-2"]).encode(),
-            x509.ObjectIdentifier("2.14521.4.4.30"): b"former creator oid",
+            licensing.LICENSE_LEGACY_OID_CREATOR: b"legacy creator",
         },
     ),
     "exotic-encodings": _exotic_license,
