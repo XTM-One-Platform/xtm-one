@@ -6783,7 +6783,7 @@ def build_agent_builder_tool(
 
                 _ba_before = agent.builtin_allowed_tools
                 try:
-                    agent.builtin_allowed_tools = normalize_builtin_allowed_tools(_ba_v)
+                    agent.builtin_allowed_tools = normalize_builtin_allowed_tools(_ba_v, _ba_before)
                 except BuiltinAllowedToolsError as exc:
                     return f"Error: {exc}"
                 # A list a person asked for is no longer the platform's (#39).
