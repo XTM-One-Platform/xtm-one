@@ -96,7 +96,8 @@ PLATFORM_PROVIDERS = frozenset({"opencti", "openaev", "opencrq"})
 #: a provider declares belongs here, which
 #: ``test_every_read_classified_download_tool_is_hand_gated`` enforces, and so
 #: does a tool that downloads under another verb
-#: (``get_defender_investigation_package`` stores the ZIP it fetches).
+#: (``get_defender_investigation_package`` stores the ZIP it fetches; the
+#: Legora legal-hold snapshot export tools bring the snapshot zip in).
 _DOWNLOAD_REASON = (
     "Pulls a file's bytes into the model's context. Reading platform data "
     "the user can already see is one thing; loading an arbitrary "
@@ -165,6 +166,8 @@ HAND_GATED: dict[str, str] = {
     "download_xtm_hub_resource": _DOWNLOAD_REASON,
     "download_youtrack_attachment": _DOWNLOAD_REASON,
     "get_defender_investigation_package": _DOWNLOAD_REASON,
+    "export_legora_legal_hold_snapshot": _DOWNLOAD_REASON,
+    "get_legora_snapshot_export": _DOWNLOAD_REASON,
 }
 
 

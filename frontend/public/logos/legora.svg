@@ -1,0 +1,5 @@
+<!-- Legora mark - trademark of Legora. Used to identify the Legora integration provider. The mark sits on its own white tile with fixed fills, so it reads on the dark and the light XTM One themes whatever the OS colour scheme (same pattern as wordsmith.svg). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500" viewBox="0 0 500 500" fill="none" role="img" aria-label="Legora">
+<rect x="4" y="4" width="492" height="492" rx="92" fill="#FFFFFF" stroke="#E4E5E7" stroke-width="8"/>
+<path transform="translate(250 250) scale(1.25) translate(-179 -179)" fill="#005230" d="M184 52V176H306V184C230 184 184 230 184 306H176C176 230 130 184 52 184V176C130 176 176 130 176 52Z"/>
+</svg>
