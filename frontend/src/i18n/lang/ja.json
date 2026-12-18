@@ -25066,5 +25066,8 @@
   "Edit reason": "理由を編集",
   "Edit the accepted reason": "受容理由を編集",
   "Edited the accepted reason": "受容理由を編集しました",
-  "The case stays accepted until the same date. The history keeps the previous reason.": "ケースは同じ日付まで受容されたままです。履歴には以前の理由が残ります。"
+  "The case stays accepted until the same date. The history keeps the previous reason.": "ケースは同じ日付まで受容されたままです。履歴には以前の理由が残ります。",
+  "Previous reason: {reason}": "以前の理由: {reason}",
+  "No previous reason": "以前の理由なし",
+  "Relayed by {agent}": "{agent} が代理で入力"
 }
