@@ -413,6 +413,18 @@ def test_a_string_value_or_an_unselectable_docstring_change_is_not_wording_only(
     assert affected.changed_identifiers("backend/app/svc.py", old.encode(), new.encode(), base="backend")
 
 
+def test_plain_lower_case_prose_words_of_a_comment_select_no_test() -> None:
+    """#6190: 'committed' and 'throwaway' from a comment-only edit selected 260 test files by their prose."""
+    old = "def f():\n    # The row is committed here.\n    return 1\n"
+    new = "def f():\n    # The row is committed here, throwaway note.\n    return 1\n"
+    assert affected.wording_words("svc.py", old, new) is None
+    # A capitalised or identifier-like word still pins the text that names it.
+    named = new.replace("throwaway note", "ConciergeGuard note")
+    assert affected.wording_words("svc.py", old, named) == {"ConciergeGuard"}
+    snake = new.replace("throwaway note", "budget_cap note")
+    assert affected.wording_words("svc.py", old, snake) == {"budget_cap"}
+
+
 def test_a_docstring_after_a_comment_or_in_a_class_is_wording() -> None:
     old = '# head\nclass Guard:\n    # note\n    """Concierge guard."""\n\n    LIMIT = "cap"\n'
     new = '# head\nclass Guard:\n    # note\n    """Platform guard."""\n\n    LIMIT = "cap"\n'

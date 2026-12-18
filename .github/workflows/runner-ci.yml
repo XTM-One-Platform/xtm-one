@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust (rustfmt + clippy)
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
@@ -180,7 +180,7 @@ jobs:
         run: bash scripts/test-bundle-with-retry.sh
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # The tool pins release.yml fetches before bundling: an asset gone or
       # changed upstream fails this pull request rather than a deploy.
@@ -270,7 +270,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # The build job's windows/x64 cache, restored and never saved: the
       # repository's cache is already at its size limit.
@@ -356,7 +356,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # The build job's cache for this architecture, restored and never saved:
       # the repository's cache is already at its size limit.

@@ -15,7 +15,7 @@
 
 A checkout may declare what can be run on it (``[check.<name>]``: ``argv``,
 ``cwd``, ``timeout``, ``image``, ``report``, ``report_path``, ``env``,
-``affected``, ``affected_globs``, ``affected_always``, ``affected_scan_patterns``, ``affected_scan_limit``, ``install_first``, ``fallback``, ``git_repo``) and how it is
+``affected``, ``affected_globs``, ``affected_always``, ``affected_scan_patterns``, ``affected_scan_limit``, ``affected_run_limit``, ``install_first``, ``fallback``, ``git_repo``) and how it is
 started as a running service (``[service.<name>]``: ``argv``, ``cwd``,
 ``image``, ``port``, ``ready_path``, ``ready_log``, ``session_log``, ``timeout``,
 ``restart_target``, ``lifetime``, ``env``, ``depends_on``, ``needs``); :func:`load_checks` parses the checks
@@ -132,6 +132,9 @@ class CheckSpec:
     #: With ``tests``: the source-scan gates an affected run keeps at most, the most related first (``0``: all);
     #: the rest are named, not run. Whole-tree tripwires in one process ran out of a 4 GiB sandbox (#6190).
     affected_scan_limit: int = 0
+    #: With ``tests``: the test files an affected run passes at most, the best ranked first (``0``: the argv bound
+    #: only); the rest are named with how to run them. 56 files in one pytest process ran out of a 4 GiB sandbox (#6190).
+    affected_run_limit: int = 0
     #: A call without args runs as ``affected=true``, never the whole tree: with ``files`` or ``lines`` the changed
     #: files (a formatter on a repository whose main is not format-clean answers on the change alone), with
     #: ``tests`` the affected test files (a suite whose whole run needs a server never starts by default).
@@ -415,6 +418,11 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             raise ChecksError(f"[check.{name}] affected_scan_limit must be a whole number, 0 or more.")
         if scan_limit and mode != "tests":
             raise ChecksError(f'[check.{name}] affected_scan_limit applies to affected = "tests" only.')
+        run_limit = raw.get("affected_run_limit", 0)
+        if isinstance(run_limit, bool) or not isinstance(run_limit, int) or run_limit < 0:
+            raise ChecksError(f"[check.{name}] affected_run_limit must be a whole number, 0 or more.")
+        if run_limit and mode != "tests":
+            raise ChecksError(f'[check.{name}] affected_run_limit applies to affected = "tests" only.')
         by_default = raw.get("affected_by_default", False)
         if not isinstance(by_default, bool):
             raise ChecksError(f"[check.{name}] affected_by_default must be true or false.")
@@ -492,6 +500,7 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             affected_always=tuple(always),
             affected_scan_patterns=tuple(scans),
             affected_scan_limit=scan_limit,
+            affected_run_limit=run_limit,
             affected_by_default=by_default,
             whole_timeout=min(whole_timeout, timeout_raw, MAX_TIMEOUT),
             affected_narrows_args=narrows,

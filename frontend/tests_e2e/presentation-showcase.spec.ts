@@ -486,6 +486,13 @@ test.describe('Presentations - the showcase image and the challenge_answer block
     const readPhotoSlide = async (at: number) => {
       await openStage(page, deckId, at);
       const section = page.locator('.reveal .slides > section.present');
+      // Every figure's picture resolves its asset URL after the stage is ready:
+      // wait until each figure holds its <img> and every one has measured its
+      // ratio (no `data-deck-pending` left), as `readShowcase` does, so the
+      // geometry is never read before the pictures exist.
+      const figureCount = await section.locator('.deck-figure').count();
+      await expect(section.locator('.deck-figure img.deck-image')).toHaveCount(figureCount);
+      await expect(section.locator('.deck-figure img.deck-image[data-deck-pending]')).toHaveCount(0);
       return section.evaluate((el) => {
         const host = el.querySelector<HTMLElement>('.deck-fit');
         const item = el.querySelector<HTMLElement>('.deck-list li');
