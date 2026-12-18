@@ -379,8 +379,13 @@ _WHY_NOW = re.compile(
     r"\b(?:now|today|yesterday|tonight|since|because|after|new(?:ly)?|recent(?:ly)?|latest|this\s+(?:week|month|morning)|"
     r"last\s+(?:week|month|night|run)|deadline|due|before|until|SLA|exploited|published|released|detected|found|"
     r"match(?:es)?|reported|changed|appeared|confirmed|so\s+that|in\s+order\s+to|to\s+(?:close|confirm|check|measure|test|"
-    r"prove|validate|fix|remediate))\b|\b(?:reach(?:es|ed)?|runs?|exposed|affected|missing|open)\b|\b\w{3,}ed\b"
-    r"|\b\d{1,2}\s+[A-Z][a-z]+\b|\b\d{4}-\d{2}-\d{2}\b",
+    r"prove|validate|fix|remediate))\b|\b(?:reach(?:es|ed)?|runs?|exposed|affected|missing|open(?:ed)?)\b"
+    # Change verbs in the past tense, listed: a generic "-ed" suffix also matched "speed", "embed", "based".
+    r"|\b(?:scanned|flagged|added|removed|updated|raised|closed|failed|triggered|discovered|identified|observed|"
+    r"expired|escalated|requested|blocked|completed|finished|started|ended|stopped|dropped|rose|fell)\b"
+    # A date: "12 March", "3 Dec" (month names listed, the pattern is case-insensitive) or ISO 8601.
+    r"|\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b\d{4}-\d{2}-\d{2}\b",
     re.I,
 )
 #: A card that says something is failing must say who repairs it.

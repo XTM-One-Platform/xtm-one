@@ -92,6 +92,33 @@ def test_a_context_without_a_reason_for_now_is_refused_naming_it() -> None:
         refuse_low_quality(KEY, ask)
 
 
+@pytest.mark.parametrize(
+    "context",
+    [
+        "The 3 payment servers and the scenario.",
+        "4 hosts based in the payment zone need a scenario.",
+        "The embed speed of the payment servers.",
+    ],
+)
+def test_a_count_or_an_ed_word_is_no_reason_for_now(context: str) -> None:
+    # Review of #6203: "3 payment servers" read as a date and "need" / "based" as a past-tense change.
+    assert WHY_NOW in missing_answers(_with(question="Which option for the payment servers scenario?", context=context))
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        "The payment servers are exposed since 12 March.",
+        "The payment servers were flagged by the scan of 3 Dec.",
+        "The payment servers scan of 2026-12-18 raised the scenario.",
+    ],
+)
+def test_a_date_or_a_change_verb_is_a_reason_for_now(context: str) -> None:
+    assert WHY_NOW not in missing_answers(
+        _with(question="Which option for the payment servers scenario?", context=context)
+    )
+
+
 def test_a_failure_with_nobody_to_repair_it_is_refused() -> None:
     ask = _with(context=f"{ASK['context']} The detection collector is offline.")
     assert WHO_FIXES in missing_answers(ask)
