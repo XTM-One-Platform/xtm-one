@@ -1709,6 +1709,25 @@ _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | 
 }
 
 
+def records_event(provider: str, event_key: str) -> bool:
+    """#6119: whether :func:`note_event` may write anything for this delivery key beyond its delivery stamp (pure).
+
+    A listener row names it, or it closes or reopens at source. The webhook routes queue such a delivery to the
+    signal inbox instead of recording it on the request; any other one costs only the stamp.
+    """
+    if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
+        return True
+    if provider == "github" and event_key in (
+        *DEPENDABOT_CLOSING_EVENTS,
+        *SECRET_SCANNING_CLOSING_EVENTS,
+        *CODE_SCANNING_CLOSING_EVENTS,
+    ):
+        return True
+    if provider == "wiz" and str(event_key or "").startswith("wiz_"):
+        return True
+    return any(row.provider == provider and ("*" in row.event_keys or event_key in row.event_keys) for row in LISTENERS)
+
+
 def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Listener, dict[str, Any]] | None:
     """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one.
 
