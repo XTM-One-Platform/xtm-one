@@ -368,6 +368,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    (`recheck_clock`), moved only by a decision attempt (`mark_gate_attempt`):
    a re-sighting moves `updated_at`, so a signal seen again more often than
    the grace never aged into the recheck and stayed `new` while it was seen.
+   #6207: a row the new-signal recheck rotates counts its rotations on its
+   pending decision (`rotate_new`: `recheck_attempts`, `recheck_rotated_at`).
+   Past `RECHECK_NEW_ATTEMPTS_MAX` (6) rotations, or recorded
+   `RECHECK_NEW_MAX_AGE` (2 h) past the grace, the row is aged
+   (`recheck_aged`): it takes no read, is decided first on what the session
+   holds (a read it needed and missed leaves it `incomplete`, so the lookup
+   retry takes it), carries `recheck_aged`, and is never rotated again. On a
+   high backlog each batch keeps `RECHECK_NEW_AGED_ROWS` (5) places for the
+   oldest aged rows by record time (`_aged_new_rows`). The CVE software and
+   scores the bulk read left unanswered are read for the whole batch on one
+   client, `BULK_READ_CONCURRENCY` at a time (`_prefetch_row_cves`, phases
+   `row_cves_read`, `row_cves_seeded`), before the one-by-one loop, which then
+   reads the cache.
    #4409 second reopen: on a production profile one row's decision took seconds
    (the resolve ran up to four times per row, and the threads a deadline cut kept
    the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`
