@@ -292,8 +292,11 @@ def _extract_field(emp: dict, *paths: str, default: str = "N/A") -> str:
         if slash_key in emp:
             val = emp[slash_key]
             if isinstance(val, dict):
-                return str(val.get("value", val.get("humanReadable", default)))
-            if val is not None:
+                # An empty wrapper ({"value": null}) is no value, never "None".
+                for raw in (val.get("value"), val.get("humanReadable")):
+                    if raw not in (None, "") and not isinstance(raw, (dict, list)):
+                        return str(raw)
+            elif val is not None:
                 return str(val)
 
         # 2) Nested dict walk: work -> title
@@ -539,14 +542,30 @@ def _is_value_wrapper(node: dict) -> bool:
     return all(key in ("value", "humanReadable") for key in node)
 
 
-def _flatten_employee_fields(emp: dict) -> dict[str, str]:
+def _scalar_list(items: list[Any]) -> str | None:
+    """A multi-select value (a list of scalars or value-wrappers) joined for
+    display; ``None`` for an empty list or a table (a list of row objects)."""
+    rendered: list[str] = []
+    for item in items:
+        if isinstance(item, dict) and not _is_value_wrapper(item):
+            return None
+        scalar = _coerce_scalar(item)
+        if scalar is not None:
+            rendered.append(scalar)
+    return ", ".join(rendered) or None
+
+
+def _flatten_employee_fields(emp: dict[str, Any], keep_roots: frozenset[str] = frozenset()) -> dict[str, str]:
     """Flatten a HiBob employee object to ``{dotted.path: display_value}``.
 
     Walks nested category objects (``work``, ``about``, custom ``category_*``
     …), descends into ``custom`` sub-objects, and normalises slash-path keys
     (``/work/custom/field_x`` → ``work.custom.field_x``).  Value-wrappers are
-    collapsed via :func:`_coerce_scalar`.  List values (historical tables)
-    are skipped — those have dedicated table tools.
+    collapsed via :func:`_coerce_scalar`.  A multi-select value (a list of
+    scalars, such as ``about.hobbies``) is joined; a list of row objects (a
+    historical table) is skipped — those have dedicated table tools.
+    *keep_roots* names identity roots the caller asked for by id, flattened
+    instead of skipped.
 
     This is the single source of truth that lets the employee read tools
     surface *every* returned field, including custom fields such as an Equity
@@ -559,6 +578,9 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
         if isinstance(node, dict):
             if prefix and _is_value_wrapper(node):
                 scalar = _coerce_scalar(node)
+                raw = node.get("value")
+                if scalar is None and isinstance(raw, list):
+                    scalar = _scalar_list(raw)
                 if scalar is not None:
                     out[prefix] = scalar
                 return
@@ -566,11 +588,15 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
                 norm = str(key).strip("/").replace("/", ".")
                 if not norm:
                     continue
-                if not prefix and norm in _EMPLOYEE_FLATTEN_SKIP_ROOTS:
+                if not prefix and norm in _EMPLOYEE_FLATTEN_SKIP_ROOTS and norm not in keep_roots:
                     continue
                 child = f"{prefix}.{norm}" if prefix else norm
                 _walk(val, child)
         elif isinstance(node, list):
+            if prefix:
+                joined = _scalar_list(node)
+                if joined is not None:
+                    out[prefix] = joined
             return
         elif prefix:
             scalar = _coerce_scalar(node)
@@ -585,24 +611,16 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
 _MAX_WITHHELD_LISTED = 60
 
 
-def _returned_paths(emp: dict[str, Any]) -> set[str]:
-    """Every dotted path that carries a non-null value in *emp*, any depth.
-
-    Unlike :func:`_flatten_employee_fields` it keeps dict and list nodes, so a
-    table or an object field counts as returned. Slash-path keys
-    (``/work/title``) are normalised to dotted paths.
-    """
-    paths: set[str] = set()
+def _answered_paths(emp: dict[str, Any]) -> dict[str, Any]:
+    """Every dotted path HiBob sent a key for in *emp*, any depth, whatever
+    its value (``null``, ``""``, ``[]`` included), mapped to that value.
+    Slash-path keys (``/work/title``) are normalised to dotted paths."""
+    paths: dict[str, Any] = {}
 
     def _walk(node: Any, prefix: str) -> None:
-        if node is None:
-            return
         if prefix:
-            paths.add(prefix)
+            paths.setdefault(prefix, node)
         if isinstance(node, dict):
-            if prefix and _is_value_wrapper(node) and _coerce_scalar(node) is None:
-                paths.discard(prefix)
-                return
             for key, val in node.items():
                 norm = str(key).strip("/").replace("/", ".")
                 if norm:
@@ -611,6 +629,21 @@ def _returned_paths(emp: dict[str, Any]) -> set[str]:
     _walk(emp, "")
     return paths
 
+
+def _is_blank(node: Any) -> bool:
+    """True when *node* holds no value: ``null``, ``""``, an empty list or
+    object, an empty ``{"value": null}`` wrapper, or only blanks inside."""
+    if node is None or node == "":
+        return True
+    if isinstance(node, list):
+        return all(_is_blank(item) for item in node)
+    if isinstance(node, dict):
+        return all(_is_blank(val) for val in node.values())
+    return False
+
+
+#: Characters of a requested value printed raw when no line renders it.
+_MAX_RAW_FIELD_CHARS = 300
 
 #: Ids a single-employee read always asks for, so its header names the person.
 _EMPLOYEE_HEADER_FIELDS = ("root.id", "root.displayName", "root.email")
@@ -666,57 +699,52 @@ def _policy_names(data: Any) -> list[str] | None:
     return names
 
 
-def _withheld_field_ids(emp: dict[str, Any], requested: list[str]) -> list[str]:
-    """The requested field ids the People read did not return.
+def _requested_roots(requested: list[Any]) -> frozenset[str]:
+    """The identity roots (``root.firstName``) asked for by id, printed
+    instead of skipped by the employee detail."""
+    return frozenset(
+        bare
+        for fid in requested
+        if isinstance(fid, str) and (bare := fid.removeprefix("root.")) in _EMPLOYEE_FLATTEN_SKIP_ROOTS
+    ) - {"humanReadable"}
 
-    HiBob drops a field the service user may not read without an error, and an
-    empty field the same way: the caller names both so an absent indicator is
-    never read as "not set". ``root.`` ids are matched on the top-level key
-    the API answers them under.
+
+def _classify_requested(
+    emp: dict[str, Any], requested: list[Any], printed: set[str]
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """``(with_value, raw_lines, empty, withheld)`` for the requested ids.
+
+    A field counts as having a value only when a line shows it: the employee
+    detail printed it (*printed*, or a printed sub-path of an object field),
+    or it is in *raw_lines* (``id: value`` for a non-empty value of a shape
+    the detail does not render), so the summary never counts what the reader
+    cannot see. A field HiBob sent with no value (``null``, ``""``, ``[]``,
+    an empty wrapper) is empty; a field HiBob left out is withheld: it drops
+    a field the service user may not read without an error. ``root.`` ids
+    are matched on the top-level key the API answers them under.
     """
-    present = _returned_paths(emp)
-    missing: list[str] = []
+    answered = _answered_paths(emp)
+    with_value: list[str] = []
+    raw_lines: list[str] = []
+    empty: list[str] = []
+    withheld: list[str] = []
     for fid in requested:
         if not isinstance(fid, str) or not fid:
             continue
         bare = fid.removeprefix("root.")
-        if fid in present or bare in present:
-            continue
-        missing.append(fid)
-    return missing
-
-
-def _null_paths(emp: dict[str, Any]) -> set[str]:
-    """Dotted paths HiBob returned with no value (``null`` or an empty
-    ``{"value": null}`` wrapper): the field is readable and empty."""
-    paths: set[str] = set()
-
-    def _walk(node: Any, prefix: str) -> None:
-        if node is None:
-            if prefix:
-                paths.add(prefix)
-            return
-        if isinstance(node, dict):
-            if prefix and _is_value_wrapper(node) and _coerce_scalar(node) is None:
-                paths.add(prefix)
-                return
-            for key, val in node.items():
-                norm = str(key).strip("/").replace("/", ".")
-                if norm:
-                    _walk(val, f"{prefix}.{norm}" if prefix else norm)
-
-    _walk(emp, "")
-    return paths
-
-
-def _split_empty(emp: dict[str, Any], missing: list[str]) -> tuple[list[str], list[str]]:
-    """``(empty, withheld)``: the requested ids not returned with a value,
-    split by whether HiBob sent the key with no value (empty) or left it
-    out (withheld by the service user's permissions)."""
-    nulls = _null_paths(emp)
-    empty = [f for f in missing if f in nulls or f.removeprefix("root.") in nulls]
-    withheld = [f for f in missing if f not in empty]
-    return empty, withheld
+        if bare in printed or any(p.startswith(f"{bare}.") for p in printed):
+            with_value.append(fid)
+        elif bare not in answered:
+            withheld.append(fid)
+        elif _is_blank(answered[bare]):
+            empty.append(fid)
+        else:
+            with_value.append(fid)
+            raw = _json.dumps(answered[bare], default=str, ensure_ascii=False)
+            if len(raw) > _MAX_RAW_FIELD_CHARS:
+                raw = raw[:_MAX_RAW_FIELD_CHARS] + "..."
+            raw_lines.append(f"  {fid}: {raw}")
+    return with_value, raw_lines, empty, withheld
 
 
 def _withheld_lines(missing: list[str], empty: list[str] | None = None) -> list[str]:
@@ -777,8 +805,10 @@ def _format_employee(emp: dict) -> str:
     return line
 
 
-def _format_employee_detail(emp: dict) -> str:
-    """Format a single employee with all available scalar fields.
+def _employee_detail(emp: dict[str, Any], keep_roots: frozenset[str] = frozenset()) -> tuple[str, set[str]]:
+    """``(text, printed)``: a single employee with all available scalar
+    fields, and the dotted paths it printed a value line for (bare, without
+    ``root.``), so the requested-fields summary counts what is shown.
 
     Renders the well-known fields with friendly labels first, then appends
     every remaining scalar field (including custom fields in any category)
@@ -797,6 +827,13 @@ def _format_employee_detail(emp: dict) -> str:
     email = _extract_field(emp, "root.email", default=str(emp.get("email", "N/A")))
 
     lines = [f"Employee ID: {eid}", f"Name: {name}", f"Email: {email}"]
+    printed: set[str] = set()
+    if _extract_field(emp, "root.id", default=""):
+        printed.add("id")
+    if _extract_field(emp, "root.displayName", default=""):
+        printed.add("displayName")
+    if _extract_field(emp, "root.email", default=""):
+        printed.add("email")
     shown: set[str] = {
         "root.id",
         "id",
@@ -819,6 +856,7 @@ def _format_employee_detail(emp: dict) -> str:
             # but a scalar from the latter); marking it shown unconditionally
             # would silently drop that scalar.
             shown.add(path)
+            printed.add(path)
 
     # Address — composed from individual lines.  As above, only mark a
     # sub-field shown when it actually contributed, so a value the flattener
@@ -830,18 +868,21 @@ def _format_employee_detail(emp: dict) -> str:
         if val:
             addr_parts.append(val)
             shown.add(f"address.{f}")
+            printed.add(f"address.{f}")
     addr_str = ", ".join(addr_parts)
     if addr_str:
         lines.append(f"Address: {addr_str}")
 
     # Append every other scalar field returned by the API — including custom
     # fields in any category — so nothing is silently dropped.
-    extras = [f"{path}: {val}" for path, val in sorted(_flatten_employee_fields(emp).items()) if path not in shown]
+    flat = _flatten_employee_fields(emp, keep_roots)
+    extras = [f"{path}: {val}" for path, val in sorted(flat.items()) if path not in shown]
+    printed.update(path for path in flat if path not in shown)
     if extras:
         lines.append("Additional fields:")
         lines.extend(f"  {extra}" for extra in extras)
 
-    return "\n".join(lines)
+    return "\n".join(lines), printed
 
 
 def _format_timeoff(entry: dict) -> str:
@@ -1699,7 +1740,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             emp = data if isinstance(data, dict) else {}
             if not emp.get("id") and not _extract_field(emp, "root.id", default=""):
                 emp = {**emp, "id": resolved_id}
-            lines = [_format_employee_detail(emp)]
+            requested = parsed_fields if parsed_fields else body.get("fields")
+            roots = _requested_roots(requested) if isinstance(requested, list) else frozenset()
+            detail, printed = _employee_detail(emp, roots)
+            lines = [detail]
             if expanded:
                 lines.append(f"Categories expanded to their fields: {', '.join(expanded)}")
             if unknown:
@@ -1707,12 +1751,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     f"Not a field category (sent as a field id): {', '.join(unknown)}; "
                     f"categories known: {', '.join(known)}"
                 )
-            requested = parsed_fields if parsed_fields else body.get("fields")
             if isinstance(requested, list):
-                missing = _withheld_field_ids(emp, requested)
-                empty, withheld = _split_empty(emp, missing)
+                with_value, raw_lines, empty, withheld = _classify_requested(emp, requested, printed)
+                if raw_lines:
+                    lines.append(f"Requested fields with a value in another shape ({len(raw_lines)}):")
+                    lines.extend(raw_lines)
                 lines.append(
-                    f"Requested fields: {len(requested)}, with a value {len(requested) - len(missing)}, "
+                    f"Requested fields: {len(requested)}, with a value {len(with_value)}, "
                     f"empty {len(empty)}, not returned {len(withheld)}"
                 )
                 lines.extend(_withheld_lines(withheld, empty))
