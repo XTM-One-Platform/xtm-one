@@ -858,6 +858,45 @@ def test_a_check_scan_pattern_selects_a_python_tripwire_on_a_source_change_only(
     assert affected.select_tests(tests, set(), source_changed=True) == {}
 
 
+def test_the_gate_cap_keeps_every_named_test_and_names_the_gates_it_leaves_out() -> None:
+    """#6190: 11 named hits plus 50 app_sources gates in one pytest process were OOM-killed at 4 GiB."""
+    scans = (r"\bfrom tests(?:\.app_sources\s+import\b|\s+import\s+[^\n]*\bapp_sources\b)",)
+    tests = {f"tests/test_gate_{n:02d}.py": "from tests import app_sources\n" for n in range(50)}
+    tests |= {
+        "tests/test_named.py": "from app.tool import start_frame\n",
+        "tests/test_changed.py": "",
+        "tests/test_walk_named.py": "from tests import app_sources\nstart_frame\n",
+    }
+    selection = affected.Selection(
+        tests=affected.select_tests(
+            tests, {"start_frame"}, changed=["tests/test_changed.py"], source_changed=True, scans=scans
+        )
+    )
+    assert len(selection.tests) == 53
+    selection.cap_gates(8)
+    kept = list(selection.tests)
+    assert kept[:3] == ["tests/test_changed.py", "tests/test_named.py", "tests/test_walk_named.py"]
+    assert len([p for p in kept if selection.tests[p] == [affected.SOURCE_SCAN_HIT]]) == 8
+    assert len(selection.gates_left) == 42
+    assert not set(selection.gates_left) & set(kept)
+    text = selection.describe()
+    assert "Source-scan gates capped: 42 more selected gate(s)" in text
+    assert "affected_scan_limit of 8" in text
+    assert selection.gates_left[0] in text
+
+
+def test_no_gate_cap_or_a_cap_above_the_gates_leaves_the_selection_whole() -> None:
+    tests = {"tests/test_a.py": "from tests import app_sources\n", "tests/test_b.py": "x\n"}
+    scans = (r"\bfrom tests import app_sources\b",)
+    picked = affected.select_tests(tests, set(), source_changed=True, scans=scans)
+    for limit in (0, 1, 5):
+        selection = affected.Selection(tests=dict(picked))
+        selection.cap_gates(limit)
+        assert selection.tests == picked
+        assert selection.gates_left == []
+        assert "capped" not in selection.describe()
+
+
 def test_the_markers_a_check_deselects_are_read_from_its_argv() -> None:
     unit = ("python", "-m", "pytest", "-m", "not integration", "-q")
     assert affected.excluded_markers(unit) == ("integration",)

@@ -3243,6 +3243,8 @@ def build_sandbox_workspace_tools(
             # A file marked `integration` under backend-unit's -m "not integration" is collected and runs nothing.
             excluded=affecting.excluded_markers(command.without_defaults()),
         )
+        # Whole-tree tripwires each hold the parsed tree: past the check's limit they are named, not run (#6190).
+        selection.cap_gates(command.affected_scan_limit)
         if selection.deselected:
             # Name the check that runs a deselected marker (integration -> backend-integration), not "the check".
             from app.core.config import settings
