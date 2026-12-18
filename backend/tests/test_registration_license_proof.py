@@ -1243,3 +1243,71 @@ def test_the_license_oids_line_names_the_ou(pki, monkeypatch, caplog):
 
     (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("License OIDs")]
     assert "ou='instance-1'" in line
+
+
+def _legacy_oid_license(authority: _Authority, product: str) -> str:
+    """A licence issued before node-forge 1.4.1: type, product and creator under ``2.14521.4.4.*`` only."""
+    from app.enterprise.licensing import (
+        LICENSE_LEGACY_OID_CREATOR,
+        LICENSE_LEGACY_OID_PRODUCT,
+        LICENSE_LEGACY_OID_TYPE,
+    )
+
+    now = datetime.now(UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(
+            x509.Name(
+                [
+                    x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Test Customer"),
+                    x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, "global"),
+                ]
+            )
+        )
+        .issuer_name(authority.name)
+        .public_key(authority.key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=365))
+    )
+    for oid, value in (
+        (LICENSE_LEGACY_OID_TYPE, b"standard"),
+        (LICENSE_LEGACY_OID_PRODUCT, product.encode()),
+        (LICENSE_LEGACY_OID_CREATOR, b"Filigran"),
+    ):
+        builder = builder.add_extension(x509.UnrecognizedExtension(oid, value), critical=False)
+    return builder.sign(authority.key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_licence_format_compat_a_legacy_oid_opencti_licence_registers_as_enterprise(register, pki, monkeypatch):
+    """An OpenCTI EE instance whose licence carries only the legacy OIDs reads EE in XTM One too.
+
+    The published default heartbeat of a registration recorded CE (no stored
+    certificate) takes the licence: it is ``global``, so bound to the stored
+    ``platform_id``. No migration: the next heartbeat records EE.
+    """
+    monkeypatch.setattr(settings, "platform_registration_token", PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencti", (pki.product.pem, ("opencti",)))
+    existing = PlatformRegistration(
+        platform_identifier="opencti",
+        platform_url=_PLATFORM_URL,
+        platform_title="OpenCTI",
+        platform_version="",
+        platform_id="instance-1",
+        contract="CE",
+        license_type=None,
+        license_validated=False,
+        enterprise_license_pem_enc=None,
+        status="active",
+    )
+    pem = _legacy_oid_license(pki.product, "opencti")
+
+    body = register(
+        existing=existing,
+        identifier="opencti",
+        platform_pem=pem,
+        token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN,
+    ).json()
+
+    assert (existing.license_validated, existing.contract, existing.license_type) == (True, "EE", "standard")
+    assert body["ee_sources"] == ["platform_license"]

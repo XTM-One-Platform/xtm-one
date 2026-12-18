@@ -131,8 +131,13 @@ vrOkSxSKS2UyJWpfmorTMDsCAwEAAQ==
 # license sub-licensing path or the self-reported ``license_type``.
 PRODUCT_CA_CERTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "opencti": (OPENCTI_CA_PEM, ("opencti",)),
-    "openaev": (OPENAEV_CA_PEM, ("openaev",)),
-    "opencrq": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opencrq",)),
+    # Licence-format compatibility, not a registration alias (never remove in
+    # a "no legacy" sweep): a licence issued before a product rename keeps its
+    # product OID value until reissued, and the product itself still accepts
+    # it (OpenAEV's EnterpriseEditionService reads "openbas"). The registration
+    # identifiers ``openbas`` / ``opengrc`` stay refused (#5257).
+    "openaev": (OPENAEV_CA_PEM, ("openaev", "openbas")),
+    "opencrq": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opencrq", "opengrc")),
 }
 
 

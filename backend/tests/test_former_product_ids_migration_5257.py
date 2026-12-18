@@ -92,6 +92,10 @@ def test_no_reader_accepts_a_former_product_id():
     allowed = {
         # The refusal of a registration under a former id (#5257 S2).
         "app/api/v1/platform.py",
+        # Licence-format compatibility, not a legacy alias (#6194): certificates
+        # issued before the rename carry the product value openbas / opengrc, and
+        # OpenAEV / OpenCRQ still accept them. Registration ids stay refused.
+        "app/enterprise/platform_license_validator.py",
     }
     offenders = []
     for path in (BACKEND / "app").rglob("*.py"):

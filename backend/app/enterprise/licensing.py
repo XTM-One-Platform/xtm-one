@@ -52,6 +52,18 @@ LICENSE_OID_LICENSE_MODEL = ObjectIdentifier("1.3.6.1.4.1.62944.120")
 # module extensions say.
 FILIGRAN_LICENSE_MODEL_EE_EVERYWHERE = 2
 
+# Licence-format compatibility, NOT a legacy alias: never remove in a "no
+# legacy" sweep (#5324 did, and every licence issued before the fix dropped
+# its platform to Community Edition). The first licences were issued with the
+# OIDs ``6.2.9.4.4.*``; node-forge 1.4.0 and earlier wrote them as the bytes
+# F2 09 04 04 <n>, which conforming decoders read as ``2.14521.4.4.*``. Every
+# such licence is still valid and still carries them, and OpenCTI, OpenAEV and
+# OpenCRQ all read them (standard OID first, this one second). Pinned by
+# test_licence_format_compat_legacy_oids.py.
+LICENSE_LEGACY_OID_TYPE = ObjectIdentifier("2.14521.4.4.10")
+LICENSE_LEGACY_OID_PRODUCT = ObjectIdentifier("2.14521.4.4.20")
+LICENSE_LEGACY_OID_CREATOR = ObjectIdentifier("2.14521.4.4.30")
+
 LICENSE_TYPES = ("standard", "lts", "trial", "nfr", "ci")
 GLOBAL_LICENSE = "global"
 # What a license past its expiry keeps validating, unless trial or CI.
@@ -190,23 +202,31 @@ def _extract_string_from_der(data: bytes) -> str:
 
 def _get_extension_value(
     cert: LicenseCertificate,
-    oid: ObjectIdentifier,
+    standard_oid: ObjectIdentifier,
+    legacy_oid: ObjectIdentifier | None = None,
 ) -> str | None:
-    """Extract a custom extension value from the certificate."""
-    for ext in cert.extensions:
-        if ext.oid == oid:
-            raw = ext.value
-            if isinstance(raw, bytes):
-                return _extract_string_from_der(raw)
-            if hasattr(raw, "value") and isinstance(raw.value, bytes):
-                return _extract_string_from_der(raw.value)
+    """Extract a custom extension value from the certificate.
+
+    The standard OID wins; the legacy OID (``LICENSE_LEGACY_OID_*``, licence
+    format compatibility) is read only when the standard one is absent.
+    """
+    for oid in (standard_oid, legacy_oid):
+        if oid is None:
+            continue
+        for ext in cert.extensions:
+            if ext.oid == oid:
+                raw = ext.value
+                if isinstance(raw, bytes):
+                    return _extract_string_from_der(raw)
+                if hasattr(raw, "value") and isinstance(raw.value, bytes):
+                    return _extract_string_from_der(raw.value)
     return None
 
 
 def extract_license_product(pem: str) -> str | None:
     """Return the product a licence PEM is issued for (e.g. ``"opencti"``).
 
-    Reads the product OID ``62944.20``
+    Reads the product OID (standard ``62944.20`` / legacy ``2.14521.4.4.20``)
     without verifying the signature — the caller only needs to know which
     product signed the cert so it can forward it under the matching
     ``X-<Product>-Certificate`` header. Returns ``None`` when the PEM is
@@ -216,7 +236,7 @@ def extract_license_product(pem: str) -> str | None:
         cert = load_license_certificate(pem)
     except Exception:
         return None
-    return _get_extension_value(cert, LICENSE_OID_PRODUCT)
+    return _get_extension_value(cert, LICENSE_OID_PRODUCT, LICENSE_LEGACY_OID_PRODUCT)
 
 
 def _parse_json_list(raw: str | None) -> list[str]:
@@ -396,9 +416,9 @@ def decode_license_pem(
         logger.info("License cert signature verified against CA")
 
         # Extract OID extensions
-        license_type = _get_extension_value(client_cert, LICENSE_OID_TYPE)
-        license_product = _get_extension_value(client_cert, LICENSE_OID_PRODUCT)
-        license_creator = _get_extension_value(client_cert, LICENSE_OID_CREATOR)
+        license_type = _get_extension_value(client_cert, LICENSE_OID_TYPE, LICENSE_LEGACY_OID_TYPE)
+        license_product = _get_extension_value(client_cert, LICENSE_OID_PRODUCT, LICENSE_LEGACY_OID_PRODUCT)
+        license_creator = _get_extension_value(client_cert, LICENSE_OID_CREATOR, LICENSE_LEGACY_OID_CREATOR)
         # Subject fields: O = customer, OU = platform/instance ID
         subject = client_cert.subject
         org = subject.get_attributes_for_oid(x509.oid.NameOID.ORGANIZATION_NAME)
