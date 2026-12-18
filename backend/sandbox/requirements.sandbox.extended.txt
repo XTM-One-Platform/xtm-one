@@ -212,7 +212,7 @@ optree==0.19.1                 # PyTree utilities
 # nvidia-nccl-cu12 intentionally omitted (GPU / infrastructure-dependent)
 
 # ── Visualization ─────────────────────────────────────────────────────────────
-matplotlib==3.11.0             # 2D plotting library
+matplotlib==3.11.2              # 2D plotting library (same pin as backend/pyproject.toml)
 matplotlib-inline==0.2.2       # Inline matplotlib for notebooks
 matplotlib-venn==1.1.2         # Venn diagrams
 seaborn==0.13.2                # Statistical data visualization
@@ -252,7 +252,7 @@ et_xmlfile==2.0.0              # Incremental XML writing
 Markdown==3.10.2               # Markdown to HTML conversion
 markdown-it-py==4.2.0          # Markdown parser
 mdurl==0.1.2                   # URL utilities for markdown-it
-PyYAML==6.0.3                  # YAML parser and emitter
+PyYAML==6.0.4                  # YAML parser and emitter
 striprtf==0.0.32               # RTF to text conversion
 
 # ── Files & I/O ───────────────────────────────────────────────────────────────

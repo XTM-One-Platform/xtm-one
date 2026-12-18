@@ -424,8 +424,8 @@ def _parse_images(raw) -> dict[str, str]:
 
 def test_default_images_are_the_published_tags():
     assert DEFAULT_IMAGES == {
-        "python": "docker.io/xtmone/sandbox-python:0.11",
-        "nodejs": "docker.io/xtmone/sandbox-nodejs:0.11",
+        "python": "docker.io/xtmone/sandbox-python:0.12",
+        "nodejs": "docker.io/xtmone/sandbox-nodejs:0.12",
     }
 
 
