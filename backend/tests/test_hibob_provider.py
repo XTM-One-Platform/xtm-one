@@ -1533,7 +1533,7 @@ def test_format_employee_detail_surfaces_custom_fields():
         },
         "equity": {"custom": {"field_999": "50000"}},
     }
-    out = hibob._format_employee_detail(emp)
+    out = hibob._employee_detail(emp)[0]
     assert "Title: Engineer" in out
     assert "Department: R&D" in out
     # The custom Option-Grant style fields are no longer silently dropped.
@@ -1557,7 +1557,7 @@ def test_format_employee_detail_surfaces_labelled_field_when_extract_empty():
         # returns "" (no value/displayName/name), but the flattener resolves it.
         "work": {"title": {"humanReadable": "Staff Engineer"}},
     }
-    out = hibob._format_employee_detail(emp)
+    out = hibob._employee_detail(emp)[0]
     assert "Staff Engineer" in out
     # Surfaced under its dotted path in the Additional fields section.
     assert "work.title: Staff Engineer" in out
@@ -2425,7 +2425,7 @@ def test_goals_include_key_results(monkeypatch: Any) -> None:
     assert [c["filters"][0]["values"] for c in kr_calls] == [["2"], ["3"]]
 
 
-def test_withheld_field_ids_names_requested_fields_not_returned() -> None:
+def test_classify_requested_names_empty_and_withheld_fields() -> None:
     emp = {
         "id": "1",
         "work": {"title": "Engineer", "manager": None},
@@ -2440,11 +2440,95 @@ def test_withheld_field_ids_names_requested_fields_not_returned() -> None:
         "people_analytics.flight_risk",
         "people_analytics.low_performance",
     ]
-    assert hibob._withheld_field_ids(emp, requested) == [
-        "work.manager",
-        "payroll.salary",
-        "people_analytics.low_performance",
+    _, printed = hibob._employee_detail(emp)
+    with_value, raw_lines, empty, withheld = hibob._classify_requested(emp, requested, printed)
+    assert with_value == ["root.id", "work.title", "people_analytics.flight_risk"]
+    assert raw_lines == []
+    assert empty == ["work.manager", "payroll.salary"]
+    assert withheld == ["people_analytics.low_performance"]
+
+
+def _value_lines(content: str) -> list[str]:
+    """The field lines an employee read prints with a value (the detail's
+    labelled and additional fields, and the raw-shape lines)."""
+    body = content.split("Requested fields: ")[0]
+    return [
+        line
+        for line in body.splitlines()
+        if ": " in line
+        and not line.startswith(("Employee ID:", "Name:", "Email:", "Categories expanded", "Not a field category"))
     ]
+
+
+def test_get_employee_counts_only_printed_fields_and_prints_empty_ones(monkeypatch) -> None:
+    """#6219 retest: 'with a value' counted fields that were never printed
+    (a multi-select list, an empty wrapper, a custom field with no value)
+    and 'empty' stayed 0. Every field with a value is printed and counted,
+    every field sent with no value is empty and listed."""
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {
+            "/people/1001": {
+                "id": "1001",
+                "displayName": "Person A",
+                "work": {"title": "Engineer", "department": ""},
+                "about": {
+                    "hobbies": ["Climbing", "Chess"],
+                    "superpowers": [],
+                    "socialData": {"linkedin": None},
+                    "custom": {"field_1768433397089": {"value": None}},
+                },
+                "/about/custom/field_2": {"value": ["Opt A", "Opt B"]},
+                "/payroll/note": {"value": {"a": 1}, "humanReadable": None},
+            },
+        },
+        calls,
+    )
+    fields = [
+        "work.title",
+        "work.department",
+        "about.hobbies",
+        "about.superpowers",
+        "about.socialData",
+        "about.custom.field_1768433397089",
+        "about.custom.field_2",
+        "payroll.note",
+        "payroll.salary",
+    ]
+    content = _run_tool("get_hibob_employee", {"identifier": "1001", "fields_json": json.dumps(fields)})
+    assert "Title: Engineer" in content
+    assert "about.hobbies: Climbing, Chess" in content
+    assert "about.custom.field_2: Opt A, Opt B" in content
+    assert 'payroll.note: {"value": {"a": 1}, "humanReadable": null}' in content
+    assert "Requested fields: 9, with a value 4, empty 4, not returned 1" in content
+    assert len(_value_lines(content)) == 4
+    assert (
+        "Requested fields empty for this employee (4):\n"
+        "  work.department, about.superpowers, about.socialData, about.custom.field_1768433397089"
+    ) in content
+    assert (
+        "Requested fields withheld (not returned: the service user may not read them) (1):\n  payroll.salary" in content
+    )
+
+
+def test_get_employee_never_counts_an_absent_custom_field_as_a_value(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {"/people/1001": {"id": "1001", "about": {"custom": {"field_1768433397089": None}}}},
+        calls,
+    )
+    content = _run_tool(
+        "get_hibob_employee", {"identifier": "1001", "fields_json": '["about.custom.field_1768433397089"]'}
+    )
+    assert "Requested fields: 1, with a value 0, empty 1, not returned 0" in content
+    assert _value_lines(content) == []
+
+
+def test_extract_field_reads_an_empty_slash_wrapper_as_no_value() -> None:
+    assert hibob._extract_field({"/work/title": {"value": None}}, "work.title", default="") == ""
+    assert hibob._extract_field({"/work/title": {"value": "Engineer"}}, "work.title", default="") == "Engineer"
 
 
 def test_get_employee_lists_withheld_fields(monkeypatch: Any) -> None:
