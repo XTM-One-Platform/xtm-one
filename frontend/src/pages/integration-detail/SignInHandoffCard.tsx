@@ -63,7 +63,10 @@ export function SignInHandoffCard({
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="content-compact text-default-secondary">
-            {t_i18n("{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.", { name: handoff.requested_by_name ?? t_i18n("A colleague") })}
+            {integration.sign_in_only
+              ? t_i18n("{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.", { name: handoff.requested_by_name ?? t_i18n("A colleague") })
+              // A signer who already reads the row keeps what they had: no sign-in-only access to end.
+              : t_i18n("{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.", { name: handoff.requested_by_name ?? t_i18n("A colleague") })}
           </p>
           {handoff.message && (
             <blockquote className="content-compact border-l-2 border-elevation-subtle pl-3">{handoff.message}</blockquote>

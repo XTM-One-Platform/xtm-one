@@ -25043,6 +25043,7 @@
   "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "it scores {score} in an intelligence requirement, under its bar of {bar}",
   "Sign-in requested": "Sign-in requested",
   "{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.": "{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.",
+  "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.": "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.",
   "A colleague": "A colleague",
   "They were notified with a link to this integration.": "They were notified with a link to this integration.",
   "Sign-in request cancelled": "Sign-in request cancelled",

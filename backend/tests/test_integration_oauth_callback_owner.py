@@ -110,6 +110,29 @@ async def test_any_admin_may_authorize_a_company_managed_integration(_authorize)
     assert result["authorize_url"]
 
 
+async def test_the_designated_signer_of_a_per_user_row_signs_it_in_as_its_holder(_authorize, monkeypatch):
+    """A reader of a per_user company-managed row who is its designated signer
+    (#6106) takes the handoff path, never the own-account one: only that
+    sign-in closes the handoff at the callback."""
+    _, build_url = _authorize
+    integration = make_integration(client_id_enc="enc-client", is_company_managed=True, credential_mode="per_user")
+    handoff = SimpleNamespace(integration_id=integration.id, signer_user_id=COLLEAGUE_ID)
+    monkeypatch.setattr("app.services.integration_sign_in_handoff.signer_handoff", AsyncMock(return_value=handoff))
+    may_connect = AsyncMock(return_value=True)
+    monkeypatch.setattr(integrations_api, "may_connect_own_account", may_connect)
+    monkeypatch.setattr(integrations_api, "get_user_integration", AsyncMock(return_value=integration))
+    db = SimpleNamespace(flush=AsyncMock(), get=AsyncMock(return_value=integration))
+
+    result = await integrations_api.start_oauth(
+        integration_id=str(integration.id), user=_user(COLLEAGUE_ID, is_admin=False), db=db
+    )
+
+    assert result == {"authorize_url": "https://provider.example/authorize"}
+    build_url.assert_awaited_once()
+    assert build_url.await_args.kwargs.get("own_account", False) is False
+    may_connect.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # The callback records whose token it stores
 # ---------------------------------------------------------------------------

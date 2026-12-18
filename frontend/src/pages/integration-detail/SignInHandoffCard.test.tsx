@@ -74,8 +74,23 @@ describe("SignInHandoffCard", () => {
     );
 
     expect(screen.getByText("Sign-in requested")).toBeTruthy();
+    // A reader keeps what they had: no sign-in-only access is promised to end.
+    expect(screen.getByText(/The request ends once you are signed in/)).toBeTruthy();
+    expect(screen.queryByText(/nothing else of the integration is shared/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Connect/ }));
     expect(onAuthorize).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a sign-in-only signer that nothing else is shared", () => {
+    renderWithProviders(
+      <SignInHandoffCard
+        integration={integration({ can_manage: false, sign_in_only: true, sign_in_handoff: { ...pending, is_viewer_signer: true } })}
+        canManage={false}
+        onAuthorize={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/nothing else of the integration is shared/)).toBeTruthy();
   });
 
   it("shows nothing to a reader who cannot manage the row", () => {

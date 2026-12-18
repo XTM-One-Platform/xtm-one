@@ -122,7 +122,10 @@ export function OverviewTab({ integration, catalogEntry, onAuthorize, onSignIn, 
 
       {/* Each person's own account: theirs to connect, for those who
           act with it; who connected one, for those who manage it. */}
+      {/* The designated signer of a pending handoff signs in from the request
+          card alone: one Connect, the one that closes the handoff. */}
       {isPerUserIntegration(integration) && integration.uses_own_credential
+        && !integration.sign_in_handoff?.is_viewer_signer
         && (onConnectOwnAccount || integration.auth_type === "api_key") && (
         <YourAccountCard
           integration={integration}

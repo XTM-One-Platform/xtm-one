@@ -3370,6 +3370,12 @@ async def start_oauth(
     # it as anyone in their place would (no admin bypass), as the callback and
     # the runs require.
     own_account = signs_in_own_account(user, integration)
+    # The designated signer of a pending handoff who would otherwise connect
+    # their own account (a per_user row they read) signs the integration in as
+    # its holder: that sign-in is what the handoff asked for, and only it
+    # closes the handoff at the callback.
+    if own_account and (handed := await _handoff_authorize_url()) is not None:
+        return handed
     if own_account and not await may_connect_own_account(db, user, integration):
         raise HTTPException(
             status_code=403,
