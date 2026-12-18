@@ -40,10 +40,6 @@ unscored when OpenAEV scoring gives the verdict, so a gate whose verdict is read
 failing checks and a :data:`VERDICT_LEAD` line, and keeps the agent's recommendation. When the platform
 does move a recommendation, an :data:`AGENT_LEAD` line keeps the agent's own recommendation and its
 reason (``payload.recommendation_reason``, else the option's label) beside the move line.
-The source may also be declared per option (``payload.verdict_source_by_option``, #6179): a named
-option keeps its effect and gets its own :data:`VERDICT_LEAD` line, the other run options stay unscored.
-An option that runs only once the check is repaired (``requires_healthcheck_ok: true``, an effect
-opening "Nothing runs now", a label "Repair ..., then run once") is never led as unscored.
 
 Whether an option runs the whole scope is read from the agent's own words (#5662): the platform's
 closing sentences ("Not tested: ...", "A run validates only the playable part, never the whole
@@ -130,14 +126,6 @@ _READ_ELSEWHERE = re.compile(
     r"(?:directly\s+)?(?:in|from|on)\b(?!\s+(?:the\s+)?OpenAEV)"
     r"|\b(?:EDR|XDR|SIEM)\s+alerts?\b[^.]{0,40}?\bread\b"
     r"|\bread\s+(?:directly\s+)?in\s+(?:the\s+)?(?:EDR|XDR|SIEM)\b",
-    re.I,
-)
-#: An effect that says the option runs nothing now (#6179): "Nothing runs now. The collector is repaired...".
-_NOTHING_NOW = re.compile(r"^\s*nothing\s+(?:runs|is\s+(?:run|launched))\s+(?:now|yet)\b", re.I)
-#: A label that repairs first and runs only then (#6179): "Repair the collector, then run once".
-_REPAIR_THEN_RUN = re.compile(
-    r"\b(?:repair|fix|restore|reconnect|restart|re-enable|bring)\b[^.]*?\bthen\s+"
-    r"(?:re-?)?(?:run|launch|play|start|validate|execute)\b",
     re.I,
 )
 #: The lines the platform writes from the healthcheck, removed before each re-write.
@@ -436,48 +424,6 @@ def verdict_line(source: str) -> str:
     return f"{VERDICT_LEAD} the agent declared {words}, so the recommendation stays the agent's."
 
 
-def option_verdict_sources(payload: object) -> dict[str, str]:
-    """The options a gate's *payload* declares read outside OpenAEV scoring, by option key (pure, #6179).
-
-    Read from ``payload.verdict_source_by_option`` (``{"<option key>": "edr_direct"}``): keys are
-    compared case-insensitively, and an unknown value or ``openaev_score`` declares nothing.
-    """
-    given = payload.get("verdict_source_by_option") if isinstance(payload, Mapping) else None
-    if not isinstance(given, Mapping):
-        return {}
-    out: dict[str, str] = {}
-    for key, value in given.items():
-        name = str(key or "").strip().casefold()
-        source = str(value or "").strip().lower()
-        if name and source in VERDICT_SOURCES and source != OPENAEV_SCORE:
-            out[name] = source
-    return out
-
-
-def _option_source(option: Mapping[str, Any], declared: Mapping[str, str]) -> str | None:
-    """The verdict source *declared* names for *option*, ``None`` when it names none (pure, #6179)."""
-    return declared.get(str(option.get("key") or "").strip().casefold())
-
-
-def option_verdict_line(key: str, source: str) -> str:
-    """The card line of one option whose verdict is read outside OpenAEV scoring (pure, #6179)."""
-    words = VERDICT_SOURCES.get(source, VERDICT_SOURCES["external"])
-    return f"{VERDICT_LEAD} the agent declared {words} for option {key}, so its results do not depend on this check."
-
-
-def runs_after_repair(option: Mapping[str, Any]) -> bool:
-    """Whether *option* runs nothing now and runs only once the failing check is repaired (pure, #6179).
-
-    The structured ``requires_healthcheck_ok: true`` flag says it; so does an effect opening with "Nothing
-    runs now", or a label that repairs first and runs then ("Repair the collector, then run once").
-    """
-    if option.get("requires_healthcheck_ok") is True:
-        return True
-    if _NOTHING_NOW.match(str(option.get("effect") or "")):
-        return True
-    return bool(_REPAIR_THEN_RUN.search(str(option.get("label") or "")))
-
-
 def agent_line(option: Mapping[str, Any] | None, key: str, payload: object = None) -> str:
     """The line keeping the agent's recommendation *key* and its reason beside a move (pure, #5662).
 
@@ -539,7 +485,6 @@ def _mark_unscored(
     *,
     skip_claims: bool = False,
     coverage: ScenarioCoverage | None = None,
-    declared: Mapping[str, str] | None = None,
 ) -> list[Any]:
     """*options* with every option that runs led by :func:`unscored_sentence` (pure, idempotent, #6091).
 
@@ -548,8 +493,6 @@ def _mark_unscored(
     *skip_claims* (#6112), an option whose own text reads the verdict outside OpenAEV keeps its effect: the
     card's :data:`UNDECLARED_LINE` says the contradiction once instead of stacking both sentences. With
     *coverage* and a collector error alone (#6171), an option bounded to injects a collector answers keeps it.
-    An option *declared* read outside OpenAEV scoring (``verdict_source_by_option``) and an option that runs
-    only after the repair (:func:`runs_after_repair`) keep their effect too (#6179).
     """
     from app.services.ctem_validation_scenario import _runs, led_effect
 
@@ -561,9 +504,6 @@ def _mark_unscored(
             out.append(option)
             continue
         if skip_claims and isinstance(option, Mapping) and claims_verdict_elsewhere(_agent_text(option)):
-            out.append(option)
-            continue
-        if isinstance(option, Mapping) and (_option_source(option, declared or {}) or runs_after_repair(option)):
             out.append(option)
             continue
         if isinstance(option, Mapping) and _runs(option):
@@ -619,9 +559,7 @@ def apply_errors(
     whole = full_context(out)
     rest = _without_healthcheck_line(whole)
     if types == [COLLECTOR_CHECK] and coverage is not None:
-        running = [
-            o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
-        ]
+        running = [o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o)]
         if running and all(_covered_bounded(o, coverage) for o in running):
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
             types = []
@@ -633,8 +571,6 @@ def apply_errors(
         head, _, tail = rest.partition("\n")
         return lead_full_context(out, head, tail, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
     source = verdict_source(payload)
-    # #6179: the per-option shape the agent writes; an option it names is declared, never undeclared.
-    declared = option_verdict_sources(payload) if source == OPENAEV_SCORE else {}
     moved = _previous_move(whole, str(out.get("recommendation") or ""))
     options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
     if moved is not None and source != OPENAEV_SCORE:
@@ -642,43 +578,27 @@ def apply_errors(
         out["recommendation"], moved = moved[0], None
     recommended = str(out.get("recommendation") or "")
     chosen = next((o for o in options if str(o.get("key")) == recommended), None)
-    if (
-        move
-        and source == OPENAEV_SCORE
-        and chosen is not None
-        and runs_whole_scope(chosen)
-        and not _option_source(chosen, declared)
-        and not runs_after_repair(chosen)
-    ):
+    if move and source == OPENAEV_SCORE and chosen is not None and runs_whole_scope(chosen):
         better = next((o for o in options if runs_sample(o)), None) or next(
             (o for o in options if _runs_nothing(o)), None
         )
         if better is not None:
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
-    per_option = [(str(o.get("key")), s) for o in options if (s := _option_source(o, declared))]
     # #6112: the agent wrote a verdict read outside OpenAEV without declaring verdict_source.
     undeclared = (
         bool(types)
         and source == OPENAEV_SCORE
-        and (
-            (not per_option and claims_verdict_elsewhere(rest))
-            or any(claims_verdict_elsewhere(_agent_text(o)) and not _option_source(o, declared) for o in options)
-        )
+        and (claims_verdict_elsewhere(rest) or any(claims_verdict_elsewhere(_agent_text(o)) for o in options))
     )
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
-        out["options"] = _mark_unscored(
-            out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared
-        )
+        out["options"] = _mark_unscored(out["options"], types, skip_claims=undeclared, coverage=coverage)
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage)
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
-    else:
-        for key, option_source in per_option:
-            head = f"{head}\n{option_verdict_line(key, option_source)}"
-        if undeclared:
-            head = f"{head}\n{UNDECLARED_LINE}"
+    elif undeclared:
+        head = f"{head}\n{UNDECLARED_LINE}"
     if moved is not None:
         origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
         head = f"{head}\n{MOVED_LEAD} from {moved[0]} to {moved[1]}, because nothing says a run on the whole scope would be scored."
