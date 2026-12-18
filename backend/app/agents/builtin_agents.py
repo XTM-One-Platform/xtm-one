@@ -4033,6 +4033,16 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "nothing beyond the case."
 )
 
+#: What the Gate answered listener does when update_ctem_case refuses an accept it read in the person's answer
+#: (#6169): it asks that person once on the dedicated accept card, never closes the case on that answer.
+CTEM_ACCEPT_REFUSED_FALLBACK = (
+    "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision, or the answer was "
+    "not read as an accept), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
+    "needs_human true for the same person, the accept option recommended, the reason prefilled with the "
+    "person's own words in quotes and a review date prefilled; never close the case on that answer (no "
+    "resolved or not_relevant) and never tell the person to set Accepted risk by hand."
+)
+
 #: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read
 #: the earlier task, run or draft that wrote it, so a pointer stalls the approved action.
 CTEM_APPROVED_ARTEFACT_KEY = "approved_artefact"
@@ -4128,11 +4138,12 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. A person's accept of the risk on any gate (an accept "
-            "option, or words that accept the risk) is recorded by the platform as that person: when the case "
+            "never read it as approved or rejected. A person's accept of the risk on a gate of the catalog or "
+            "on an evidence request of the case (an accept option, or words that accept the risk) is recorded by "
+            "the platform as that person: when the case "
             "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
             "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
-            "on your own initiative and never by asking the same person again. "
+            "on your own initiative and never by asking the same person again. " + CTEM_ACCEPT_REFUSED_FALLBACK + " "
             "End with the case id, the gate, the decision, "
             "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
         ),
