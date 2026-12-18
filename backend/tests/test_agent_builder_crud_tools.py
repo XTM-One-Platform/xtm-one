@@ -288,6 +288,8 @@ _EXPECTED_TOOLS = {
     "create_integration",
     "update_integration",
     "delete_integration",
+    "request_integration_sign_in",
+    "cancel_integration_sign_in",
 }
 
 

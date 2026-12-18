@@ -15,6 +15,7 @@ import { StatusCard } from "./StatusCard";
 import { YourAccountCard } from "./YourAccountCard";
 import { ConnectedAccountsCard } from "./ConnectedAccountsCard";
 import { KBsUsingCard } from "./KBsUsingCard";
+import { SignInHandoffCard } from "./SignInHandoffCard";
 import { visibleProviderOverviewCards } from "./provider-tabs";
 import { WhoCanUseItCard } from "./WhoCanUseItCard";
 import type { Integration, ProviderCatalogItem } from "@/types";
@@ -26,7 +27,7 @@ const IntegrationDashboardCard = lazy(() =>
 
 type Tab = "overview" | "config" | "activity";
 
-export function OverviewTab({ integration, catalogEntry, onAuthorize, onConnectOwnAccount, connectingOwnAccount = false, setTab }: { integration: Integration; catalogEntry?: ProviderCatalogItem; onAuthorize?: () => void; onConnectOwnAccount?: () => void; connectingOwnAccount?: boolean; setTab: (tab: Tab) => void }) {
+export function OverviewTab({ integration, catalogEntry, onAuthorize, onSignIn, onConnectOwnAccount, connectingOwnAccount = false, setTab }: { integration: Integration; catalogEntry?: ProviderCatalogItem; onAuthorize?: () => void; onSignIn?: () => void; onConnectOwnAccount?: () => void; connectingOwnAccount?: boolean; setTab: (tab: Tab) => void }) {
   const { t_i18n } = useFormatter();
   const { user, isAdmin } = useAuth();
   const { data: agents } = useAgents({ scope: "all" });
@@ -111,9 +112,20 @@ export function OverviewTab({ integration, catalogEntry, onAuthorize, onConnectO
       {/* Connection + related entities */}
       <StatusCard integration={integration} catalogEntry={catalogEntry} onAuthorize={onAuthorize} />
 
+      {/* One person signs it in with their own account (#6106). */}
+      <SignInHandoffCard
+        integration={integration}
+        canManage={integration.can_manage === true || isAdmin}
+        onAuthorize={onSignIn}
+        authorizing={connectingOwnAccount}
+      />
+
       {/* Each person's own account: theirs to connect, for those who
           act with it; who connected one, for those who manage it. */}
+      {/* The designated signer of a pending handoff signs in from the request
+          card alone: one Connect, the one that closes the handoff. */}
       {isPerUserIntegration(integration) && integration.uses_own_credential
+        && !integration.sign_in_handoff?.is_viewer_signer
         && (onConnectOwnAccount || integration.auth_type === "api_key") && (
         <YourAccountCard
           integration={integration}

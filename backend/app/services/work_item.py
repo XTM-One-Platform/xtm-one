@@ -6173,6 +6173,9 @@ async def answer_work_item(
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
+        # What the card showed when the person answered: a draft validation applies only that (#6073).
+        if ask.get("context"):
+            answer["context"] = ask["context"]
         # The options the person chose from: a re-park with the same ask is told apart from a new question (#5673).
         option_keys = _ask_option_keys(ask)
         if option_keys:
@@ -8888,7 +8891,8 @@ async def _complete_case_ask(
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
-    ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask)
+    # #6101: a scoped gate (step re-test, build only) decides on named steps and gets no case-wide lead.
+    ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask, payload=payload)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

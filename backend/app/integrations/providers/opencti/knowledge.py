@@ -1305,6 +1305,17 @@ query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
 #: ``hasNextPage`` is false, one root field per document (the #3918 armor rule),
 #: within an overall bound per part and a deadline for the whole read.
 _DRAFT_CHECK_PAGE = 500
+#: #6073: what a draft holds, read for the fingerprint its approval card discloses.
+_DRAFT_CONTENT_ENTITIES_QUERY = (
+    "query DraftContentEntities($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
+    " edges { node { id entity_type ... on StixObject { representative { main } } } } } }"
+)
+_DRAFT_CONTENT_RELATIONSHIPS_QUERY = (
+    "query DraftContentRelationships($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
+    " edges { node { id } } } }"
+)
 _DRAFT_CHECK_MAX_OBJECTS = 20_000
 _DRAFT_CHECK_DEADLINE_S = 150.0
 _DRAFT_PAGE_INFO = "pageInfo { hasNextPage endCursor globalCount }"
@@ -1601,6 +1612,7 @@ def register_knowledge(
     live_writes: bool = False,
     gated_draft_validation: bool = False,
     case_draft_fn: Callable[[str], Awaitable[bool]] | None = None,
+    draft_card_fn: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> list[ToolDefinition]:
     """Build the OpenCTI STIX knowledge, draft, NLQ-filter and dev tools.
 
@@ -1642,6 +1654,10 @@ def register_knowledge(
     package a CTEM case records: with ``gated_draft_validation`` and Live
     writes off, ``delete_opencti_draft`` may discard that draft (a refused
     review) besides the drafts this build created, and no other.
+
+    ``draft_card_fn`` (#6073) answers the approval card text a person was
+    shown for a draft (``None`` when no card gates it): ``apply_opencti_draft``
+    refuses a draft whose content no longer matches the fingerprint it names.
     """
     _draft_id = draft_id
     _offer_apply = live_writes or gated_draft_validation
@@ -7159,10 +7175,13 @@ def register_knowledge(
 
     executor.register("create_opencti_draft", create_opencti_draft)
 
-    async def get_opencti_draft_info(draft_id: str = "") -> str:
+    async def get_opencti_draft_info(draft_id: str = "", with_content: bool = False) -> str:
         """Get details about a draft workspace (name, status, link).
 
-        If no draft_id is provided, uses the currently active draft.
+        If no draft_id is provided, uses the currently active draft. With
+        *with_content* (#6073), also what it holds: counts by type, every
+        container, the rule count and the draft fingerprint an approval card
+        discloses.
         """
         did = (draft_id or "").strip() or headers.get("opencti-draft-id", "")
         if not did:
@@ -7188,7 +7207,13 @@ def register_knowledge(
         draft_name = draft_data.get("name", "Untitled Draft")
         draft_status = draft_data.get("draft_status", "unknown")
         draft_url = f"{base_url}/dashboard/data/import/draft/{did}"
-        return f"Draft: [{draft_name}]({draft_url}) — status: {draft_status} (id: `{did}`)"
+        line = f"Draft: [{draft_name}]({draft_url}) — status: {draft_status} (id: `{did}`)"
+        if not with_content:
+            return line
+        content, content_err = await _draft_content(did)
+        if content_err:
+            return f"{line}\n❌ Its content was not read whole: {content_err}"
+        return "\n".join([line, *content.lines()])
 
     executor.register("get_opencti_draft_info", get_opencti_draft_info)
 
@@ -7437,6 +7462,42 @@ def register_knowledge(
             return None, (f"Error: draft `{did}` was not found: it may already be deleted. Nothing was changed.")
         return node, None
 
+    async def _draft_content(did: str) -> tuple[Any, str | None]:
+        """Every entity and relationship of draft *did* as a :class:`DraftContent`, or why not (#6073).
+
+        Fails closed: a page not read, or a draft past the bound, is an error,
+        never a partial fingerprint.
+        """
+        from .draft_fingerprint import summarize
+
+        dh = with_draft(headers, did)
+        parts: dict[str, list[dict[str, Any]]] = {}
+        async with _client(dh, timeout=60) as client:
+            for part, query, root in (
+                ("entities", _DRAFT_CONTENT_ENTITIES_QUERY, "draftWorkspaceEntities"),
+                ("relationships", _DRAFT_CONTENT_RELATIONSHIPS_QUERY, "draftWorkspaceRelationships"),
+            ):
+                nodes: list[dict[str, Any]] = []
+                after: str | None = None
+                while True:
+                    if len(nodes) >= _DRAFT_CHECK_MAX_OBJECTS:
+                        return None, f"the draft holds more than {_DRAFT_CHECK_MAX_OBJECTS} {part}"
+                    page_vars = {"id": did, "first": _DRAFT_CHECK_PAGE, "after": after}
+                    data, err = await _graphql(client, base_url, dh, query, page_vars)
+                    if err:
+                        return None, f"its {part} were not read: {err}"
+                    conn = (data or {}).get(root) or {}
+                    edges = conn.get("edges") or []
+                    nodes.extend((edge or {}).get("node") or {} for edge in edges)
+                    info = conn.get("pageInfo") or {}
+                    after = info.get("endCursor")
+                    if not info.get("hasNextPage"):
+                        break
+                    if not edges or not after:
+                        return None, f"its {part} have no cursor to the next page"
+                parts[part] = nodes
+        return summarize(parts["entities"], parts["relationships"]), None
+
     async def delete_opencti_draft(draft_id: str) -> str:
         """Delete a draft workspace and everything staged in it.
 
@@ -7492,6 +7553,9 @@ def register_knowledge(
             did = (draft_id or "").strip()
             if not did:
                 return "Error: `draft_id` is required."
+            refused = await _undisclosed_content(did)
+            if refused:
+                return refused
             async with _client(headers, timeout=60) as client:
                 node, err = await _read_draft(client, did)
                 if err:
@@ -7521,6 +7585,36 @@ def register_knowledge(
             )
 
         executor.register("apply_opencti_draft", apply_opencti_draft)
+
+    async def _undisclosed_content(did: str) -> str | None:
+        """The refusal of a draft whose approval card did not disclose what it holds now, else ``None`` (#6073).
+
+        ``draft_card_fn`` answers, for a draft whose approval card a person
+        answered, the text that person was shown; ``None`` when no card gates
+        it or the card still waits (a gate that runs without approval applies
+        it, no person approved its content: review of #6082). The draft is
+        read whole and compared with the fingerprint the card names: a change
+        since, or a card naming none, applies nothing.
+        """
+        if draft_card_fn is None:
+            return None
+        from .draft_fingerprint import disclosed, mismatch
+
+        shown = await draft_card_fn(did)
+        if shown is None:
+            return None
+        content, err = await _draft_content(did)
+        if err:
+            return f"Error: draft `{did}` was not validated: {err}. Nothing was changed."
+        why = mismatch(disclosed(shown), content)
+        if why is None:
+            return None
+        return (
+            f"Error: draft `{did}` was not validated: {why}. A person approved what the card showed, "
+            "not this content. Nothing was changed. Rewrite the draft's approval card from the draft "
+            "as it is now (every container and rule set below, what was added since) with needs_human "
+            "true, so a person decides again:\n" + "\n".join(content.lines())
+        )
 
     # ── Labels (read: always; create: only with the Live writes setting on) ─
 
@@ -7938,7 +8032,9 @@ def register_knowledge(
             description=(
                 "Get the name and link of a draft workspace. "
                 "Call this to know the name of the current or any draft. "
-                "If no draft_id is provided, returns info about the active draft."
+                "If no draft_id is provided, returns info about the active draft. "
+                "with_content: also every container, counts by type, rules and the draft "
+                "fingerprint an approval card must name."
             ),
             input_schema={
                 "type": "object",
@@ -7947,6 +8043,7 @@ def register_knowledge(
                         "type": "string",
                         "description": "Draft ID to look up (optional — defaults to the currently active draft).",
                     },
+                    "with_content": {"type": "boolean", "description": "Read what the draft holds too."},
                 },
                 "required": [],
             },

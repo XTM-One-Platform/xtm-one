@@ -2900,6 +2900,30 @@ for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
         _ctem_agent.setdefault("guardrails", CTEM_SEED_GUARDRAILS)
 
+#: The agents the CTEM loop delegates to whatever their tags (#6078): the loop root's handovers,
+#: the role leads and the single-product desks they lead. Some are not tagged ``ctem``, so the
+#: loop above misses them.
+CTEM_LOOP_DESK_AGENT_SLUGS: frozenset[str] = frozenset(
+    {
+        *CTEM_LOOP_ROLE_LEADS,
+        *(
+            s
+            for a in CTEM_FLEET_AGENTS
+            if a["slug"] == "ctem-threat-response-orchestrator"
+            for s in a["handover_agent_slugs"]
+        ),
+        *(a["slug"] for a in (*PIR_DESK_AGENTS, *DETECTION_DESK_AGENTS, *RISK_BUDGET_DESK_AGENTS)),
+    }
+)
+
+for _ctem_agent in BUILTIN_AGENTS:
+    if _ctem_agent.get("slug") in CTEM_LOOP_DESK_AGENT_SLUGS:
+        _own = (_ctem_agent.get("guardrails") or "").rstrip()
+        if CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.strip() not in _own:
+            _ctem_agent["guardrails"] = (
+                _own + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE if _own else CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.lstrip()
+            )
+
 #: The three CTEM tiles (#5222), in the order the builder lists them.
 CTEM_FLEET_TILES: tuple[str, ...] = ("signals", "inventory", "ctem")
 
@@ -3351,7 +3375,10 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
     "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
     "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
-    "its card keeps your question and options."
+    "its card keeps your question and options. A gate scoped to named steps carries validation_scope "
+    "steps (with planned_steps, retest_ids or approved_inject_ids), and one that only builds or prepares "
+    "steps carries validation_scope build: its card keeps your question, options and recommendation, "
+    "with no stock launch, and a launch stays a separate gate."
 )
 #: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
 #: it, the recorded one leads the card instead of an unread warning.
@@ -3361,6 +3388,10 @@ CTEM_RETEST_HEALTHCHECK_RULE = (
     "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
     "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
     "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
+    "While the security system collector check is in ERROR and OpenAEV scoring gives the verdict, never "
+    "write that a run will be scored or shows whether the EDR blocks or alerts: offer and recommend an "
+    "option that checks or repairs the collector first, and set verdict_source only when the verdict is "
+    "truly read elsewhere. "
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.

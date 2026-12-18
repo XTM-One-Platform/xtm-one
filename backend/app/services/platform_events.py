@@ -554,6 +554,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "component_slug",
         ),
     },
+    "integration.connected": {
+        "description": (
+            "The person a sign-in handoff designated signed an integration in with their own account "
+            "(once per sign-in; their sign-in access is already removed): run an acceptance test or enable "
+            "what waited for the account. Payload: integration_id, integration_name, provider, signer "
+            "(user id), requested_by (user id). Heard by the requesting agent's assignments."
+        ),
+        "filter_keys": ("integration_id", "provider", "signer", "requested_by"),
+    },
     "platform.default_model_route.changed": {
         "description": (
             "A default model route of Settings > AI and models > Models (agent_default, routing, fallback, "

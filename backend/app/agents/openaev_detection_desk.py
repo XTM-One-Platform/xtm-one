@@ -321,6 +321,17 @@ NO_RESPONSE_CHANGE_RULE = (
     "person answers. The response action proposed is one the platform can apply: checked as below "
     "before the proposal, never a process kill and never a file action on a signed system binary."
 )
+#: #6100: a defect found on another rule while settling a gap is that rule's own production change, never
+#: only a sentence of the gap's card (which accept_unmet, a fold or a re-file would then lose).
+RULE_DEFECT_RULE = (
+    "A defect found on another detection rule while settling a gap (its alerts append to an old resolved "
+    "alert so its title needs a per-run key, its grouping, its query) is that rule's own production change, "
+    "never only text in a gap's remediation or card: when a member can change that rule, file it with "
+    "record_ctem_case_detection_gap action rule_change, with the case_id, rule_id (the defective rule), "
+    "remediation (the change, alert-only) and rollback; it files or joins the one decision of that rule, "
+    f"keyed {RULE_CHANGE_PREFIX} followed by the rule id (apply, accept_unmet, declined), and a gap's "
+    "answer, fold or re-file never ends it. The gap's own remediation may point to that decision."
+)
 #: #6052: the one production change decision of an endpoint prevention control (the tool's
 #: ``PRODUCTION_CHANGE_CONTROL_PREFIX``): one decision per control, whatever the techniques and cases.
 CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
@@ -685,7 +696,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {NO_RESPONSE_CONTROL_RULE} {APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} {NO_RESPONSE_CONTROL_RULE} "
+            f"{APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -859,6 +871,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
             f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "
             "case it lists, no re-test; declined: record action answer, outcome declined, on each case. "
+            "Its changes of kind rule_defect (#6100) have no gap: answered apply, delegate the change of the entry "
+            "to the member holding the rule (alert-only, read back, its rollback noted on the item); answered "
+            "accept_unmet or declined, note it on the item, nothing to record on a case. "
             f"A control change ({CONTROL_CHANGE_PREFIX}, #6052) answered {GAP_APPLY}: delegate the prevention "
             "control of its payload prevention_change to the member holding its platform, read it back (the "
             "indicator exists with its action, or the policy is assigned), note its id and rollback on the item, "

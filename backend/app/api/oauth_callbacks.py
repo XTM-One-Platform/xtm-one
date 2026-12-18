@@ -170,8 +170,13 @@ async def store_authorized_tokens(
     *,
     access_token: str,
     refresh_token: str | None,
+    keep_owner: bool = False,
 ) -> None:
     """Store the tokens a user's own sign-in produced, as that user's credential.
+
+    *keep_owner*: a designated signer's sign-in (``integration_sign_in_handoff``)
+    never moves a company-managed integration to them; the handoff records
+    them as the token's holder instead.
 
     Shared by the OAuth callback and the sign-ins that do not end on it (an
     OpenAPI integration's device code and implicit grant), so every one of them
@@ -187,7 +192,8 @@ async def store_authorized_tokens(
         None,
         normalize_acting_user_id(authorizing_user_id),
     )
-    await _record_credential_owner(db, integration, authorizing_user_id)
+    if not keep_owner:
+        await _record_credential_owner(db, integration, authorizing_user_id)
     # The authorizer is the owner now, so the token is the owner's own.
     integration.oauth_token_owner_id = None
     integration.access_token_enc = encrypt_value(access_token)
@@ -236,6 +242,12 @@ async def _handle_integration_callback(
         )
     )
     integration = result.scalar_one_or_none()
+    if not integration:
+        # The designated signer of a pending sign-in handoff (#6106).
+        from app.services.integration_sign_in_handoff import signer_handoff
+
+        if await signer_handoff(db, user_id, integration_id) is not None:
+            integration = await db.get(Integration, uuid.UUID(integration_id))
     if not integration:
         # Fallback: for company-managed integrations user_id is NULL
         result = await db.execute(
@@ -332,8 +344,17 @@ async def _complete_integration_callback(
         target = await upsert_user_credential(db, integration, user_id)
         store_tokens(target, access_token=access_token, refresh_token=refresh_token)
     else:
+        from app.services.integration_sign_in_handoff import signer_handoff
+
         installations_seen = await _installations_seen_on_connect(db, integration, provider, access_token)
-        await store_authorized_tokens(db, integration, user_id, access_token=access_token, refresh_token=refresh_token)
+        await store_authorized_tokens(
+            db,
+            integration,
+            user_id,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            keep_owner=await signer_handoff(db, user_id, integration.id) is not None,
+        )
         target = integration
 
     # Force-sync scopes to the catalog definition (single source of truth).
@@ -497,9 +518,18 @@ async def _complete_integration_callback(
             details={"credential": "own_account"},
         )
     await _audit_oauth_connect(db, integration, target, user_id, own_account=own_account)
+    handoff_done = None
     if not own_account:
         await mark_authorized(db, integration, user_id)
+        from app.services.integration_sign_in_handoff import complete_on_sign_in
+
+        # The designated signer's sign-in closes its handoff in this transaction.
+        handoff_done = await complete_on_sign_in(db, integration, user_id)
     await db.commit()
+    if handoff_done is not None:
+        from app.services.integration_sign_in_handoff import publish_connected
+
+        await publish_connected(handoff_done)
 
     from app.services.token_refresh import clear_refresh_cooldown, refresh_cooldown_key
 

@@ -29,7 +29,12 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   intent the agent did not cover, within the card's option cap (#2683, #2749,
   the #2461 rule). A gate whose work item payload marks it a re-test of one existing atomic test
   (``validation_scope: "atomic"``, set by the loop) launches no scenario: it keeps the agent's
-  question, context, options and recommendation, and only gains the links (#4913).
+  question, context, options and recommendation, and only gains the links (#4913). A scoped gate (#6101:
+  ``validation_scope`` ``steps`` or ``build``, a non-empty ``planned_steps``, ``retest_ids`` or
+  ``approved_inject_ids`` on its payload; never inferred from option wording) keeps the agent's question,
+  options and recommendation too: it gains the links and the partial or not-playable line in its context,
+  never a stock launch, manual validation, cleanup or case-wide overlap lead; an option of it that runs
+  injects keeps the unsafe-step and re-enable confirmations (#5091, #6026).
 """
 
 from __future__ import annotations
@@ -53,6 +58,12 @@ SCENARIO_PROVIDER = "openaev"
 #: no scenario runs, so the scenario's playability never rewrites its card. Set by the loop, never read from wording.
 ATOMIC_SCOPE_KEY = "validation_scope"
 ATOMIC_SCOPE = "atomic"
+#: The values of that key declaring a scoped gate (#6101): ``steps`` re-tests named steps or injects, ``build``
+#: only builds or prepares steps. Its card keeps the agent's question, options and recommendation, gains the
+#: links and the partial or not-playable line in its context, never a stock launch, cleanup or overlap lead.
+SCOPED_SCOPES = frozenset({"steps", "build"})
+#: The payload lists that scope a gate to named steps or re-tests when non-empty (#6101).
+_SCOPING_LISTS = ("planned_steps", "retest_ids")
 #: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
 #: runs only those, enabling the approved ones built disabled for safety for that launch, and refuses any other.
 APPROVED_INJECTS_KEY = "approved_inject_ids"
@@ -1649,6 +1660,37 @@ def _keeps_guarded(sentence: str) -> bool:
     return sentence in _PATCH_RULES or _keeps_sentence(sentence)
 
 
+def led_effect(lead: str, effect: str) -> str:
+    """*effect* led by a platform *lead* sentence, within the effect cap, its closing sentences kept (pure, #6091).
+
+    The lead comes first and the platform's closing sentences (:func:`_closing_tails`: what a launch does not
+    test, the partial-run line, a patch case rule) last; only the option's own text between them is shortened,
+    at a sentence end first (figures and requests kept first), then on a word boundary. The closing sentence
+    is shortened to its shorter form only when the longer one leaves no room. A text that fits is the lead then
+    the effect, as written.
+    """
+    from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
+
+    effect = effect.strip()
+    whole = f"{lead} {effect}".strip()
+    if len(whole) <= MAX_EFFECT_CHARS:
+        return whole
+    for tail in _closing_tails(effect):
+        body = effect[: len(effect) - len(tail)].strip() if tail else effect
+        if body.endswith(CUT_MARK):
+            ends = [i for i, char in enumerate(body) if char in ".!?"]
+            body = body[: ends[-1] + 1] if ends else ""
+        room = MAX_EFFECT_CHARS - len(lead) - len(tail) - (2 if tail else 1)
+        if room < 0:
+            continue
+        kept = fit_sentences(body, room, _keeps_guarded)
+        if not kept and body and room >= _MIN_GUARDED_BODY:
+            kept = fit(body, room)
+        if kept or not body or tail:
+            return " ".join(part for part in (lead, kept, tail) if part)
+    return fit(whole, MAX_EFFECT_CHARS)
+
+
 def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
     """*effect* led by the unsafe-step warning, within the effect cap, its closing sentence kept (pure, #5104).
 
@@ -1985,6 +2027,34 @@ def is_atomic_gate(payload: object) -> bool:
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
 
 
+def is_scoped_gate(payload: object) -> bool:
+    """Whether a gate's work item *payload* scopes it to named steps, re-tests or a build (pure, #6101).
+
+    A declared :data:`SCOPED_SCOPES` value, a non-empty ``planned_steps`` or ``retest_ids`` list, or a
+    non-empty ``approved_inject_ids`` (:func:`approved_inject_ids`). An atomic gate is not scoped here: it
+    keeps its own path (:func:`is_atomic_gate`, #4913).
+    """
+    if not isinstance(payload, Mapping):
+        return False
+    if str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() in SCOPED_SCOPES:
+        return True
+    for key in _SCOPING_LISTS:
+        value = payload.get(key)
+        if isinstance(value, list | tuple) and any(v for v in value if v not in (None, "")):
+            return True
+    return approved_inject_ids(payload) is not None
+
+
+def keeps_agent_card(ask: Mapping[str, Any] | None, payload: object) -> bool:
+    """Whether a validation gate keeps the agent's card (#6101): only a scope its *payload* declares (pure).
+
+    Never inferred from the wording of *ask*: a whole-scenario card whose options read "Build the missing
+    payloads" keeps the stock run-as-is option (#5322) and the patch-case handling (:func:`is_scoped_gate`).
+    """
+    del ask
+    return is_scoped_gate(payload)
+
+
 def approved_inject_ids(payload: object) -> list[str] | None:
     """The inject ids a validation gate's *payload* approved, in order, else ``None`` (pure, #5431).
 
@@ -2319,6 +2389,8 @@ def complete_ask(
     checks_ran: int = 0,
     version_check_failed: bool = False,
     atomic: bool = False,
+    scoped: bool = False,
+    approved: int = 0,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
@@ -2327,6 +2399,9 @@ def complete_ask(
     the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
     when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
     the case (:func:`case_checks`, #4590). An *atomic* gate (:func:`is_atomic_gate`) gains the links only (#4913).
+    A *scoped* gate (:func:`keeps_agent_card`, #6101) keeps the agent's question, options and recommendation:
+    it gains the links and the partial or not-playable line in its context, never a stock option; *approved*
+    is how many injects its payload approved (:func:`approved_inject_ids`, #6110).
     """
     from app.services.decision_ask import full_context, lead_full_context
 
@@ -2349,6 +2424,8 @@ def complete_ask(
     if atomic:
         # #4913: a re-test of one atomic test runs no scenario; the agent's card describes the decision.
         return out
+    if scoped:
+        return _scoped_card(out, found, threat, checks_ran=checks_ran, package=package, approved=approved)
     if found is not None and is_partial(found):
         # #4817: at least one inject plays: the launch of the playable part is always kept, the card says
         # what will not be tested, and the completion is offered only while it can still add a payload.
@@ -2386,17 +2463,140 @@ def complete_ask(
     return out
 
 
+def _scoped_card(
+    out: dict[str, Any],
+    found: Mapping[str, Any] | None,
+    threat: str | None,
+    *,
+    checks_ran: int = 0,
+    package: Mapping[str, Any] | None = None,
+    approved: int = 0,
+) -> dict[str, Any]:
+    """*out* of a scoped gate with the scenario line first in its context (pure, #6101).
+
+    #6110: a launch of *approved* injects leads with :func:`scoped_partial_line`, and an agent count of untested
+    techniques that differs from the scenario record is followed by the record's count.
+
+    A step re-test or a build step is no whole-threat decision: the agent's question, options, keys and
+    recommendation stay as written; the partial or not-playable line says what the scenario misses. An
+    option that runs injects of the scenario keeps the unsafe-step and re-enable confirmations
+    (:func:`_guard_unsafe`, #5091, #6026): a step re-test or an approved-inject launch runs scenario injects.
+    """
+    from app.services.decision_ask import full_context, lead_full_context
+
+    if found is not None and isinstance(out.get("options"), list):
+        out["options"] = [_guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]]
+    if found is not None and is_partial(found):
+        head = scoped_partial_line(found, approved) if approved else partial_line(found)
+        lead = PARTIAL_LEAD
+        # #6110: an agent count of untested techniques that differs from the scenario record names it.
+        out = _reconciled_counts(out, untested(found)["count"])
+    elif found and found.get("techniques_total") is not None and not found.get("playable"):
+        named_package = bool(package and package.get("name") and package.get("name") == threat)
+        head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
+        lead = NOT_PLAYABLE_LEAD
+    else:
+        return out
+    rest = full_context(out)
+    if has_lead(rest, lead):
+        return out
+    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+
+
+#: #6110: the number words an agent writes a technique count with, up to twenty.
+_NUMBER_WORDS: dict[str, int] = {
+    word: value
+    for value, word in enumerate(
+        re.findall(
+            r"\w+",
+            "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+            "sixteen seventeen eighteen nineteen twenty",
+        )
+    )
+}
+#: #6110: a count (digits or a number word), at most four words, then "untested" or "not (be) tested". The
+#: words between are letters only, so a count already followed by :data:`_COUNT_NOTE` never matches again.
+_UNTESTED_COUNT = re.compile(
+    r"\b(\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")\b(?=(?:[ \t]+[A-Za-z][A-Za-z'&-]*){0,4}?[ \t]+"
+    r"(?:untested|not[ \t]+(?:be[ \t]+)?tested)\b)",
+    re.I,
+)
+#: #6110: what follows an agent count the scenario record does not carry, with the record's count.
+_COUNT_NOTE = " (scenario record: {count} untested by any launch)"
+
+
+def reconciled_count_text(text: str, platform: int) -> str:
+    """*text* with each count of untested techniques that differs from *platform* followed by it (pure, #6110).
+
+    A count is digits or a number word up to twenty, followed within four words by "untested" or "not (be)
+    tested". The agent's words are kept; the scenario record's count is written next to a count that does not
+    match it, never silently replaced. A count equal to *platform*, or already noted, is unchanged.
+    """
+
+    def _note(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        value = int(raw) if raw.isdigit() else _NUMBER_WORDS[raw.lower()]
+        return raw if value == platform else raw + _COUNT_NOTE.format(count=platform)
+
+    return _UNTESTED_COUNT.sub(_note, str(text or ""))
+
+
+def _reconciled_counts(out: dict[str, Any], platform: int) -> dict[str, Any]:
+    """*out* with the agent counts of untested techniques reconciled in its effects and context (pure, #6110)."""
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_EFFECT_CHARS, fit
+
+    if isinstance(out.get("options"), list):
+        options: list[Any] = []
+        for option in out["options"]:
+            if isinstance(option, Mapping) and isinstance(option.get("effect"), str):
+                effect = reconciled_count_text(option["effect"], platform)
+                if effect != option["effect"]:
+                    option = {**option, "effect": fit(effect, MAX_EFFECT_CHARS)}
+            options.append(option)
+        out["options"] = options
+    for field in ("context", FULL_CONTEXT_FIELD):
+        if isinstance(out.get(field), str):
+            out[field] = reconciled_count_text(out[field], platform)
+    return out
+
+
+def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
+    """The first line of a launch of *approved* injects of a scenario playable in part (pure, #6110).
+
+    The scenario record holds no technique per inject: the line names the approved steps the launch plays and
+    says plainly that the technique figures after them are the whole scenario's, never the launch's.
+    """
+    playable = found.get("techniques_playable") or 0
+    total = found.get("techniques_total") or 0
+    gap = untested(found)
+    noun = "step" if approved == 1 else "steps"
+    line = (
+        f"{PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
+        f"{playable} of {total} techniques are playable"
+    )
+    if gap["count"]:
+        line += f"; {gap['count']} will not be tested by any launch: {gap['text']}"
+    return f"{line}. {SCOPED_PARTIAL_RUN}"
+
+
+#: #6110: the closing sentence of :func:`scoped_partial_line`.
+SCOPED_PARTIAL_RUN = "This run validates the approved steps only, never the whole threat."
+
+
 #: The lead of a validation card whose case deployed two overlapping detection changes (#6043).
 OVERLAP_LEAD = "Overlap:"
 
 
-async def with_overlap_lead(db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None) -> Any:
+async def with_overlap_lead(
+    db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None, *, payload: object = None
+) -> Any:
     """*ask* of a validation gate led by the case's overlapping detection changes (#6043), else as given.
 
     Two deployed changes on one technique and scope are a duplicate to remove, never new coverage:
-    the card says so first, so nobody plans the newer one as a test of its own. Never raises.
+    the card says so first, so nobody plans the newer one as a test of its own. A scoped gate
+    (:func:`keeps_agent_card`, #6101) decides on named steps only and gets no case-wide lead. Never raises.
     """
-    if not ask:
+    if not ask or keeps_agent_card(ask, payload):
         return ask
     from app.services import ctem_control_measurement as measurement
 
@@ -2405,13 +2605,15 @@ async def with_overlap_lead(db: AsyncSession, correlation_key: object, ask: Mapp
         return ask
     from app.services import ctem_cases_store as store
     from app.services.ctem_cases_view import overlap_sentence
+    from app.services.ctem_overlap_removal import removal_states
 
     try:
         events = (await store.events_of(db, [case_id])).get(case_id, [])
+        removals = await removal_states(db, events)
     except Exception:  # the card is written whatever the case answers
         logger.info("CTEM validation overlap unavailable for %s", case_id, exc_info=True)
         return ask
-    line = overlap_sentence(events)
+    line = overlap_sentence(events, removals)
     if not line:
         return ask
     from app.services.decision_ask import full_context, lead_full_context
@@ -2434,11 +2636,16 @@ async def complete_gate_ask(
     OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
     sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302); a
     healthcheck that could not be read says so too, with the precondition recorded on *payload* (#5507);
-    when no reader resolves at all, the recommendation stays the agent's (#5643).
+    when no reader resolves at all, the recommendation stays the agent's (#5643). Every run option is led by
+    an unscored sentence while a check fails under OpenAEV scoring (#6091).
     """
     if not ask:
         return ask
     from app.services import ctem_control_measurement as measurement
+    from app.services import ctem_validation_healthcheck as healthcheck
+
+    # #6091: the card is completed from the agent's own effects; the unscored sentence is written again below.
+    ask = healthcheck.without_unscored(ask)
 
     case_id = measurement.case_id_of(correlation_key)
     if case_id is None:
@@ -2461,7 +2668,9 @@ async def complete_gate_ask(
     if found is None and package is None:
         return ask
     atomic = is_atomic_gate(payload)
-    if found is None and not atomic and package and package.get("coverage_id"):
+    # #6101: a step re-test or a build-only gate keeps the agent's card; only the links and the line are added.
+    scoped = not atomic and keeps_agent_card(ask, payload)
+    if found is None and not atomic and not scoped and package and package.get("coverage_id"):
         # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
         from app.services import ctem_coverage_watchdog as watchdog
 
@@ -2479,12 +2688,12 @@ async def complete_gate_ask(
         checks_ran=checks_ran,
         version_check_failed=version_check_failed,
         atomic=atomic,
+        scoped=scoped,
+        approved=len(approved_inject_ids(payload) or []) if scoped else 0,
     )
     if atomic or not found or not found.get("scenario_id"):
         return out
     out = _with_other_scenario(out, found, latest)
-    from app.services import ctem_validation_healthcheck as healthcheck
-
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
     if errors is not None:
         return healthcheck.apply_errors(out, errors, payload=payload)

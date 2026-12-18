@@ -67,6 +67,7 @@ from app.integrations.providers.aws_security import build_tools as aws_security_
 from app.integrations.providers.azure_cloud import build_tools as azure_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
+from app.integrations.providers.carta import build_tools as carta_tools
 from app.integrations.providers.censys import build_tools as censys_tools
 from app.integrations.providers.cloudflare import build_tools as cloudflare_tools
 from app.integrations.providers.concord import build_tools as concord_tools
@@ -1065,6 +1066,7 @@ PROVIDER_TOOLS = {
     "aikido": aikido_tools,
     "airwallex": airwallex_tools,
     "rydoo": rydoo_tools,
+    "carta": carta_tools,
     "workramp": workramp_tools,
     "spendesk": spendesk_tools,
     "learnworlds": learnworlds_tools,
@@ -3122,6 +3124,28 @@ async def _resolve_token(
                 )
         airwallex_secret = (await reveal_field(integ, "api_key_enc")) or ""
         return airwallex_token_from_config(airwallex_secret, airwallex_extra)
+
+    # --- Carta (OAuth2 client credentials of the company's API app) ---
+    # The client secret is the API key column; the environment, the client id
+    # and the scopes live in extra_config.
+    # The provider gets ``environment||client_id||scopes||client_secret``.
+    if provider == "carta":
+        from app.integrations.providers.carta import (
+            token_from_config as carta_token_from_config,
+        )
+
+        carta_extra = {}
+        if integ.extra_config_enc:
+            try:
+                carta_extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (carta): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        carta_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        return carta_token_from_config(carta_secret, carta_extra)
 
     # --- Rydoo (OAuth2 client credentials, one company, branches as entities) ---
     # The client secret is the API key column; the client id lives in
@@ -6926,6 +6950,10 @@ async def _build_integration_tools_inner(
                     ) and not is_read_only_binding(integration_id, _read_only_ids):
                         _builder_kwargs["gated_draft_validation"] = True
                         _builder_kwargs["case_draft_fn"] = _make_case_draft_fn()
+                        # #6073: a validation applies only what its approval card disclosed.
+                        from app.services.pir_draft_card import make_draft_card_fn
+
+                        _builder_kwargs["draft_card_fn"] = make_draft_card_fn(str(context.get("user_id") or "") or None)
                     # The CTEM validation gate waits: a security coverage
                     # carrying a periodicity would start its OpenAEV scenario
                     # before the decision, so the tool refuses it (#2102).

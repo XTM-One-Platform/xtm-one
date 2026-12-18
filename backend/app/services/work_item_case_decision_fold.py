@@ -151,6 +151,12 @@ _ASK_CONTEXT_CHARS = 800
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: #6052: the one production change decision of an endpoint prevention control; it names no case either.
 CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: #6100: the kind of a rule change entry filed for a defect found on that rule (``ctem_cases.RULE_DEFECT``).
+RULE_DEFECT_KIND = "rule_defect"
+#: #6111: the kind of an entry removing a duplicate detection change (``ctem_overlap_removal.OVERLAP_REMOVAL``).
+OVERLAP_REMOVAL_KIND = "overlap_removal"
+#: The change entries that decide their rule alone: no card of the case folds into their decision.
+_RULE_ALONE_KINDS: frozenset[str] = frozenset({RULE_DEFECT_KIND, OVERLAP_REMOVAL_KIND})
 #: The production change decisions that serve the cases their ``payload.changes`` list.
 SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
@@ -623,7 +629,13 @@ def decides_card(decision_payload: object, card_payload: object) -> bool:
     drafting a change on another technique stays its own card. A card naming no technique, or a
     decision naming none (the case's remediation or validation decision), folds as before (#5558);
     its drafted change is re-filed when the decision ends without deciding it.
+    A rule's production change filed for a defect found on that rule (#6100, every change of kind
+    ``rule_defect``) decides the rule alone: no card of the case folds into it, nor into the removal of a
+    duplicate detection change (#6111, kind ``overlap_removal``).
     """
+    changes = _changes(decision_payload)
+    if changes and all(_lower(c.get("kind")) in _RULE_ALONE_KINDS for c in changes):
+        return False
     technique = _lower(card_payload.get("technique")) if isinstance(card_payload, Mapping) else ""
     if not technique:
         return True
@@ -1129,12 +1141,14 @@ def _refiled_ask(
     """The ask of a re-filed folded change: the card's own ask when the artefact kept it (#5741).
 
     The question, the options with their effects (an Accept as residual risk included) and the
-    recommendation the card was filed with are kept; its context leads with why it is asked again
-    and the changes of the same technique the case already applied. An artefact folded before
-    #5741 kept no ask: the generic Apply / Decline ask of #5611.
+    recommendation the card was filed with are kept. The card's context is its own, never cut: a
+    short lead saying why it is asked again (and the changes of the same technique the case already
+    applied) opens it only when both fit whole (#6099). The provenance naming the source decision
+    by id goes to the full context, the blocked reason and the description note, never to the card
+    a person reads. An artefact folded before #5741 kept no ask: the generic Apply / Decline ask of #5611.
     """
     from app.services.decision_artifacts import artifact_of, reference_line
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, fit, fit_sentences, with_full_context
 
     what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
     title = str(entry.get("title") or what or "a folded card").strip()
@@ -1142,10 +1156,15 @@ def _refiled_ask(
     # A draft the card shows as an artifact is named by one line, never repeated as text (#5742).
     draft = reference_line(artifact) if artifact is not None else str(entry.get("text") or "").strip()
     where = "shown as an artifact on this card" if artifact is not None else "kept whole under Full context"
+    overlap = _overlap_line(overlaps)
+    # #6099: the card's lead names no id; the source decision is named in the full context only.
     lead = (
-        f"This drafted change ({what or title}) was folded into decision {decision.id} "
-        f"({str(decision.title or '')[:120]}), which {said}. That answer did not decide this change, "
-        f"so it is asked again here; the drafted text is {where}." + _overlap_line(overlaps)
+        f"This drafted change ({what or title}) was folded into another decision, which {said}; that answer "
+        f"did not decide it, so it is asked again here. The drafted text is {where}." + overlap
+    )
+    provenance = (
+        f"Re-filed from decision {decision.id} ({str(decision.title or '')[:120]}), which {said}: that answer "
+        "did not decide this drafted change."
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
@@ -1156,20 +1175,28 @@ def _refiled_ask(
         own = corrected_gap_ask(dict(own), dict(card) if isinstance(card, Mapping) else {}, entry.get("root_cause"))
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
-        kept["context"] = f"{lead} {str(own.get('context') or '').strip()}".strip()[:_ASK_CONTEXT_CHARS]
-        full = "\n\n".join(p for p in (lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
+        shown = str(own.get("context") or "").strip()
+        led = f"{lead}\n{shown}" if shown else lead
+        if len(led) <= _ASK_CONTEXT_CHARS:
+            kept["context"] = led
+        else:
+            # The card's own context wins the room: whole sentences, never a raw slice (#6099).
+            kept["context"] = fit_sentences(shown, _ASK_CONTEXT_CHARS, lambda _s: False) or fit(
+                shown, _ASK_CONTEXT_CHARS
+            )
+        full = "\n\n".join(p for p in (provenance, lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
         return with_full_context(kept, full)
-    context = lead
     ask = {
         "question": f"Apply the drafted change of {title}?"[:300],
-        "context": context[:_ASK_CONTEXT_CHARS],
+        "context": fit(lead, _ASK_CONTEXT_CHARS),
         "options": [
             {"key": "done", "label": "Apply the drafted change"},
             {"key": "declined", "label": "Decline it"},
         ],
         "recommendation": "done",
     }
-    return with_full_context(ask, f"{context}\n\nDrafted text:\n{draft}" if draft else context)
+    full = "\n\n".join(p for p in (provenance, lead, f"Drafted text:\n{draft}" if draft else "") if p)
+    return with_full_context(ask, full)
 
 
 async def _refile_as_control_change(

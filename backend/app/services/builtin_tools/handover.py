@@ -41,6 +41,7 @@ from app.services.sub_agent_files import (
     task_result_file_ids,
 )
 from app.services.sub_agent_result_text import DEFAULT_WINDOW_CHARS, answer_window
+from app.services.time_after_write import delegated_result_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.session_input import prompt_safe_task_text
 
@@ -1395,9 +1396,13 @@ def _register_task_result_readers(
                     if len(text) > DEFAULT_WINDOW_CHARS
                     else ""
                 )
+                # #6088: times the answer names after the run completed are marked, never relayed as seen.
+                late = delegated_result_note(text, result.get("completed_at"))
+                late_line = f"  {late}\n" if late else ""
                 parts.append(
                     f"{tid[:12]}: completed ({len(text):,} chars{files_note}){run_note}\n"
                     f"{_schema_violation_line(result)}"
+                    f"{late_line}"
                     f"  Preview: {preview}...{paging_note}"
                 )
                 finished_file_ids.extend(file_ids)
@@ -1458,6 +1463,10 @@ def _register_task_result_readers(
         violation = _schema_violation_line(result).strip() if offset <= 0 else ""
         if violation:
             text = f"{violation}\n\n{text}"
+        # #6088: a time later than the run's completion is named under the answer, on every window.
+        late = delegated_result_note(stored, result.get("completed_at"))
+        if late:
+            text = f"{text}\n\n{late}"
         return await _with_result_files(text, _result_file_ids(result))
 
     executor.register("check_task_status", _check_task_status)

@@ -393,11 +393,24 @@ def _prepend(item: Any, line: str) -> None:
 
 
 def _with_context_line(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context (the card shows it), capped as an ask context is."""
+    """*ask* with *line* first in its context (the card shows it), capped as an ask context is.
+
+    The line stays whole and the context after it keeps whole sentences in the room left, never a
+    raw slice (#6099); the context as it was stays under the full context when the card cuts it.
+    """
     if not isinstance(ask, Mapping):
         return ask
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, lead_then_fit, with_full_context
+
     context = str(ask.get("context") or "").strip()
-    return {**ask, "context": (f"{line}\n{context}" if context else line)[:_CONTEXT_CHARS]}
+    shown = lead_then_fit(line, context, _CONTEXT_CHARS)
+    before = str(ask.get(FULL_CONTEXT_FIELD) or context).strip()
+    whole = f"{line}\n{before}" if before else line
+    return with_full_context({**ask, "context": shown}, whole)
+
+
+#: The card line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
+RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
 
 
 def _park(gate: Any, failure_id: str, now: datetime) -> None:
@@ -416,13 +429,17 @@ def _park(gate: Any, failure_id: str, now: datetime) -> None:
     _prepend(gate, f"Parked behind the execution fault {failure_id}: one decision for one fault (#4334).")
 
 
-def _restore(gate: Any, line: str, now: datetime) -> None:
-    """Give a parked re-run gate its card back, its ask kept."""
+def _restore(gate: Any, line: str, now: datetime, card_line: str | None = None) -> None:
+    """Give a parked re-run gate its card back, its ask kept.
+
+    *line* (it may name the fault by id) goes to the description; the card shows *card_line*, the
+    same news in plain words with no id (#6099).
+    """
     gate.needs_human = True
     gate.status = "blocked"
     gate.blocked_on = None
     gate.blocked_reason = None
-    gate.ask = _with_context_line(gate.ask, line)
+    gate.ask = _with_context_line(gate.ask, card_line or line)
     gate.last_activity_at = now
     _prepend(gate, line)
 
@@ -1207,7 +1224,8 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
             gate.last_activity_at = now
             _prepend(gate, line)
             continue
-        _restore(gate, line, now)
+        # #6099: the card names the fault in plain words; its id stays in the description.
+        _restore(gate, line, now, line.replace(f" on {failure_id}", "").replace(f" {failure_id}", ""))
         released += 1
     return released
 
@@ -1953,7 +1971,12 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
     gate = await db.get(WorkItem, item_id)
     if gate is None or gate.status != "blocked" or not is_parked(gate.blocked_reason):
         return False
-    _restore(gate, f"The execution fault this re-run waited on ended ({note}): the re-run is asked again.", now)
+    _restore(
+        gate,
+        f"The execution fault this re-run waited on ended ({note}): the re-run is asked again.",
+        now,
+        RESTORED_CARD_LINE,
+    )
     return True
 
 

@@ -1985,6 +1985,13 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Expired %d decision(s) past their deadline", expired)
         except Exception as e:
             logger.error("Decision expiry error: %s", format_exception_message(e), exc_info=True)
+        # A sign-in handoff past its expiry loses its sign-in access (#6106).
+        _tick_clock.mark("3a-quater sign-in handoff expiry")
+        from app.core.database import async_session as _handoff_session
+        from app.services.integration_sign_in_handoff import expire_due_handoffs
+
+        if handoffs_expired := await expire_due_handoffs(_handoff_session):
+            logger.info("Expired %d sign-in handoff(s)", handoffs_expired)
         # A claim that records no run (a chat turn, a claim made by an older
         # release) and that no live run of its agent holds: released after its
         # grace, so the inbox below dispatches it in the same tick.

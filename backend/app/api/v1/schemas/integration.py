@@ -273,6 +273,16 @@ class IntegrationSignatureSetting(BaseModel):
     integration_id: str | None = None
 
 
+class SignInHandoffRequest(BaseModel):
+    """``POST /integrations/{id}/sign-in-handoff`` (#6106)."""
+
+    #: The person who signs in: an email address or a user id.
+    user: str
+    message: str | None = None
+    #: 1 to 30 days; 7 when omitted.
+    expires_in_days: int | None = None
+
+
 class IntegrationResponse(BaseModel):
     id: str
     user_id: str | None = None
@@ -369,6 +379,13 @@ class IntegrationResponse(BaseModel):
     # so, naming them when the detail route resolved the name.
     oauth_connected_by_other: bool = False
     oauth_token_owner_name: str | None = None
+    #: The pending sign-in handoff (#6106): {signer_user_id, signer_name,
+    #: requested_by_user_id, requested_by_name, message, created_at,
+    #: expires_at, is_viewer_signer}; None when there is none.
+    sign_in_handoff: dict | None = None
+    #: The response is the designated signer's sign-in view: nothing but
+    #: the name, provider, status and Connect is theirs to see.
+    sign_in_only: bool = False
     #: The token's recorded owner when it is not the integration's owner: with
     #: the owner and admins, the one person who may consent to share it.
     oauth_token_owner_id: str | None = None

@@ -26,6 +26,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -820,3 +821,36 @@ def test_the_inline_budget_is_one_setting_capped_by_the_call_deadline(monkeypatc
     finally:
         reset_tool_event_sink(binding)
     assert capped and 50 <= budget <= 52
+
+
+def test_a_progress_mark_on_a_row_deleted_meanwhile_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A render whose row went away between the read and the flush keeps running (#6077).
+
+    The flush of an ORM write on a deleted row raises ``StaleDataError`` (``UPDATE ... expected to update 1 row(s);
+    0 were matched``); ``mark`` drops that write and rolls back instead of failing the render.
+    """
+    from sqlalchemy.orm.exc import StaleDataError
+
+    rolled_back: list[bool] = []
+    row = SimpleNamespace(progress=0, stage=None, progress_at=None)
+
+    class _GoneSession:
+        async def get(self, _model: object, _key: object) -> SimpleNamespace:
+            return row
+
+        async def commit(self) -> None:
+            raise StaleDataError(
+                "UPDATE statement on table 'video_renders' expected to update 1 row(s); 0 were matched."
+            )
+
+        async def rollback(self) -> None:
+            rolled_back.append(True)
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[_GoneSession]:
+        yield _GoneSession()
+
+    monkeypatch.setattr(jobs, "async_session", session)
+    asyncio.run(jobs.mark("render", uuid.uuid4(), progress=42, stage="Drawing frames"))
+    assert rolled_back == [True]
+    assert row.progress == 42 and row.progress_at is not None

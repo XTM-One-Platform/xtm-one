@@ -6207,41 +6207,55 @@ PROVIDER_CATALOG = {
     },
     "carta": {
         "name": "Carta",
-        "description": "Equity, Cap Table, Valuations",
+        "description": (
+            "Carta equity management for the whole company account: issuers, cap table and stakeholder "
+            "cap table, share classes, stakeholders and their equity summary, certificates, option grants, "
+            "RSUs, RSAs, warrants, convertibles (SAFEs and notes), SARs, PIUs, phantoms, 409A fair market "
+            "values, option exercises and transactions. One write, a draft option grant, asks a person on "
+            "every call; holder-level reads are people data."
+        ),
         "logo": "/logos/carta.svg",
         "category": "integration",
         "integration_category": "business_operations",
-        "integration_types": [],
+        "integration_types": ["finance"],
+        # OAuth2 client credentials of the company's API app: the client secret
+        # is the stored (encrypted) secret, the client id an extra field.
         "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
         "fields": ["api_key"],
+        "extra_fields": {
+            "client_id": "Client ID of the Carta app",
+            "environment": "Carta environment",
+            "scopes": "Scopes (space-separated; default read_issuer_info read_issuer_securities)",
+        },
+        "extra_field_options": {
+            "environment": [
+                {"value": "production", "label": "Production - api.carta.com"},
+                {"value": "playground", "label": "Playground - api.playground.carta.team"},
+            ],
+        },
         "setup_guide": {
-            "title": "Carta API Setup",
-            "url": "https://carta.com/developers/",
+            "title": "Carta API app (client credentials)",
+            "url": "https://docs.carta.com/api-platform/guides/guides/authorization/using-the-client-credentials-flow/",
             "steps": [
-                "Contact your Carta account representative to enable API access.",
-                "Once approved, go to Carta > Settings > API.",
-                "Generate a new API key.",
-                "Copy the API key and paste it below.",
+                "In Carta, as a company admin, open the company settings > API access and create (or open) the app for this platform. It uses client credentials: the whole company account, not one user.",
+                "Paste the app's Client ID in 'Client ID of the Carta app' and its client secret in the 'API key' field (stored encrypted, never shown again).",
+                "Keep the default scopes unless the app was granted others; pick Playground only for a Carta sandbox app.",
+                "The draft option grant tool asks a person before it runs; bind the integration read-only to withhold it from an agent.",
+                "Click 'Test Connection': it signs in and lists the companies (issuers) the app reaches.",
+                "An integration created with the former API key form is re-entered: client ID plus client secret.",
             ],
             "permissions": [
                 {
-                    "scope": "Cap Table",
-                    "description": "Read stakeholders, securities, and ownership",
+                    "scope": "read_issuer_info",
+                    "description": "Read the company profile, share classes, valuations and points of contact",
                 },
                 {
-                    "scope": "Valuations",
-                    "description": "Read 409A valuations and fair market value",
-                },
-                {
-                    "scope": "Equity Plans",
-                    "description": "Read stock option plans and grants",
-                },
-                {
-                    "scope": "Transactions",
-                    "description": "Read exercise and transfer history",
+                    "scope": "read_issuer_securities",
+                    "description": "Read the cap table, stakeholders, securities, exercises and transactions",
                 },
             ],
-            "notes": "Carta API access may require an enterprise plan. Contact Carta support if the API section is not visible in your settings.",
+            "notes": "Carta grants API access per company; the app's scopes are set by Carta when it is enabled. A bearer lasts about an hour and is renewed automatically.",
         },
     },
     "figma": {
@@ -11440,6 +11454,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "airwallex": "production||__dummy__||||__dummy__",
     # Rydoo's token is client_id||client_secret.
     "rydoo": "__dummy__||__dummy__",
+    # Carta's token is environment||client_id||scopes||client_secret.
+    "carta": "production||__dummy__||read_issuer_info||__dummy__",
     # WorkRamp's token is base_url||academy_id||api_token.
     "workramp": "https://app.workramp.com||__dummy__||__dummy__",
     # Spendesk's token is environment||client_id||client_secret.

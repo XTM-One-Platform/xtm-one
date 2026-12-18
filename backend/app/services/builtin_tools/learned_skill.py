@@ -55,6 +55,40 @@ def build_learned_lesson_tool(
     *, agent_id: str, user_id: str | None, run_id: str | None = None
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The lesson tool of built-in agent *agent_id*; versions name *run_id*."""
+    # Per run (#6078): the cap refusals met, by lowered title, with the friction each recorded
+    # (None outside a run), and whether a revise or remove made room since.
+    refused: dict[str, str | None] = {}
+    made_room = {"since_refusal": True}
+
+    async def _note_cap_friction(refusal: str) -> str | None:
+        from app.services import frictions
+
+        scope = frictions.current_friction_scope()
+        if scope is None:
+            # No run bound: the background path (a no-op without a scope) keeps the old behaviour.
+            frictions.note_friction("tool_error", LEARNED_LESSON_TOOL, refusal)
+            return None
+        try:
+            row, _ = await frictions.record_friction(
+                scope, kind="tool_error", tool=LEARNED_LESSON_TOOL, evidence=refusal
+            )
+            return str(row.get("id") or "") or None
+        except Exception:
+            logger.warning("Learned lesson cap friction not recorded", exc_info=True)
+            return None
+
+    async def _dispose_cap_friction(key: str) -> None:
+        friction_id = refused.pop(key, None)
+        if not friction_id:
+            return
+        from app.services.frictions import dispose_recorded_friction
+
+        try:
+            await dispose_recorded_friction(
+                friction_id, friction_class="procedure", ref="lesson written after consolidation"
+            )
+        except Exception:
+            logger.warning("Learned lesson cap friction not disposed", exc_info=True)
 
     async def _record(title: str = "", text: str = "", mode: str = "append", scope: str = "agent") -> str:
         from app.core.database import async_session
@@ -66,6 +100,16 @@ def build_learned_lesson_tool(
             author = uuid.UUID(str(user_id)) if user_id else None
         except ValueError:
             return "Refused: no agent to record the lesson for."
+        key = " ".join(str(title or "").split()).strip("# ").lower()
+        effective_mode = mode or "append"
+        if effective_mode == "append" and key in refused and not made_room["since_refusal"]:
+            # A shorter retry of the refused lesson fails again: room comes first (#6078).
+            return (
+                f"Refused: consolidate first. The lesson {title!r} was refused at the size limit and no "
+                "revise or remove has made room since: call record_learned_lesson with mode revise on the "
+                "largest section the refusal named (or mode remove on an obsolete one), then this lesson "
+                "again. Nothing was written."
+            )
         try:
             async with async_session() as db:
                 agent = await db.get(Agent, agent_uuid)
@@ -82,19 +126,25 @@ def build_learned_lesson_tool(
                     scope=scope or "agent",
                 )
                 await db.commit()
-                return json.dumps(outcome, ensure_ascii=False)
         except learned.LessonError as exc:
             refusal = f"Refused: {exc}. Nothing was written."
             if isinstance(exc, learned.LessonCapError):
                 # A full skill loses every later lesson: leave it on the run's
                 # frictions so the owner sees it, not only in the run's text (#2697).
-                from app.services.frictions import note_friction
-
-                note_friction("tool_error", LEARNED_LESSON_TOOL, refusal)
+                # It stays open unless a later write of this run writes the same title (#6078).
+                friction_id = await _note_cap_friction(refusal)
+                if key not in refused or friction_id:
+                    refused[key] = friction_id
+                made_room["since_refusal"] = False
             return refusal
         except Exception:
             logger.warning("Learned lesson write failed", exc_info=True)
             return "Error: the lesson could not be written right now. Say so; nothing was written."
+        if outcome.get("changed") and effective_mode in {"revise", "remove"}:
+            made_room["since_refusal"] = True
+        if outcome.get("changed") and effective_mode != "remove" and key in refused:
+            await _dispose_cap_friction(key)
+        return json.dumps(outcome, ensure_ascii=False)
 
     executor = CallableToolExecutor()
     executor.register(LEARNED_LESSON_TOOL, _record)
@@ -103,7 +153,7 @@ def build_learned_lesson_tool(
         description=(
             "Write a durable lesson for this organization into your learned skill (an asset owner, a false "
             "positive pattern, a routing rule). Versioned with this run. Profile changes: propose them instead. "
-            "At most 12000 characters: when near_cap, revise or remove sections first."
+            "At most 12000 characters: the harness consolidates a full skill; when refused, revise or remove first."
         ),
         input_schema={
             "type": "object",

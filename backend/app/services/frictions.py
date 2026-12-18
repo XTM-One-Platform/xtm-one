@@ -1231,6 +1231,34 @@ def _undrained_item_message(item_id: str, state: str) -> str:
     return f"no inbox takes work item {item_id} ({why}), so nothing will act on it"
 
 
+async def dispose_recorded_friction(friction_id: str, *, friction_class: str, ref: str = "") -> bool:
+    """Dispose, ``accepted``, a friction a tool recorded itself in this run, once the tool resolved it (#6078).
+
+    Only a row still undisposed is written; returns whether it was. A tool that met a
+    refusal and then wrote what was refused closes its own record, so the run does not
+    end with a friction nobody needs to act on.
+    """
+    from app.core.database import async_session
+
+    if friction_class not in FRICTION_CLASSES or friction_class == "unclassified":
+        raise ValueError(f"unknown friction class {friction_class!r}")
+    fid = safe_uuid(str(friction_id))
+    if fid is None:
+        return False
+    async with async_session() as db:
+        row = (
+            await db.execute(select(AgentFriction).where(AgentFriction.id == fid).with_for_update())
+        ).scalar_one_or_none()
+        if row is None or row.disposed_at is not None:
+            return False
+        row.friction_class = friction_class
+        row.disposition_kind = "accepted"
+        row.disposition_ref = (ref or "")[:500] or None
+        row.disposed_at = datetime.now(UTC)
+        await db.commit()
+    return True
+
+
 async def dispose_friction(
     friction_id: str,
     *,

@@ -4102,7 +4102,7 @@
        "description": "The ID of the container repo"
       },
       "tag_filter": {
-       "type": "integer",
+       "type": "string",
        "description": "The tag filter you want to apply to the container. You can use wildcards with the asterisk char (*). Use 'semver-production' for filtering on semver compliant tags. To reset the tag filter, you can pa"
       }
      },
@@ -4216,7 +4216,7 @@
        "description": "The ID of the container repo"
       },
       "tag_filter": {
-       "type": "integer",
+       "type": "string",
        "description": "The tag filter you want to apply to the container. You can use wildcards with the asterisk char (*). Use 'semver-production' for filtering on semver compliant tags. To reset the tag filter, you can pa"
       }
      },
