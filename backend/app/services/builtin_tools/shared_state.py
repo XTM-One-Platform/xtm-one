@@ -153,6 +153,19 @@ def json_argument_error(name: str, raw: str, exc: json.JSONDecodeError) -> str:
 _REPLACED_SHOWN = 5
 
 
+def _times_after_write_line(value: object, appended: object) -> str:
+    """A warning line when the written value or appended items name a time later than the write (#6160).
+
+    Nothing is refused: the value is saved as written and the times are named, so the writer
+    corrects them and a reader never takes them as observed (same rule as #6088).
+    """
+    from app.services.time_after_write import value_times_after, write_note
+
+    at = datetime.now(UTC)
+    times = value_times_after([value, appended], at)
+    return f"\n{write_note(times, at)}" if times else ""
+
+
 def _is_unique_by_fields(fields: object) -> bool:
     """A unique_by identity: one field name or a non-empty list of them."""
     return (isinstance(fields, str) and bool(fields)) or (
@@ -1536,7 +1549,12 @@ def build_shared_state_tools(
         except Exception as exc:
             logger.error("set_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to save the shared state. Please try again."
-        return "Saved shared state.\n" + archive_line + _format_write(_strip_ns(state))
+        return (
+            "Saved shared state.\n"
+            + archive_line
+            + _format_write(_strip_ns(state))
+            + _times_after_write_line(parsed_value, parsed["append_json"])
+        )
 
     def _stale_revision(exc: Exception) -> ToolResult:
         """The refusal of a write whose expected_revision moved: the current value and revision (#4763)."""
