@@ -228,6 +228,13 @@ def _plan_stubs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, kept_render:
         preview_picture, "_start_cut", lambda piece, rid, _c, sid, **_kw: calls["cut"].append((sid, rid))
     )
     monkeypatch.setattr(preview_picture, "_queue_preview", lambda d, _p, _u, sid: calls["queued"].append(sid))
+
+    async def budget(_db, _project_id):
+        return preview_picture.QUEUED_PER_VIDEO
+
+    monkeypatch.setattr(preview_picture, "_queue_budget", budget)
+    monkeypatch.setattr(preview_picture, "_QUEUED", {})
+    monkeypatch.setattr(preview_picture, "_PREVIEWING", {})
     monkeypatch.setattr(preview_picture, "_FAILED", {})
     monkeypatch.setattr(preview_picture, "_CUTTING", {})
     return calls
@@ -405,3 +412,90 @@ def test_a_picture_token_is_not_a_soundtrack_token() -> None:
     picture, _exp = media.mint_picture_token("b" * 64, uuid.uuid4())
     with pytest.raises(media.MediaTokenError):
         media.decode_soundtrack_token(picture)
+
+
+# ── #6131: an open draft never re-queues its whole film ─────────────────────
+
+
+def test_a_plan_queues_no_more_previews_than_the_video_may_have_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _plan_stubs(monkeypatch, tmp_path, kept_render=None)
+    left = {"n": 1}
+
+    async def budget(_db, _project_id):
+        return left["n"]
+
+    monkeypatch.setattr(preview_picture, "_queue_budget", budget)
+
+    pieces = _ranges(queue=True)
+
+    # s1 and s3 both want a preview; one slot is left: one is queued, both are said previewing.
+    assert calls["queued"] == ["s1"]
+    assert [p.state for p in pieces[:2]] == [preview_picture.PREVIEWING, preview_picture.PREVIEWING]
+    left["n"] = 0
+    calls["queued"].clear()
+    _ranges(queue=True)
+    assert calls["queued"] == []
+
+
+class _Redis:
+    def __init__(self) -> None:
+        self.keys: dict[str, str] = {}
+
+    async def set(self, key, value, *, nx=False, ex=None):
+        if nx and key in self.keys:
+            return None
+        self.keys[key] = value
+        return True
+
+    async def delete(self, key):
+        self.keys.pop(key, None)
+
+
+def test_a_queued_digest_is_claimed_once_across_workers_and_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import redis as redis_module
+
+    shared = _Redis()
+
+    async def client():
+        return shared
+
+    monkeypatch.setattr(redis_module, "redis_client", client)
+    monkeypatch.setattr(preview_picture, "_QUEUED", {})
+
+    async def run() -> list[bool]:
+        first = await preview_picture._claim_queued("d" * 40)
+        # Another pod, or this one restarted with its memory empty: the key in Redis refuses it.
+        preview_picture._QUEUED.clear()
+        again = await preview_picture._claim_queued("d" * 40)
+        await preview_picture._release_queued("d" * 40)
+        after_release = await preview_picture._claim_queued("d" * 40)
+        return [first, again, after_release]
+
+    assert asyncio.run(run()) == [True, False, True]
+
+
+def test_a_claim_without_redis_falls_back_to_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import redis as redis_module
+
+    async def down():
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(redis_module, "redis_client", down)
+    assert asyncio.run(preview_picture._claim_queued("e" * 40)) is True
+
+
+def test_a_scene_preview_keeps_the_videos_updated_date() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from app.services.video_studio import render
+
+    when = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+    project = SimpleNamespace(updated_at=datetime(2026, 12, 18, tzinfo=UTC))
+    with mock.patch("sqlalchemy.orm.attributes.flag_modified") as flagged:
+        render._keep_updated_at(project, when)
+    assert project.updated_at == when
+    flagged.assert_called_once_with(project, "updated_at")
