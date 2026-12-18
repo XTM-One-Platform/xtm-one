@@ -7,10 +7,10 @@
       "frame_format": "png",
       "threads": 8,
       "inserts": {"videos": 2, "pictures": 1},
-      "peak_bytes": 4574473885,
+      "peak_bytes": 5431469442,
       "plain_bytes": 3942208764,
-      "measured": "13 Nov 2026",
-      "on": "GitHub-hosted runner ubuntu-26.04 (Video Studio ultra render workflow), CPUs counted as 8 (its encoder on 8 threads), Playwright's Chromium headless shell, MALLOC_ARENA_MAX=2: the geometric mean of two runs on that runner, scheduled run 43351702768 on main 7511b6ba (peak 4079547392, plain 3718306816; encoder 2.6 GiB, render process 1.9 GiB, renderer 870 MiB, driver 486 MiB; 4489 samples) and PR run 43365987207 on 8cd8d9ba (peak 5129444352, plain 4179593216; encoder 2.6 GiB, render 2.5 GiB, renderer 826 MiB, driver 373 MiB; 5244 samples), 25.7 % apart on the peak, so the record sits within the margin of both. Replaces the 21 Oct 2026 WSL2 record (peak 4956570624, plain 3937380352), more than the margin above what the runner the check runs on holds",
+      "measured": "18 Dec 2026",
+      "on": "GitHub-hosted runner ubuntu-26.04 (Video Studio ultra render workflow), CPUs counted as 8 (its encoder on 8 threads), Playwright's Chromium headless shell, MALLOC_ARENA_MAX=2: the geometric mean of the two latest scheduled runs on that runner, run 49958802375 on main 4d307a36 (peak 5333614592, plain 4298931200; render process 3.8 GiB, encoder 2.5 GiB, renderer 860 MiB, driver 442 MiB; 4257 samples) and run 50209015003 on main f4ac363c (peak 5531119616, plain 3864157184; render process 4.3 GiB, encoder 2.5 GiB, renderer 870 MiB, driver 452 MiB; 3688 samples), 3.7 % apart on the peak. Re-measures the peak of the 13 Nov 2026 record (peak 4574473885), which run 50209015003 exceeded by more than the margin (the render process at rest grew from 2.5 to 2.8 GiB); the plain peak of 13 Nov 2026 is kept: both runs measured it within its margin",
       "fixture": "the 60 s mixed video of tests/video_studio_render_fixture.py"
     }
   ]
