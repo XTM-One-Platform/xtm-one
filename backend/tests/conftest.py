@@ -396,13 +396,16 @@ def _ctem_exclusions_read_fresh() -> None:
 
 @pytest.fixture(autouse=True)
 def _ctem_lookup_retry_estimates_fresh() -> None:
-    """The lookup retry's process-wide estimates (#5988, #6010) start empty in every test."""
+    """The lookup retry's process-wide estimates (#5988, #6010) start empty in every test (#6134: both lanes)."""
     from app.services import ctem_scope_gate_store as store
 
     store._prefetch_row_cost[0] = None
     store._lookup_retry_reached[0] = None
     store._bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
     store._bulk_read_answered.clear()
+    store._new_prefetch_row_cost[0] = None
+    store._new_bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
+    store._new_bulk_read_answered.clear()
 
 
 @pytest.fixture(autouse=True)

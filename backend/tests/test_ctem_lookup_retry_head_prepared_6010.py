@@ -68,7 +68,7 @@ async def test_rows_behind_the_head_still_stop_at_the_window(monkeypatch: pytest
     rows = [_row(n) for n in range(30)]
     db = _Db(rows)
     _head_prefetch_to_the_window(monkeypatch)
-    monkeypatch.setattr(store, "prefetch_row_bound", lambda count, _deadline: min(count, 3))
+    monkeypatch.setattr(store, "prefetch_row_bound", lambda count, _deadline, **_kw: min(count, 3))
     prepared = await store.prepare_cve_reads(
         db,  # type: ignore[arg-type]
         rows[:25],
