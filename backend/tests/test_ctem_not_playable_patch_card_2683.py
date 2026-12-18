@@ -131,7 +131,8 @@ def test_long_context_is_cut_at_a_sentence_and_the_card_stays_readable() -> None
         "Scenario not playable: 3 of 3 techniques have no payload; no inject of the scenario can run."
     )
     assert CUT_MARK not in context
-    assert all(line.rstrip().endswith(".") for line in context.splitlines())
+    # #6211: the agent's question (moved into the context) keeps its own line, never joined to the next one.
+    assert all(line.rstrip().endswith((".", "?")) for line in context.splitlines())
     assert card_unreadable(out) is False
 
 
