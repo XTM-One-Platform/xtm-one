@@ -76,10 +76,10 @@ def test_a_per_option_edr_source_is_declared_and_keeps_that_option_scored() -> N
     context = _context(out)
     assert healthcheck.UNDECLARED_LEAD not in context
     assert healthcheck.option_verdict_line("b", "edr_direct") in context
-    assert not _effect(out, "b").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "b")
     assert "Defender alert read" in _effect(out, "b")
-    assert _effect(out, "a").startswith(healthcheck.UNSCORED_LEAD)
-    assert not _effect(out, "c").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "a")
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "c")
     assert out["recommendation"] == "b"
     # Idempotent: a re-completed card is unchanged.
     assert healthcheck.apply_errors(out, _COLLECTOR, payload=payload) == out
@@ -88,21 +88,26 @@ def test_a_per_option_edr_source_is_declared_and_keeps_that_option_scored() -> N
 def test_option_keys_are_matched_case_insensitively() -> None:
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload={"verdict_source_by_option": {"B": "manual_check"}})
     assert healthcheck.UNDECLARED_LEAD not in _context(out)
-    assert not _effect(out, "b").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "b")
 
 
 @pytest.mark.parametrize("value", ["openaev_score", "guess", "", None])
 def test_an_unknown_or_default_per_option_source_declares_nothing(value: object) -> None:
+    healthcheck.take_warnings()
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload={"verdict_source_by_option": {"b": value}})
-    assert _context(out).count(healthcheck.UNDECLARED_LEAD) == 1
+    # #6185: the undeclared claim is a write warning to the filing agent, never a card line.
+    assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
+    assert healthcheck.UNDECLARED_LEAD not in _context(out)
     assert healthcheck.VERDICT_LEAD not in _context(out)
 
 
-def test_a_claim_on_an_undeclared_option_still_gets_the_undeclared_line() -> None:
+def test_a_claim_on_an_undeclared_option_still_gets_the_undeclared_warning() -> None:
     payload = {"verdict_source_by_option": {"a": "edr_direct"}}
+    healthcheck.take_warnings()
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload=payload)
-    assert _context(out).count(healthcheck.UNDECLARED_LEAD) == 1
-    assert not _effect(out, "a").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
+    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "a")
 
 
 def test_option_verdict_sources_reads_only_known_outside_sources() -> None:
@@ -116,8 +121,8 @@ def test_option_verdict_sources_reads_only_known_outside_sources() -> None:
 def test_a_repair_then_run_option_carries_no_unscored_lead() -> None:
     out = healthcheck.apply_errors(_REPAIR_ASK, _COLLECTOR)
     assert _effect(out, "A").startswith("Nothing runs now.")
-    assert _effect(out, "B").startswith(healthcheck.UNSCORED_LEAD)
-    assert not _effect(out, "C").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "B")
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "C")
     assert out["recommendation"] == "A"
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
@@ -133,7 +138,7 @@ def test_a_repair_then_run_option_carries_no_unscored_lead() -> None:
 def test_runs_after_repair_reads_the_flag_the_effect_and_the_label(option: dict[str, Any]) -> None:
     assert healthcheck.runs_after_repair(option)
     out = healthcheck.apply_errors({**_REPAIR_ASK, "options": [option, *_REPAIR_ASK["options"][1:]]}, _COLLECTOR)
-    assert not _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
 
 
 @pytest.mark.parametrize(
