@@ -36,7 +36,9 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from xml.etree.ElementTree import Element, ElementTree, ParseError, parse
+from xml.etree.ElementTree import Element, ElementTree
+
+from defusedxml.ElementTree import ParseError, parse
 
 #: Files per pytest process when ``--batch`` is not given.
 DEFAULT_BATCH = 4

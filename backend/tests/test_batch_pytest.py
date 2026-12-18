@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from xml.etree.ElementTree import parse
+
+from defusedxml.ElementTree import parse
 
 from scripts import batch_pytest
 
