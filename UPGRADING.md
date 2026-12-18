@@ -5,6 +5,13 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The included agentic allowance: 3,000 a year, no daily or monthly ceiling
+
+**No migration. No action needed; a Filigran license already installed keeps its ceilings.**
+
+- **What changes**: a deployment with Enterprise Edition from a connected platform and no Filigran license runs under an included allowance of 3,000 agentic executions a year, shared across the deployment, with no daily or monthly ceiling. It was 30 a day, 100 a month and 300 a year. `Settings` > `Quotas` shows the yearly gauge capped at 3,000 and the daily and monthly ones without a ceiling.
+- **Filigran licenses**: the ceilings on an installed certificate are read as before; a period without a claim, or with a `0` claim, has no ceiling. A license issued before this policy with daily and monthly claims (for example 30 and 100) keeps them: its signed claims are never rewritten. To move such a deployment to the new policy, install a reissued Filigran license from the licensing platform (new licences default to Unlimited day and month and 3,000 a year).
+
 ## The platform and worker images run as a non-root user
 
 **No migration. Action needed only on a deployment that relies on the images running as root.**

@@ -25,7 +25,7 @@ A license never switches individual features on or off. Every Enterprise Edition
 
 ## The included allowance
 
-When Enterprise Edition comes from a connected platform and no Filigran license is installed, the platform runs under an included agentic allowance: 30 executions per day, 100 per month and 300 per year, shared across the deployment. It is sized to discover, test and demonstrate value.
+When Enterprise Edition comes from a connected platform and no Filigran license is installed, the platform runs under an included agentic allowance: 3,000 executions per year, with no daily or monthly ceiling, shared across the deployment. It is sized to discover, test and demonstrate value.
 
 Installing a Filigran license replaces the allowance with the capacity the license carries. `Settings` > `Quotas` shows which ceilings apply and where they come from, and lets you set per-user defaults and group or user overrides within them.
 
