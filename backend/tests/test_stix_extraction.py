@@ -330,6 +330,43 @@ def _named(bundle: dict) -> dict[str, dict]:
     }
 
 
+class _Flickering(ScriptedModel):
+    """Every second reading (by its detection calls) misses Pakistan."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.readings = 0
+
+    async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
+        answer = await super().__call__(step=step, system=system, user=user, schema=schema)
+        if step == "detection":
+            self.readings += 1
+            if self.readings % 2 == 0:
+                answer = {"entities": [e for e in answer["entities"] if e.get("name") != "Pakistan"]}
+        return answer
+
+
+@pytest.mark.parametrize(("samples", "kept"), [(1, True), (2, False), (3, True)])
+def test_a_vote_keeps_what_more_than_half_of_the_readings_hold(samples: int, kept: bool) -> None:
+    """Pakistan, read by the first and third readings only: one reading keeps it; two drop it
+    (one of two is not more than half), with its relationships; three keep it (two of three)."""
+    model = _Flickering()
+    result = asyncio.run(extract_stix(TEXT, model, document_name="APT-K-47 report",
+                                      options=ExtractionOptions(vote_samples=samples)))
+    names = _named(result.bundle)
+    assert ("Pakistan" in names) is kept
+    assert "APT-K-47" in names and "WalkerShell" in names
+    ids = {o["id"] for o in result.bundle["objects"]}
+    for rel in (o for o in result.bundle["objects"] if o["type"] == "relationship"):
+        assert rel["source_ref"] in ids and rel["target_ref"] in ids
+    report = next(o for o in result.bundle["objects"] if o["type"] == "report")
+    assert set(report["object_refs"]) <= ids
+    assert model.steps.count("detection") >= samples
+    if samples > 1:
+        assert result.stats["vote_samples"] == samples
+        assert (result.stats["vote_dropped"] >= 1) is not kept
+
+
 def test_the_bundle_is_valid_stix_with_a_report_referring_to_everything() -> None:
     result, _ = _run()
     stix2.parse(result.bundle, allow_custom=True, version="2.1")
@@ -1975,6 +2012,44 @@ def test_a_technique_the_second_reading_lists_without_a_quote_does_not_corrobora
     result = asyncio.run(extract_stix(text, _Unquoted(), options=ExtractionOptions(behaviour_techniques=True,
                                       technique_mode="precision"), techniques=_catalogue()))
     assert sorted(o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern") == ["T1053.005"]
+
+
+def test_exact_corroboration_keeps_the_techniques_the_whole_report_reading_lists_by_id() -> None:
+    """Every technique of the answer is checked last against the whole-report reading, read
+    once with ``technique_mode``'s: PowerShell, which that reading lists only on a quote the
+    report does not hold, goes; the one it lists stays."""
+    text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
+    model = _Corroborating()
+    options = ExtractionOptions(behaviour_techniques=True, technique_mode="balanced", technique_corroboration="exact")
+    result = asyncio.run(extract_stix(text, model, options=options, techniques=_catalogue()))
+    assert sorted(o["x_mitre_id"] for o in result.bundle["objects"] if o["type"] == "attack-pattern") == ["T1053.005"]
+    assert model.steps.count("technique_report") == 1
+    assert result.stats["techniques_not_corroborated"] == 1
+    assert not [
+        o for o in result.bundle["objects"]
+        if o["type"] == "relationship" and o["target_ref"].startswith("attack-pattern--")
+        and o["target_ref"] not in {x["id"] for x in result.bundle["objects"]}
+    ]
+
+
+def test_exact_corroboration_keeps_an_id_the_report_writes_and_everything_when_the_reading_fails() -> None:
+    text = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script (T1059.001)."
+    options = ExtractionOptions(behaviour_techniques=True, technique_corroboration="exact")
+    written = asyncio.run(extract_stix(text, _Unquoted(), options=options, techniques=_catalogue()))
+    assert sorted(o["x_mitre_id"] for o in written.bundle["objects"] if o["type"] == "attack-pattern") == [
+        "T1053.005", "T1059.001"]
+
+    class _NoReading(_Behaviours):
+        async def __call__(self, *, step: str, system: str, user: str, schema: dict) -> dict | None:
+            if step == "technique_report":
+                return None
+            return await super().__call__(step=step, system=system, user=user, schema=schema)
+
+    plain = "Blackfly is active. Blackfly set up a scheduled task that runs a PowerShell script."
+    failed = asyncio.run(extract_stix(plain, _NoReading(), options=options, techniques=_catalogue()))
+    assert sorted(o["x_mitre_id"] for o in failed.bundle["objects"] if o["type"] == "attack-pattern") == [
+        "T1053.005", "T1059.001"]
+    assert failed.stats["failed_technique_report"] == 1
 
 
 def test_a_technique_named_in_other_words_is_linked_to_the_attack_technique_it_is() -> None:

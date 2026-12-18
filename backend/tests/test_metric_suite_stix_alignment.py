@@ -283,7 +283,7 @@ def test_a_long_report_of_many_kinds_is_scored_block_by_block() -> None:
     """Objects pair only within their class (compatible classes for the soft score), so
     the compute bound applies to each class's block, not to the whole entry: 120 x 120
     objects of three kinds (14,400 pairs, 4,800 per block) are scored, as the pairing of
-    the whole entry would; one block past the bound still skips, saying which."""
+    the whole entry would."""
     def objects(prefix: str, count: int) -> list[dict]:
         return [
             _sdo(f"{kind}--{prefix}{i}", f"{kind} {i}", **({"identity_class": "organization"} if kind == "identity" else {}))
@@ -295,21 +295,35 @@ def test_a_long_report_of_many_kinds_is_scored_block_by_block() -> None:
     assert scored["stix.entity_prf.aligned"].status is MetricStatus.scored
     assert _counts(scored["stix.entity_prf.aligned"]) == (120, 0, 0)
 
-    one_kind = [_sdo(f"malware--{side}{i}", f"malware {i}") for side in ("r",) for i in range(101)]
-    big = _scores(_bundle(*one_kind), _bundle(*[_sdo(f"malware--p{i}", f"malware {i}") for i in range(101)]))
-    skipped = big["stix.relationship_prf.aligned"]
-    assert skipped.status is MetricStatus.skipped
-    assert skipped.detail["reason"] == "too_many_objects"
-    assert skipped.detail["largest_block_product"] == 101 * 101
+
+
+def test_a_block_past_the_bound_settles_its_exact_pairs_first() -> None:
+    """A list of indicators past the compute bound (101 x 101 hashes of one class) has its
+    pairs of one folded name settled first, the most credit a pair earns; what remains is
+    paired optimally, so the entry is scored instead of exceeding the bound, and an answer
+    that also floods extras is charged each of them."""
+    def files(prefix: str, count: int, start: int = 0) -> list[dict]:
+        return [
+            {"type": "file", "id": f"file--{prefix}{i}", "hashes": {"SHA-256": f"{i:064x}"}}
+            for i in range(start, start + count)
+        ]
+
+    exact = _scores(_bundle(*files("r", 101)), _bundle(*files("p", 101)))
+    for key in ("stix.entity_prf.aligned", "stix.entity_prf.soft"):
+        assert exact[key].status is MetricStatus.scored
+        assert _counts(exact[key]) == (101, 0, 0)
+
+    flood = _scores(_bundle(*files("r", 101)), _bundle(*files("p", 90), *files("x", 160, start=1000)))
+    assert _counts(flood["stix.entity_prf.aligned"]) == (90, 160, 11)
 
 
 def test_an_answer_too_large_to_pair_with_a_reference_that_fits_scores_zero() -> None:
     """Past the compute bound because of the answer alone (a reference of 50 objects, 250
-    predicted of one kind), nothing is credited, as structured_json does: the entity scores
+    predicted of one kind naming none of them, so no exact pair settles), nothing is credited, as structured_json does: the entity scores
     are 0, and an extractor that over-produces is scored, not left out. The relationship
     score counts the relationships (none on either side here: the empty answer's 100)."""
     reference = [_sdo(f"malware--r{i}", f"malware {i}") for i in range(50)]
-    flood = [_sdo(f"malware--p{i}", f"malware {i}") for i in range(250)]
+    flood = [_sdo(f"malware--p{i}", f"dropper {i}") for i in range(250)]
     scores = _scores(_bundle(*reference), _bundle(*flood))
     for key in ("stix.entity_prf.aligned", "stix.entity_prf.soft", "stix.relationship_prf.aligned"):
         result = scores[key]
@@ -333,7 +347,7 @@ def test_an_oversized_answer_counts_relationships_as_a_scored_entry_does() -> No
         _rel("relationship--3", "indicator--1", "indicates", "malware--r0"),
     ]
     reference = [_sdo(f"malware--r{i}", f"malware {i}") for i in range(50)] + indicator
-    flood = [_sdo(f"malware--p{i}", f"malware {i}") for i in range(250)]
+    flood = [_sdo(f"malware--p{i}", f"dropper {i}") for i in range(250)]
     relationships = _scores(_bundle(*reference), _bundle(*flood))["stix.relationship_prf.aligned"]
     assert relationships.detail["reason"] == "prediction_too_many_objects"
     assert relationships.value == 0.0
