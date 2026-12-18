@@ -5,8 +5,9 @@ OpenAEV's scenario healthcheck reports ``SECURITY_SYSTEM_COLLECTOR`` ``EMPTY`` i
 enabled inject carries a PREVENTION, DETECTION or LOGGING expectation that no collector can answer
 (``HealthCheckUtils.hasExpectationWithoutCollector``): a collector answers an expectation when it supports
 its type (``Collector.supportsExpectationType``: the declared ``collector_supported_expectation_types``,
-else DETECTION and PREVENTION) and manages a security platform of one of the expected platform types (an
-empty scope accepts any platform, ``InjectExpectationUtils.isOnExpectedPlatform``).
+else DETECTION and PREVENTION; ``GET /api/collectors`` does not return the declared types, so a collector
+read there is taken as answering every type) and manages a security platform of one of the expected
+platform types (an empty scope accepts any platform, ``InjectExpectationUtils.isOnExpectedPlatform``).
 
 This module mirrors that rule per inject, so a caller can say WHICH expectation of WHICH inject is
 uncovered (the validation card, :mod:`app.services.ctem_validation_healthcheck`) and leave out, when an
@@ -47,13 +48,17 @@ def _platform_of(collector: Mapping[str, Any]) -> str:
 
 
 def supported_types(collector: Mapping[str, Any] | None) -> frozenset[str]:
-    """The expectation types *collector* answers: its declared ones, else the legacy pair (pure).
+    """The expectation types *collector* answers (pure).
 
-    A collector record that does not carry ``collector_supported_expectation_types`` (OpenAEV's
-    ``CollectorOutput`` does not serialise it) is read as declaring none, which is what OpenAEV applies
-    to a collector that declared nothing.
+    A record that carries ``collector_supported_expectation_types`` answers its declared types, or the
+    legacy pair when the list is empty (what OpenAEV applies to a collector that declared nothing). A
+    record without the field, or no record, says nothing about its types: OpenAEV's ``CollectorOutput``
+    (``GET /api/collectors``) does not serialise them, so such a collector is read as answering every
+    collector type and only its platform scope decides.
     """
-    declared = (collector or {}).get("collector_supported_expectation_types")
+    if collector is None or "collector_supported_expectation_types" not in collector:
+        return frozenset(COLLECTOR_TYPES)
+    declared = collector.get("collector_supported_expectation_types")
     types = {str(t).strip().upper() for t in declared or [] if str(t or "").strip()}
     return frozenset(types) if types else LEGACY_SUPPORTED
 
@@ -75,10 +80,6 @@ class TenantCoverage:
         return any(
             expectation_type in types for platform, types in self.answers.items() if not wanted or platform in wanted
         )
-
-    def answers_type(self, expectation_type: str) -> bool:
-        """Whether any collector of the tenant answers *expectation_type*, on any platform."""
-        return any(expectation_type in types for types in self.answers.values())
 
     def ran_recently(self, *, now: datetime | None = None) -> bool:
         return self.last_run is not None and (now or datetime.now(UTC)) - self.last_run <= RECENT_RUN
@@ -312,7 +313,8 @@ async def scoped_default_expectations(
 async def read_tenant_coverage(base_url: str, headers: Any) -> TenantCoverage | None:
     """The tenant's :class:`TenantCoverage`, ``None`` when the security platforms cannot be read (never raises).
 
-    The collectors are read too; when they cannot be, each platform's collectors are taken as legacy ones.
+    The collectors are read too; when they cannot be, each platform's collectors are taken as answering
+    every collector type (their declared types are unknown).
     """
     from ._common import _api
 

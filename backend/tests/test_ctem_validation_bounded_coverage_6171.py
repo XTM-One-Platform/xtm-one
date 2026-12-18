@@ -34,12 +34,18 @@ def _row(inject_id: str, title: str, *types: tuple[str, list[str]], enabled: boo
     }
 
 
-#: An EDR managed by a collector that declared nothing (legacy: DETECTION and PREVENTION).
+#: An EDR managed by a collector that declared no type (legacy: DETECTION and PREVENTION).
 _PLATFORMS = [{"asset_id": "edr-1", "security_platform_type": "EDR", "security_platform_collectors": ["col-1"]}]
 
 
 def _collectors(last: datetime | None = None) -> list[dict[str, Any]]:
-    return [{"collector_id": "col-1", "collector_last_execution": last.isoformat() if last else None}]
+    return [
+        {
+            "collector_id": "col-1",
+            "collector_supported_expectation_types": [],
+            "collector_last_execution": last.isoformat() if last else None,
+        }
+    ]
 
 
 #: Two enabled injects the launch plays (answered on the EDR) and the Nuclei inject (XDR/SIEM/NDR, LOGGING).
@@ -84,6 +90,15 @@ def test_tenant_coverage_mirrors_openaev() -> None:
         _PLATFORMS, [{"collector_id": "col-1", "collector_supported_expectation_types": ["LOGGING"]}]
     )
     assert declared.covers("LOGGING", []) and not declared.covers("DETECTION", [])
+
+
+def test_a_collector_without_declared_types_answers_every_type() -> None:
+    # GET /api/collectors (OpenAEV CollectorOutput) does not return the declared types: unknown decides nothing.
+    tenant = cov.tenant_coverage(_PLATFORMS, [{"collector_id": "col-1", "collector_name": "EDR collector"}])
+    assert tenant.covers("LOGGING", []) and tenant.covers("LOGGING", ["EDR"])
+    assert tenant.covers("DETECTION", ["EDR"]) and not tenant.covers("DETECTION", ["SIEM"])
+    kept, left_out = cov.logging_unanswered([{"expectation_type": "LOGGING"}], tenant)
+    assert kept == [{"expectation_type": "LOGGING"}] and left_out == []
 
 
 def test_uncovered_skips_a_disabled_inject_and_names_each_type_once() -> None:
