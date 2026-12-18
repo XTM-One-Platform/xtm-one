@@ -101,8 +101,34 @@ VERDICT_SOURCES = {
 }
 #: The room of the agent's reason on the card (#5662).
 _MAX_AGENT_REASON_CHARS = 200
+#: The first words of the card line flagging a verdict read outside OpenAEV that the gate never declared (#6112).
+UNDECLARED_LEAD = "Verdict source not declared:"
+#: That line: one sentence instead of an unscored lead stacked on the agent's verdict claim (#6112).
+UNDECLARED_LINE = (
+    f"{UNDECLARED_LEAD} the agent's text reads the verdict outside OpenAEV scoring, but the gate does not "
+    "declare it, so OpenAEV scoring applies and a run may come back unscored until the agent declares the "
+    "source or drops the claim."
+)
+#: Agent text that reads the verdict outside OpenAEV scoring (#6112): "verdicts will be read directly in
+#: the EDR", "each step is judged from an alert", "an EDR alert read two hours later".
+_READ_ELSEWHERE = re.compile(
+    r"\b(?:verdicts?|results?|each\s+step|every\s+step)\b[^.]{0,80}?\b(?:read|judged|checked|confirmed)\s+"
+    r"(?:directly\s+)?(?:in|from|on)\b(?!\s+(?:the\s+)?OpenAEV)"
+    r"|\b(?:EDR|XDR|SIEM)\s+alerts?\b[^.]{0,40}?\bread\b"
+    r"|\bread\s+(?:directly\s+)?in\s+(?:the\s+)?(?:EDR|XDR|SIEM)\b",
+    re.I,
+)
 #: The lines the platform writes from the healthcheck, removed before each re-write.
-_LEADS = (HEALTHCHECK_LEAD, UNREAD_LEAD, PRECONDITION_LEAD, WARNING_LEAD, MOVED_LEAD, VERDICT_LEAD, AGENT_LEAD)
+_LEADS = (
+    HEALTHCHECK_LEAD,
+    UNREAD_LEAD,
+    PRECONDITION_LEAD,
+    WARNING_LEAD,
+    MOVED_LEAD,
+    VERDICT_LEAD,
+    AGENT_LEAD,
+    UNDECLARED_LEAD,
+)
 #: The status of an OpenAEV healthcheck that makes results unscored.
 ERROR_STATUS = "ERROR"
 #: The statuses of an OpenAEV healthcheck that warn without making results unscored.
@@ -372,17 +398,27 @@ def without_unscored(ask: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     return {**ask, "options": options} if changed else ask
 
 
-def _mark_unscored(options: list[Any], types: list[str]) -> list[Any]:
+def claims_verdict_elsewhere(text: object) -> bool:
+    """Whether agent *text* reads the verdict outside OpenAEV scoring, in the EDR or an alert (pure, #6112)."""
+    return bool(_READ_ELSEWHERE.search(str(text or "")))
+
+
+def _mark_unscored(options: list[Any], types: list[str], *, skip_claims: bool = False) -> list[Any]:
     """*options* with every option that runs led by :func:`unscored_sentence` (pure, idempotent, #6091).
 
     The lead never pushes out the platform's closing sentences of an effect (what a launch does not test, the
-    partial-run line): only the agent's own text between them is shortened (:func:`led_effect`).
+    partial-run line): only the agent's own text between them is shortened (:func:`led_effect`). With
+    *skip_claims* (#6112), an option whose own text reads the verdict outside OpenAEV keeps its effect: the
+    card's :data:`UNDECLARED_LINE` says the contradiction once instead of stacking both sentences.
     """
     from app.services.ctem_validation_scenario import _runs, led_effect
 
     lead = unscored_sentence(types)
     out: list[Any] = []
     for option in options:
+        if skip_claims and isinstance(option, Mapping) and claims_verdict_elsewhere(_agent_text(option)):
+            out.append(option)
+            continue
         if isinstance(option, Mapping) and _runs(option):
             effect = str(option.get("effect") or "").strip()
             option = {**option, "effect": led_effect(lead, effect)}
@@ -453,12 +489,20 @@ def apply_errors(
         if better is not None:
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
+    # #6112: the agent wrote a verdict read outside OpenAEV without declaring verdict_source.
+    undeclared = (
+        bool(types)
+        and source == OPENAEV_SCORE
+        and (claims_verdict_elsewhere(rest) or any(claims_verdict_elsewhere(_agent_text(o)) for o in options))
+    )
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
-        out["options"] = _mark_unscored(out["options"], types)
+        out["options"] = _mark_unscored(out["options"], types, skip_claims=undeclared)
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types)
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
+    elif undeclared:
+        head = f"{head}\n{UNDECLARED_LINE}"
     if moved is not None:
         origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
         head = f"{head}\n{MOVED_LEAD} from {moved[0]} to {moved[1]}, because nothing says a run on the whole scope would be scored."
