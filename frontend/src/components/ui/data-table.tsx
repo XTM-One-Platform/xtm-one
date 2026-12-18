@@ -498,7 +498,11 @@ export interface DataTableProps<T> {
   /** Per-user key of the page size and the hidden columns (localStorage). */
   storageKey?: string;
   /** Server mode: `rows` is the current page, `total` every match; the caller sorts, filters and pages. */
-  server?: { total: number };
+  server?: {
+    total: number;
+    /** With `groupBy`: the row count of each group over every page, as the API counts it (#6141). */
+    groupCounts?: Record<string, number>;
+  };
   /** Called with every new state (server mode sends it to the API). */
   onStateChange?: (state: DataTableState) => void;
   /**
@@ -849,15 +853,18 @@ function DataTableView<T>({
     return pinned.length === 0 || pinned.length === sorted.length ? sorted : [...pinned, ...sorted.filter((row) => !pinFirst(row))];
   }, [server, rows, filters, state.filters, state.search, state.sort, searchFields, sortColumn, pinFirst, groupBy]);
   // The row count of each group over every page, for the group's header row.
+  const serverGroupCounts = server?.groupCounts;
   const groupCounts = useMemo(() => {
-    if (!groupBy || server) return null;
+    if (!groupBy) return null;
+    // Server mode (#6141): the API groups the rows and counts each group over every page.
+    if (server) return serverGroupCounts ? new Map(Object.entries(serverGroupCounts)) : null;
     const counts = new Map<string, number>();
     for (const row of shown) {
       const value = groupBy.value(row);
       counts.set(value, (counts.get(value) ?? 0) + 1);
     }
     return counts;
-  }, [groupBy, server, shown]);
+  }, [groupBy, server, serverGroupCounts, shown]);
 
   const total = server ? server.total : shown.length;
   const current = server

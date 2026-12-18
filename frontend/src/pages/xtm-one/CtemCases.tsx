@@ -25,8 +25,6 @@ import {
   CASE_TOGGLES_PARAM,
   CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
-  applyCaseQuickFilters,
-  caseQuickFilterCount,
   caseWaitFacet,
   isStalledCase,
   readCaseScope,
@@ -38,8 +36,8 @@ import {
 } from "./ctem/cases-quick-filters";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DataTable, type DataTableColumn, type DataTableGroupBy } from "@/components/ui/data-table";
-import { clearFilterParams } from "@/lib/data-table-state";
-import { caseGroupLabel, caseGroupRank, caseGroupValue, readCaseGroupBy, type CaseGroupBy } from "./ctem/cases-grouping";
+import { clearFilterParams, readTableState, storedPageSize } from "@/lib/data-table-state";
+import { caseGroupLabel, caseGroupValue, readCaseGroupBy, type CaseGroupBy } from "./ctem/cases-grouping";
 import { CasesGroupByPill } from "./ctem/CasesGroupByPill";
 import { CasesKanban } from "./ctem/CasesKanban";
 import { caseViewPath, readCaseView, type CaseView } from "./ctem/cases-kanban";
@@ -56,7 +54,16 @@ import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useCtemRights } from "@/hooks/useCtemRights";
-import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpenedBy, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import {
+  CTEM_CASES_PAGE,
+  CTEM_CASE_STATES,
+  readEveryListCase,
+  useCtemCaseOpening,
+  useCtemCasesListPage,
+  type CtemCaseOpenedBy,
+  type CtemCaseSummary,
+  type CtemCasesListQuery,
+} from "@/hooks/api/useCtemCasesApi";
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
@@ -89,6 +96,10 @@ const CASE_OPENED_BY_LABEL = {
   legacy: "Legacy",
 } as const satisfies Record<CtemCaseOpenedBy, string>;
 
+/** The list's page size and its per-user storage key: the request asks the size the table shows (#6141). */
+const CASES_PAGE_SIZE = 25;
+const CASES_STORAGE_KEY = "ctem-cases";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function CtemCases() {
@@ -100,7 +111,6 @@ export default function CtemCases() {
   // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
   // no control on screen says they exist.
   const showDemo = isAdmin && readShowDemo(searchParams.get(CASES_DEMO_PARAM));
-  const { data, isLoading, isError, refetch } = useCtemCases({ includeDemo: showDemo });
   const setParam = (key: string, value: string | null) =>
     setSearchParams(
       (prev) => {
@@ -141,6 +151,37 @@ export default function CtemCases() {
   const setView = (next: CaseView) => navigate({ pathname: caseViewPath(next), search: location.search });
   const kanbanBy = groupKey === "phase" ? "phase" : "state";
 
+  // #6141: the server filters, searches, sorts, groups, counts and pages the list (its URL keys are the
+  // query): one request of the page shown, never every case the caller sees (ctem.one: 1,328 cases in 7
+  // parallel pages of about 460 KB to show 25). The Kanban reads one page of CTEM_CASES_PAGE.
+  const table = readTableState(searchParams, CASES_TABLE_URL_KEY, {
+    sort: CASES_DEFAULT_SORT,
+    pageSize: storedPageSize(CASES_STORAGE_KEY, CASES_PAGE_SIZE),
+  });
+  const grouped = groupKey !== "none" && view !== "kanban";
+  const listQuery: CtemCasesListQuery = {
+    scope,
+    toggles,
+    filters: table.filters,
+    q: table.search,
+    sort: table.sort,
+    group: grouped ? groupKey : null,
+    includeDemo: showDemo,
+    // The Kanban holds one page; the server counts every match per column for its headers (UX r1 B1 on #6147).
+    columns: view === "kanban" ? kanbanBy : null,
+  };
+  // A column cut short links to the list filtered on that status or phase, the rest of the state kept.
+  const kanbanColumnHref = (key: string): string | null => {
+    if (!key) return null;
+    const next = new URLSearchParams(location.search);
+    const filterKey = `${CASES_TABLE_URL_KEY}f_${kanbanBy === "phase" ? "phase" : "status"}`;
+    next.delete(filterKey);
+    next.delete(`${CASES_TABLE_URL_KEY}page`);
+    next.append(filterKey, key);
+    return `${caseViewPath("list")}?${next.toString()}`;
+  };
+  const page = view === "kanban" ? { offset: 0, limit: CTEM_CASES_PAGE } : { offset: table.page * table.pageSize, limit: table.pageSize };
+  const { data, isLoading, isError, refetch } = useCtemCasesListPage(listQuery, page);
   const cases = useMemo(() => data?.cases ?? [], [data]);
   const now = useNow();
   const meId = me?.id ?? null;
@@ -154,29 +195,27 @@ export default function CtemCases() {
   // The team owning a case (#2577, by hand since #5246), alone in the Owner column (#5271).
   const { data: groups } = useGroups();
   const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
-  // "Mine" (#5271): the cases I own and those of a team I manage or belong to (the list read names them).
-  const myTeams = useMemo(() => data?.my_team_ids ?? [], [data?.my_team_ids]);
+  // "Mine" (#5271): the server keeps the cases I own and those of a team I manage or belong to (#6141).
 
   // A product that could not be read never yields the all-clear sentence (#12139).
   const empty = useCasesEmptyLabel(data?.details_unavailable, data?.details_unavailable_reasons);
   // #1951: while case opening is off, the empty list adds one muted line under its usual sentence.
   const { data: opening } = useCtemCaseOpening();
   const paused = opening?.on === false;
-  const rows = useMemo(() => applyCaseQuickFilters(cases, scope, toggles, now, meId, myTeams), [cases, scope, toggles, now, meId, myTeams]);
-  const countOf = (chip: CaseScopeChip | CaseToggle) => (data ? caseQuickFilterCount(chip, cases, scope, toggles, now, meId, myTeams) : undefined);
-  const groupBy = useMemo<DataTableGroupBy<CtemCaseSummary> | undefined>(() => {
-    if (groupKey === "none" || view === "kanban") return undefined;
-    return {
-      value: (c) => caseGroupValue(groupKey, c),
-      rank: caseGroupRank(groupKey),
-      label: (value) =>
-        groupKey === "owner"
-          ? value
-            ? (groups?.find((g) => g.id === value)?.name ?? owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
-            : t_i18n("Unassigned")
-          : t_i18n(caseGroupLabel(groupKey, value)),
-    };
-  }, [groupKey, groups, owners, t_i18n, view]);
+  // The chips count over every case of the caller, as the server answers them with the page.
+  const countOf = (chip: CaseScopeChip | CaseToggle) => data?.chip_counts?.[chip];
+  // The server orders the groups and counts each over every page (#6141); the table draws their headers.
+  const groupBy: DataTableGroupBy<CtemCaseSummary> | undefined = grouped
+    ? {
+        value: (c) => caseGroupValue(groupKey, c),
+        label: (value) =>
+          groupKey === "owner"
+            ? value
+              ? (groups?.find((g) => g.id === value)?.name ?? owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
+              : t_i18n("Unassigned")
+            : t_i18n(caseGroupLabel(groupKey, value)),
+      }
+    : undefined;
 
   const DAY_MS = 24 * 3600 * 1000;
   const ageDays = (c: CtemCaseSummary) => {
@@ -460,8 +499,11 @@ export default function CtemCases() {
       </div>
 
       <DataTable
-        rows={rows}
+        rows={cases}
         columns={columns}
+        server={{ total: data?.total ?? cases.length, groupCounts: grouped ? data?.group_counts : undefined }}
+        facetCounts={data?.facet_counts}
+        exportRows={() => readEveryListCase(listQuery)}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
         // A CTEM viewer has no bulk action, so no row selection either (#5130).
@@ -492,7 +534,18 @@ export default function CtemCases() {
         paginate={view !== "kanban"}
         renderGrid={
           view === "kanban"
-            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} teamName={teamName} />
+            ? (shown) => (
+                <CasesKanban
+                  cases={shown}
+                  by={kanbanBy}
+                  now={now}
+                  meId={meId}
+                  ownerName={ownerName}
+                  teamName={teamName}
+                  counts={data?.column_counts}
+                  columnHref={kanbanColumnHref}
+                />
+              )
             : undefined
         }
         toolbar={
@@ -504,8 +557,7 @@ export default function CtemCases() {
           </>
         }
         defaultSort={CASES_DEFAULT_SORT}
-        defaultPageSize={25}
-        searchFields={(c) => [c.title, c.product_label, c.fixed_version]}
+        defaultPageSize={CASES_PAGE_SIZE}
         searchPlaceholder={t_i18n("Search fix, product or version")}
         filtersInPill
         // Facets in columns with counts, active filters as chips (#2556): fits 1080p, no inner scroller.
@@ -618,7 +670,7 @@ export default function CtemCases() {
         urlKey={CASES_TABLE_URL_KEY}
         toolbarFilterActive={toggles.length > 0}
         onClearAll={clearAll}
-        storageKey="ctem-cases"
+        storageKey={CASES_STORAGE_KEY}
         isLoading={isLoading && !data}
         isError={isError}
         onRetry={() => void refetch()}
