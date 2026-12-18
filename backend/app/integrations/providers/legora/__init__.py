@@ -641,4 +641,3 @@ async def validate_connection(token: str) -> tuple[bool, str]:
     if err:
         return False, err.removeprefix("Error: ").split("\n", 1)[0]
     return True, f"Legora is connected on {host} ({_region_of(client.base_url)}): the key reads the projects"
-
