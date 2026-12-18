@@ -81,6 +81,8 @@ class ExposureFinding(Base):
         Index("ix_exposure_findings_last_used", "last_used_at"),
         # #5204: the findings of one asset (the asset and asset group pages), open first, newest sighting first.
         Index("ix_exposure_findings_org_asset", "organization_id", "asset_id", "state", "last_seen_at"),
+        # #6146: a CVE-shaped search reads its finding key by equality (the unique key does not lead with it).
+        Index("ix_exposure_findings_org_finding_key", "organization_id", "finding_key"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

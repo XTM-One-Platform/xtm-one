@@ -1166,7 +1166,11 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
                 func.lower(func.coalesce(F.title, "")).like(asset_like),
             )
         )
-    if flt.query:
+    if flt.query and _CVE.match(flt.query.strip()):
+        # #6146: a CVE-shaped query is the finding key itself (finding_key writes a CVE upper-case), read by equality
+        # on ix_exposure_findings_org_finding_key: six lowered LIKE scans of the whole table timed out at 30 s.
+        clauses.append(F.finding_key == flt.query.strip().upper())
+    elif flt.query:
         like = f"%{flt.query.lower()[:100]}%"
         clauses.append(
             or_(
@@ -1258,8 +1262,14 @@ async def list_findings(
     limit: int = 100,
     cursor: tuple[datetime, uuid.UUID] | None = None,
     with_total: bool = True,
+    count_cap: int | None = None,
+    count_timeout_ms: int | None = None,
 ) -> dict[str, Any]:
-    """One page, newest sighting first, keyset-paged on ``(last_seen_at, id)``; the next cursor when more remain."""
+    """One page, newest sighting first, keyset-paged on ``(last_seen_at, id)``; the next cursor when more remain.
+
+    #6146: *count_cap* counts at most that many matches (``total_capped: true`` past it) and *count_timeout_ms*
+    bounds the count alone: past it ``total`` is ``null`` and the page is still answered.
+    """
     from app.models.exposure_finding import ExposureFinding as F
 
     clauses = filter_clauses(organization_id, flt)
@@ -1273,8 +1283,38 @@ async def list_findings(
     answer: dict[str, Any] = {"findings": [to_dict(r) for r in rows]}
     answer["next_cursor"] = f"{rows[-1].last_seen_at.isoformat()}|{rows[-1].id}" if more and rows else None
     if with_total:
-        answer["total"] = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+        answer.update(await _total(db, clauses, cap=count_cap, timeout_ms=count_timeout_ms))
     return answer
+
+
+async def _total(db: AsyncSession, clauses: list[Any], *, cap: int | None, timeout_ms: int | None) -> dict[str, Any]:
+    """``{total}`` of *clauses*, or ``{total, total_capped}`` under *cap*; ``{total: None}`` past *timeout_ms* (#6146)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    if cap is None:
+        count = select(func.count()).select_from(F).where(*clauses)
+    else:
+        count = select(func.count()).select_from(select(F.id).where(*clauses).limit(cap + 1).subquery())
+    if timeout_ms is None:
+        n = int((await db.execute(count)).scalar() or 0)
+    else:
+        from app.core.utils import is_statement_timeout
+
+        previous = (await db.execute(select(func.current_setting("statement_timeout")))).scalar()
+        try:
+            async with db.begin_nested():
+                await db.execute(select(func.set_config("statement_timeout", f"{max(1, int(timeout_ms))}ms", True)))
+                n = int((await db.execute(count)).scalar() or 0)
+        except Exception as exc:
+            if not is_statement_timeout(exc):
+                raise
+            return {"total": None}
+        finally:
+            # A released savepoint keeps a SET LOCAL to the end of the transaction: put the session's own back.
+            await db.execute(select(func.set_config("statement_timeout", str(previous or "0"), True)))
+    if cap is not None and n > cap:
+        return {"total": cap, "total_capped": True}
+    return {"total": n}
 
 
 async def count_after(
