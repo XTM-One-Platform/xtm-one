@@ -25043,6 +25043,7 @@
   "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "obtiene {score} en un requisito de inteligencia, por debajo de su umbral de {bar}",
   "Sign-in requested": "Inicio de sesión solicitado",
   "{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.": "{name} le pide que inicie sesión en esta integración con su propia cuenta. Solo obtiene el inicio de sesión: no se le comparte nada más de la integración, y este acceso termina cuando haya iniciado sesión.",
+  "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.": "{name} le pide que inicie sesión en esta integración con su propia cuenta. La solicitud termina cuando haya iniciado sesión.",
   "A colleague": "Un colega",
   "They were notified with a link to this integration.": "Se le notificó con un enlace a esta integración.",
   "Sign-in request cancelled": "Solicitud de inicio de sesión cancelada",
